@@ -36,11 +36,11 @@
     "package:win": "npm run build:electron && electron-builder --win --publish=never"
   },
   "devDependencies": {
-    "@types/node": "^24.19.2",
-    "electron": "^45.4.1",
+    "@types/node": "^24.19.4",
+    "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "build": {
     "appId": "com.bitvue.desktop",
