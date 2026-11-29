@@ -39,15 +39,15 @@
     "@vscode/codicons": "^0.0.46-24",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-resizable-panels": "^4.24.1"
+    "react-resizable-panels": "^4.24.3"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.13",
-    "@types/node": "^26.6.6",
-    "@types/react": "^19.3.0",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "@webgpu/types": "^0.1.74",
@@ -57,12 +57,12 @@
     "globals": "^17.14.0",
     "jsdom": "^31.0.1",
     "prettier": "^3.10.1",
-    "stylelint": "^18.0.0",
-    "stylelint-config-standard": "^41.0.0",
+    "stylelint": "^18.1.0",
+    "stylelint-config-standard": "^41.1.0",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.73.0",
-    "vite": "^8.3.8",
-    "vitest": "^5.1.1"
+    "typescript-eslint": "^8.74.0",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
   },
   "lint-staged": {
     "*.{ts,tsx,js,jsx,json,css,scss,md}": [
