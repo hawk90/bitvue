@@ -15,7 +15,6 @@ export type ExportFormat = "csv" | "json" | "txt" | "pdf";
 
 export interface ExportOptions {
   format: ExportFormat;
-  includeSyntax?: boolean;
   includeAnalysis?: boolean;
   frameRange?: [number, number];
 }
@@ -143,22 +142,20 @@ export function buildAnalysisReportText(data: AnalysisReportData): string {
   ].join("\n");
 }
 
-/** Saves `content` through the save dialog; throws "No file path selected" when the user
- *  cancels (the dialog shows that as its error state). */
+/** Saves `content` through the save dialog. Resolves to the saved path, or `null` when the
+ *  user cancels the dialog (a cancel is not an error; callers just do nothing). */
 async function saveThroughDialog(
   defaultName: string,
   filterName: string,
   extension: string,
   content: string,
-): Promise<string> {
-  const filePath = await saveTextFile({
+): Promise<string | null> {
+  return saveTextFile({
     defaultName,
     filterName,
     extensions: [extension],
     content,
   });
-  if (!filePath) throw new Error("No file path selected");
-  return filePath;
 }
 
 /**
@@ -166,7 +163,7 @@ async function saveThroughDialog(
  */
 export async function exportFramesToCsv(
   frames: FrameExportData[],
-): Promise<string> {
+): Promise<string | null> {
   return saveThroughDialog("frames.csv", "CSV", "csv", buildFramesCsv(frames));
 }
 
@@ -180,7 +177,7 @@ export async function exportFramesToJson(
     width: number;
     height: number;
   },
-): Promise<string> {
+): Promise<string | null> {
   return saveThroughDialog(
     "frames.json",
     "JSON",
@@ -194,10 +191,7 @@ export async function exportFramesToJson(
  */
 export async function exportAnalysisReport(
   data: AnalysisReportData,
-  // The report is built from `data` alone; there is no syntax data to include, so this flag
-  // (still passed by ExportDialog's checkbox) changes nothing.
-  _includeSyntax: boolean = false,
-): Promise<string> {
+): Promise<string | null> {
   return saveThroughDialog(
     "analysis_report.txt",
     "Text",

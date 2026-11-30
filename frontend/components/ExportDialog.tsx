@@ -32,7 +32,6 @@ export function ExportDialog({
 }: ExportDialogProps) {
   const [exportType, setExportType] = useState<ExportType>("frames");
   const [format, setFormat] = useState<ExportFormat>("csv");
-  const [includeSyntax, setIncludeSyntax] = useState(false);
   const [status, setStatus] = useState<ExportStatus>("idle");
   const [message, setMessage] = useState("");
 
@@ -47,7 +46,7 @@ export function ExportDialog({
     setMessage("Exporting...");
 
     try {
-      let result = "";
+      let result: string | null = "";
 
       switch (exportType) {
         case "frames":
@@ -97,10 +96,7 @@ export function ExportDialog({
           );
 
           if (format === "txt" || format === "csv") {
-            result = await exportUtils.exportAnalysisReport(
-              reportData,
-              includeSyntax,
-            );
+            result = await exportUtils.exportAnalysisReport(reportData);
           } else if (format === "pdf") {
             await exportUtils.exportToPdf(reportData);
             result = "PDF export initiated";
@@ -109,13 +105,19 @@ export function ExportDialog({
         }
       }
 
+      // null = the user dismissed the save dialog: not a failure, and nothing was saved.
+      if (result === null) {
+        setStatus("idle");
+        setMessage("");
+        return;
+      }
       setStatus("success");
       setMessage(`Export successful: ${result}`);
     } catch (error) {
       setStatus("error");
       setMessage(`Export failed: ${error}`);
     }
-  }, [exportType, format, includeSyntax, frames, codec, width, height]);
+  }, [exportType, format, frames, codec, width, height]);
 
   const handleCancel = useCallback(() => {
     if (status === "exporting") return;
@@ -233,21 +235,6 @@ export function ExportDialog({
               )}
             </div>
           </div>
-
-          {/* Options */}
-          {(exportType === "analysis" || exportType === "report") && (
-            <div className="export-dialog-section">
-              <label className="export-dialog-checkbox">
-                <input
-                  type="checkbox"
-                  checked={includeSyntax}
-                  onChange={(e) => setIncludeSyntax(e.target.checked)}
-                  disabled={status === "exporting"}
-                />
-                <span>Include syntax data</span>
-              </label>
-            </div>
-          )}
 
           {/* Status Message */}
           {message && (
