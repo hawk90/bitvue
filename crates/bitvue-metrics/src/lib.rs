@@ -184,30 +184,40 @@ pub fn ssim(reference: &[u8], distorted: &[u8], width: usize, height: usize) -> 
                 continue;
             }
 
-            // Calculate start and end indices for this window with overflow protection
-            let start = y
-                .checked_mul(width)
-                .and_then(|s| s.checked_add(x))
-                .ok_or_else(|| {
-                    BitvueError::InvalidData("SSIM window start calculation overflow".to_string())
+            // Accumulate per-row statistics: a window is win_height rows of win_width pixels, not
+            // one contiguous run of win_size samples.
+            let mut stats = simd::WindowStats::default();
+            for row in 0..win_height {
+                let start = (y + row)
+                    .checked_mul(width)
+                    .and_then(|s| s.checked_add(x))
+                    .ok_or_else(|| {
+                        BitvueError::InvalidData(
+                            "SSIM window start calculation overflow".to_string(),
+                        )
+                    })?;
+                let end = start.checked_add(win_width).ok_or_else(|| {
+                    BitvueError::InvalidData("SSIM window end calculation overflow".to_string())
                 })?;
 
-            let end = start.checked_add(win_size).ok_or_else(|| {
-                BitvueError::InvalidData("SSIM window end calculation overflow".to_string())
-            })?;
+                // Validate end doesn't exceed data bounds
+                if end > reference.len() || end > distorted.len() {
+                    return Err(BitvueError::InvalidData(format!(
+                        "SSIM window end {} exceeds data length (ref: {}, dist: {})",
+                        end,
+                        reference.len(),
+                        distorted.len()
+                    )));
+                }
 
-            // Validate end doesn't exceed data bounds
-            if end > reference.len() || end > distorted.len() {
-                return Err(BitvueError::InvalidData(format!(
-                    "SSIM window end {} exceeds data length (ref: {}, dist: {})",
-                    end,
-                    reference.len(),
-                    distorted.len()
-                )));
+                let row_stats = simd::compute_window_stats_simd(reference, distorted, start, end);
+                stats.sum_x += row_stats.sum_x;
+                stats.sum_y += row_stats.sum_y;
+                stats.sum_xx += row_stats.sum_xx;
+                stats.sum_yy += row_stats.sum_yy;
+                stats.sum_xy += row_stats.sum_xy;
+                stats.count += row_stats.count;
             }
-
-            // Use SIMD-optimized window statistics computation
-            let stats = simd::compute_window_stats_simd(reference, distorted, start, end);
 
             if stats.count == 0 {
                 continue;
@@ -700,7 +710,56 @@ mod tests {
         assert!((ssim_u16(&r16, &r16, 16, 16, 10).unwrap() - 1.0).abs() < 1e-12);
         let a = ssim(&r8, &d8, 16, 16).unwrap();
         let b = ssim_u16(&r16, &d16, 16, 16, 8).unwrap();
-        assert!((a - b).abs() < 1e-3, "{a} vs {b}"); // SIMD path accumulates differently
+        // Both sum exact integers (u64 / f64 below 2^53) and share the window math, so only the
+        // final f64 rounding can differ.
+        assert!((a - b).abs() < 1e-9, "{a} vs {b}");
+    }
+
+    /// Deterministic 2D pattern whose rows differ, so a horizontal 64-pixel strip and a real 8x8
+    /// block give different statistics.
+    fn pattern(width: usize, height: usize, seed: u32) -> Vec<u8> {
+        let mut state = seed.wrapping_mul(2654435761).wrapping_add(12345);
+        (0..width * height)
+            .map(|i| {
+                state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                let (x, y) = (i % width, i / width);
+                ((x * 3 + y * 11) as u32 + (state >> 27)) as u8
+            })
+            .collect()
+    }
+
+    #[test]
+    fn ssim_matches_ssim_u16_on_8bit_input_for_all_shapes() {
+        // multiples of 8, non-multiples, single row/column, sub-window, and wide enough for the
+        // SIMD 32/16-pixel paths.
+        let shapes = [
+            (8, 8),
+            (16, 16),
+            (64, 48),
+            (13, 11),
+            (17, 9),
+            (1, 1),
+            (1, 20),
+            (20, 1),
+            (7, 7),
+            (9, 1),
+            (1, 9),
+            (100, 37),
+            (130, 66),
+        ];
+        for (i, &(w, h)) in shapes.iter().enumerate() {
+            let r8 = pattern(w, h, i as u32);
+            let d8: Vec<u8> = pattern(w, h, 100 + i as u32)
+                .iter()
+                .zip(&r8)
+                .map(|(&n, &r)| r.saturating_add(n % 13).saturating_sub(n % 5))
+                .collect();
+            let r16: Vec<u16> = r8.iter().map(|&v| v as u16).collect();
+            let d16: Vec<u16> = d8.iter().map(|&v| v as u16).collect();
+            let a = ssim(&r8, &d8, w, h).unwrap();
+            let b = ssim_u16(&r16, &d16, w, h, 8).unwrap();
+            assert!((a - b).abs() < 1e-9, "{w}x{h}: ssim {a} vs ssim_u16 {b}");
+        }
     }
 
     #[test]
