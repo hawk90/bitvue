@@ -76,8 +76,9 @@ describe("exportUtils", () => {
       const report = generateAnalysisReport(mockFrames);
 
       expect(report.codec).toBe("Unknown");
-      expect(report.width).toBe(1920);
-      expect(report.height).toBe(1080);
+      // Unknown stays unknown: no invented 1920x1080.
+      expect(report.width).toBe(0);
+      expect(report.height).toBe(0);
       expect(report.total_frames).toBe(3);
     });
   });
@@ -224,6 +225,56 @@ describe("exportUtils", () => {
           height: 1,
         }),
       ).rejects.toThrow("disk full");
+    });
+  });
+
+  describe("unknown stream metadata is never invented (#658)", () => {
+    it("report text shows Unknown for codec and resolution, never 0x0 or 1920x1080", () => {
+      const text = buildAnalysisReportText(generateAnalysisReport(FRAMES));
+      expect(text).toMatch(/^Codec:\s+Unknown$/m);
+      expect(text).toMatch(/^Resolution:\s+Unknown$/m);
+      expect(text).not.toMatch(/0x0|1920x1080/);
+    });
+
+    it("report text treats a 0 width/height (container gave none) as unknown", () => {
+      const text = buildAnalysisReportText({ ...REPORT, width: 0, height: 0 });
+      expect(text).toMatch(/^Resolution:\s+Unknown$/m);
+    });
+
+    it("report text prints a known resolution", () => {
+      const text = buildAnalysisReportText(REPORT);
+      expect(text).toMatch(/^Resolution:\s+1920x1080$/m);
+    });
+
+    it("JSON metadata uses null resolution and Unknown codec when not given", () => {
+      const parsed = JSON.parse(buildFramesJson(FRAMES, {}));
+      expect(parsed.metadata).toEqual({
+        codec: "Unknown",
+        width: null,
+        height: null,
+      });
+      const zero = JSON.parse(
+        buildFramesJson(FRAMES, { codec: "av1", width: 0, height: 0 }),
+      );
+      expect(zero.metadata).toEqual({
+        codec: "av1",
+        width: null,
+        height: null,
+      });
+    });
+
+    it("PDF html shows Resolution: Unknown for 0x0 and the size when known", () => {
+      const write = vi.fn();
+      global.open = vi.fn().mockReturnValue({
+        document: { write, close: vi.fn() },
+        print: vi.fn(),
+      });
+      exportUtils.exportToPdf({ ...REPORT, width: 0, height: 0 });
+      expect(write.mock.calls[0][0]).toContain("Resolution: Unknown");
+      expect(write.mock.calls[0][0]).not.toContain("0x0");
+      write.mockClear();
+      exportUtils.exportToPdf(REPORT);
+      expect(write.mock.calls[0][0]).toContain("Resolution: 1920x1080");
     });
   });
 
