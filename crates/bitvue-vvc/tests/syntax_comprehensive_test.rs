@@ -185,8 +185,8 @@ fn test_syntax_node_add_child_multiple() {
     }
 
     assert_eq!(parent.children.len(), 5);
-    for i in 0..5 {
-        assert_eq!(parent.children[i].name, format!("item{}", i));
+    for (i, child) in parent.children.iter().enumerate().take(5) {
+        assert_eq!(child.name, format!("item{}", i));
     }
 }
 

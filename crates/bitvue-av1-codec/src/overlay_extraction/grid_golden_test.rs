@@ -248,7 +248,7 @@ fn synthetic_units(width: u32, height: u32, count: usize) -> Vec<CodingUnit> {
                 ),
             ];
             cu.qp = ((r >> 20) % 3 == 0).then_some((r >> 22) as i16 % 255);
-            cu.residual = ((r >> 30) % 4 != 0).then(|| ResidualBlockStats {
+            cu.residual = ((r >> 30) % 4 != 0).then_some(ResidualBlockStats {
                 all_zero: false,
                 nonzero_count: 1,
                 sum_abs_level: (r >> 32) % 100_000,

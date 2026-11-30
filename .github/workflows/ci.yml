@@ -136,7 +136,7 @@ jobs:
         run: cargo fmt --all -- --check
       - uses: ./.github/actions/install-dav1d
       - name: Clippy (also verifies Cargo.lock is current)
-        run: cargo clippy --workspace --lib --exclude abseil --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --exclude abseil --locked -- -D warnings
       # Benches are never run in CI; compile them so they cannot silently rot again.
       - name: Compile benches
         run: cargo check --workspace --exclude abseil --benches --locked
