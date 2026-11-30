@@ -38,7 +38,7 @@ const FORMAT_OPTIONS: { value: YuvFormat; label: string }[] = [
 const BITDEPTH_OPTIONS = [8, 10, 12, 16];
 
 /** Try to extract WxH, format and bitdepth from a filename. */
-function autoDetect(path: string): {
+export function autoDetect(path: string): {
   width: number;
   height: number;
   format: YuvFormat;
@@ -60,22 +60,14 @@ function autoDetect(path: string): {
   else if (lower.includes("422")) format = "i422";
   else if (lower.includes("420")) format = "i420";
 
-  // Bitdepth
+  // Bitdepth: strip the WxH token first (otherwise "_1280x720" reads as "_12"),
+  // then accept only "10bit"/"12b"/"16bit" with a non-alphanumeric boundary.
+  const withoutRes = lower
+    .replace(resMatch ? resMatch[0].toLowerCase() : "", " ")
+    .replace(/\d+x\d+/g, " ");
   let bitdepth = 8;
-  if (lower.includes("16bit") || lower.includes("16b") || lower.includes("_16"))
-    bitdepth = 16;
-  else if (
-    lower.includes("12bit") ||
-    lower.includes("12b") ||
-    lower.includes("_12")
-  )
-    bitdepth = 12;
-  else if (
-    lower.includes("10bit") ||
-    lower.includes("10b") ||
-    lower.includes("_10")
-  )
-    bitdepth = 10;
+  const bitMatch = withoutRes.match(/(?<![a-z0-9])(10|12|16)b(?:it)?(?![a-z])/);
+  if (bitMatch) bitdepth = parseInt(bitMatch[1], 10);
 
   return { width, height, format, bitdepth };
 }
