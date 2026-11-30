@@ -779,7 +779,7 @@ async function waitForFrames(win: BrowserWindow): Promise<void> {
  *
  * `BITVUE_ELECTRON_SCREENSHOT_CLICK_TAB=<label>[,<label>...]` (optional): after the file
  * settles, click one or more tabs by their visible label (e.g. `"Syntax"`, or
- * `"Unit HEX,Hex"` to open a left-panel tab then a nested sub-tab within it) before capturing,
+ * `"Syntax,Unit HEX,Hex"` to open a left-panel tab then a nested sub-tab within it) before capturing,
  * in order, waiting for each to render before the next -- the left dock's tabs (`App.tsx`'s
  * `LEFT_PANELS`) default to whichever was active last, so this is the only way to reliably
  * screenshot a non-default (or nested) tab instead of guessing at prior state.
