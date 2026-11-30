@@ -109,39 +109,86 @@ describe("BitrateGraphPanel with provided frames", () => {
   });
 });
 
-describe("BitrateGraphPanel QP view (#614)", () => {
+describe("BitrateGraphPanel QP overlay (#635)", () => {
   const withQp = (g: GraphFrame, qp: number | null): GraphFrame => ({
     ...g,
     qp,
   });
+  const qpFrames = () => [
+    withQp(gf(0, "I", 9000, 0), 255),
+    withQp(gf(1, "P", 3000, 1), 51),
+    withQp(gf(2, "P", 2000, 2), null),
+    withQp(gf(3, "P", 2500, 3), 100),
+  ];
+  const qpButton = () => screen.getByRole("button", { name: "QP" });
 
-  it("offers no QP button when no frame has a QP", () => {
+  it("offers no QP toggle when no frame has a QP", () => {
     render(<BitrateGraphPanel frames={[gf(0, "I", 9000, 0)]} />);
     expect(
       screen.queryByRole("button", { name: "QP" }),
     ).not.toBeInTheDocument();
   });
 
-  it("draws bar heights as base_q_idx / 255 in QP view, and shows it in the tooltip", () => {
-    const { container } = render(
-      <BitrateGraphPanel
-        frames={[
-          withQp(gf(0, "I", 9000, 0), 255),
-          withQp(gf(1, "P", 3000, 1), 51),
-          withQp(gf(2, "P", 2000, 2), null),
-        ]}
-      />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "QP" }));
+  it("is off by default and toggles the overlay and the right axis", () => {
+    const { container } = render(<BitrateGraphPanel frames={qpFrames()} />);
+    expect(qpButton()).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByTestId("qp-overlay")).not.toBeInTheDocument();
+    expect(container.querySelector(".bitrate-qp-axis")).toBeNull();
+
+    fireEvent.click(qpButton());
+    expect(qpButton()).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("qp-overlay")).toBeInTheDocument();
+    expect(
+      [...container.querySelectorAll(".bitrate-qp-tick")].map(
+        (e) => e.textContent,
+      ),
+    ).toEqual(["0", "128", "255"]);
+
+    fireEvent.click(qpButton());
+    expect(screen.queryByTestId("qp-overlay")).not.toBeInTheDocument();
+  });
+
+  it("keeps bars as frame size and cuts the line at a frame without QP", () => {
+    const { container } = render(<BitrateGraphPanel frames={qpFrames()} />);
+    fireEvent.click(qpButton());
 
     const bars = container.querySelectorAll<HTMLElement>(".bitrate-bar");
+    expect(bars).toHaveLength(4);
+    // Heights are still size / max size, not QP
     expect(bars[0].style.height).toBe("100%");
-    expect(bars[1].style.height).toBe("20%");
-    // No QP: drawn at the 1% floor, not as QP 0
-    expect(bars[2].style.height).toBe("1%");
+    expect(bars[1].style.height).toBe("33.3333%");
+    // Frames 0-1 are one run; frame 2 (no QP) cuts; frame 3 is a lone tick
+    const paths = [...container.querySelectorAll(".bitrate-qp-line")].map((p) =>
+      p.getAttribute("d"),
+    );
+    expect(paths).toEqual(["M0.5 0L1.5 204", "M3.2 155L3.8 155"]);
 
     fireEvent.mouseEnter(bars[1]);
     expect(screen.getByText("base_q_idx: 51")).toBeInTheDocument();
+  });
+
+  it("combines with Smoothed: bars are smoothed, the line is not", () => {
+    const { container } = render(<BitrateGraphPanel frames={qpFrames()} />);
+    fireEvent.click(qpButton());
+    const pathsBefore = [...container.querySelectorAll(".bitrate-qp-line")].map(
+      (p) => p.getAttribute("d"),
+    );
+    const heightsBefore = [
+      ...container.querySelectorAll<HTMLElement>(".bitrate-bar"),
+    ].map((b) => b.style.height);
+
+    fireEvent.click(screen.getByRole("button", { name: "Smoothed" }));
+
+    const heightsAfter = [
+      ...container.querySelectorAll<HTMLElement>(".bitrate-bar"),
+    ].map((b) => b.style.height);
+    expect(heightsAfter).not.toEqual(heightsBefore);
+    expect(
+      [...container.querySelectorAll(".bitrate-qp-line")].map((p) =>
+        p.getAttribute("d"),
+      ),
+    ).toEqual(pathsBefore);
+    expect(qpButton()).toHaveAttribute("aria-pressed", "true");
   });
 });
 
