@@ -221,6 +221,25 @@ fn film_grain_is_applied_or_left_out_as_asked() {
     assert!(a.iter().zip(&b).all(|(x, y)| x.y_plane == y.y_plane));
 }
 
+/// #666: a clip cut inside a frame is an error on the streaming path too, as it is for
+/// `decode_all` -- it used to come back `Ok` with just the frames before the cut.
+#[test]
+fn decode_from_file_reports_a_clip_cut_inside_a_frame_as_an_error() {
+    let full = ivf("av1_aomenc_testsrc2.ivf");
+    let dir = TempDir::new_in(".").unwrap();
+    for cut in [33, 100, 9000, full.len() / 2, full.len() - 1] {
+        let path = dir.path().join(format!("cut{cut}.ivf"));
+        std::fs::write(&path, &full[..cut]).unwrap();
+        let result = Av1Decoder::new().unwrap().decode_from_file(&path);
+        assert!(
+            result.is_err(),
+            "a {cut}-byte prefix of {} decoded to {} frames",
+            full.len(),
+            result.map(|f| f.len()).unwrap_or(0)
+        );
+    }
+}
+
 #[test]
 fn decode_from_file_reads_a_file_below_the_working_directory_and_refuses_others() {
     // tests run with the crate directory as working directory

@@ -810,10 +810,9 @@ impl Av1Decoder {
             };
 
             // Read frame data
-            let frame_data = match Self::read_exact_frame_data(reader, frame_size, frame_idx) {
-                Ok(data) => data,
-                Err(_) => break,
-            };
+            // A frame cut short is an error, as in `decode_ivf`: stopping quietly here made
+            // `Ok` with the frames before the cut look like a complete decode.
+            let frame_data = Self::read_exact_frame_data(reader, frame_size, frame_idx)?;
 
             // Decode this frame
             if let Err(e) = self.send_data_owned(frame_data, timestamp) {
