@@ -263,7 +263,14 @@ fn for_each_decoded_frame(
         }
         dec.send_data_owned(f.data.clone(), f.timestamp as i64)
             .map_err(|e| FindFirstDiffError::Other(format!("decode send: {e}")))?;
-        while let Ok(decoded) = dec.get_frame() {
+        // NoFrame (EAGAIN) just means this packet has no more output; any other error is a real
+        // decode failure and must not look like "the stream ended early".
+        loop {
+            let decoded = match dec.get_frame() {
+                Ok(decoded) => decoded,
+                Err(bitvue_decode::decoder::DecodeError::NoFrame) => break,
+                Err(e) => return Err(FindFirstDiffError::Other(format!("decode: {e}"))),
+            };
             if cancel_flag.load(Ordering::SeqCst) {
                 return Err(FindFirstDiffError::Cancelled);
             }

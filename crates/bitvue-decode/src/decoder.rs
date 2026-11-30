@@ -1059,8 +1059,11 @@ pub fn validate_frame(frame: &DecodedFrame) -> Result<()> {
         return Err(DecodeError::UnsupportedFormat);
     }
 
+    // Planes hold one byte per sample up to 8 bits, two (little-endian) above that.
+    let bytes_per_sample: usize = if frame.bit_depth > 8 { 2 } else { 1 };
+
     // Validate Y plane size
-    let expected_y_size = (frame.width * frame.height) as usize;
+    let expected_y_size = (frame.width as usize) * (frame.height as usize) * bytes_per_sample;
     if frame.y_plane.len() != expected_y_size {
         abseil::LOG!(
             ERROR,
@@ -1076,16 +1079,19 @@ pub fn validate_frame(frame: &DecodedFrame) -> Result<()> {
         // Check common chroma subsampling formats with overflow protection
         let size_420 = (frame.width as usize / 2)
             .checked_mul(frame.height as usize / 2)
+            .and_then(|v| v.checked_mul(bytes_per_sample))
             .ok_or_else(|| {
                 DecodeError::Decode("YUV 4:2:0 size calculation overflow".to_string())
             })?;
         let size_422 = (frame.width as usize / 2)
             .checked_mul(frame.height as usize)
+            .and_then(|v| v.checked_mul(bytes_per_sample))
             .ok_or_else(|| {
                 DecodeError::Decode("YUV 4:2:2 size calculation overflow".to_string())
             })?;
         let size_444 = (frame.width as usize)
             .checked_mul(frame.height as usize)
+            .and_then(|v| v.checked_mul(bytes_per_sample))
             .ok_or_else(|| {
                 DecodeError::Decode("YUV 4:4:4 size calculation overflow".to_string())
             })?;
