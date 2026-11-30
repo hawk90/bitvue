@@ -468,11 +468,11 @@ mod tests {
     fn set_intra_flag_writes_only_the_intra_arrays_over_exactly_the_footprint() {
         let mut ctx = TileContext::new(8, 8);
         ctx.set_intra_flag(2, 3, 2, 4, false);
-        for x in 0..8usize {
-            assert_eq!(ctx.above_ref_intra[x], !(2..4).contains(&x), "above {x}");
+        for (x, &above) in ctx.above_ref_intra.iter().enumerate().take(8) {
+            assert_eq!(above, !(2..4).contains(&x), "above {x}");
         }
-        for y in 0..8usize {
-            assert_eq!(ctx.left_ref_intra[y], !(3..7).contains(&y), "left {y}");
+        for (y, &left) in ctx.left_ref_intra.iter().enumerate().take(8) {
+            assert_eq!(left, !(3..7).contains(&y), "left {y}");
         }
         // Reference data is untouched, unlike `set_ref_frames`.
         assert!(ctx.above_ref_comp.iter().all(|&c| !c));

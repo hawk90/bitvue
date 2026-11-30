@@ -597,7 +597,12 @@ mod tests {
         assert_eq!(level(&lf, &seg, RefFrame::Last, 0, 0), 10 - 2);
         // level 40 >= 32: nShift 1 doubles the deltas
         assert_eq!(level(&lf, &seg, RefFrame::Intra, 0, 1), 42);
-        assert_eq!(level(&lf, &seg, RefFrame::Last, 1, 1), 40 + (3 - 2) * 2);
+        // Spelled out so the expected value shows the spec formula: base 40 plus the mode delta
+        // (+3) and the Last ref delta (-2), the sum doubled by nShift = 1. Clippy flags `(3 - 2)`
+        // as a no-op subtraction-of-constants; collapsing it would hide where each term comes from.
+        #[allow(clippy::identity_op)]
+        let expected = 40 + (3 - 2) * 2;
+        assert_eq!(level(&lf, &seg, RefFrame::Last, 1, 1), expected);
 
         // a segment feature adds to the base before the deltas
         let mut seg = SegmentationInfo {
