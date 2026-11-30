@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ExportDialog } from "@/components/ExportDialog";
+import { exportUtils } from "@/utils/exportUtils";
 import type { FrameInfo } from "@/types/video";
 
 // Mock exportUtils - must be defined inline due to hoisting
@@ -220,7 +221,6 @@ describe("ExportDialog", () => {
 
   it("calls export when export button is clicked", async () => {
     const user = userEvent.setup();
-    const { exportUtils } = await import("@/utils/exportUtils");
 
     render(
       <ExportDialog
@@ -263,5 +263,49 @@ describe("ExportDialog", () => {
 
     // The export completes very fast in tests, so we just check for success
     expect(await screen.findByText(/Export success/i)).toBeInTheDocument();
+  });
+
+  it("has no 'Include syntax' checkbox (no syntax data goes into the report)", async () => {
+    const user = userEvent.setup();
+    render(
+      <ExportDialog isOpen={true} onClose={mockOnClose} frames={mockFrames} />,
+    );
+    await user.click(screen.getByLabelText("Analysis Report"));
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(screen.queryByText(/syntax/i)).not.toBeInTheDocument();
+  });
+
+  it("treats a cancelled save dialog as neither success nor error", async () => {
+    const user = userEvent.setup();
+    vi.mocked(exportUtils.exportFramesToCsv).mockResolvedValueOnce(null);
+    render(
+      <ExportDialog isOpen={true} onClose={mockOnClose} frames={mockFrames} />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Export" }));
+
+    await waitFor(() => {
+      expect(exportUtils.exportFramesToCsv).toHaveBeenCalled();
+    });
+    expect(screen.queryByText(/Export success/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Export failed/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Exporting\.\.\./)).not.toBeInTheDocument();
+    // Back to idle: the Export button is usable again.
+    expect(screen.getByRole("button", { name: "Export" })).toBeEnabled();
+    expect(mockOnClose).not.toHaveBeenCalled();
+  });
+
+  it("still reports a real save failure as an error", async () => {
+    const user = userEvent.setup();
+    vi.mocked(exportUtils.exportFramesToCsv).mockRejectedValueOnce(
+      new Error("disk full"),
+    );
+    render(
+      <ExportDialog isOpen={true} onClose={mockOnClose} frames={mockFrames} />,
+    );
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    expect(
+      await screen.findByText(/Export failed.*disk full/),
+    ).toBeInTheDocument();
   });
 });

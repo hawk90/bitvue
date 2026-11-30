@@ -115,29 +115,6 @@
   color: var(--bitvue-fg-primary);
 }
 
-.export-dialog-checkbox {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  padding: 8px 12px;
-  border-radius: 6px;
-  transition: background 0.2s ease;
-}
-
-.export-dialog-checkbox:hover {
-  background: var(--bitvue-bg-secondary);
-}
-
-.export-dialog-checkbox input[type="checkbox"] {
-  cursor: pointer;
-}
-
-.export-dialog-checkbox span {
-  font-size: 14px;
-  color: var(--bitvue-fg-primary);
-}
-
 .export-dialog-message {
   padding: 12px;
   border-radius: 6px;

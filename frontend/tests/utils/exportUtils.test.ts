@@ -191,7 +191,7 @@ describe("exportUtils", () => {
         extensions: ["json"],
         content: buildFramesJson(FRAMES, meta),
       });
-      await exportUtils.exportAnalysisReport(REPORT, false);
+      await exportUtils.exportAnalysisReport(REPORT);
       expect(saveTextFile).toHaveBeenLastCalledWith({
         defaultName: "analysis_report.txt",
         filterName: "Text",
@@ -200,11 +200,19 @@ describe("exportUtils", () => {
       });
     });
 
-    it("a cancelled dialog is reported as 'No file path selected'", async () => {
+    it("a cancelled dialog resolves to null instead of throwing", async () => {
       vi.mocked(saveTextFile).mockResolvedValue(null);
-      await expect(exportUtils.exportFramesToCsv(FRAMES)).rejects.toThrow(
-        "No file path selected",
-      );
+      await expect(exportUtils.exportFramesToCsv(FRAMES)).resolves.toBeNull();
+      await expect(
+        exportUtils.exportFramesToJson(FRAMES, {
+          codec: "av1",
+          width: 1,
+          height: 1,
+        }),
+      ).resolves.toBeNull();
+      await expect(
+        exportUtils.exportAnalysisReport(REPORT),
+      ).resolves.toBeNull();
     });
 
     it("a failed write rejects", async () => {
