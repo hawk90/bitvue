@@ -20,11 +20,14 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   flex-shrink: 0;
 }
 
 .bitrate-header h3 {
   margin: 0;
+  white-space: nowrap;
   font-size: 13px;
   font-weight: 600;
   color: var(--text-primary, #e2e8f0);
@@ -32,6 +35,7 @@
 
 .bitrate-controls {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
 }
 
@@ -44,6 +48,7 @@
   color: var(--text-secondary, #a0aec0);
   cursor: pointer;
   font-size: 11px;
+  white-space: nowrap;
   transition: background 0.15s;
 }
 
