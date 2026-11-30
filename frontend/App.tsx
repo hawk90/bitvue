@@ -383,7 +383,7 @@ const LEFT_PANELS = [
  * Manages file operations, keyboard navigation, and UI state
  */
 function AppContent() {
-  const { frames } = useFrameData();
+  const { frames, streamInfo } = useFrameData();
   const { error, filePath } = useFileState();
   const { currentFrameIndex, setCurrentFrameIndex } = useCurrentFrame();
   const { workspace: compareWorkspace } = useCompare();
@@ -698,9 +698,9 @@ function AppContent() {
           isOpen={showExportDialog}
           onClose={() => setShowExportDialog(false)}
           frames={frames}
-          codec={fileInfo?.codec}
-          width={fileInfo?.width}
-          height={fileInfo?.height}
+          codec={streamInfo?.codec}
+          width={streamInfo?.width}
+          height={streamInfo?.height}
         />
       </LazyDialogWrapper>
 

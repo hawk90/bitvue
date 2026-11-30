@@ -93,6 +93,7 @@ export function ExportDialog({
               temporal_id: f.temporal_id,
               spatial_id: f.spatial_id,
             })),
+            { codec, width, height },
           );
 
           if (format === "txt" || format === "csv") {

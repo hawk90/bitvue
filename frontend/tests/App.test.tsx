@@ -154,12 +154,21 @@ vi.mock("@/components/ErrorDialog", () => ({
 }));
 
 vi.mock("@/components/ExportDialog", () => ({
-  ExportDialog: ({ isOpen, onClose }: any) =>
-    isOpen ? (
-      <div className="export-dialog" data-testid="export-dialog">
-        <button onClick={onClose}>Close</button>
-      </div>
-    ) : null,
+  ExportDialog: ({ isOpen, onClose, codec, width, height }: any) => (
+    <>
+      <span
+        data-testid="export-dialog-props"
+        data-codec={String(codec)}
+        data-width={String(width)}
+        data-height={String(height)}
+      />
+      {isOpen ? (
+        <div className="export-dialog" data-testid="export-dialog">
+          <button onClick={onClose}>Close</button>
+        </div>
+      ) : null}
+    </>
+  ),
 }));
 
 vi.mock("@/components/StatusBar", () => ({
@@ -593,6 +602,20 @@ describe("AppContent - main content state", () => {
       clearAll: vi.fn(),
       subscribe: vi.fn(),
     });
+  });
+
+  it("passes the open stream's codec/size (streamInfo) to ExportDialog, not undefined defaults (#658)", () => {
+    vi.mocked(useFrameData).mockReturnValue({
+      frames: mockFrames,
+      streamInfo: { codec: "AV1", width: 1280, height: 720 },
+      setFrames: vi.fn(),
+      getFrameStats: vi.fn(),
+    } as any);
+    render(<App />);
+    const props = screen.getByTestId("export-dialog-props");
+    expect(props).toHaveAttribute("data-codec", "AV1");
+    expect(props).toHaveAttribute("data-width", "1280");
+    expect(props).toHaveAttribute("data-height", "720");
   });
 
   it("should show dockable layout when frames are loaded", () => {
