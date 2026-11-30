@@ -265,6 +265,62 @@ describe("ExportDialog", () => {
     expect(await screen.findByText(/Export success/i)).toBeInTheDocument();
   });
 
+  it.each([["analysis"], ["report"]])(
+    "%s export puts the props' codec and resolution into the report (#658)",
+    async (kind) => {
+      const user = userEvent.setup();
+      render(
+        <ExportDialog
+          isOpen={true}
+          onClose={mockOnClose}
+          frames={mockFrames}
+          codec="AV1"
+          width={1280}
+          height={720}
+        />,
+      );
+      await user.click(
+        screen.getByLabelText(
+          kind === "analysis" ? "Analysis Report" : "Full Report",
+        ),
+      );
+      await user.click(screen.getByRole("button", { name: "Export" }));
+      await waitFor(() =>
+        expect(exportUtils.generateAnalysisReport).toHaveBeenCalled(),
+      );
+      expect(
+        vi.mocked(exportUtils.generateAnalysisReport).mock.calls[0][1],
+      ).toEqual({ codec: "AV1", width: 1280, height: 720 });
+    },
+  );
+
+  it("does not invent codec/resolution when the props are missing (#658)", async () => {
+    const user = userEvent.setup();
+    render(
+      <ExportDialog isOpen={true} onClose={mockOnClose} frames={mockFrames} />,
+    );
+    await user.click(screen.getByLabelText("Analysis Report"));
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    await waitFor(() =>
+      expect(exportUtils.generateAnalysisReport).toHaveBeenCalled(),
+    );
+    expect(
+      vi.mocked(exportUtils.generateAnalysisReport).mock.calls[0][1],
+    ).toEqual({ codec: undefined, width: undefined, height: undefined });
+
+    await user.click(screen.getByLabelText("Frame Data"));
+    await user.click(screen.getByLabelText("JSON"));
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    await waitFor(() =>
+      expect(exportUtils.exportFramesToJson).toHaveBeenCalled(),
+    );
+    expect(vi.mocked(exportUtils.exportFramesToJson).mock.calls[0][1]).toEqual({
+      codec: undefined,
+      width: undefined,
+      height: undefined,
+    });
+  });
+
   it("has no 'Include syntax' checkbox (no syntax data goes into the report)", async () => {
     const user = userEvent.setup();
     render(

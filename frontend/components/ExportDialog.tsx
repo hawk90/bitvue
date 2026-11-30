@@ -26,9 +26,9 @@ export function ExportDialog({
   isOpen,
   onClose,
   frames,
-  codec = "Unknown",
-  width = 1920,
-  height = 1080,
+  codec,
+  width,
+  height,
 }: ExportDialogProps) {
   const [exportType, setExportType] = useState<ExportType>("frames");
   const [format, setFormat] = useState<ExportFormat>("csv");
@@ -93,6 +93,7 @@ export function ExportDialog({
               temporal_id: f.temporal_id,
               spatial_id: f.spatial_id,
             })),
+            { codec, width, height },
           );
 
           if (format === "txt" || format === "csv") {

@@ -100,13 +100,31 @@ export function buildFramesCsv(frames: FrameExportData[]): string {
   ].join("\n");
 }
 
-/** The frame list and stream metadata as JSON text. */
+/** A resolution is only known when both sides are positive; 0 / missing means "not reported". */
+function hasResolution(width?: number, height?: number): boolean {
+  return Boolean(width && width > 0 && height && height > 0);
+}
+
+/**
+ * The frame list and stream metadata as JSON text. Unknown values are not invented:
+ * codec falls back to "Unknown" and an unknown resolution is `null` (width/height stay
+ * numeric-or-null so consumers never see a fabricated or 0x0 size).
+ */
 export function buildFramesJson(
   frames: FrameExportData[],
-  metadata: { codec: string; width: number; height: number },
+  metadata: { codec?: string; width?: number; height?: number },
 ): string {
+  const known = hasResolution(metadata.width, metadata.height);
   return JSON.stringify(
-    { metadata, frame_count: frames.length, frames },
+    {
+      metadata: {
+        codec: metadata.codec ?? "Unknown",
+        width: known ? metadata.width : null,
+        height: known ? metadata.height : null,
+      },
+      frame_count: frames.length,
+      frames,
+    },
     null,
     2,
   );
@@ -121,7 +139,7 @@ export function buildAnalysisReportText(data: AnalysisReportData): string {
     "======================",
     "",
     `Codec:        ${data.codec}`,
-    `Resolution:   ${data.width}x${data.height}`,
+    `Resolution:   ${hasResolution(data.width, data.height) ? `${data.width}x${data.height}` : "Unknown"}`,
     `Total frames: ${data.total_frames}`,
     "",
     "Frame types",
@@ -173,9 +191,9 @@ export async function exportFramesToCsv(
 export async function exportFramesToJson(
   frames: FrameExportData[],
   metadata: {
-    codec: string;
-    width: number;
-    height: number;
+    codec?: string;
+    width?: number;
+    height?: number;
   },
 ): Promise<string | null> {
   return saveThroughDialog(
@@ -248,8 +266,8 @@ export function generateAnalysisReport(
 
   return {
     codec: metadata.codec ?? "Unknown",
-    width: metadata.width ?? 1920,
-    height: metadata.height ?? 1080,
+    width: metadata.width ?? 0,
+    height: metadata.height ?? 0,
     total_frames: frames.length,
     frame_type_distribution: {
       i_frames: iFrames,
@@ -298,8 +316,9 @@ export async function exportToPdf(
 function generateHtmlReport(data: AnalysisReportData): string {
   // Escape all user data to prevent XSS
   const safeCodec = escapeHtml(data.codec);
-  const safeWidth = escapeHtml(data.width);
-  const safeHeight = escapeHtml(data.height);
+  const safeResolution = hasResolution(data.width, data.height)
+    ? `${escapeHtml(data.width)}x${escapeHtml(data.height)}`
+    : "Unknown";
   const safeTotalFrames = escapeHtml(data.total_frames);
   const safeIFrames = escapeHtml(data.frame_type_distribution.i_frames);
   const safePFrames = escapeHtml(data.frame_type_distribution.p_frames);
@@ -358,7 +377,7 @@ function generateHtmlReport(data: AnalysisReportData): string {
   <div class="section">
     <h2>Stream Information</h2>
     <div class="stat">Codec: ${safeCodec}</div>
-    <div class="stat">Resolution: ${safeWidth}x${safeHeight}</div>
+    <div class="stat">Resolution: ${safeResolution}</div>
     <div class="stat">Total Frames: ${safeTotalFrames}</div>
   </div>
 
