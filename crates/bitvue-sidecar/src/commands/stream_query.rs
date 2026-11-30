@@ -80,7 +80,10 @@ pub fn get_frames_chunk(core: &Core, request: &Request) -> Response {
     let state = stream_state.read();
     match &state.units {
         Some(unit_model) => {
-            let end = (params.offset + params.limit).min(unit_model.units.len());
+            let end = params
+                .offset
+                .saturating_add(params.limit)
+                .min(unit_model.units.len());
             let slice = if params.offset < unit_model.units.len() {
                 &unit_model.units[params.offset..end]
             } else {
@@ -294,6 +297,59 @@ mod tests {
         );
         let page_2_units = page_2.result.unwrap()["units"].as_array().unwrap().clone();
         assert_eq!(page_2_units[0]["frame_index"], 5);
+    }
+
+    /// #568: `offset + limit` wrapped for a huge `limit` and the slice panicked -- with a
+    /// non-zero offset only, so `offset: 0` hid it.
+    #[test]
+    fn get_frames_chunk_with_a_huge_limit_returns_everything_from_offset_not_a_panic() {
+        let core = Core::new();
+        open_real_fixture(&core, "A");
+        crate::dispatch(
+            &core,
+            &Request {
+                id: 111,
+                method: "index_stream".to_string(),
+                params: serde_json::json!({"stream": "A"}),
+            },
+        );
+        let total = crate::dispatch(
+            &core,
+            &Request {
+                id: 112,
+                method: "get_frames_chunk".to_string(),
+                params: serde_json::json!({"stream": "A", "offset": 0, "limit": 1000}),
+            },
+        )
+        .result
+        .unwrap()["total_count"]
+            .as_u64()
+            .unwrap() as usize;
+        for (offset, expected) in [
+            (0, total),
+            (7, total - 7),
+            (total - 1, 1),
+            (total, 0),
+            (total + 100, 0),
+        ] {
+            let response = crate::dispatch(
+                &core,
+                &Request {
+                    id: 113,
+                    method: "get_frames_chunk".to_string(),
+                    params: serde_json::json!({"stream": "A", "offset": offset, "limit": u64::MAX}),
+                },
+            );
+            assert!(response.ok, "offset {offset}: {response:?}");
+            let units = response.result.unwrap()["units"]
+                .as_array()
+                .unwrap()
+                .clone();
+            assert_eq!(units.len(), expected, "offset {offset}");
+            if let Some(first) = units.first() {
+                assert_eq!(first["frame_index"], offset as u64);
+            }
+        }
     }
 
     #[test]
