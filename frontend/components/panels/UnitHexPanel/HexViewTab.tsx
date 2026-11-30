@@ -10,6 +10,7 @@ import {
   getContextMenuItems,
   type ContextMenuItemWire,
 } from "../../../services/electronBridgeService";
+import { useBridgeQuery } from "../../../hooks/useBridgeQuery";
 import { useExportEvidenceBundle } from "../../../hooks/useExportEvidenceBundle";
 import { ContextMenu } from "../../ContextMenu";
 import { createLogger } from "../../../utils/logger";
@@ -18,6 +19,7 @@ import { useSelection } from "../../../contexts/SelectionContext";
 const logger = createLogger("HexViewTab");
 const BYTES_PER_LINE = 16;
 const MAX_HEX_BYTES = 2048;
+const EMPTY_HEX = new Uint8Array(0);
 
 interface HexViewTabProps {
   frameIndex: number;
@@ -41,13 +43,51 @@ export const HexViewTab = memo(function HexViewTab({
   // the single-byte case stays a trivial, cheap comparison in the hot getByteStyle path below.
   const [selectedByte, setSelectedByte] = useState<number | null>(null);
   const [selectionEnd, setSelectionEnd] = useState<number | null>(null);
-  const [hexData, setHexData] = useState<Uint8Array>(new Uint8Array(0));
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [totalSize, setTotalSize] = useState<number>(0);
-  const [truncated, setTruncated] = useState<boolean>(false);
   const { selection, setBitRangeSelection } = useSelection();
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const currentFrame = frames[frameIndex];
+
+  // Load hex data when frame changes
+  const {
+    data: hexResult,
+    loading,
+    error: loadError,
+  } = useBridgeQuery(
+    async (signal) => {
+      if (!currentFrame || currentFrame.offset === undefined) {
+        throw new Error("No on-disk offset available for this frame");
+      }
+      const len = Math.min(currentFrame.size, MAX_HEX_BYTES);
+      const result = await getHexRange("A", currentFrame.offset, len);
+      if (!signal.aborted) {
+        logger.info(
+          `Loaded ${result.bytes.length} bytes for frame ${frameIndex} (total: ${currentFrame.size})`,
+        );
+      }
+      return {
+        bytes: result.bytes,
+        totalSize: currentFrame.size,
+        truncated: currentFrame.size > MAX_HEX_BYTES,
+      };
+    },
+    [frameIndex, currentFrame],
+    {
+      enabled: !!currentFrame,
+      keepPreviousOnError: true,
+      keepDataWhenDisabled: true,
+      onError: (err) => logger.error("Failed to load hex data:", err),
+    },
+  );
+  const hexData = hexResult?.bytes ?? EMPTY_HEX;
+  const totalSize = hexResult?.totalSize ?? 0;
+  const truncated = hexResult?.truncated ?? false;
+  const error =
+    loadError === null
+      ? null
+      : loadError instanceof Error
+        ? loadError.message
+        : String(loadError);
 
   // Real [start, end] byte range (inclusive), derived from the two raw state values above.
   const rangeStart =
@@ -120,54 +160,6 @@ export const HexViewTab = memo(function HexViewTab({
     },
     [exportEvidence, rangeStart, rangeEndInclusive, hexData],
   );
-
-  const currentFrame = frames[frameIndex];
-
-  // Load hex data when frame changes
-  useEffect(() => {
-    if (!currentFrame) return;
-
-    let cancelled = false;
-
-    const loadHexData = async () => {
-      setLoading(true);
-      setError(null);
-
-      try {
-        if (currentFrame.offset === undefined) {
-          setError("No on-disk offset available for this frame");
-          return;
-        }
-        const len = Math.min(currentFrame.size, MAX_HEX_BYTES);
-        const result = await getHexRange("A", currentFrame.offset, len);
-
-        if (cancelled) return;
-
-        setHexData(result.bytes);
-        setTotalSize(currentFrame.size);
-        setTruncated(currentFrame.size > MAX_HEX_BYTES);
-        logger.info(
-          `Loaded ${result.bytes.length} bytes for frame ${frameIndex} (total: ${currentFrame.size})`,
-        );
-      } catch (err) {
-        if (!cancelled) {
-          const errorMsg = err instanceof Error ? err.message : String(err);
-          setError(errorMsg);
-          logger.error("Failed to load hex data:", err);
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      }
-    };
-
-    loadHexData();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [frameIndex, currentFrame]);
 
   // Syntax -> Hex: scroll to and select the byte when a real selection.bitRange arrives (from
   // FrameSyntaxTab's jump-to-hex click, or a byte selected here re-confirming itself -- see this
