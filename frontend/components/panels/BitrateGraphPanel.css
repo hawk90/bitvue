@@ -36,18 +36,18 @@
 .bitrate-controls {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 3px;
 }
 
 .bitrate-mode-btn,
 .bitrate-reload-btn {
-  padding: 3px 8px;
+  padding: 2px 5px;
   border: 1px solid var(--border-color, #374151);
   border-radius: 4px;
   background: var(--btn-bg, #2d3748);
   color: var(--text-secondary, #a0aec0);
   cursor: pointer;
-  font-size: 11px;
+  font-size: 10px;
   white-space: nowrap;
   transition: background 0.15s;
 }
@@ -64,18 +64,28 @@
 }
 
 /* Stats row */
+
+/* Compact: label and value on one line, wrapping, so the chart below keeps its height in the
+   short bottom row (#635). */
 .bitrate-stats {
   display: flex;
-  gap: 12px;
+  gap: 2px 8px;
   flex-shrink: 0;
   flex-wrap: wrap;
 }
 
 .bitrate-stat {
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  min-width: 40px;
+  align-items: baseline;
+  gap: 3px;
+}
+
+.bitrate-stat .stat-label {
+  letter-spacing: 0;
+}
+
+.bitrate-stat .stat-value {
+  font-size: 11px;
 }
 
 .stat-label {
@@ -96,7 +106,7 @@
   flex: 1;
   display: flex;
   flex-direction: column;
-  min-height: 84px; /* chart + axis + caption */
+  min-height: 96px; /* chart + axis + caption */
   position: relative;
 }
 
@@ -104,7 +114,7 @@
 .bitrate-chart-row {
   flex: 1;
   display: flex;
-  min-height: 48px;
+  min-height: 64px;
 }
 
 .bitrate-plot {
