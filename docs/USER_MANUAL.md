@@ -129,7 +129,7 @@ Below it a drop-down switches the lower panel between four views:
 | `Syntax` | `SYNTAX DETAIL` with the tabs `FRAME`, `REFS`, `STATS` and `SEARCH` (table below) |
 | `Selection` | `SELECTION INFO` for the current frame: `Frame Index`, `Frame Type`, `Size`, `PTS`, `Temporal ID`, `References` (sample clip, frame 3: `3`, `P`, `1.02 KB`, `3`, `0`, `7`) |
 | `Unit HEX` | `UNIT HEX` with the tabs `Frame`, `Hex` and `DPB` (table below) |
-| `YUV Diff` | Compare against a reference YUV file (Debug > Open debug YUV…). `⟳ Metrics` gives PSNR/SSIM for the current frame; `All Frames` decodes the stream once and shows the average PSNR/SSIM over every frame plus the lowest-PSNR frame (click to jump). Checked on a 60-frame lossy clip against its source: avg PSNR 44.70 dB, SSIM 0.9994. Values use samples reduced to 8 bits, so 10-bit streams are inexact (#636) |
+| `YUV Diff` | Compare against a reference YUV file (Debug > Open debug YUV…). `⟳ Metrics` gives PSNR/SSIM for the current frame; `All Frames` decodes the stream once and shows the average PSNR/SSIM over every frame plus the lowest-PSNR frame (click to jump). PSNR/SSIM are computed at the stream's own bit depth, so 10-bit streams work too. The average PSNR weights Y:U:V as 6:1:1 and the average SSIM is the Y plane's (8x8 windows, edge windows included). Checked on a 60-frame 320x180 8-bit lossy clip (`testsrc2`, libaom `--cq-level=40`) against its source: avg PSNR 42.29 dB, SSIM 0.9915; per-plane PSNR matches ffmpeg `psnr` and per-frame SSIM matches an independent 8x8 calculation |
 
 `Syntax` tabs:
 
