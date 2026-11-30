@@ -100,14 +100,73 @@
   position: relative;
 }
 
-.bitrate-chart {
+/* Bars and the QP axis side by side; the plot (bars + QP line) and the axis share one height. */
+.bitrate-chart-row {
   flex: 1;
+  display: flex;
+  min-height: 48px;
+}
+
+.bitrate-plot {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  border-bottom: 1px solid var(--border-color, #374151);
+}
+
+.bitrate-chart {
+  position: absolute;
+  inset: 0;
   display: flex;
   align-items: flex-end;
   gap: 1px;
   overflow: hidden;
-  border-bottom: 1px solid var(--border-color, #374151);
-  min-height: 48px;
+}
+
+/* QP line: viewBox is frame count x 255, stretched to the plot; the stroke stays 1.5px */
+.bitrate-qp-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.bitrate-qp-line {
+  fill: none;
+  stroke: var(--text-primary, #e2e8f0);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
+}
+
+/* Secondary (right) axis, 0..255. Same width is reserved under the time axis so ticks stay
+   aligned with the bars. */
+.bitrate-qp-axis {
+  position: relative;
+  flex-shrink: 0;
+  width: 22px;
+  margin-left: 2px;
+  border-bottom: 1px solid transparent;
+  border-left: 1px solid var(--border-color, #374151);
+}
+
+.bitrate-qp-tick {
+  position: absolute;
+  left: 3px;
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--text-primary, #e2e8f0);
+  transform: translateY(50%);
+}
+
+.bitrate-qp-tick[data-pos="top"] {
+  transform: none;
+}
+
+.bitrate-qp-tick[data-pos="bottom"] {
+  transform: none;
 }
 
 /* X axis: tick labels placed along the bar area, caption says which order the bars are in */
@@ -133,6 +192,10 @@
 
 .bitrate-axis-tick:last-child {
   transform: translateX(-100%);
+}
+
+.bitrate-axis.with-qp {
+  margin-right: 24px;
 }
 
 .bitrate-axis-caption {
@@ -192,6 +255,13 @@
   gap: 4px;
   font-size: 11px;
   color: var(--text-secondary, #a0aec0);
+}
+
+.bitrate-legend-line {
+  width: 12px;
+  height: 0;
+  border-top: 2px solid var(--text-primary, #e2e8f0);
+  flex-shrink: 0;
 }
 
 .bitrate-legend-swatch {
