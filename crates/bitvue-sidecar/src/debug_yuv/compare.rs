@@ -2,7 +2,10 @@
 //! PSNR/SSIM metrics (`compute_frame_metrics`), or scan for the first pixel mismatch
 //! (`find_first_diff`) against a loaded reference session.
 
-use super::planes::{decoded_to_planes8, planes_to_wire, read_reference_frame, Planes8};
+use super::planes::{
+    decoded_to_planes16, decoded_to_planes8, planes_to_wire, read_reference_frame,
+    read_reference_frame16, Planes16,
+};
 use super::Session;
 use crate::decode_bridge::{self, DecodedYuvFrame};
 use bitvue_engine::{Core, StreamId};
@@ -127,7 +130,8 @@ pub struct DiffMetrics {
     pub psnr_v: f64,
     pub psnr_avg: f64,
     pub ssim_y: f64,
-    pub max_diff_y: u8,
+    /// Largest luma sample difference, in codes of the (common) bit depth the frames were compared at.
+    pub max_diff_y: u16,
     pub has_mismatch: bool,
 }
 
@@ -147,8 +151,8 @@ pub fn compute_frame_metrics(
         ));
     }
     let decoded_wire = decode_stream_a_frame(core, frame_index)?;
-    let decoded_planes = decoded_to_planes8(&decoded_wire, session.crop);
-    let ref_planes = read_reference_frame(session, ref_index_signed as usize)?;
+    let decoded_planes = decoded_to_planes16(&decoded_wire, session.crop);
+    let ref_planes = read_reference_frame16(session, ref_index_signed as usize)?;
 
     if decoded_planes.width != ref_planes.width || decoded_planes.height != ref_planes.height {
         return Err(format!(
@@ -158,17 +162,28 @@ pub fn compute_frame_metrics(
         ));
     }
 
-    metrics_for_planes(frame_index, &ref_planes, &decoded_planes)
+    metrics_for_planes(frame_index, ref_planes, decoded_planes)
 }
 
-/// PSNR/SSIM/max-diff of one decoded frame against one reference frame, both already 8-bit planes
-/// of the same size (the callers check that). Shared by the single-frame and whole-stream paths.
+/// Puts both frames on the higher of their two bit depths (a lower-depth one is scaled up by
+/// left shift), so samples are compared at full precision instead of being truncated to 8 bits.
+fn align_bit_depth(a: Planes16, b: Planes16) -> (Planes16, Planes16) {
+    let depth = a.bit_depth.max(b.bit_depth);
+    (a.scaled_to(depth), b.scaled_to(depth))
+}
+
+/// PSNR/SSIM/max-diff of one decoded frame against one reference frame, both native-bit-depth
+/// planes of the same size (the callers check that). PSNR/SSIM use the full sample range
+/// (`2^bit_depth - 1`), not an 8-bit-truncated copy. Shared by the single-frame and whole-stream
+/// paths.
 fn metrics_for_planes(
     frame_index: usize,
-    ref_planes: &Planes8,
-    decoded_planes: &Planes8,
+    ref_planes: Planes16,
+    decoded_planes: Planes16,
 ) -> Result<DiffMetrics, String> {
-    let reference = bitvue_metrics::YuvFrame {
+    let (ref_planes, decoded_planes) = align_bit_depth(ref_planes, decoded_planes);
+    let bit_depth = ref_planes.bit_depth;
+    let reference = bitvue_metrics::YuvFrame16 {
         y: &ref_planes.y,
         u: &ref_planes.u,
         v: &ref_planes.v,
@@ -176,8 +191,9 @@ fn metrics_for_planes(
         height: ref_planes.height as usize,
         chroma_width: ref_planes.chroma_width as usize,
         chroma_height: ref_planes.chroma_height as usize,
+        bit_depth,
     };
-    let distorted = bitvue_metrics::YuvFrame {
+    let distorted = bitvue_metrics::YuvFrame16 {
         y: &decoded_planes.y,
         u: &decoded_planes.u,
         v: &decoded_planes.v,
@@ -185,11 +201,12 @@ fn metrics_for_planes(
         height: decoded_planes.height as usize,
         chroma_width: decoded_planes.chroma_width as usize,
         chroma_height: decoded_planes.chroma_height as usize,
+        bit_depth,
     };
     let (psnr_y, psnr_u, psnr_v) =
-        bitvue_metrics::psnr_yuv(&reference, &distorted).map_err(|e| e.to_string())?;
+        bitvue_metrics::psnr_yuv16(&reference, &distorted).map_err(|e| e.to_string())?;
     let (ssim_y, _ssim_u, _ssim_v) =
-        bitvue_metrics::ssim_yuv(&reference, &distorted).map_err(|e| e.to_string())?;
+        bitvue_metrics::ssim_yuv16(&reference, &distorted).map_err(|e| e.to_string())?;
     // `psnr()` returns `f64::INFINITY` for byte-identical planes -- JSON has no representation for
     // that (serde_json silently turns it into `null`), so clamp to a finite sentinel. 100 dB is
     // comfortably above any real lossy-codec PSNR and matches the frontend's own `fmt()` helper,
@@ -304,12 +321,12 @@ fn for_each_decoded_frame(
 
 /// The reference frame for decoded frame `index` (`index + session.picture_offset`), or `None`
 /// once the reference file has no frame there (negative offset, past the end, unreadable).
-fn reference_for(session: &Session, index: usize) -> Option<Planes8> {
+fn reference_for(session: &Session, index: usize) -> Option<Planes16> {
     let ref_index_signed = index as i64 + session.picture_offset;
     if ref_index_signed < 0 || ref_index_signed as usize >= session.frame_count {
         return None;
     }
-    read_reference_frame(session, ref_index_signed as usize).ok()
+    read_reference_frame16(session, ref_index_signed as usize).ok()
 }
 
 /// Scans stream A in decode order, comparing each decoded frame's Y plane against the
@@ -327,8 +344,11 @@ pub fn find_first_diff(
         let Some(ref_planes) = reference_for(session, index) else {
             return true; // out of reference frames -- stop
         };
-        let decoded_planes = decoded_to_planes8(&decode_bridge::to_wire(decoded), session.crop);
+        let decoded_planes = decoded_to_planes16(&decode_bridge::to_wire(decoded), session.crop);
         checked += 1;
+        // Full-precision compare: a difference only in the low bits of a 10-bit stream is still
+        // a mismatch.
+        let (ref_planes, decoded_planes) = align_bit_depth(ref_planes, decoded_planes);
         if decoded_planes.width == ref_planes.width
             && decoded_planes.height == ref_planes.height
             && decoded_planes
@@ -360,7 +380,7 @@ pub fn compute_all_metrics(
         let Some(ref_planes) = reference_for(session, index) else {
             return true;
         };
-        let decoded_planes = decoded_to_planes8(&decode_bridge::to_wire(decoded), session.crop);
+        let decoded_planes = decoded_to_planes16(&decode_bridge::to_wire(decoded), session.crop);
         if decoded_planes.width != ref_planes.width || decoded_planes.height != ref_planes.height {
             failure = Some(format!(
                 "decoded frame {index} is {}x{} but reference frame (after crop) is {}x{} -- \
@@ -369,7 +389,7 @@ pub fn compute_all_metrics(
             ));
             return true;
         }
-        match metrics_for_planes(index, &ref_planes, &decoded_planes) {
+        match metrics_for_planes(index, ref_planes, decoded_planes) {
             Ok(m) => {
                 all.push(m);
                 false
@@ -446,5 +466,106 @@ mod tests {
         .unwrap();
         let core = Core::new();
         assert!(get_frame(&core, &session, 0, "not-a-real-mode", None).is_err());
+    }
+
+    fn flat_planes16(w: u32, h: u32, bit_depth: u8, y: u16) -> Planes16 {
+        let cw = w.div_ceil(2);
+        let ch = h.div_ceil(2);
+        Planes16 {
+            width: w,
+            height: h,
+            chroma_width: cw,
+            chroma_height: ch,
+            bit_depth,
+            y: vec![y; (w * h) as usize],
+            u: vec![512; (cw * ch) as usize],
+            v: vec![512; (cw * ch) as usize],
+        }
+    }
+
+    /// 10-bit samples that differ only in their low bits: truncating to 8 bits hides the error
+    /// entirely (the #636 bug); full-bit metrics must see it and use MAX = 1023.
+    #[test]
+    fn metrics_use_the_full_10bit_range_not_an_8bit_truncation() {
+        let reference = flat_planes16(8, 8, 10, 500);
+        let decoded = flat_planes16(8, 8, 10, 503);
+        // What the old 8-bit path saw: 500>>2 == 503>>2 == 125 -> identical.
+        assert_eq!(reference.to_8bit().y, decoded.to_8bit().y);
+
+        let m = metrics_for_planes(0, reference, decoded).unwrap();
+        let want = 10.0 * (1023.0f64 * 1023.0 / 9.0).log10(); // MSE 9 on luma
+        assert!((m.psnr_y - want).abs() < 1e-9, "{} vs {want}", m.psnr_y);
+        assert_eq!(m.max_diff_y, 3);
+        assert!(m.has_mismatch);
+    }
+
+    #[test]
+    fn identical_10bit_frames_have_no_mismatch() {
+        let m = metrics_for_planes(
+            0,
+            flat_planes16(8, 8, 10, 700),
+            flat_planes16(8, 8, 10, 700),
+        )
+        .unwrap();
+        assert_eq!(m.max_diff_y, 0);
+        assert!(!m.has_mismatch);
+        assert_eq!(m.psnr_y, 100.0);
+    }
+
+    /// 8-bit reference vs 10-bit decode compares on the 10-bit scale (8-bit scaled up by 4).
+    #[test]
+    fn mixed_bit_depths_compare_on_the_higher_scale() {
+        let m = metrics_for_planes(0, flat_planes16(8, 8, 8, 100), flat_planes16(8, 8, 10, 402))
+            .unwrap();
+        assert_eq!(m.max_diff_y, 2); // 100 << 2 == 400 vs 402
+    }
+
+    /// End to end through the real file/decoded-frame readers: a 10-bit reference file and a
+    /// 10-bit "decoded" frame keep every bit.
+    #[test]
+    fn readers_keep_all_10bit_bits() {
+        use crate::decode_bridge::{DecodedYuvFrame, FrameDescriptor};
+        use std::io::Write;
+        let (w, h) = (4u32, 4u32);
+        let samples: Vec<u16> = (0..24).map(|i| 1000 + i as u16).collect(); // 16 Y + 4 U + 4 V
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        for s in &samples {
+            file.write_all(&s.to_le_bytes()).unwrap();
+        }
+        let session = super::super::load(LoadParams {
+            path: file.path().to_str().unwrap().to_string(),
+            width: w,
+            height: h,
+            format: YuvFormat::I420,
+            bitdepth: 10,
+            picture_offset: 0,
+            crop: None,
+        })
+        .unwrap();
+        let reference = read_reference_frame16(&session, 0).unwrap();
+        assert_eq!(reference.bit_depth, 10);
+        assert_eq!(reference.y, samples[..16]);
+
+        let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        let frame = DecodedYuvFrame {
+            descriptor: FrameDescriptor {
+                width: w,
+                height: h,
+                bit_depth: 10,
+                chroma_subsampling: "420",
+                y_stride: 4,
+                u_stride: 2,
+                v_stride: 2,
+                y_len: 32,
+                u_len: 8,
+                v_len: 8,
+            },
+            bytes,
+        };
+        let decoded = decoded_to_planes16(&frame, session.crop);
+        assert_eq!(decoded.y, reference.y);
+        assert_eq!(decoded.u, reference.u);
+        let m = metrics_for_planes(0, reference, decoded).unwrap();
+        assert!(!m.has_mismatch);
     }
 }
