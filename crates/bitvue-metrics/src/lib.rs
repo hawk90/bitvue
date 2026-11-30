@@ -243,6 +243,182 @@ pub fn ssim(reference: &[u8], distorted: &[u8], width: usize, height: usize) -> 
     Ok(ssim_sum / count as f64)
 }
 
+/// Largest sample value for `bit_depth` (1..=16), or an error for anything else.
+fn max_sample(bit_depth: u8) -> Result<f64> {
+    if !(1..=16).contains(&bit_depth) {
+        return Err(BitvueError::InvalidData(format!(
+            "Unsupported bit depth: {bit_depth} (expected 1..=16)"
+        )));
+    }
+    Ok(((1u32 << bit_depth) - 1) as f64)
+}
+
+fn check_plane16(
+    reference: &[u16],
+    distorted: &[u16],
+    width: usize,
+    height: usize,
+    bit_depth: u8,
+) -> Result<f64> {
+    const MAX_DIMENSION: usize = 15360;
+    if width > MAX_DIMENSION || height > MAX_DIMENSION {
+        return Err(BitvueError::InvalidData(format!(
+            "Dimensions exceed maximum: {}x{} (max {}x{})",
+            width, height, MAX_DIMENSION, MAX_DIMENSION
+        )));
+    }
+    let size = width.checked_mul(height).ok_or_else(|| {
+        BitvueError::InvalidData(format!("Width * height overflow: {} * {}", width, height))
+    })?;
+    if reference.len() != size || distorted.len() != size {
+        return Err(BitvueError::InvalidData(format!(
+            "Image size mismatch: expected {}, got {} and {}",
+            size,
+            reference.len(),
+            distorted.len()
+        )));
+    }
+    max_sample(bit_depth)
+}
+
+/// PSNR for high-bit-depth planes (samples stored in `u16`, values `0..2^bit_depth`), using the
+/// full sample range: `MAX = 2^bit_depth - 1`. Same formula as [`psnr`] (which is the 8-bit
+/// special case); returns `f64::INFINITY` for identical planes.
+pub fn psnr_u16(
+    reference: &[u16],
+    distorted: &[u16],
+    width: usize,
+    height: usize,
+    bit_depth: u8,
+) -> Result<f64> {
+    let max = check_plane16(reference, distorted, width, height, bit_depth)?;
+    if reference.is_empty() {
+        return Ok(f64::INFINITY);
+    }
+    let sse: u64 = reference
+        .iter()
+        .zip(distorted)
+        .map(|(&a, &b)| {
+            let d = a as i64 - b as i64;
+            (d * d) as u64
+        })
+        .sum();
+    if sse == 0 {
+        return Ok(f64::INFINITY);
+    }
+    let mse = sse as f64 / reference.len() as f64;
+    Ok(10.0 * (max * max / mse).log10())
+}
+
+/// SSIM for high-bit-depth planes, same 8x8-block mean-SSIM as [`ssim`] but with the dynamic
+/// range `L = 2^bit_depth - 1`.
+pub fn ssim_u16(
+    reference: &[u16],
+    distorted: &[u16],
+    width: usize,
+    height: usize,
+    bit_depth: u8,
+) -> Result<f64> {
+    let l = check_plane16(reference, distorted, width, height, bit_depth)?;
+    let c1 = (0.01 * l) * (0.01 * l);
+    let c2 = (0.03 * l) * (0.03 * l);
+    const WINDOW: usize = 8;
+    let mut ssim_sum = 0.0;
+    let mut count = 0usize;
+    for y in (0..height).step_by(WINDOW) {
+        for x in (0..width).step_by(WINDOW) {
+            let (ww, wh) = (WINDOW.min(width - x), WINDOW.min(height - y));
+            let n = (ww * wh) as f64;
+            let (mut sx, mut sy, mut sxx, mut syy, mut sxy) = (0.0f64, 0.0f64, 0.0, 0.0, 0.0);
+            for row in 0..wh {
+                let start = (y + row) * width + x;
+                for i in start..start + ww {
+                    let (a, b) = (reference[i] as f64, distorted[i] as f64);
+                    sx += a;
+                    sy += b;
+                    sxx += a * a;
+                    syy += b * b;
+                    sxy += a * b;
+                }
+            }
+            let (mx, my) = (sx / n, sy / n);
+            let (vx, vy, cov) = (sxx / n - mx * mx, syy / n - my * my, sxy / n - mx * my);
+            ssim_sum += ((2.0 * mx * my + c1) * (2.0 * cov + c2))
+                / ((mx * mx + my * my + c1) * (vx + vy + c2));
+            count += 1;
+        }
+    }
+    Ok(ssim_sum / count as f64)
+}
+
+/// High-bit-depth counterpart of [`YuvFrame`]: planes hold `u16` samples of `bit_depth` bits.
+pub struct YuvFrame16<'a> {
+    pub y: &'a [u16],
+    pub u: &'a [u16],
+    pub v: &'a [u16],
+    pub width: usize,
+    pub height: usize,
+    pub chroma_width: usize,
+    pub chroma_height: usize,
+    pub bit_depth: u8,
+}
+
+/// `(Y, U, V)` PSNR of two [`YuvFrame16`]s; `bit_depth` is taken from `reference`.
+pub fn psnr_yuv16(reference: &YuvFrame16, distorted: &YuvFrame16) -> Result<(f64, f64, f64)> {
+    let bd = reference.bit_depth;
+    Ok((
+        psnr_u16(
+            reference.y,
+            distorted.y,
+            reference.width,
+            reference.height,
+            bd,
+        )?,
+        psnr_u16(
+            reference.u,
+            distorted.u,
+            reference.chroma_width,
+            reference.chroma_height,
+            bd,
+        )?,
+        psnr_u16(
+            reference.v,
+            distorted.v,
+            reference.chroma_width,
+            reference.chroma_height,
+            bd,
+        )?,
+    ))
+}
+
+/// `(Y, U, V)` SSIM of two [`YuvFrame16`]s; `bit_depth` is taken from `reference`.
+pub fn ssim_yuv16(reference: &YuvFrame16, distorted: &YuvFrame16) -> Result<(f64, f64, f64)> {
+    let bd = reference.bit_depth;
+    Ok((
+        ssim_u16(
+            reference.y,
+            distorted.y,
+            reference.width,
+            reference.height,
+            bd,
+        )?,
+        ssim_u16(
+            reference.u,
+            distorted.u,
+            reference.chroma_width,
+            reference.chroma_height,
+            bd,
+        )?,
+        ssim_u16(
+            reference.v,
+            distorted.v,
+            reference.chroma_width,
+            reference.chroma_height,
+            bd,
+        )?,
+    ))
+}
+
 /// YUV frame data with dimensions
 pub struct YuvFrame<'a> {
     /// Y plane data
@@ -481,6 +657,54 @@ pub fn batch_ssim_yuv_parallel(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn psnr_u16_uses_the_full_10bit_range() {
+        // Every sample off by 4 codes: MSE = 16, MAX = 1023.
+        let r = vec![500u16; 64];
+        let d = vec![504u16; 64];
+        let got = psnr_u16(&r, &d, 8, 8, 10).unwrap();
+        let want = 10.0 * (1023.0f64 * 1023.0 / 16.0).log10();
+        assert!((got - want).abs() < 1e-9, "{got} vs {want}");
+        // Same error against an 8-bit peak would read ~12 dB lower -- the bug being guarded.
+        let as_8bit = 10.0 * (255.0f64 * 255.0 / 16.0).log10();
+        assert!((got - as_8bit).abs() > 10.0);
+    }
+
+    #[test]
+    fn psnr_u16_matches_8bit_psnr_for_8bit_data() {
+        let r8: Vec<u8> = (0..64).map(|i| (i * 3) as u8).collect();
+        let d8: Vec<u8> = r8.iter().map(|&v| v.saturating_add(5)).collect();
+        let r16: Vec<u16> = r8.iter().map(|&v| v as u16).collect();
+        let d16: Vec<u16> = d8.iter().map(|&v| v as u16).collect();
+        let a = psnr(&r8, &d8, 8, 8).unwrap();
+        let b = psnr_u16(&r16, &d16, 8, 8, 8).unwrap();
+        assert!((a - b).abs() < 1e-9, "{a} vs {b}");
+    }
+
+    #[test]
+    fn psnr_u16_identical_is_infinite_and_bad_depth_errors() {
+        let r = vec![7u16; 16];
+        assert!(psnr_u16(&r, &r, 4, 4, 12).unwrap().is_infinite());
+        assert!(psnr_u16(&r, &r, 4, 4, 0).is_err());
+        assert!(psnr_u16(&r, &r, 4, 4, 17).is_err());
+        assert!(psnr_u16(&r, &r[..8], 4, 4, 10).is_err());
+    }
+
+    #[test]
+    fn ssim_u16_identical_is_one_and_tracks_8bit_ssim() {
+        let r8: Vec<u8> = (0..256).map(|i| ((i * 7) % 251) as u8).collect();
+        let d8: Vec<u8> = r8
+            .iter()
+            .map(|&v| v.saturating_add((v % 9) as u8))
+            .collect();
+        let r16: Vec<u16> = r8.iter().map(|&v| v as u16).collect();
+        let d16: Vec<u16> = d8.iter().map(|&v| v as u16).collect();
+        assert!((ssim_u16(&r16, &r16, 16, 16, 10).unwrap() - 1.0).abs() < 1e-12);
+        let a = ssim(&r8, &d8, 16, 16).unwrap();
+        let b = ssim_u16(&r16, &d16, 16, 16, 8).unwrap();
+        assert!((a - b).abs() < 1e-3, "{a} vs {b}"); // SIMD path accumulates differently
+    }
 
     #[test]
     fn test_psnr_identical() {

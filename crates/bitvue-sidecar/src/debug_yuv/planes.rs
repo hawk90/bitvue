@@ -28,52 +28,95 @@ pub(crate) fn frame_byte_size(width: u32, height: u32, format: YuvFormat, bitdep
     (luma + chroma) * bps
 }
 
-/// One frame's planes, normalized to 8-bit samples, post-crop -- the common representation both
-/// the reference file and a real decoded bitstream frame get converted into before diffing.
+/// One frame's planes, post-crop -- the common representation both the reference file and a real
+/// decoded bitstream frame get converted into before diffing. `T` is the sample type: [`Planes8`]
+/// (8-bit, what the diff visualization works on) or [`Planes16`] (native bit depth, what the
+/// metrics need so 10/12-bit sources are not truncated).
 /// `pub(super)`: an implementation detail of the `debug_yuv` subsystem, never exposed on the wire
 /// (always converted to a [`DecodedYuvFrame`] first via `planes_to_wire`), but shared across the
 /// `planes`/`compare` submodule split, hence not fully private to this file.
-pub(super) struct Planes8 {
+pub(super) struct Planes<T> {
     pub(super) width: u32,
     pub(super) height: u32,
     pub(super) chroma_width: u32,
     pub(super) chroma_height: u32,
-    pub(super) y: Vec<u8>,
-    pub(super) u: Vec<u8>,
-    pub(super) v: Vec<u8>,
+    /// Bits per sample of the values in `y`/`u`/`v` (8 for [`Planes8`]).
+    pub(super) bit_depth: u8,
+    pub(super) y: Vec<T>,
+    pub(super) u: Vec<T>,
+    pub(super) v: Vec<T>,
 }
 
-fn crop_plane(
-    src: &[u8],
+pub(super) type Planes8 = Planes<u8>;
+pub(super) type Planes16 = Planes<u16>;
+
+impl Planes16 {
+    /// Drops the low `bit_depth - 8` bits of every sample.
+    pub(super) fn to_8bit(&self) -> Planes8 {
+        let shift = self.bit_depth.saturating_sub(8);
+        let down = |p: &[u16]| p.iter().map(|&s| (s >> shift) as u8).collect();
+        Planes8 {
+            width: self.width,
+            height: self.height,
+            chroma_width: self.chroma_width,
+            chroma_height: self.chroma_height,
+            bit_depth: 8,
+            y: down(&self.y),
+            u: down(&self.u),
+            v: down(&self.v),
+        }
+    }
+
+    /// Scales every sample up to `bit_depth` (a no-op when already there), so two frames of
+    /// different depths can be compared on one scale.
+    pub(super) fn scaled_to(mut self, bit_depth: u8) -> Planes16 {
+        if bit_depth > self.bit_depth {
+            let shift = bit_depth - self.bit_depth;
+            for p in [&mut self.y, &mut self.u, &mut self.v] {
+                p.iter_mut().for_each(|s| *s <<= shift);
+            }
+            self.bit_depth = bit_depth;
+        }
+        self
+    }
+}
+
+fn crop_plane<T: Copy + Default>(
+    src: &[T],
     src_w: usize,
     src_h: usize,
     left: usize,
     right: usize,
     top: usize,
     bottom: usize,
-) -> (Vec<u8>, usize, usize) {
+) -> (Vec<T>, usize, usize) {
     let new_w = src_w.saturating_sub(left + right).max(1);
     let new_h = src_h.saturating_sub(top + bottom).max(1);
     let mut out = Vec::with_capacity(new_w * new_h);
     for row in 0..new_h {
         let src_row = row + top;
         if src_row >= src_h {
-            out.resize(out.len() + new_w, 0);
+            out.resize(out.len() + new_w, T::default());
             continue;
         }
         let start = src_row * src_w + left;
         let end = (start + new_w).min(src.len());
         if start >= src.len() || start >= end {
-            out.resize(out.len() + new_w, 0);
+            out.resize(out.len() + new_w, T::default());
             continue;
         }
         out.extend_from_slice(&src[start..end]);
-        out.resize((row + 1) * new_w, 0);
+        out.resize((row + 1) * new_w, T::default());
     }
     (out, new_w, new_h)
 }
 
-fn apply_crop(planes: Planes8, h_ratio: u32, v_ratio: u32, crop: Crop) -> Planes8 {
+fn apply_crop<T: Copy + Default>(
+    planes: Planes<T>,
+    h_ratio: u32,
+    v_ratio: u32,
+    crop: Crop,
+) -> Planes<T> {
     if crop.left == 0 && crop.right == 0 && crop.top == 0 && crop.bottom == 0 {
         return planes;
     }
@@ -108,22 +151,28 @@ fn apply_crop(planes: Planes8, h_ratio: u32, v_ratio: u32, crop: Crop) -> Planes
         ct,
         cb,
     );
-    Planes8 {
+    Planes {
         width: yw as u32,
         height: yh as u32,
         chroma_width: cw as u32,
         chroma_height: ch as u32,
+        bit_depth: planes.bit_depth,
         y,
         u,
         v,
     }
 }
 
-/// Reads reference frame `index` (already offset-adjusted by the caller), downshifts to 8-bit if
-/// the file is higher bit depth, de-interleaves NV12/NV21, and applies `session.crop`. Reopens the
+/// 8-bit view of [`read_reference_frame16`] (low bits dropped for a higher-bit-depth file).
+pub(super) fn read_reference_frame(session: &Session, index: usize) -> Result<Planes8, String> {
+    read_reference_frame16(session, index).map(|p| p.to_8bit())
+}
+
+/// Reads reference frame `index` (already offset-adjusted by the caller) at the file's native
+/// bit depth (no truncation), de-interleaves NV12/NV21, and applies `session.crop`. Reopens the
 /// file on every call rather than keeping a handle in `Session` -- simplest thing that works, same
 /// "correctness first, not perf first" tradeoff `decode_bridge` already makes for stream decode.
-pub(super) fn read_reference_frame(session: &Session, index: usize) -> Result<Planes8, String> {
+pub(super) fn read_reference_frame16(session: &Session, index: usize) -> Result<Planes16, String> {
     use std::fs::File;
     use std::io::{Read, Seek, SeekFrom};
 
@@ -142,22 +191,18 @@ pub(super) fn read_reference_frame(session: &Session, index: usize) -> Result<Pl
         .map_err(|e| format!("read reference frame {index}: {e}"))?;
 
     let bps = bytes_per_sample(session.bitdepth);
-    let downshift = session.bitdepth.saturating_sub(8);
     let w = session.width as usize;
     let h = session.height as usize;
     let (h_ratio, v_ratio) = session.format.chroma_ratio();
     let cw = session.width.div_ceil(h_ratio) as usize;
     let ch = session.height.div_ceil(v_ratio) as usize;
 
-    let unpack = |bytes: &[u8], count: usize| -> Vec<u8> {
+    let unpack = |bytes: &[u8], count: usize| -> Vec<u16> {
         if bps == 1 {
-            bytes[..count].to_vec()
+            bytes[..count].iter().map(|&b| b as u16).collect()
         } else {
             (0..count)
-                .map(|i| {
-                    let sample = (bytes[i * 2] as u16) | ((bytes[i * 2 + 1] as u16) << 8);
-                    (sample >> downshift) as u8
-                })
+                .map(|i| (bytes[i * 2] as u16) | ((bytes[i * 2 + 1] as u16) << 8))
                 .collect()
         }
     };
@@ -195,11 +240,12 @@ pub(super) fn read_reference_frame(session: &Session, index: usize) -> Result<Pl
         }
     };
 
-    let planes = Planes8 {
+    let planes = Planes {
         width: session.width,
         height: session.height,
         chroma_width: cw as u32,
         chroma_height: ch as u32,
+        bit_depth: session.bitdepth,
         y,
         u,
         v,
@@ -207,27 +253,28 @@ pub(super) fn read_reference_frame(session: &Session, index: usize) -> Result<Pl
     Ok(apply_crop(planes, h_ratio, v_ratio, session.crop))
 }
 
+/// 8-bit view of [`decoded_to_planes16`].
+pub(super) fn decoded_to_planes8(frame: &DecodedYuvFrame, crop: Crop) -> Planes8 {
+    decoded_to_planes16(frame, crop).to_8bit()
+}
+
 /// Converts a `decode_bridge::DecodedYuvFrame` (native bit depth, tightly packed) into the same
-/// 8-bit `Planes8` representation used for the reference file, applying the session's crop and
+/// native-depth `Planes16` representation used for the reference file, applying the session's crop and
 /// chroma ratio (from the *decoded* frame's own `chroma_subsampling`, not the reference file's
 /// declared format -- they're expected to match for a meaningful diff, but crop math should use
 /// whichever frame it's actually cropping).
-pub(super) fn decoded_to_planes8(frame: &DecodedYuvFrame, crop: Crop) -> Planes8 {
+pub(super) fn decoded_to_planes16(frame: &DecodedYuvFrame, crop: Crop) -> Planes16 {
     let d = &frame.descriptor;
     let bps = bytes_per_sample(d.bit_depth);
-    let downshift = d.bit_depth.saturating_sub(8);
-    let unpack = |bytes: &[u8]| -> Vec<u8> {
+    let unpack = |bytes: &[u8]| -> Vec<u16> {
         if bps == 1 {
-            bytes.to_vec()
+            bytes.iter().map(|&b| b as u16).collect()
         } else {
             bytes
                 .as_chunks::<2>()
                 .0
                 .iter()
-                .map(|c| {
-                    let sample = (c[0] as u16) | ((c[1] as u16) << 8);
-                    (sample >> downshift) as u8
-                })
+                .map(|c| (c[0] as u16) | ((c[1] as u16) << 8))
                 .collect()
         }
     };
@@ -240,11 +287,12 @@ pub(super) fn decoded_to_planes8(frame: &DecodedYuvFrame, crop: Crop) -> Planes8
         _ => (2, 2), // "420" and any unrecognized value
     };
     let chroma_height = d.u_len.checked_div(d.u_stride).unwrap_or(0) as u32;
-    let planes = Planes8 {
+    let planes = Planes {
         width: d.width,
         height: d.height,
         chroma_width: d.u_stride as u32,
         chroma_height,
+        bit_depth: d.bit_depth,
         y,
         u,
         v,
