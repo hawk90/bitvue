@@ -4,6 +4,8 @@
 //! and transform sizes from AV1 bitstreams.
 
 mod grid_build;
+#[cfg(test)]
+mod grid_fill_equivalence_test;
 mod partition_grid;
 mod prediction_mode_grid;
 mod transform_grid;
