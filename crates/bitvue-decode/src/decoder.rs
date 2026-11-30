@@ -999,11 +999,24 @@ impl Av1Decoder {
     /// frame. The correct EOS pattern, per dav1d.h's own example, is to just call `get_picture()`
     /// until it returns EAGAIN, with no flush involved.
     pub fn drain_decoder_frames(&mut self, decoded_frames: &mut Vec<DecodedFrame>) -> Result<()> {
+        // A clean stream ends this loop with EAGAIN only (measured on dav1d: clean 8-bit and
+        // 10-bit clips give just "Try again" after the last frame). Anything else, dav1d's
+        // "Invalid argument", is a real decode error of a corrupt packet: it is reported, and
+        // draining goes on because dav1d hands such an error out once and then the frames or
+        // EAGAIN behind it. A run of errors without a frame between ends the drain.
+        const MAX_CONSECUTIVE_ERRORS: u32 = 8;
+        let mut consecutive_errors = 0;
         for _ in 0..100 {
             match self.decoder.get_picture() {
                 Ok(picture) => {
-                    if let Ok(frame) = self.picture_to_frame(&picture) {
-                        decoded_frames.push(frame);
+                    consecutive_errors = 0;
+                    match self.picture_to_frame(&picture) {
+                        Ok(frame) => decoded_frames.push(frame),
+                        Err(e) => abseil::LOG!(
+                            WARNING,
+                            "Dropped a decoded picture while draining the decoder: {}",
+                            e
+                        ),
                     }
                 }
                 Err(e) => {
@@ -1011,7 +1024,15 @@ impl Av1Decoder {
                     if err_str.contains("EAGAIN") || err_str.contains("Try again") {
                         continue;
                     }
-                    break;
+                    abseil::LOG!(
+                        WARNING,
+                        "dav1d reported a decode error while draining the decoder: {}",
+                        err_str
+                    );
+                    consecutive_errors += 1;
+                    if consecutive_errors >= MAX_CONSECUTIVE_ERRORS {
+                        break;
+                    }
                 }
             }
         }

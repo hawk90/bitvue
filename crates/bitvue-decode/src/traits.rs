@@ -145,7 +145,19 @@ pub trait Decoder: Send {
         loop {
             match self.get_frame() {
                 Ok(frame) => frames.push(frame),
-                Err(DecodeError::Decode(_)) | Err(DecodeError::NoFrame) => break,
+                Err(DecodeError::NoFrame) => break,
+                // A quiet stop on purpose (the frames so far are returned, see the traits
+                // test), but not a silent one: an implementation's own `get_frame` need not
+                // log its error.
+                Err(DecodeError::Decode(msg)) => {
+                    abseil::LOG!(
+                        WARNING,
+                        "collect_frames stopped at a decode error ({} frame(s) kept): {}",
+                        frames.len(),
+                        msg
+                    );
+                    break;
+                }
                 Err(e) => return Err(e),
             }
         }
