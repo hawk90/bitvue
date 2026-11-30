@@ -468,6 +468,10 @@ mod tests {
     fn set_intra_flag_writes_only_the_intra_arrays_over_exactly_the_footprint() {
         let mut ctx = TileContext::new(8, 8);
         ctx.set_intra_flag(2, 3, 2, 4, false);
+        // The loops below walk the arrays with `take(8)`; without these a shorter array would
+        // quietly check fewer entries instead of failing on a missing index.
+        assert_eq!(ctx.above_ref_intra.len(), 8);
+        assert_eq!(ctx.left_ref_intra.len(), 8);
         for (x, &above) in ctx.above_ref_intra.iter().enumerate().take(8) {
             assert_eq!(above, !(2..4).contains(&x), "above {x}");
         }
