@@ -301,3 +301,42 @@ fn validate_frame_sizes_planes_by_bit_depth() {
 }
 
 bitvue_test_alloc::install!();
+
+/// What dav1d reports at the end of a stream (measured, #657): a clean clip drains to EAGAIN
+/// only, so `drain_decoder_frames` has nothing to report; a corrupt packet gives "Invalid
+/// argument" errors, which it reports (warning) and then carries on past, keeping the frames
+/// of the good packets.
+#[test]
+fn draining_a_clean_clip_gives_every_frame_and_a_corrupt_packet_costs_only_its_own() {
+    let data = ivf("av1_aomenc_testsrc2.ivf");
+    let packets = packets(&data);
+
+    let mut decoder = Av1Decoder::new().unwrap();
+    let mut frames = Vec::new();
+    for (i, packet) in packets.iter().enumerate() {
+        decoder.send_data(packet, i as i64).unwrap();
+        drain(&mut decoder, &mut frames);
+    }
+    decoder.drain_decoder_frames(&mut frames).unwrap();
+    assert_eq!(frames.len(), 12);
+
+    // garble the middle of packet 3: dav1d answers it with errors, not a frame
+    let mut decoder = Av1Decoder::new().unwrap();
+    let mut frames = Vec::new();
+    for (i, packet) in packets.iter().enumerate() {
+        let mut packet = packet.clone();
+        if i == 3 {
+            for b in packet.iter_mut().skip(4).step_by(3) {
+                *b ^= 0xA5;
+            }
+        }
+        let _ = decoder.send_data(&packet, i as i64);
+        drain(&mut decoder, &mut frames);
+    }
+    decoder.drain_decoder_frames(&mut frames).unwrap();
+    assert!(
+        frames.len() >= 3 && frames.len() < 12,
+        "{} frames",
+        frames.len()
+    );
+}
