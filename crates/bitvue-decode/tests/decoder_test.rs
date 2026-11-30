@@ -271,4 +271,33 @@ fn validate_frame_rejects_frames_that_cannot_be_right() {
     assert!(validate_frame(&short_plane).is_err());
 }
 
+#[test]
+fn validate_frame_sizes_planes_by_bit_depth() {
+    let good = Av1Decoder::new()
+        .unwrap()
+        .decode_all(&ivf("av1_aomenc_testsrc2.ivf"))
+        .unwrap()
+        .remove(0);
+    assert_eq!(good.bit_depth, 8);
+
+    // 10-bit planes hold two bytes per sample: the same frame with doubled planes is valid.
+    let double = |p: &[u8]| -> std::sync::Arc<[u8]> { vec![0u8; p.len() * 2].into() };
+    let mut ten = good.clone();
+    ten.bit_depth = 10;
+    ten.y_plane = double(&good.y_plane);
+    ten.u_plane = good.u_plane.as_deref().map(double);
+    ten.v_plane = good.v_plane.as_deref().map(double);
+    assert!(validate_frame(&ten).is_ok());
+
+    // ... and 8-bit-sized planes labelled 10-bit are now the wrong size.
+    let mut short = good.clone();
+    short.bit_depth = 10;
+    assert!(validate_frame(&short).is_err());
+
+    // ... and 10-bit-sized planes labelled 8-bit are too long.
+    let mut long = ten.clone();
+    long.bit_depth = 8;
+    assert!(validate_frame(&long).is_err());
+}
+
 bitvue_test_alloc::install!();
