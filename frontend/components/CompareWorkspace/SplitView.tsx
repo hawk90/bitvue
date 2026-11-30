@@ -16,13 +16,13 @@
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { type FrameInfo } from "../../types/video";
-import type { YUVFrame } from "../../types/yuv";
 import { Colorspace } from "../../types/yuv";
 import { YUVRenderer } from "../../utils/yuvRenderer";
 import {
   getDecodedFrameYuv,
   bridgeYuvToFrame,
 } from "../../services/electronBridgeService";
+import { useBridgeQuery } from "../../hooks/useBridgeQuery";
 import "./SplitView.css";
 
 export type SplitOrientation = "vertical" | "horizontal";
@@ -47,8 +47,6 @@ function SplitView({
   const currentFrameAData = framesA[currentFrameA] || null;
   const currentFrameBData = framesB[currentFrameB] || null;
 
-  const [yuvA, setYuvA] = useState<YUVFrame | null>(null);
-  const [yuvB, setYuvB] = useState<YUVFrame | null>(null);
   const [splitPosition, setSplitPosition] = useState(DEFAULT_SPLIT_POSITION);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -70,43 +68,24 @@ function SplitView({
     rendererBRef.current = new YUVRenderer(offscreenBRef.current);
   }
 
-  // Fetch stream A's decoded YUV for the current frame (same pattern as StreamPlayer.tsx).
-  useEffect(() => {
-    if (!currentFrameAData) {
-      setYuvA(null);
-      return;
-    }
-    let cancelled = false;
-    getDecodedFrameYuv("A", currentFrameA)
-      .then((data) => {
-        if (!cancelled) setYuvA(bridgeYuvToFrame(data));
-      })
-      .catch(() => {
-        if (!cancelled) setYuvA(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [currentFrameA, currentFrameAData]);
-
-  // Fetch stream B's decoded YUV for the current frame.
-  useEffect(() => {
-    if (!currentFrameBData) {
-      setYuvB(null);
-      return;
-    }
-    let cancelled = false;
-    getDecodedFrameYuv("B", currentFrameB)
-      .then((data) => {
-        if (!cancelled) setYuvB(bridgeYuvToFrame(data));
-      })
-      .catch(() => {
-        if (!cancelled) setYuvB(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [currentFrameB, currentFrameBData]);
+  // Fetch each stream's decoded YUV for its current frame (same pattern as StreamPlayer.tsx). A
+  // failure, or a frame that does not exist, leaves that stream with no frame.
+  const { data: yuvA } = useBridgeQuery(
+    async (signal) => {
+      const data = await getDecodedFrameYuv("A", currentFrameA);
+      return signal.aborted ? null : bridgeYuvToFrame(data);
+    },
+    [currentFrameA, currentFrameAData],
+    { enabled: !!currentFrameAData },
+  );
+  const { data: yuvB } = useBridgeQuery(
+    async (signal) => {
+      const data = await getDecodedFrameYuv("B", currentFrameB);
+      return signal.aborted ? null : bridgeYuvToFrame(data);
+    },
+    [currentFrameB, currentFrameBData],
+    { enabled: !!currentFrameBData },
+  );
 
   // Composite: render A and B to their own offscreen canvases, then draw each into its half of
   // the visible canvas via a clip rect either side of the split position, plus the divider line.

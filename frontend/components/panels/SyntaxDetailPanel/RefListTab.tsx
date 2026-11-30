@@ -6,7 +6,8 @@
  * and optional weighted prediction parameters.
  */
 
-import { memo, useState, useEffect } from "react";
+import { memo } from "react";
+import { useBridgeQuery } from "../../../hooks/useBridgeQuery";
 import { getCodecExtendedInfo } from "../../../services/electronBridgeService";
 
 interface RefEntry {
@@ -79,33 +80,13 @@ export const RefListTab = memo(function RefListTab({
   frameIndex,
   frameType,
 }: RefListTabProps) {
-  const [l0, setL0] = useState<RefEntry[]>([]);
-  const [l1, setL1] = useState<RefEntry[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!filePath) return;
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    getCodecExtendedInfo(frameIndex)
-      .then((info) => {
-        if (!cancelled) {
-          setL0(info.l0_refs);
-          setL1(info.l1_refs);
-        }
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setError(String(e));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [filePath, frameIndex]);
+  const { data, loading, error } = useBridgeQuery(
+    () => getCodecExtendedInfo(frameIndex),
+    [filePath, frameIndex],
+    { enabled: !!filePath },
+  );
+  const l0 = data?.l0_refs ?? [];
+  const l1 = data?.l1_refs ?? [];
 
   if (!filePath) {
     return (
@@ -125,11 +106,11 @@ export const RefListTab = memo(function RefListTab({
     );
   }
 
-  if (error) {
+  if (error !== null) {
     return (
       <div className="syntax-empty">
         <span className="codicon codicon-error" />
-        <span>{error}</span>
+        <span>{String(error)}</span>
       </div>
     );
   }

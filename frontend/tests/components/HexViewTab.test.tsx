@@ -582,4 +582,94 @@ describe("HexViewTab", () => {
     // Should show loading initially (effect sets loading=true before awaiting the bridge call)
     expect(screen.getByText("Loading hex data...")).toBeInTheDocument();
   });
+
+  describe("sidecar call lifecycle (#631: behaviour preserved across useBridgeQuery)", () => {
+    function deferredBytes() {
+      let resolve!: (v: unknown) => void;
+      let reject!: (e: unknown) => void;
+      const promise = new Promise((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    }
+
+    it("shows the error message when getHexRange rejects with an Error", async () => {
+      getHexRange.mockRejectedValueOnce(new Error("disk gone"));
+      render(<HexViewTab frameIndex={0} frames={mockFrames} />);
+      expect(await screen.findByText("disk gone")).toBeInTheDocument();
+    });
+
+    it("stringifies a non-Error rejection", async () => {
+      getHexRange.mockRejectedValueOnce("plain failure");
+      render(<HexViewTab frameIndex={0} frames={mockFrames} />);
+      expect(await screen.findByText("plain failure")).toBeInTheDocument();
+    });
+
+    it("re-fetches when the frame index changes", async () => {
+      const { rerender } = render(
+        <HexViewTab frameIndex={0} frames={mockFrames} />,
+      );
+      await waitFor(() =>
+        expect(getHexRange).toHaveBeenCalledWith("A", 1000, 100),
+      );
+      rerender(<HexViewTab frameIndex={1} frames={mockFrames} />);
+      await waitFor(() =>
+        expect(getHexRange).toHaveBeenCalledWith("A", 2000, 200),
+      );
+      expect(getHexRange).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not re-fetch when re-rendered with the same frame object", async () => {
+      const { rerender } = render(
+        <HexViewTab frameIndex={0} frames={mockFrames} />,
+      );
+      await waitFor(() => expect(getHexRange).toHaveBeenCalledTimes(1));
+      rerender(<HexViewTab frameIndex={0} frames={mockFrames} />);
+      expect(getHexRange).toHaveBeenCalledTimes(1);
+    });
+
+    it("drops a stale response that resolves after the frame changed", async () => {
+      const first = deferredBytes();
+      getHexRange.mockReturnValueOnce(first.promise);
+      const { rerender } = render(
+        <HexViewTab frameIndex={0} frames={mockFrames} />,
+      );
+      rerender(<HexViewTab frameIndex={1} frames={mockFrames} />);
+      await screen.findByText(/200/); // frame 1 (size 200) loaded
+      await waitFor(() => expect(getHexRange).toHaveBeenCalledTimes(2));
+      first.resolve({
+        offset: 1000,
+        len: 100,
+        bytes: new Uint8Array(100).fill(0xee),
+      });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(screen.queryByText(/All 100 bytes/)).not.toBeInTheDocument();
+      expect(screen.getByText(/All 200 bytes/)).toBeInTheDocument();
+    });
+
+    it("does not log or throw when the response arrives after unmount", async () => {
+      const d = deferredBytes();
+      getHexRange.mockReturnValueOnce(d.promise);
+      const { unmount } = render(
+        <HexViewTab frameIndex={0} frames={mockFrames} />,
+      );
+      unmount();
+      d.reject(new Error("late"));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    it("ignores a late rejection from a superseded request", async () => {
+      const first = deferredBytes();
+      getHexRange.mockReturnValueOnce(first.promise);
+      const { rerender } = render(
+        <HexViewTab frameIndex={0} frames={mockFrames} />,
+      );
+      rerender(<HexViewTab frameIndex={1} frames={mockFrames} />);
+      await screen.findByText(/200/);
+      first.reject(new Error("stale failure"));
+      await new Promise((r) => setTimeout(r, 0));
+      expect(screen.queryByText("stale failure")).not.toBeInTheDocument();
+    });
+  });
 });

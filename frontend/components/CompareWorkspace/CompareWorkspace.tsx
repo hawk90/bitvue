@@ -20,7 +20,7 @@
  * removed as part of mounting this for real).
  */
 
-import { useState, useCallback, useEffect, memo } from "react";
+import { useState, useCallback, memo } from "react";
 import {
   SyncMode,
   type FrameInfo,
@@ -33,12 +33,18 @@ import SplitView, { type SplitOrientation } from "./SplitView";
 import { useCompare } from "../../contexts/CompareContext";
 import type { DiffMode } from "../../services/electronBridgeService";
 import { useExportEvidenceBundle } from "../../hooks/useExportEvidenceBundle";
+import { useBridgeQuery } from "../../hooks/useBridgeQuery";
 import "./CompareWorkspace.css";
 
 /** PARITY_CHECKLIST.md CMP-02 -- "Side-by-side" (two independent panels, optional diff column)
  *  vs "Split" (single canvas, draggable H/V wipe divider, SplitView.tsx). Mutually exclusive,
  *  same pattern as the diff-mode `<select>` below. */
 type ViewMode = "side-by-side" | "split";
+
+const NO_ALIGNMENT: {
+  bIdx: number | null;
+  quality: AlignmentQuality | null;
+} = { bIdx: null, quality: null };
 
 interface CompareWorkspaceProps {
   framesA: FrameInfo[];
@@ -71,10 +77,6 @@ function CompareWorkspace({
   const [viewMode, setViewMode] = useState<ViewMode>("side-by-side");
   const [splitOrientation, setSplitOrientation] =
     useState<SplitOrientation>("vertical");
-  const [alignedB, setAlignedB] = useState<{
-    bIdx: number | null;
-    quality: AlignmentQuality | null;
-  }>({ bIdx: null, quality: null });
   const [diffScanStatus, setDiffScanStatus] = useState<string | null>(null);
 
   // Toolbar "Export Diff Bundle" entrypoint (docs/UX_PARITY_MATRIX.md §7, PARITY_CHECKLIST.md
@@ -90,15 +92,12 @@ function CompareWorkspace({
 
   // Real aligned-B lookup for the current stream A frame (server-side, PTS-based) -- replaces
   // the old synchronous `workspace.alignment.frame_pairs.find(...)` scan.
-  useEffect(() => {
-    let cancelled = false;
-    getAlignedFrame(currentFrameA).then((result) => {
-      if (!cancelled) setAlignedB(result);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [currentFrameA, getAlignedFrame]);
+  const { data: alignedLookup } = useBridgeQuery(
+    () => getAlignedFrame(currentFrameA),
+    [currentFrameA, getAlignedFrame],
+    { keepPreviousOnError: true },
+  );
+  const alignedB = alignedLookup ?? NO_ALIGNMENT;
 
   const handleSyncModeChange = useCallback(
     (mode: SyncMode) => {

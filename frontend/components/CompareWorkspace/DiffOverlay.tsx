@@ -12,13 +12,14 @@
  * the QP/size fallback tiers below).
  */
 
-import { memo, useMemo, useState, useEffect } from "react";
+import { memo, useMemo } from "react";
 import { type FrameInfo } from "../../types/video";
 import {
   getDiffFrame,
   type DiffHeatmapResult,
   type DiffMode,
 } from "../../services/electronBridgeService";
+import { useBridgeQuery } from "../../hooks/useBridgeQuery";
 import "./DiffOverlay.css";
 
 interface DiffOverlayProps {
@@ -48,20 +49,11 @@ function diffColor(delta: number, maxDelta: number): string {
 
 function DiffOverlay({ frameA, frameB, mode }: DiffOverlayProps) {
   // Real A/B diff heatmap from the engine -- resolves the aligned B frame itself.
-  const [diffFrame, setDiffFrame] = useState<DiffHeatmapResult | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    getDiffFrame(frameA.frame_index, mode)
-      .catch(() => null)
-      .then((result) => {
-        if (cancelled) return;
-        setDiffFrame(result);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [frameA.frame_index, mode]);
+  // A failed call (e.g. no compare workspace yet) resolves to null so the QP/size fallbacks apply.
+  const { data: diffFrame } = useBridgeQuery<DiffHeatmapResult | null>(
+    () => getDiffFrame(frameA.frame_index, mode).catch(() => null),
+    [frameA.frame_index, mode],
+  );
 
   // Build block-level delta grid: prefer the real diff heatmap → QP grid → size approx
   const diffBlocks = useMemo(() => {

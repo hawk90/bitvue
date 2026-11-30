@@ -4,15 +4,15 @@
  * Displays a single video stream with frame navigation.
  */
 
-import { memo, useCallback, useMemo, useState, useEffect } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { type FrameInfo, AlignmentQuality } from "../../types/video";
 import { VideoCanvas } from "../panels/YuvViewerPanel/VideoCanvas";
 import { FrameNavigationControls } from "../panels/YuvViewerPanel/FrameNavigationControls";
-import type { YUVFrame } from "../../types/yuv";
 import {
   getDecodedFrameYuv,
   bridgeYuvToFrame,
 } from "../../services/electronBridgeService";
+import { useBridgeQuery } from "../../hooks/useBridgeQuery";
 import "./StreamPlayer.css";
 
 interface StreamPlayerProps {
@@ -33,24 +33,15 @@ function StreamPlayer({
   alignmentQuality,
 }: StreamPlayerProps) {
   const currentFrameData = frames[currentFrame] || null;
-  const [yuvFrame, setYuvFrame] = useState<YUVFrame | null>(null);
-
-  useEffect(() => {
-    if (!currentFrameData) {
-      setYuvFrame(null);
-      return;
-    }
-    let cancelled = false;
-    getDecodedFrameYuv(streamLabel, currentFrame)
-      .then((data) => {
-        if (cancelled) return;
-        setYuvFrame(bridgeYuvToFrame(data));
-      })
-      .catch(() => setYuvFrame(null));
-    return () => {
-      cancelled = true;
-    };
-  }, [currentFrame, currentFrameData, streamLabel]);
+  // A failure, or a frame that does not exist, leaves no decoded frame.
+  const { data: yuvFrame } = useBridgeQuery(
+    async (signal) => {
+      const data = await getDecodedFrameYuv(streamLabel, currentFrame);
+      return signal.aborted ? null : bridgeYuvToFrame(data);
+    },
+    [currentFrame, currentFrameData, streamLabel],
+    { enabled: !!currentFrameData },
+  );
 
   // Memoize alignment color function - it's recreated on every render otherwise
   const getAlignmentColor = useMemo(
