@@ -278,14 +278,17 @@ mod tests {
         assert_eq!(d, vec![(0, None, Some(0))]);
     }
 
-    /// `sb_size == 0` divides by zero in grid_build; the index does not look at it.
+    /// `CuSpatialIndex` does not look at `sb_size`, so it still answers when `sb_size == 0`.
+    ///
+    /// `build_grid_from_coding_units_spatial` divides by `sb_size` (`cu.x / sb_size`), so a
+    /// hand-built `ParsedFrame` with `sb_size == 0` panics there. That is deliberately *not*
+    /// asserted: no real stream reaches it (`parse.rs` sets the size to 128 or 64 and defaults to
+    /// 64), and pinning a panic would make a later `sb_size.max(1)` guard fail this file.
     #[test]
-    fn synthetic_zero_superblock_size_panics_in_grid_build_only() {
+    fn synthetic_zero_superblock_size_is_ignored_by_the_spatial_index() {
         let p = frame(64, 64, 0);
         let units = [cu(0, 0, 16, 16)];
         let spatial = spatial_index_cells(&p, &units, 16);
         assert_eq!(spatial[0], Some(0));
-        let result = std::panic::catch_unwind(|| grid_build_cells(&p, &units, 16));
-        assert!(result.is_err(), "expected a division by zero");
     }
 }
