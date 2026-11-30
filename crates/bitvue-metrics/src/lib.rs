@@ -694,10 +694,7 @@ mod tests {
     #[test]
     fn ssim_u16_identical_is_one_and_tracks_8bit_ssim() {
         let r8: Vec<u8> = (0..256).map(|i| ((i * 7) % 251) as u8).collect();
-        let d8: Vec<u8> = r8
-            .iter()
-            .map(|&v| v.saturating_add((v % 9) as u8))
-            .collect();
+        let d8: Vec<u8> = r8.iter().map(|&v| v.saturating_add(v % 9)).collect();
         let r16: Vec<u16> = r8.iter().map(|&v| v as u16).collect();
         let d16: Vec<u16> = d8.iter().map(|&v| v as u16).collect();
         assert!((ssim_u16(&r16, &r16, 16, 16, 10).unwrap() - 1.0).abs() < 1e-12);
