@@ -571,6 +571,18 @@ mod tests {
     }
 
     #[test]
+    fn a_one_pixel_wide_thumbnail_of_a_wide_frame_is_one_pixel_tall_not_zero() {
+        // 130x66 at width 1 gives 0.5 rows, which used to round down to a 0px-tall thumbnail.
+        let frame = create_test_frame(0, 130, 66);
+        let thumbnail = ThumbnailCache::generate_thumbnail(&frame, 1);
+        assert_eq!((thumbnail.width, thumbnail.height), (1, 1));
+        assert_eq!(thumbnail.rgb_data.len(), 3);
+        // A zero width is lifted to one as well, so no caller can get an empty image.
+        let thumbnail = ThumbnailCache::generate_thumbnail(&frame, 0);
+        assert_eq!((thumbnail.width, thumbnail.height), (1, 1));
+    }
+
+    #[test]
     fn test_visible_range_scroll_negative_clamped() {
         // Arrange - Negative scroll (should clamp to 0)
 

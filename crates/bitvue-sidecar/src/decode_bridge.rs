@@ -29,7 +29,45 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[derive(Debug)]
 pub enum GetThumbnailsError {
     Cancelled,
+    /// The request's own parameters are unusable (`target_width` out of range) -- reported as
+    /// `INVALID_DATA`, not as a missing frame.
+    InvalidArgument(String),
     Other(String),
+}
+
+/// Longest side a thumbnail may have. The frontend asks for 120px; this only exists so a bad
+/// `target_width` cannot make the sidecar allocate gigabytes (a huge one used to abort the whole
+/// process, taking every open stream with it) or spend a minute encoding one PNG (#569).
+pub const MAX_THUMBNAIL_EDGE: u32 = 4096;
+
+/// `target_width` must be `1..=MAX_THUMBNAIL_EDGE`.
+fn check_thumbnail_width(target_width: u32) -> Result<(), GetThumbnailsError> {
+    if (1..=MAX_THUMBNAIL_EDGE).contains(&target_width) {
+        Ok(())
+    } else {
+        Err(GetThumbnailsError::InvalidArgument(format!(
+            "target_width {target_width} is out of range (1..={MAX_THUMBNAIL_EDGE})"
+        )))
+    }
+}
+
+/// The thumbnail height `generate_thumbnail` will give a `src_width` x `src_height` frame at
+/// `target_width`, must stay within `MAX_THUMBNAIL_EDGE` too: a very tall, narrow source would
+/// otherwise turn a valid width into a huge image.
+fn check_thumbnail_height(
+    src_width: u32,
+    src_height: u32,
+    target_width: u32,
+) -> Result<(), GetThumbnailsError> {
+    let height = u64::from(target_width) * u64::from(src_height) / u64::from(src_width.max(1));
+    if height <= u64::from(MAX_THUMBNAIL_EDGE) {
+        Ok(())
+    } else {
+        Err(GetThumbnailsError::InvalidArgument(format!(
+            "a {src_width}x{src_height} frame at target_width {target_width} would be {height} \
+             pixels tall (limit {MAX_THUMBNAIL_EDGE})"
+        )))
+    }
 }
 
 /// The frame-shape contract, independent of where its bytes live -- Phase 1 of an eventual
@@ -204,6 +242,7 @@ pub fn get_thumbnails(
     target_width: u32,
     cancel_flag: &AtomicBool,
 ) -> Result<Vec<ThumbnailResult>, GetThumbnailsError> {
+    check_thumbnail_width(target_width)?;
     let (_hdr, frames) = parse_ivf_frames(data)
         .map_err(|e| GetThumbnailsError::Other(format!("IVF parse error: {e}")))?;
     let wanted: HashSet<usize> = frame_indices.iter().copied().collect();
@@ -223,10 +262,14 @@ pub fn get_thumbnails(
     let mut results = Vec::with_capacity(wanted.len());
     let mut decoded_count = 0usize;
 
-    let capture = |decoded: &DecodedFrame, index: usize, out: &mut Vec<ThumbnailResult>| {
+    let capture = |decoded: &DecodedFrame,
+                   index: usize,
+                   out: &mut Vec<ThumbnailResult>|
+     -> Result<(), GetThumbnailsError> {
         if !wanted.contains(&index) {
-            return;
+            return Ok(());
         }
+        check_thumbnail_height(decoded.width, decoded.height, target_width)?;
         let rgb_data = bitvue_decode::yuv_to_rgb(decoded);
         let cached = CachedFrame {
             index,
@@ -248,6 +291,7 @@ pub fn get_thumbnails(
             width: thumb.width,
             height: thumb.height,
         });
+        Ok(())
     };
 
     for f in &frames {
@@ -261,7 +305,7 @@ pub fn get_thumbnails(
         dec.send_data_owned(f.data.clone(), f.timestamp as i64)
             .map_err(|e| GetThumbnailsError::Other(format!("decode send: {e}")))?;
         while let Ok(frame) = dec.get_frame() {
-            capture(&frame, decoded_count, &mut results);
+            capture(&frame, decoded_count, &mut results)?;
             decoded_count += 1;
         }
         if decoded_count > max_wanted {
@@ -278,7 +322,7 @@ pub fn get_thumbnails(
         dec.drain_decoder_frames(&mut remaining)
             .map_err(|e| GetThumbnailsError::Other(format!("decode drain: {e}")))?;
         for frame in &remaining {
-            capture(frame, decoded_count, &mut results);
+            capture(frame, decoded_count, &mut results)?;
             decoded_count += 1;
         }
     }
@@ -370,6 +414,9 @@ pub fn get_thumbnails_command(
                 offset: None,
             },
         ),
+        Err(GetThumbnailsError::InvalidArgument(message)) => {
+            crate::command_support::wire_failure(request.id, WireErrorCode::InvalidData, message)
+        }
         Err(GetThumbnailsError::Other(message)) => Response::failure(
             request.id,
             WireError {
@@ -557,6 +604,63 @@ mod tests {
         assert!(response.ok);
         let results = response.result.unwrap();
         assert_eq!(results[0]["width"], 60);
+    }
+
+    /// #569: 0 and 1 used to panic (a 0px-tall PNG), and a huge width killed the whole sidecar
+    /// with an allocation abort. The sidecar must answer, and keep answering afterwards.
+    #[test]
+    fn get_thumbnails_command_rejects_an_unusable_target_width_and_keeps_serving() {
+        let core = Core::new();
+        open_real_fixture(&core, "A");
+
+        for width in [0u64, 4097, 100_000, 10_000_000, u32::MAX as u64] {
+            let response = crate::dispatch(
+                &core,
+                &Request {
+                    id: 213,
+                    method: "get_thumbnails".to_string(),
+                    params: serde_json::json!({"stream": "A", "frame_indices": [0], "target_width": width}),
+                },
+            );
+            assert!(!response.ok, "target_width {width} was accepted");
+            let error = response.error.unwrap();
+            assert_eq!(
+                error.code,
+                WireErrorCode::InvalidData,
+                "target_width {width}"
+            );
+            assert!(error.message.contains("target_width"), "{}", error.message);
+        }
+
+        // 1px wide is legal; the height is kept at one pixel instead of rounding down to zero.
+        let response = crate::dispatch(
+            &core,
+            &Request {
+                id: 214,
+                method: "get_thumbnails".to_string(),
+                params: serde_json::json!({"stream": "A", "frame_indices": [0], "target_width": 1}),
+            },
+        );
+        assert!(response.ok, "{response:?}");
+        let thumb = &response.result.unwrap()[0];
+        assert_eq!(
+            (thumb["width"].as_u64(), thumb["height"].as_u64()),
+            (Some(1), Some(1))
+        );
+    }
+
+    #[test]
+    fn the_thumbnail_width_limit_is_inclusive_and_a_tall_narrow_source_is_checked_too() {
+        assert!(check_thumbnail_width(1).is_ok());
+        assert!(check_thumbnail_width(MAX_THUMBNAIL_EDGE).is_ok());
+        assert!(check_thumbnail_width(0).is_err());
+        assert!(check_thumbnail_width(MAX_THUMBNAIL_EDGE + 1).is_err());
+        // The same width is fine for a wide frame and not for a 1px-wide, very tall one.
+        assert!(check_thumbnail_height(1920, 1080, 120).is_ok());
+        assert!(check_thumbnail_height(1, 65_536, 120).is_err());
+        // Exactly at the limit passes, one pixel over does not.
+        assert!(check_thumbnail_height(1, MAX_THUMBNAIL_EDGE, 1).is_ok());
+        assert!(check_thumbnail_height(1, MAX_THUMBNAIL_EDGE + 1, 1).is_err());
     }
 
     #[test]

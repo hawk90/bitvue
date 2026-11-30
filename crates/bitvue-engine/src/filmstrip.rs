@@ -56,8 +56,11 @@ impl ThumbnailCache {
         let src_height = frame.height as usize;
 
         // Calculate target height maintaining aspect ratio
+        // At least one pixel each way: a 1px-wide thumbnail of a wide frame used to come out 0px
+        // tall, which no image encoder accepts.
+        let target_width = target_width.max(1);
         let aspect = src_height as f32 / src_width as f32;
-        let target_height = (target_width as f32 * aspect) as u32;
+        let target_height = ((target_width as f32 * aspect) as u32).max(1);
 
         let dst_width = target_width as usize;
         let dst_height = target_height as usize;
