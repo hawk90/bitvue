@@ -100,8 +100,30 @@ mod wire_characterization;
 pub(crate) use request_dispatch::{dispatch, DebugYuvSlot};
 
 use bitvue_engine::Core;
-use bitvue_protocol::{read_frame, write_frame, FrameKind, Request};
+use bitvue_protocol::{
+    read_incoming_frame, write_frame, FrameKind, Incoming, Request, Response, WireError,
+    WireErrorCode,
+};
 use request_dispatch::DecodeSessionsSlot;
+
+/// Answers a frame that could not become a request with `INVALID_DATA`, addressed by the
+/// frame header's correlation id. Dropping it silently left the caller waiting for a reply that
+/// never came (#570); the body's own `id` is unusable here -- the body is what failed to parse.
+fn reject_frame<W: io::Write>(writer: &Mutex<W>, correlation_id: u32, message: String) {
+    let response = Response::failure(
+        correlation_id,
+        WireError {
+            code: WireErrorCode::InvalidData,
+            message,
+            offset: None,
+        },
+    );
+    let body = serde_json::to_vec(&response).expect("Response always serializes");
+    let mut guard = writer.lock().unwrap();
+    if let Err(err) = write_frame(&mut *guard, FrameKind::Control, correlation_id, &body) {
+        eprintln!("bitvue-sidecar: error writing the rejection of frame {correlation_id}: {err}");
+    }
+}
 
 fn main() {
     let core = Arc::new(Core::new());
@@ -124,8 +146,22 @@ fn main() {
     let mut reader = stdin.lock();
 
     loop {
-        match read_frame(&mut reader) {
-            Ok(Some((header, payload))) => {
+        match read_incoming_frame(&mut reader) {
+            // A kind byte this version does not know (a newer peer): the frame was drained, so
+            // only it is lost -- answer it and carry on instead of ending the process.
+            Ok(Some(Incoming::UnknownKind {
+                kind,
+                correlation_id,
+                ..
+            })) => {
+                eprintln!("bitvue-sidecar: unknown frame kind {kind} (rejected)");
+                reject_frame(
+                    &writer,
+                    correlation_id,
+                    format!("unknown frame kind byte: {kind}"),
+                );
+            }
+            Ok(Some(Incoming::Frame(header, payload))) => {
                 if header.kind != FrameKind::Control {
                     eprintln!(
                         "bitvue-sidecar: unexpected {:?} frame from main, ignoring",
@@ -136,7 +172,12 @@ fn main() {
                 let request: Request = match serde_json::from_slice(&payload) {
                     Ok(r) => r,
                     Err(err) => {
-                        eprintln!("bitvue-sidecar: malformed control frame (dropped): {err}");
+                        eprintln!("bitvue-sidecar: malformed control frame (rejected): {err}");
+                        reject_frame(
+                            &writer,
+                            header.correlation_id,
+                            format!("malformed request: {err}"),
+                        );
                         continue;
                     }
                 };
@@ -190,7 +231,7 @@ mod tests {
     use super::*;
     use crate::test_support::encode_frames;
     use bitvue_protocol::{
-        FrameHeader, HelloParams, HelloResult, Response, FRAME_HEADER_LEN, PROTOCOL_VERSION,
+        read_frame, FrameHeader, HelloParams, HelloResult, FRAME_HEADER_LEN, PROTOCOL_VERSION,
     };
     use std::io::Cursor;
     use std::sync::atomic::AtomicBool;
