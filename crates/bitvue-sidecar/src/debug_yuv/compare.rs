@@ -568,4 +568,363 @@ mod tests {
         let m = metrics_for_planes(0, reference, decoded).unwrap();
         assert!(!m.has_mismatch);
     }
+
+    // ---- #572: edge cases for the comparison paths, driven by a real 194x72 AV1 clip ----
+
+    const CLIP_194X72: &[u8] = include_bytes!("../../../../test_data/av1_aomenc_194x72.ivf");
+    const CLIP_FRAMES: usize = 10;
+
+    fn clip_core() -> Core {
+        let core = Core::new();
+        crate::test_support::open_fixture_bytes(&core, "A", CLIP_194X72);
+        core
+    }
+
+    fn session_for(
+        file: &tempfile::NamedTempFile,
+        width: u32,
+        height: u32,
+        picture_offset: i64,
+    ) -> Session {
+        super::super::load(LoadParams {
+            path: file.path().to_str().unwrap().to_string(),
+            width,
+            height,
+            format: YuvFormat::I420,
+            bitdepth: 8,
+            picture_offset,
+            crop: None,
+        })
+        .unwrap()
+    }
+
+    /// Decoded frames of the clip as tightly packed I420 bytes (what a matching reference file
+    /// holds).
+    fn clip_frames_i420(core: &Core, count: usize) -> Vec<Vec<u8>> {
+        let probe = write_i420_fixture(194, 72, &[0]);
+        let session = session_for(&probe, 194, 72, 0);
+        (0..count)
+            .map(|i| {
+                let f = get_frame(core, &session, i, "decoded", None).unwrap();
+                let d = &f.descriptor;
+                assert_eq!((d.width, d.height, d.bit_depth), (194, 72, 8));
+                assert_eq!((d.y_stride, d.u_stride, d.v_stride), (194, 97, 97));
+                f.bytes
+            })
+            .collect()
+    }
+
+    fn reference_file(frames: &[Vec<u8>]) -> tempfile::NamedTempFile {
+        use std::io::Write;
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        for f in frames {
+            file.write_all(f).unwrap();
+        }
+        file
+    }
+
+    #[test]
+    fn get_frame_negative_reference_index_is_rejected_in_every_mode() {
+        let file = write_i420_fixture(194, 72, &[0, 0]);
+        let session = session_for(&file, 194, 72, -3);
+        let core = Core::new(); // rejected before stream A is touched
+        for mode in ["reference", "decoded", "diff", "amplified", "bogus"] {
+            let err = get_frame(&core, &session, 2, mode, None).err().unwrap();
+            assert!(
+                err.contains("frame 2 + offset -3 is negative"),
+                "{mode}: {err}"
+            );
+        }
+        // frame 3 + -3 == 0 is the first valid reference frame: the guard is "< 0", not "<= 0".
+        assert!(get_frame(&core, &session, 3, "reference", None).is_ok());
+    }
+
+    #[test]
+    fn compute_frame_metrics_negative_reference_index_is_rejected() {
+        let file = write_i420_fixture(194, 72, &[0]);
+        let session = session_for(&file, 194, 72, -1);
+        let err = compute_frame_metrics(&clip_core(), &session, 0)
+            .err()
+            .unwrap();
+        assert!(err.contains("frame 0 + offset -1 is negative"), "{err}");
+    }
+
+    #[test]
+    fn get_frame_reference_index_past_the_end_is_an_out_of_range_error() {
+        let file = write_i420_fixture(194, 72, &[1, 2]);
+        let core = clip_core();
+        let session = session_for(&file, 194, 72, 0);
+        let want = "reference frame 2 out of range (file has 2 frames)";
+        assert_eq!(
+            get_frame(&core, &session, 2, "reference", None)
+                .err()
+                .unwrap(),
+            want
+        );
+        // diff/amplified decode stream A first (frame 2 exists there), then hit the same limit.
+        for mode in ["diff", "amplified"] {
+            assert_eq!(
+                get_frame(&core, &session, 2, mode, None).err().unwrap(),
+                want
+            );
+        }
+        // A positive offset pushes an in-range display index past the end as well.
+        let shifted = session_for(&file, 194, 72, 1);
+        assert_eq!(
+            get_frame(&core, &shifted, 1, "diff", None).err().unwrap(),
+            want
+        );
+        // ...and compute_frame_metrics reports the same.
+        assert_eq!(
+            compute_frame_metrics(&core, &session, 5).err().unwrap(),
+            "reference frame 5 out of range (file has 2 frames)"
+        );
+    }
+
+    #[test]
+    fn get_frame_unknown_and_empty_modes_name_the_mode() {
+        let file = write_i420_fixture(194, 72, &[0]);
+        let session = session_for(&file, 194, 72, 0);
+        let core = clip_core();
+        for mode in ["foo", "", "Diff", "DECODED"] {
+            let err = get_frame(&core, &session, 0, mode, None).err().unwrap();
+            assert_eq!(err, format!("unknown debug YUV display mode: {mode}"));
+        }
+    }
+
+    #[test]
+    fn get_frame_decoded_mode_returns_stream_a_pixels_not_the_reference() {
+        let file = write_i420_fixture(194, 72, &[200]);
+        let session = session_for(&file, 194, 72, 0);
+        let core = clip_core();
+        let frame = get_frame(&core, &session, 0, "decoded", None).unwrap();
+        assert_eq!(frame.descriptor.width, 194);
+        assert_eq!(frame.descriptor.height, 72);
+        assert_eq!(frame.descriptor.y_len, 194 * 72);
+        assert_eq!(frame.bytes.len(), 194 * 72 + 2 * 97 * 36);
+        assert!(frame.bytes[..frame.descriptor.y_len]
+            .iter()
+            .any(|&b| b != 200));
+    }
+
+    #[test]
+    fn diff_and_amplified_against_an_identical_reference_are_flat() {
+        let core = clip_core();
+        let frames = clip_frames_i420(&core, 2);
+        let file = reference_file(&frames);
+        let session = session_for(&file, 194, 72, 0);
+        let diff = get_frame(&core, &session, 1, "diff", None).unwrap();
+        let y_len = 194 * 72;
+        assert_eq!(diff.descriptor.y_len, y_len);
+        assert!(diff.bytes[..y_len].iter().all(|&b| b == 0));
+        assert!(diff.bytes[y_len..].iter().all(|&b| b == 128));
+        let amp = get_frame(&core, &session, 1, "amplified", Some(7)).unwrap();
+        assert!(amp.bytes[..y_len].iter().all(|&b| b == 128));
+        assert!(amp.bytes[y_len..].iter().all(|&b| b == 128));
+    }
+
+    #[test]
+    fn amplified_mode_centers_at_128_scales_and_clamps() {
+        let core = clip_core();
+        let decoded = clip_frames_i420(&core, 1).remove(0);
+        let y_len = 194 * 72;
+        let file = write_i420_fixture(194, 72, &[100]);
+        let session = session_for(&file, 194, 72, 0);
+        for (amplify, factor) in [(None, 1), (Some(0), 1), (Some(1), 1), (Some(3), 3)] {
+            let frame = get_frame(&core, &session, 0, "amplified", amplify).unwrap();
+            let want: Vec<u8> = decoded[..y_len]
+                .iter()
+                .map(|&d| (128 + (d as i32 - 100) * factor).clamp(0, 255) as u8)
+                .collect();
+            assert_eq!(&frame.bytes[..y_len], &want[..], "amplify {amplify:?}");
+            assert!(frame.bytes[y_len..].iter().all(|&b| b == 128));
+        }
+        // A huge factor saturates at both ends (the clip has pixels on both sides of 100).
+        let frame = get_frame(&core, &session, 0, "amplified", Some(100)).unwrap();
+        assert!(frame.bytes[..y_len].contains(&0));
+        assert!(frame.bytes[..y_len].contains(&255));
+        // "diff" is the absolute value, not centered.
+        let diff = get_frame(&core, &session, 0, "diff", None).unwrap();
+        let want: Vec<u8> = decoded[..y_len]
+            .iter()
+            .map(|&d| (d as i32 - 100).unsigned_abs() as u8)
+            .collect();
+        assert_eq!(&diff.bytes[..y_len], &want[..]);
+    }
+
+    #[test]
+    fn diff_amplified_and_metrics_reject_a_reference_of_a_different_size() {
+        let core = clip_core(); // 194x72
+        let file = write_i420_fixture(320, 240, &[128]);
+        let session = session_for(&file, 320, 240, 0);
+        let want = "decoded frame is 194x72 but reference frame (after crop) is 320x240 -- \
+                    load a matching-resolution reference or adjust crop";
+        for mode in ["diff", "amplified"] {
+            assert_eq!(
+                get_frame(&core, &session, 0, mode, None).err().unwrap(),
+                want
+            );
+        }
+        assert_eq!(
+            compute_frame_metrics(&core, &session, 0).err().unwrap(),
+            want
+        );
+        // Same width, different height is a mismatch too (the check is an `||`).
+        let tall = write_i420_fixture(194, 80, &[128]);
+        let session = session_for(&tall, 194, 80, 0);
+        let err = get_frame(&core, &session, 0, "diff", None).err().unwrap();
+        assert!(
+            err.contains("194x72 but reference frame (after crop) is 194x80"),
+            "{err}"
+        );
+        // "decoded" and "reference" modes do not compare, so they still work.
+        assert!(get_frame(&core, &session, 0, "decoded", None).is_ok());
+        assert!(get_frame(&core, &session, 0, "reference", None).is_ok());
+    }
+
+    #[test]
+    fn compute_all_metrics_rejects_a_reference_of_a_different_size() {
+        let core = clip_core();
+        let file = write_i420_fixture(320, 240, &[128, 128]);
+        let session = session_for(&file, 320, 240, 0);
+        let err = compute_all_metrics(&core, &session, &AtomicBool::new(false))
+            .err()
+            .unwrap();
+        match err {
+            FindFirstDiffError::Other(m) => assert!(
+                m.starts_with(
+                    "decoded frame 0 is 194x72 but reference frame (after crop) is 320x240"
+                ),
+                "{m}"
+            ),
+            FindFirstDiffError::Cancelled => panic!("not cancelled"),
+        }
+    }
+
+    #[test]
+    fn find_first_diff_not_found_checks_every_frame() {
+        let core = clip_core();
+        let frames = clip_frames_i420(&core, CLIP_FRAMES);
+        let file = reference_file(&frames);
+        let session = session_for(&file, 194, 72, 0);
+        let result = find_first_diff(&core, &session, &AtomicBool::new(false)).unwrap();
+        assert_eq!(result, (None, CLIP_FRAMES));
+    }
+
+    #[test]
+    fn find_first_diff_reports_the_first_mismatched_frame_and_stops() {
+        let core = clip_core();
+        let mut frames = clip_frames_i420(&core, CLIP_FRAMES);
+        for bad in [6, 8] {
+            frames[bad][0] ^= 0x10; // first luma sample
+        }
+        let file = reference_file(&frames);
+        let session = session_for(&file, 194, 72, 0);
+        let result = find_first_diff(&core, &session, &AtomicBool::new(false)).unwrap();
+        assert_eq!(result, (Some(6), 7));
+        // A chroma-only difference is outside the Y-plane comparison.
+        let mut frames = clip_frames_i420(&core, 3);
+        frames[1][194 * 72] ^= 0x10;
+        let file = reference_file(&frames);
+        let session = session_for(&file, 194, 72, 0);
+        let result = find_first_diff(&core, &session, &AtomicBool::new(false)).unwrap();
+        assert_eq!(result, (None, 3));
+    }
+
+    #[test]
+    fn find_first_diff_stops_without_error_when_the_reference_runs_out() {
+        let core = clip_core();
+        let frames = clip_frames_i420(&core, 4);
+        let file = reference_file(&frames);
+        let session = session_for(&file, 194, 72, 0);
+        let result = find_first_diff(&core, &session, &AtomicBool::new(false)).unwrap();
+        assert_eq!(result, (None, 4));
+        // A positive offset shifts which reference frame each decoded frame meets: decoded 0
+        // meets reference 1 (a different frame), so frame 0 mismatches immediately.
+        let shifted = session_for(&file, 194, 72, 1);
+        let result = find_first_diff(&core, &shifted, &AtomicBool::new(false)).unwrap();
+        assert_eq!(result, (Some(0), 1));
+        // A negative offset has no reference for decoded frame 0 at all: nothing is compared.
+        let negative = session_for(&file, 194, 72, -1);
+        let result = find_first_diff(&core, &negative, &AtomicBool::new(false)).unwrap();
+        assert_eq!(result, (None, 0));
+    }
+
+    #[test]
+    fn find_first_diff_without_an_open_stream_is_an_error_not_a_cancel() {
+        let file = write_i420_fixture(194, 72, &[0]);
+        let session = session_for(&file, 194, 72, 0);
+        let err = find_first_diff(&Core::new(), &session, &AtomicBool::new(false))
+            .err()
+            .unwrap();
+        assert!(
+            matches!(&err, FindFirstDiffError::Other(m) if m == "stream A not open"),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn find_first_diff_with_the_cancel_flag_already_set_is_cancelled_immediately() {
+        let core = clip_core();
+        let file = write_i420_fixture(194, 72, &[0]);
+        let session = session_for(&file, 194, 72, 0);
+        let err = find_first_diff(&core, &session, &AtomicBool::new(true))
+            .err()
+            .unwrap();
+        assert!(matches!(err, FindFirstDiffError::Cancelled), "{err:?}");
+        let err = compute_all_metrics(&core, &session, &AtomicBool::new(true))
+            .err()
+            .unwrap();
+        assert!(matches!(err, FindFirstDiffError::Cancelled), "{err:?}");
+    }
+
+    #[test]
+    fn cancelling_between_decoded_frames_stops_the_scan() {
+        let core = clip_core();
+        let flag = AtomicBool::new(false);
+        let mut visited = Vec::new();
+        let result = for_each_decoded_frame(&core, &flag, |index, _| {
+            visited.push(index);
+            if index == 2 {
+                flag.store(true, Ordering::SeqCst);
+            }
+            false
+        });
+        assert!(
+            matches!(result, Err(FindFirstDiffError::Cancelled)),
+            "{result:?}"
+        );
+        assert_eq!(visited, vec![0, 1, 2], "no frame is visited after the flag");
+    }
+
+    #[test]
+    fn cancelling_on_the_last_frame_is_still_reported_as_cancelled() {
+        let core = clip_core();
+        let flag = AtomicBool::new(false);
+        let mut count = 0usize;
+        let result = for_each_decoded_frame(&core, &flag, |index, _| {
+            count = index + 1;
+            if index == CLIP_FRAMES - 1 {
+                flag.store(true, Ordering::SeqCst); // set after the final frame was produced
+            }
+            false
+        });
+        assert_eq!(count, CLIP_FRAMES);
+        assert!(
+            matches!(result, Err(FindFirstDiffError::Cancelled)),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn visit_returning_true_ends_the_scan_without_visiting_more_frames() {
+        let core = clip_core();
+        let mut visited = 0usize;
+        for_each_decoded_frame(&core, &AtomicBool::new(false), |index, _| {
+            visited += 1;
+            index == 3
+        })
+        .unwrap();
+        assert_eq!(visited, 4);
+    }
 }
