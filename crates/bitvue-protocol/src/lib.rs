@@ -66,19 +66,52 @@ impl FrameHeader {
     }
 }
 
-/// Read one frame. `Ok(None)` is a clean end of stream (no byte of a next header arrived).
+/// What [`read_incoming_frame`] found on the wire.
+#[derive(Debug)]
+pub enum Incoming {
+    /// A frame of a kind this protocol version knows.
+    Frame(FrameHeader, Vec<u8>),
+    /// A frame whose kind byte is not one of [`FrameKind`] -- e.g. from a peer on a newer
+    /// protocol. The declared payload has been read and dropped, so the stream is still in step
+    /// and the next frame can be read; `correlation_id` lets the caller answer it.
+    UnknownKind {
+        kind: u8,
+        correlation_id: u32,
+        payload_len: u32,
+    },
+}
+
+/// Read one frame, tolerating an unknown kind byte (see [`Incoming::UnknownKind`]).
+/// `Ok(None)` is a clean end of stream (no byte of a next header arrived).
 ///
 /// The payload buffer grows with the bytes that actually arrive, never with the length the
-/// header claims: a 9-byte header may declare 4 GiB, and the peer is not obliged to send it.
-pub fn read_frame<R: Read>(reader: &mut R) -> io::Result<Option<(FrameHeader, Vec<u8>)>> {
+/// header claims: a 9-byte header may declare 4 GiB, and the peer is not obliged to send it. An
+/// unknown frame's payload is not kept at all -- it is only counted while it is drained.
+pub fn read_incoming_frame<R: Read>(reader: &mut R) -> io::Result<Option<Incoming>> {
     let mut header_buf = [0u8; FRAME_HEADER_LEN];
     match reader.read_exact(&mut header_buf) {
         Ok(()) => {}
         Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
         Err(err) => return Err(err),
     }
-    let header = FrameHeader::decode(&header_buf)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+    let payload_len = u32::from_le_bytes(header_buf[5..9].try_into().unwrap());
+    let header = match FrameHeader::decode(&header_buf) {
+        Ok(header) => header,
+        Err(ProtocolError::UnknownFrameKind(kind)) => {
+            let drained = io::copy(
+                &mut reader.by_ref().take(u64::from(payload_len)),
+                &mut io::sink(),
+            )?;
+            if drained != u64::from(payload_len) {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            return Ok(Some(Incoming::UnknownKind {
+                kind,
+                correlation_id: u32::from_le_bytes(header_buf[1..5].try_into().unwrap()),
+                payload_len,
+            }));
+        }
+    };
     let mut payload = Vec::new();
     reader
         .by_ref()
@@ -87,7 +120,21 @@ pub fn read_frame<R: Read>(reader: &mut R) -> io::Result<Option<(FrameHeader, Ve
     if payload.len() != header.payload_len as usize {
         return Err(io::ErrorKind::UnexpectedEof.into());
     }
-    Ok(Some((header, payload)))
+    Ok(Some(Incoming::Frame(header, payload)))
+}
+
+/// Read one frame. `Ok(None)` is a clean end of stream (no byte of a next header arrived); an
+/// unknown kind byte is an `InvalidData` error. A reader that must survive a peer's unknown
+/// frame uses [`read_incoming_frame`] instead.
+pub fn read_frame<R: Read>(reader: &mut R) -> io::Result<Option<(FrameHeader, Vec<u8>)>> {
+    match read_incoming_frame(reader)? {
+        None => Ok(None),
+        Some(Incoming::Frame(header, payload)) => Ok(Some((header, payload))),
+        Some(Incoming::UnknownKind { kind, .. }) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            ProtocolError::UnknownFrameKind(kind).to_string(),
+        )),
+    }
 }
 
 /// Write one frame (header, payload, flush).
@@ -278,6 +325,38 @@ mod tests {
         let mut input = io::Cursor::new(frame_bytes(9, 1, 0, b""));
         let err = read_frame(&mut input).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn an_unknown_kind_is_drained_so_the_next_frame_still_reads() {
+        let mut wire = frame_bytes(9, 7, 3, b"abc");
+        write_frame(&mut wire, FrameKind::Control, 8, b"{}").unwrap();
+        let mut input = io::Cursor::new(wire);
+        match read_incoming_frame(&mut input).unwrap().unwrap() {
+            Incoming::UnknownKind {
+                kind,
+                correlation_id,
+                payload_len,
+            } => assert_eq!((kind, correlation_id, payload_len), (9, 7, 3)),
+            other => panic!("{other:?}"),
+        }
+        match read_incoming_frame(&mut input).unwrap().unwrap() {
+            Incoming::Frame(h, p) => {
+                assert_eq!(
+                    (h.kind, h.correlation_id, p.as_slice()),
+                    (FrameKind::Control, 8, &b"{}"[..])
+                )
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(read_incoming_frame(&mut input).unwrap().is_none());
+    }
+
+    #[test]
+    fn an_unknown_kind_with_a_short_body_is_an_error_and_never_allocates_the_declared_size() {
+        let mut input = io::Cursor::new(frame_bytes(9, 7, u32::MAX, b"abc"));
+        let err = read_incoming_frame(&mut input).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
     }
 
     #[test]

@@ -11,7 +11,7 @@
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 
-use bitvue_protocol::{FrameHeader, FrameKind, Request, Response, FRAME_HEADER_LEN};
+use bitvue_protocol::{FrameHeader, FrameKind, Request, Response, WireErrorCode, FRAME_HEADER_LEN};
 
 fn write_request<W: Write>(writer: &mut W, id: u32, method: &str, params: serde_json::Value) {
     let request = Request {
@@ -177,6 +177,83 @@ fn all_in_flight_responses_arrive_even_when_stdin_closes_immediately_after() {
 /// the real AV1 fixture takes far longer) is answered with a deadline error by the real process,
 /// the sidecar keeps serving afterwards, and it still exits cleanly on stdin EOF even though the
 /// abandoned worker may still be running.
+/// #570: a control frame whose body is not a request used to be dropped without a word (the
+/// caller waited forever), and a frame with an unknown kind byte ended the whole process. Each is
+/// now answered with `INVALID_DATA` under the frame header's correlation id, and the sidecar goes
+/// on serving.
+#[test]
+fn a_frame_that_is_not_a_request_is_answered_with_invalid_data_and_the_sidecar_stays_alive() {
+    let bin = env!("CARGO_BIN_EXE_bitvue-sidecar");
+    let mut child = Command::new(bin)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("failed to spawn bitvue-sidecar binary");
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    // Replies come through a channel so that a dropped frame fails the test after a timeout
+    // instead of blocking it (and CI) forever, which is exactly the bug this guards.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut header_buf = [0u8; FRAME_HEADER_LEN];
+        while stdout.read_exact(&mut header_buf).is_ok() {
+            let header = FrameHeader::decode(&header_buf).unwrap();
+            let mut payload = vec![0u8; header.payload_len as usize];
+            if stdout.read_exact(&mut payload).is_err() || tx.send((header, payload)).is_err() {
+                break;
+            }
+        }
+    });
+    let next_reply = |what: String| {
+        rx.recv_timeout(std::time::Duration::from_secs(20))
+            .unwrap_or_else(|_| panic!("no reply within 20s for {what}: dropped or process gone"))
+    };
+
+    let bad_frames: [(u8, &[u8]); 7] = [
+        (0, b"{{{{"),
+        (0, br#"{"id":7}"#),
+        (0, b"[1,2,3]"),
+        (0, b"null"),
+        (0, b""),
+        (0, br#"{"id":99999999999,"method":"hello","params":{}}"#),
+        (9, b"abc"),
+    ];
+    for (n, (kind, body)) in bad_frames.iter().enumerate() {
+        let cid = 100 + n as u32;
+        stdin.write_all(&[*kind]).unwrap();
+        stdin.write_all(&cid.to_le_bytes()).unwrap();
+        stdin.write_all(&(body.len() as u32).to_le_bytes()).unwrap();
+        stdin.write_all(body).unwrap();
+        stdin.flush().unwrap();
+
+        let (header, payload) = next_reply(format!("bad frame {n}"));
+        assert_eq!(header.kind, FrameKind::Control, "frame {n}");
+        assert_eq!(header.correlation_id, cid, "frame {n}");
+        let response: Response = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(response.id, cid, "frame {n}");
+        assert!(!response.ok, "frame {n}: {response:?}");
+        let error = response.error.unwrap();
+        assert_eq!(error.code, WireErrorCode::InvalidData, "frame {n}");
+        assert!(!error.message.is_empty(), "frame {n}");
+    }
+
+    // Still alive and in step with the stream: a real request after all seven is answered.
+    write_request(
+        &mut stdin,
+        1,
+        "hello",
+        serde_json::json!({"client_version": "0.1.0-smoke"}),
+    );
+    let (header, body) = next_reply("the final hello".to_string());
+    assert_eq!(header.correlation_id, 1);
+    let response: Response = serde_json::from_slice(&body).unwrap();
+    assert!(response.ok, "hello failed: {response:?}");
+
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}
+
 #[test]
 fn request_past_its_deadline_gets_an_error_and_the_sidecar_stays_alive() {
     let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/../../test_data/av1_test.ivf");
