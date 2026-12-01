@@ -441,6 +441,37 @@ fn test_track_duration() {
     assert_eq!(track.duration_seconds(), 10.0);
 }
 
+/// `ctts` entries are run lengths, so one entry's `sample_count` -- a bare `u32` -- must not be
+/// trusted: a few bytes in a real file used to make `parse_mp4` push billions of offsets (#571).
+#[test]
+fn a_ctts_entry_claiming_billions_of_samples_is_an_error_not_an_allocation() {
+    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    let path = std::path::Path::new(&manifest_dir)
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("test_data/sample_h264.mp4");
+    let original = std::fs::read(&path).expect("fixture sample_h264.mp4");
+    assert!(bitvue_formats::mp4::parse_mp4(&original).is_ok());
+
+    // Entry 21's `sample_count` (the file's ctts box holds 58 entries of 8 bytes each).
+    let ctts = original.windows(4).position(|w| w == b"ctts").unwrap() - 4;
+    let entry_count = u32::from_be_bytes(original[ctts + 12..ctts + 16].try_into().unwrap());
+    assert!(
+        entry_count > 21,
+        "fixture changed: {entry_count} ctts entries"
+    );
+    let sample_count_at = ctts + 16 + 8 * 20;
+    for claimed in [0xFFFF_FFFFu32, 0x00FF_FFFF, 100_001] {
+        let mut bomb = original.clone();
+        bomb[sample_count_at..sample_count_at + 4].copy_from_slice(&claimed.to_be_bytes());
+        let err = bitvue_formats::mp4::parse_mp4(&bomb)
+            .expect_err(&format!("sample_count {claimed} was accepted"));
+        assert!(err.to_string().contains("exceeds maximum"), "{err}");
+    }
+}
+
 #[test]
 fn test_real_mp4_sample_extraction() {
     // Test real MP4 sample extraction to verify the chunk offset fix

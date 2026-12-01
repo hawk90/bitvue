@@ -1056,10 +1056,21 @@ fn parse_ctts(
             raw as i32
         };
 
-        // Expand the offsets for each sample
-        for _ in 0..sample_count {
-            info.composition_offsets.push(sample_offset);
+        // An entry is a run length: a `u32` here can ask for 4 billion offsets (16 GB) from a few
+        // bytes of file. Bound the running total, across every `ctts` box, by the same limit the
+        // sample tables use. A cap per entry would be wrong: a stream whose samples all share one
+        // offset is a single legitimate entry as long as the whole track.
+        let total = info
+            .composition_offsets
+            .len()
+            .saturating_add(sample_count as usize);
+        if total > MAX_TOTAL_SAMPLES {
+            return Err(BitvueError::InvalidData(format!(
+                "ctts sample count {} exceeds maximum allowed {}",
+                total, MAX_TOTAL_SAMPLES
+            )));
         }
+        info.composition_offsets.resize(total, sample_offset);
     }
 
     Ok(())
@@ -1975,6 +1986,31 @@ mod box_tests {
         invalid(r, "Entry count");
         let (r, _) = run(&full(b"ctts", 0, &be(&[1, 1])), parse_ctts);
         assert!(r.is_err());
+    }
+
+    #[test]
+    fn ctts_bounds_the_running_total_not_the_single_entry() {
+        let max = MAX_TOTAL_SAMPLES as u32;
+        // One entry as long as the whole track is legitimate (the samples share one offset).
+        let (r, i) = run(
+            &full(b"ctts", 0, &[be(&[1]), be(&[max, 5])].concat()),
+            parse_ctts,
+        );
+        r.unwrap();
+        assert_eq!(i.composition_offsets.len(), MAX_TOTAL_SAMPLES);
+        assert!(i.composition_offsets.iter().all(|&o| o == 5));
+
+        // One sample more, in a single entry or spread over several, is rejected -- and a
+        // 4-billion-sample entry is rejected before anything is allocated for it.
+        for body in [
+            [be(&[1]), be(&[max + 1, 0])].concat(),
+            [be(&[2]), be(&[max, 0]), be(&[1, 0])].concat(),
+            [be(&[1]), be(&[u32::MAX, 0])].concat(),
+        ] {
+            let (r, i) = run(&full(b"ctts", 0, &body), parse_ctts);
+            invalid(r, "exceeds maximum");
+            assert!(i.composition_offsets.len() <= MAX_TOTAL_SAMPLES);
+        }
     }
 
     #[test]
