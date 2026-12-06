@@ -124,7 +124,7 @@ function VirtualizedThumbnailsView({
       const isForward = targetFrame.frame_index > sourceFrame.frame_index;
       const fanSpacing = 6;
       const fannedSourceX =
-        sourcePos.centerX + (isForward ? 1 : -1) * slotIndex * fanSpacing;
+        sourcePos.centerX + (isForward ? -1 : 1) * slotIndex * fanSpacing;
       const sourceBottom = sourcePos.bottom ?? 0;
       const targetBottom = targetPos.bottom ?? 0;
       return `M ${fannedSourceX} ${sourceBottom} L ${fannedSourceX} ${sourceBottom + verticalOffset} L ${targetPos.centerX} ${targetBottom + verticalOffset} L ${targetPos.centerX} ${targetBottom}`;
@@ -261,7 +261,10 @@ function VirtualizedThumbnailsView({
                   This background chip (same width estimate as the label's monospace char count)
                   hides that segment behind the label instead, a standard labeled-edge technique. */}
                   <rect
-                    x={arrow.sourceX - (arrow.label.length * 5.5 + 6) / 2}
+                    x={
+                      (arrow.labelX ?? arrow.sourceX) -
+                      (arrow.label.length * 5.5 + 6) / 2
+                    }
                     y={arrow.labelY - 7}
                     width={arrow.label.length * 5.5 + 6}
                     height={14}
@@ -270,7 +273,7 @@ function VirtualizedThumbnailsView({
                     visibility={renderVisibility}
                   />
                   <text
-                    x={arrow.sourceX}
+                    x={arrow.labelX ?? arrow.sourceX}
                     y={arrow.labelY}
                     fill={arrow.color}
                     fontSize="9"

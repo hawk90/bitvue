@@ -221,9 +221,10 @@ describe("usePreRenderedArrows", () => {
     const toOne = arrows.find((a) => a.targetFrameIndex === 1)!;
     const toNine = arrows.find((a) => a.targetFrameIndex === 9)!;
 
-    // The two backward refs still stack against each other (ordinals 0, 1).
-    expect(toZero.slotIndex).toBe(0);
-    expect(toOne.slotIndex).toBe(1);
+    // The two backward refs still stack against each other, nearest target on the shallowest lane
+    // (frame 1 is 4 away from frame 5, frame 0 is 5 away).
+    expect(toOne.slotIndex).toBe(0);
+    expect(toZero.slotIndex).toBe(1);
     // The lone forward ref starts its own stack at 0, not 2 -- it isn't piled on top of the
     // backward group.
     expect(toNine.slotIndex).toBe(0);
@@ -231,6 +232,42 @@ describe("usePreRenderedArrows", () => {
     // Deepest group is the 2-deep backward stack, so maxStackDepth is 2, not 3.
     expect(latest!.maxStackDepth).toBe(2);
 
+    vi.useRealTimers();
+  });
+
+  it("nests lanes nearest-first with deeper lanes taking off farther from the travel direction, and puts the label at the midpoint of the horizontal run", async () => {
+    vi.useFakeTimers();
+    // Slot order deliberately NOT distance order: slot 0 -> frame 0 (farthest), slot 1 -> 4, slot 2 -> 2.
+    const frames: FrameInfoBase[] = [
+      { frame_index: 0, frame_type: "I", size: 100 },
+      { frame_index: 2, frame_type: "P", size: 100 },
+      { frame_index: 4, frame_type: "P", size: 100 },
+      { frame_index: 6, frame_type: "P", size: 100, ref_frames: [0, 4, 2] },
+    ];
+    let latest: ReturnType<typeof usePreRenderedArrows> | null = null;
+    const { container } = render(
+      <TestHarness frames={frames} onResult={(r) => (latest = r)} />,
+    );
+    stubFrameRects(container);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150);
+    });
+    const arrows = latest!.allArrowData
+      .filter((a) => a.sourceFrameIndex === 6)
+      .sort((a, b) => a.slotIndex - b.slotIndex);
+    // Nearest target first.
+    expect(arrows.map((a) => a.targetFrameIndex)).toEqual([4, 2, 0]);
+    // Backward lines run left, so a deeper lane must take off to the RIGHT of every shallower
+    // one (otherwise a shallow line's horizontal run crosses a deeper line's vertical drop).
+    for (let i = 1; i < arrows.length; i++) {
+      expect(arrows[i].sourceX).toBeGreaterThan(arrows[i - 1].sourceX);
+      expect(arrows[i].labelY).toBeGreaterThan(arrows[i - 1].labelY);
+    }
+    // Label sits halfway along the horizontal run.
+    arrows.forEach((a) => {
+      const targetX = Number(a.pathData.split(" ").slice(-2)[0]);
+      expect(a.labelX).toBeCloseTo((a.sourceX + targetX) / 2);
+    });
     vi.useRealTimers();
   });
 });
