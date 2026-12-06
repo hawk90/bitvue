@@ -206,32 +206,29 @@ impl<T, const N: usize> InlinedVector<T, N> {
     /// Panics if heap allocation fails (out of memory or capacity overflow).
     pub fn push(&mut self, item: T) {
         let idx = self.len;
-        if idx < N {
-            // Store inline
-            // SAFETY: idx < N is checked, so we're writing within inline storage bounds
-            unsafe {
-                let ptr = self.inline.as_mut_ptr() as *mut T;
-                ptr.add(idx).write(item);
-            }
-            self.len += 1;
-        } else {
-            // Need heap storage - must succeed before proceeding
-            if self.heap_ptr.is_null() {
+        // Whether elements live inline or on the heap is decided by `is_inline()`, not by
+        // `idx < N`: after `try_reserve` moved a vector with `len < N` to the heap, `idx < N`
+        // is still true but `as_ptr()` points at the heap, so writing to the inline buffer
+        // would store the element where it is never read.
+        if self.is_inline() {
+            if idx >= N {
+                // Need heap storage - must succeed before proceeding
                 if let Err(e) = self.allocate_heap_checked() {
                     panic!("Failed to allocate heap storage: {:?}", e);
                 }
-            } else if idx >= self.heap_cap {
-                if let Err(e) = self.grow_heap_checked() {
-                    panic!("Failed to grow heap storage: {:?}", e);
-                }
             }
-            // SAFETY: At this point, heap_ptr is non-null and idx < heap_cap,
-            // so we're writing within valid heap bounds
-            unsafe {
-                self.heap_ptr.add(idx).write(item);
+        } else if idx >= self.heap_cap {
+            if let Err(e) = self.grow_heap_checked() {
+                panic!("Failed to grow heap storage: {:?}", e);
             }
-            self.len += 1;
         }
+        // SAFETY: `as_mut_ptr()` points at the active storage (inline or heap) and `idx` is
+        // below its capacity: inline when `idx < N`, otherwise the heap was just allocated or
+        // grown to hold it.
+        unsafe {
+            self.as_mut_ptr().add(idx).write(item);
+        }
+        self.len += 1;
     }
 
     /// Allocates heap storage and moves inline elements.
@@ -258,8 +255,10 @@ impl<T, const N: usize> InlinedVector<T, N> {
             // If the element move loop panics, the guard ensures the allocation is freed
             let guard = AllocationGuard::new(ptr as *mut u8, layout);
 
-            // Move inline elements to heap
-            for i in 0..N {
+            // Move inline elements to heap. Only the first `len` inline slots are initialized
+            // (`try_reserve` can get here with `len < N`), so reading all `N` would read
+            // uninitialized memory.
+            for i in 0..self.len {
                 let src = (self.inline.as_ptr() as *const T).add(i);
                 let dst = (guard.ptr as *mut T).add(i);
                 dst.write(src.read());
@@ -954,6 +953,31 @@ mod tests {
         let mut vec = InlinedVector::<i32, 2>::new();
         assert!(vec.try_reserve(1).is_ok());
         assert!(vec.try_reserve(10).is_ok());
+    }
+
+    #[test]
+    fn test_try_reserve_moves_only_initialized_elements() {
+        // len (1) < N (4): the other 3 inline slots are uninitialized and must not be read.
+        // A non-Copy element type makes a read of uninitialized slots a real bug under Miri.
+        let mut vec = InlinedVector::<String, 4>::new();
+        vec.push(String::from("a"));
+        assert!(vec.is_inline());
+
+        assert!(vec.try_reserve(10).is_ok());
+
+        assert!(!vec.is_inline());
+        assert_eq!(vec.len(), 1);
+        assert_eq!(vec[0], "a");
+        vec.push(String::from("b"));
+        assert_eq!(&vec[..], ["a", "b"]);
+    }
+
+    #[test]
+    fn test_try_reserve_empty_inline_vector() {
+        let mut vec = InlinedVector::<String, 4>::new();
+        assert!(vec.try_reserve(10).is_ok());
+        assert!(!vec.is_inline());
+        assert!(vec.is_empty());
     }
 
     #[test]
