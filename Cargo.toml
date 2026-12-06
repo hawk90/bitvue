@@ -84,7 +84,7 @@ parking_lot = "0.13.0"
 rayon = "1.12.0"
 
 # Decoding
-dav1d = "0.12.0"
+dav1d = "0.12.1"
 
 # Image processing
 image = "0.25.10"
