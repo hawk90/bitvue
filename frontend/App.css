@@ -60,6 +60,13 @@ body {
   -webkit-app-region: drag;
 }
 
+/* Traffic lights are hidden in fullscreen, so the spacer behind them is just an empty band. */
+@media (display-mode: fullscreen) {
+  .mac-titlebar-spacer {
+    display: none;
+  }
+}
+
 .app-container {
   flex: 1;
   display: flex;
