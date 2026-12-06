@@ -82,6 +82,7 @@
   "overrides": {
     "@typescript-eslint/typescript-estree": {
       "minimatch": "^11.0.1"
-    }
+    },
+    "cross-spawn": "^7.1.2"
   }
 }
