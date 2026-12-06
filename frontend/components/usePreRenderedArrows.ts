@@ -17,6 +17,8 @@ export interface ArrowData {
   pathData: string;
   sourceX: number;
   sourceY: number;
+  /** Midpoint of the line's horizontal run: the label is drawn there, breaking the line. */
+  labelX: number;
   labelY: number;
 }
 
@@ -193,7 +195,15 @@ export function usePreRenderedArrows({
       // above) rather than as one shared counter.
       let backwardOrdinal = 0;
       let forwardOrdinal = 0;
-      slotsByTarget.forEach((slotIndices, refIdx) => {
+      // Nearest target first within each direction: the nearest gets the shallowest lane and the
+      // farthest the deepest. With the takeoff fan below (deeper lane takes off farther from the
+      // travel direction) this makes the lines nest, so none of them cross.
+      const targetsNearestFirst = [...slotsByTarget.entries()].sort(
+        (a, b) =>
+          Math.abs(a[0] - frame.frame_index) -
+          Math.abs(b[0] - frame.frame_index),
+      );
+      targetsNearestFirst.forEach(([refIdx, slotIndices]) => {
         const targetPos = framePositions.get(refIdx);
         if (!targetPos) return; // target frame isn't mounted in the current (possibly
         // virtualized) window -- see VirtualizedThumbnailsView's window-widening for the fix that
@@ -246,9 +256,10 @@ export function usePreRenderedArrows({
         // each line is already leaning the way it's about to turn.
         const fanSpacing = 6;
         const sourceX =
-          sourcePos.centerX + (isForward ? 1 : -1) * arrowOrdinal * fanSpacing;
+          sourcePos.centerX + (isForward ? -1 : 1) * arrowOrdinal * fanSpacing;
         const sourceY = sourcePos.bottom ?? sourcePos.top;
         const labelY = sourceY + verticalOffset;
+        const labelX = (sourceX + targetPos.centerX) / 2;
 
         arrows.push({
           sourceFrameIndex: frame.frame_index,
@@ -259,6 +270,7 @@ export function usePreRenderedArrows({
           pathData,
           sourceX,
           sourceY,
+          labelX,
           labelY,
         });
         if (isForward) {

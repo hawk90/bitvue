@@ -247,7 +247,7 @@ export const BPyramidTimeline = forwardRef<
         const isForward = targetFrame.frame_index > sourceFrame.frame_index;
         const fanSpacing = 6;
         const fannedSourceX =
-          sourcePos.centerX + (isForward ? 1 : -1) * slotIndex * fanSpacing;
+          sourcePos.centerX + (isForward ? -1 : 1) * slotIndex * fanSpacing;
         const sourceBottom = sourcePos.bottom ?? sourcePos.top;
         const targetBottom = targetPos.bottom ?? targetPos.top;
         return `M ${fannedSourceX} ${sourceBottom} L ${fannedSourceX} ${sourceBottom + verticalOffset} L ${targetPos.centerX} ${targetBottom + verticalOffset} L ${targetPos.centerX} ${targetBottom}`;
@@ -400,7 +400,7 @@ export const BPyramidTimeline = forwardRef<
                     />
                     {/* Slot label at the start of the arrow */}
                     <text
-                      x={arrow.sourceX}
+                      x={arrow.labelX ?? arrow.sourceX}
                       y={arrow.labelY}
                       fill={arrow.color}
                       fontSize="7"
@@ -408,7 +408,7 @@ export const BPyramidTimeline = forwardRef<
                       fontWeight="600"
                       opacity={opacity}
                       visibility={showLabel ? "visible" : "hidden"}
-                      textAnchor="start"
+                      textAnchor="middle"
                       dominantBaseline="middle"
                     >
                       {arrow.label}

@@ -73,7 +73,7 @@ function ThumbnailsView({
       const isForward = targetFrame.frame_index > sourceFrame.frame_index;
       const fanSpacing = 6;
       const fannedSourceX =
-        sourcePos.centerX + (isForward ? 1 : -1) * slotIndex * fanSpacing;
+        sourcePos.centerX + (isForward ? -1 : 1) * slotIndex * fanSpacing;
       // ㄷ-shaped path: down from source, then horizontal, then up to target
       // Use default values for bottom position in case DOM elements are not rendered
       const sourceBottom = sourcePos.bottom ?? 0;
@@ -210,7 +210,10 @@ function ThumbnailsView({
                   strikethrough. Hides that segment behind the label instead, a standard
                   labeled-edge technique. */}
                   <rect
-                    x={arrow.sourceX - (arrow.label.length * 5.5 + 6) / 2}
+                    x={
+                      (arrow.labelX ?? arrow.sourceX) -
+                      (arrow.label.length * 5.5 + 6) / 2
+                    }
                     y={arrow.labelY - 7}
                     width={arrow.label.length * 5.5 + 6}
                     height={14}
@@ -220,7 +223,7 @@ function ThumbnailsView({
                   />
                   {/* Slot label at the start of the arrow */}
                   <text
-                    x={arrow.sourceX}
+                    x={arrow.labelX ?? arrow.sourceX}
                     y={arrow.labelY}
                     fill={arrow.color}
                     fontSize="9"
