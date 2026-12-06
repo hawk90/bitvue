@@ -116,7 +116,7 @@
     "@electron/universal": {
       "minimatch": "^11.0.1",
       "dir-compare": {
-        "minimatch": "^3.0.5"
+        "minimatch": "^11.0.8"
       }
     },
     "node-gyp": {
