@@ -154,6 +154,7 @@
 .timeline-thumb.selected {
   opacity: 1;
   outline: 2px solid var(--text-bright, #fff);
+  outline-offset: -2px; /* draw inside the bar: an outer outline made the selected bar look larger */
   z-index: 1;
 }
 
