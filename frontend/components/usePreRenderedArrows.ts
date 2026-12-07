@@ -56,6 +56,10 @@ export type PathCalculator = (
 
 interface UsePreRenderedArrowsProps {
   containerRef: React.RefObject<HTMLDivElement | null>;
+  /** Element whose padding box the arrow SVG is absolutely positioned in, i.e. the origin of the
+   * SVG's coordinates. Defaults to `containerRef`. Needed when the SVG sits in a different
+   * element from the one the frames are queried in (#702: B-Pyramid). */
+  originRef?: React.RefObject<HTMLElement | null>;
   frames: FrameInfoBase[];
   getFrameTypeColor: (frameType: string) => string;
   calculatePath: PathCalculator;
@@ -69,6 +73,44 @@ interface UsePreRenderedArrowsProps {
    * as the window scrolls (previously-measured elements unmount, newly-visible ones never get
    * measured). Omit for non-virtualized views, which keep the original mount-once behavior. */
   recalcKey?: string | number;
+}
+
+/**
+ * `el`'s border-box offset from `origin`'s padding box, in layout pixels: unaffected by scrolling
+ * and by transforms (the thumbnail strip's `scaleX` zoom), unlike `getBoundingClientRect()`.
+ * `el.offsetLeft` alone is relative to `el.offsetParent`, which is `origin` only when nothing
+ * positioned sits between them (#702: B-Pyramid's circles are inside a positioned track row, so
+ * every arrow was drawn the width of the level-label column too far left).
+ */
+export function offsetWithin(
+  el: HTMLElement,
+  origin: HTMLElement,
+): { left: number; top: number } {
+  if (el.offsetParent === origin) {
+    return { left: el.offsetLeft, top: el.offsetTop };
+  }
+  const fromPage = (start: HTMLElement) => {
+    let left = 0;
+    let top = 0;
+    let cur: HTMLElement | null = start;
+    while (cur) {
+      left += cur.offsetLeft;
+      top += cur.offsetTop;
+      const parent = cur.offsetParent as HTMLElement | null;
+      if (parent) {
+        left += parent.clientLeft;
+        top += parent.clientTop;
+      }
+      cur = parent;
+    }
+    return { left, top };
+  };
+  const a = fromPage(el);
+  const o = fromPage(origin);
+  return {
+    left: a.left - o.left - origin.clientLeft,
+    top: a.top - o.top - origin.clientTop,
+  };
 }
 
 /**
@@ -99,6 +141,7 @@ function getSlotLabel(frame: FrameInfoBase, slotIdx: number): string {
  */
 export function usePreRenderedArrows({
   containerRef,
+  originRef,
   frames,
   getFrameTypeColor,
   calculatePath,
@@ -132,9 +175,9 @@ export function usePreRenderedArrows({
     const arrows: ArrowData[] = [];
     const framePositions = new Map<number, ArrowPosition>();
 
-    // Measure frame positions. Deliberately `offsetLeft`/`offsetTop` (position relative to
-    // `container`, the nearest positioned ancestor -- `.filmstrip-thumbnails` is `position:
-    // relative` and each `.filmstrip-frame` is its direct child), NOT
+    const origin = originRef?.current ?? container;
+    // Measure frame positions. Deliberately offset-based (`offsetWithin`: position relative to
+    // `origin`, where the arrow SVG is positioned), NOT
     // `getBoundingClientRect()`-based viewport math. `getBoundingClientRect()` is
     // scroll-POSITION-relative (viewport-visible coordinates) -- fine for two elements measured
     // at the same instant when both happen to be on-screen, but breaks down the moment a target
@@ -151,10 +194,11 @@ export function usePreRenderedArrows({
       ) as HTMLElement;
       if (!el) return;
 
+      const { left, top } = offsetWithin(el, origin);
       const pos: ArrowPosition = {
-        centerX: el.offsetLeft + el.offsetWidth / 2,
-        top: el.offsetTop,
-        bottom: el.offsetTop + el.offsetHeight,
+        centerX: left + el.offsetWidth / 2,
+        top,
+        bottom: top + el.offsetHeight,
       };
 
       framePositions.set(frame.frame_index, pos);
@@ -290,7 +334,14 @@ export function usePreRenderedArrows({
     // however deep the taller of the two gets, not their sum.
     const maxStackDepth = Math.max(maxBackwardOrdinal, maxForwardOrdinal) + 1;
     return { arrows, maxStackDepth };
-  }, [containerRef, frames, getFrameTypeColor, calculatePath, lanes]);
+  }, [
+    containerRef,
+    originRef,
+    frames,
+    getFrameTypeColor,
+    calculatePath,
+    lanes,
+  ]);
 
   /**
    * One-time calculation of arrow paths from DOM positions

@@ -12,6 +12,7 @@ import { describe, it, expect, vi } from "vitest";
 import { act, render } from "@testing-library/react";
 import { useRef } from "react";
 import {
+  offsetWithin,
   usePreRenderedArrows,
   type ArrowPosition,
   type PathCalculator,
@@ -318,5 +319,52 @@ describe("usePreRenderedArrows", () => {
       expect(a.labelX).toBeCloseTo((a.sourceX + targetX) / 2);
     });
     vi.useRealTimers();
+  });
+});
+
+describe("offsetWithin (#702)", () => {
+  // jsdom has no layout: build the offsetParent chain by hand.
+  const box = (
+    offsetLeft: number,
+    offsetTop: number,
+    offsetParent: HTMLElement | null,
+    clientLeft = 0,
+    clientTop = 0,
+  ) => {
+    const el = document.createElement("div");
+    Object.defineProperties(el, {
+      offsetLeft: { value: offsetLeft },
+      offsetTop: { value: offsetTop },
+      offsetParent: { value: offsetParent },
+      clientLeft: { value: clientLeft },
+      clientTop: { value: clientTop },
+    });
+    return el;
+  };
+
+  it("is the element's own offset when the origin is its offsetParent", () => {
+    const origin = box(16, 30, null);
+    const el = box(168, 4, origin);
+    expect(offsetWithin(el, origin)).toEqual({ left: 168, top: 4 });
+  });
+
+  it("adds the positioned rows between the element and the origin (B-Pyramid track)", () => {
+    // origin = .bpyramid-levels; track row starts after the 46px level-label column, 20px down
+    // per level row; the circle sits 168px into the track.
+    const page = box(0, 0, null);
+    const origin = box(16, 120, page);
+    const track = box(46, 20, origin);
+    const circle = box(168, 0, track);
+    expect(offsetWithin(circle, origin)).toEqual({ left: 214, top: 20 });
+  });
+
+  it("counts the borders of the positioned ancestors in between, not the origin's own", () => {
+    const page = box(0, 0, null);
+    const origin = box(10, 10, page, 3, 3);
+    const track = box(46, 20, origin, 2, 1);
+    const circle = box(5, 5, track);
+    // circle -> track padding edge (5) + track border (2) + track offset (46) from origin's
+    // padding edge.
+    expect(offsetWithin(circle, origin)).toEqual({ left: 53, top: 26 });
   });
 });
