@@ -7,6 +7,7 @@
  */
 
 import { useRef, useEffect, useState, useCallback } from "react";
+import { type ArrowLanes, laneOffset } from "./arrowLanes";
 
 export interface ArrowData {
   sourceFrameIndex: number;
@@ -58,6 +59,9 @@ interface UsePreRenderedArrowsProps {
   frames: FrameInfoBase[];
   getFrameTypeColor: (frameType: string) => string;
   calculatePath: PathCalculator;
+  /** Lanes `calculatePath` draws each slot's horizontal segment on; labels are placed on the same
+   * lane (see `arrowLanes.ts`). */
+  lanes: ArrowLanes;
   enabled: boolean;
   /** Value that, when changed, forces arrows to be recalculated even though `frames` itself is
    * the same reference -- needed for virtualized views where only a sliding window of frames is
@@ -98,6 +102,7 @@ export function usePreRenderedArrows({
   frames,
   getFrameTypeColor,
   calculatePath,
+  lanes,
   enabled,
   recalcKey,
 }: UsePreRenderedArrowsProps) {
@@ -239,12 +244,10 @@ export function usePreRenderedArrows({
         // slot's label in a shared band only spacingPerSlot/2 (6px) apart, misaligned with -- and
         // overlapping -- every line but its own (found via real interactive testing, not just a
         // screenshot: reported as "line and label don't line up at all" after clicking a 3rd
-        // reference-bearing frame). Matching the same `verticalOffset` here gives each label the
-        // full spacingPerSlot (12px) separation its own line already has. Uses `arrowOrdinal`
-        // (this frame's unique-target index), matching what `calculatePath` above was given.
-        const baseOffset = 30;
-        const spacingPerSlot = 12;
-        const verticalOffset = baseOffset + arrowOrdinal * spacingPerSlot;
+        // reference-bearing frame). The caller's `lanes` (the same ones its `calculatePath`
+        // draws on, see `arrowLanes.ts`) gives each label its own line's offset. Uses
+        // `arrowOrdinal` (this frame's unique-target index), matching what `calculatePath` was given.
+        const verticalOffset = laneOffset(lanes, arrowOrdinal);
         // Fan the takeoff point out from the source frame's center instead of every stacked
         // line sharing the exact same X -- previously all of a frame's arrows (up to 7 for AV1)
         // dropped straight down from one shared pixel before turning, reading as a single thick
@@ -287,7 +290,7 @@ export function usePreRenderedArrows({
     // however deep the taller of the two gets, not their sum.
     const maxStackDepth = Math.max(maxBackwardOrdinal, maxForwardOrdinal) + 1;
     return { arrows, maxStackDepth };
-  }, [containerRef, frames, getFrameTypeColor, calculatePath]);
+  }, [containerRef, frames, getFrameTypeColor, calculatePath, lanes]);
 
   /**
    * One-time calculation of arrow paths from DOM positions

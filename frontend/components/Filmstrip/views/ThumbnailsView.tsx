@@ -16,13 +16,12 @@ import {
   FrameInfoBase,
 } from "../../usePreRenderedArrows";
 import { getFrameTypeColor } from "../../../types/video";
-
-// Shared with `calculateThumbnailPath` (draws each stacked line's turn point at
-// `sourceBottom + ARROW_BASE_OFFSET + slotIndex * ARROW_SPACING_PER_SLOT`) and with the
-// `arrowAreaHeight` reservation below -- keeping one source of truth for both means the reserved
-// space and the actual line positions can never drift apart.
-const ARROW_BASE_OFFSET = 30;
-const ARROW_SPACING_PER_SLOT = 12;
+import {
+  ARROW_LABEL_HALF_HEIGHT,
+  THUMBNAIL_ARROW_LANES,
+  arrowAreaHeight as reservedArrowAreaHeight,
+  laneOffset,
+} from "../../arrowLanes";
 
 interface ThumbnailsViewProps {
   frames: FrameInfo[];
@@ -65,8 +64,7 @@ function ThumbnailsView({
       // Each outgoing arrow gets a different vertical offset to space them out. `slotIndex` is
       // already scoped per direction (usePreRenderedArrows tracks backward/forward refs as
       // separate stacks), so a frame with refs on both sides doesn't pile them into one tower.
-      const verticalOffset =
-        ARROW_BASE_OFFSET + slotIndex * ARROW_SPACING_PER_SLOT;
+      const verticalOffset = laneOffset(THUMBNAIL_ARROW_LANES, slotIndex);
       // Fan the takeoff point instead of every stacked line dropping from the exact same pixel
       // (must match usePreRenderedArrows' identical `sourceX` formula, which positions this
       // slot's label on the same point) -- leans each line toward the side it's about to turn.
@@ -89,16 +87,17 @@ function ThumbnailsView({
     frames,
     getFrameTypeColor,
     calculatePath: calculateThumbnailPath,
+    lanes: THUMBNAIL_ARROW_LANES,
     enabled: true,
   });
 
   // Reserve exactly as much room below the frame cards as the *real* data needs for its deepest
   // reference stack, instead of a fixed constant sized for AV1's worst case (7 slots) even when
   // the actual stream never goes past 1-2 -- see VirtualizedThumbnailsView's identical comment.
-  const arrowAreaHeight =
-    maxStackDepth > 0
-      ? ARROW_BASE_OFFSET + (maxStackDepth - 1) * ARROW_SPACING_PER_SLOT + 20
-      : 0;
+  const arrowAreaHeight = reservedArrowAreaHeight(
+    THUMBNAIL_ARROW_LANES,
+    maxStackDepth,
+  );
 
   const handleMouseEnter = (frame: FrameInfo, e: React.MouseEvent) => {
     onHoverFrame(frame, e.clientX, e.clientY);
@@ -214,9 +213,9 @@ function ThumbnailsView({
                       (arrow.labelX ?? arrow.sourceX) -
                       (arrow.label.length * 5.5 + 6) / 2
                     }
-                    y={arrow.labelY - 7}
+                    y={arrow.labelY - ARROW_LABEL_HALF_HEIGHT}
                     width={arrow.label.length * 5.5 + 6}
-                    height={14}
+                    height={ARROW_LABEL_HALF_HEIGHT * 2}
                     style={{ fill: "var(--bg-app)" }}
                     opacity={isVisible ? 0.95 : 0}
                     visibility={renderVisibility}
