@@ -25,12 +25,21 @@ import {
   FrameInfoBase,
 } from "../../usePreRenderedArrows";
 import { getFrameTypeColor, isKeyframe } from "../../../types/video";
-import type { ArrowLanes } from "../../arrowLanes";
+import { type ArrowLanes, laneOffset } from "../../arrowLanes";
 
-// Label lanes as they were before `arrowLanes.ts` (the hook's former hardcoded 30/12). They do not
-// match `calculateBelowPath` (16/8) or `calculateStraightPath` (0/10), so labels here are not on
-// their own lines -- kept unchanged in #686, tracked in #697.
-const BPYRAMID_LABEL_LANES: ArrowLanes = { baseOffset: 30, spacingPerSlot: 12 };
+const CIRCLE_RADIUS = 6; // 12px diameter circles
+
+// Lanes are measured from the circle's bottom edge (where `usePreRenderedArrows` measures a label's
+// y from), and each path below draws its horizontal segment on them, so a label sits on its own
+// line (#697: the labels used the thumbnail filmstrip's 30/12 and fell 36px+ below their lines,
+// outside the panel).
+// Default view: lane 0 runs through the circle centers, one lane per 10px below that.
+const STRAIGHT_LANES: ArrowLanes = {
+  baseOffset: -CIRCLE_RADIUS,
+  spacingPerSlot: 10,
+};
+// "Show All Refs": below the row, down -> across -> up.
+const BELOW_LANES: ArrowLanes = { baseOffset: 16, spacingPerSlot: 8 };
 
 /**
  * Analyze all frames and derive a real GOP-hierarchy level per frame from the reference graph:
@@ -197,12 +206,8 @@ export const BPyramidTimeline = forwardRef<
         _targetFrame: FrameInfoBase,
         slotIndex: number,
       ) => {
-        const circleRadius = 6; // 12px diameter = 6px radius
-
-        // Each outgoing arrow gets a different vertical offset to space them out
-        const baseOffset = 0;
-        const spacingPerSlot = 10;
-        const verticalOffset = baseOffset + slotIndex * spacingPerSlot;
+        const circleRadius = CIRCLE_RADIUS;
+        const verticalOffset = laneOffset(STRAIGHT_LANES, slotIndex);
 
         // Determine direction based on horizontal position
         const goRight = targetPos.centerX > sourcePos.centerX;
@@ -211,13 +216,13 @@ export const BPyramidTimeline = forwardRef<
         const startX = goRight
           ? sourcePos.centerX + circleRadius
           : sourcePos.centerX - circleRadius;
-        const startY = sourcePos.top + circleRadius + verticalOffset; // Center of circle vertically + offset
+        const startY = (sourcePos.bottom ?? sourcePos.top) + verticalOffset;
 
         // End at left or right edge of target circle, with vertical offset
         const endX = goRight
           ? targetPos.centerX - circleRadius
           : targetPos.centerX + circleRadius;
-        const endY = targetPos.top + circleRadius + verticalOffset; // Center of circle vertically + offset
+        const endY = (targetPos.bottom ?? targetPos.top) + verticalOffset;
 
         // Arrow path: horizontal line from source to target
         return `M ${startX} ${startY} L ${endX} ${endY}`;
@@ -244,9 +249,7 @@ export const BPyramidTimeline = forwardRef<
         // `slotIndex` is already scoped per direction (usePreRenderedArrows tracks
         // backward/forward refs as separate stacks), so refs on both sides don't pile into one
         // tower.
-        const baseOffset = 16;
-        const spacingPerSlot = 8;
-        const verticalOffset = baseOffset + slotIndex * spacingPerSlot;
+        const verticalOffset = laneOffset(BELOW_LANES, slotIndex);
         // Fan the takeoff point instead of every stacked line dropping from the exact same pixel
         // (must match usePreRenderedArrows' identical `sourceX` formula, which positions this
         // slot's label on the same point) -- leans each line toward the side it's about to turn.
@@ -267,7 +270,10 @@ export const BPyramidTimeline = forwardRef<
       frames,
       getFrameTypeColor,
       calculatePath: showAllArrows ? calculateBelowPath : calculateStraightPath,
-      lanes: BPYRAMID_LABEL_LANES,
+      lanes: showAllArrows ? BELOW_LANES : STRAIGHT_LANES,
+      // The hook computes once and only recomputes when this key changes: without it, toggling
+      // "Show All Refs" kept the previous mode's paths and label lanes (#697).
+      recalcKey: showAllArrows ? "below" : "straight",
       enabled: true,
     });
 
