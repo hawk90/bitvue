@@ -84,6 +84,11 @@
 
   /* Space for reference lines on sides */
   margin: 0 8px;
+
+  /* The label tab and order badges hang ~7px outside the card (#687): the auto-scroll to the
+     current frame (`block: "nearest"` in Filmstrip.tsx) must bring them into view too, not stop
+     at the card's own edge (it did in the Enhanced view, which scrolls vertically). */
+  scroll-margin-block: 8px;
 }
 
 .filmstrip-frame:hover {
@@ -101,18 +106,24 @@
   flex-direction: column;
 }
 
-/* Frame header inside thumbnail (top overlay) */
+/* Frame label as a tab straddling the top border, off the picture so it stays readable over any
+   content (#687). 12px tall (8px text + padding + border), centered on the 2px border: half of it
+   sits in `.filmstrip-thumbnails`' 8px top padding. Text and border take the frame-type colour
+   set inline. */
 .frame-header-inner {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  font-size: 7px;
+  top: -7px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 8px);
+  font-size: 8px;
   font-weight: 600;
+  line-height: 1;
   text-align: center;
-  padding: 1px 2px;
-  background: rgb(0 0 0 / 40%);
-  border-radius: 2px 2px 0 0;
+  padding: 1px 4px;
+  background: var(--bg-app);
+  border: 1px solid currentcolor;
+  border-radius: 2px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -294,19 +305,17 @@
   pointer-events: none;
 }
 
-/* Display Order / Coding Order info inside thumbnail (bottom overlay) */
+/* Display / coding order badges on the two bottom corners, straddling the bottom border like the
+   frame-label tab (#687). The corners stay clear of the reference arrows, which leave and arrive
+   at the card's horizontal center. */
 .frame-order-info-inner {
   position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
+  bottom: -6px;
+  left: 4px;
+  right: 4px;
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 2px;
-  padding: 1px 2px;
-  background: rgb(0 0 0 / 50%);
-  border-radius: 0 0 2px 2px;
+  justify-content: space-between;
   z-index: 2;
   pointer-events: none;
 }
@@ -341,11 +350,20 @@
   border: 1px solid rgb(204 167 0 / 40%);
 }
 
-/* Order info in inner thumbnail has tighter spacing */
+/* Corner badges sit half outside the picture: opaque, so the border and the picture do not show
+   through the text. */
 .frame-order-info-inner .frame-display-order,
 .frame-order-info-inner .frame-coding-order {
-  font-size: 6px;
-  padding: 1px 2px;
+  font-size: 7px;
+  padding: 1px 3px;
+}
+
+.frame-order-info-inner .frame-display-order {
+  background: color-mix(in srgb, var(--status-info) 20%, var(--bg-app));
+}
+
+.frame-order-info-inner .frame-coding-order {
+  background: color-mix(in srgb, var(--status-warning) 20%, var(--bg-app));
 }
 
 /* Error count badge (Bitvue exclusive) */
