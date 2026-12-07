@@ -340,29 +340,39 @@ pub fn find_first_diff(
 ) -> Result<(Option<usize>, usize), FindFirstDiffError> {
     let mut checked = 0usize;
     let mut found: Option<usize> = None;
+    let mut failure: Option<String> = None;
     for_each_decoded_frame(core, cancel_flag, |index, decoded| {
         let Some(ref_planes) = reference_for(session, index) else {
             return true; // out of reference frames -- stop
         };
         let decoded_planes = decoded_to_planes16(&decode_bridge::to_wire(decoded), session.crop);
-        checked += 1;
         // Full-precision compare: a difference only in the low bits of a 10-bit stream is still
         // a mismatch.
         let (ref_planes, decoded_planes) = align_bit_depth(ref_planes, decoded_planes);
-        if decoded_planes.width == ref_planes.width
-            && decoded_planes.height == ref_planes.height
-            && decoded_planes
-                .y
-                .iter()
-                .zip(ref_planes.y.iter())
-                .any(|(a, b)| a != b)
+        if decoded_planes.width != ref_planes.width || decoded_planes.height != ref_planes.height {
+            failure = Some(format!(
+                "decoded frame {index} is {}x{} but reference frame (after crop) is {}x{} -- \
+                 load a matching-resolution reference or adjust crop",
+                decoded_planes.width, decoded_planes.height, ref_planes.width, ref_planes.height
+            ));
+            return true;
+        }
+        checked += 1;
+        if decoded_planes
+            .y
+            .iter()
+            .zip(ref_planes.y.iter())
+            .any(|(a, b)| a != b)
         {
             found = Some(index);
             return true;
         }
         false
     })?;
-    Ok((found, checked))
+    match failure {
+        Some(message) => Err(FindFirstDiffError::Other(message)),
+        None => Ok((found, checked)),
+    }
 }
 
 /// PSNR/SSIM of every decoded frame of stream A against the reference, in one decode pass.
@@ -788,6 +798,25 @@ mod tests {
         let file = write_i420_fixture(320, 240, &[128, 128]);
         let session = session_for(&file, 320, 240, 0);
         let err = compute_all_metrics(&core, &session, &AtomicBool::new(false))
+            .err()
+            .unwrap();
+        match err {
+            FindFirstDiffError::Other(m) => assert!(
+                m.starts_with(
+                    "decoded frame 0 is 194x72 but reference frame (after crop) is 320x240"
+                ),
+                "{m}"
+            ),
+            FindFirstDiffError::Cancelled => panic!("not cancelled"),
+        }
+    }
+
+    #[test]
+    fn find_first_diff_rejects_a_reference_of_a_different_size() {
+        let core = clip_core();
+        let file = write_i420_fixture(320, 240, &[128; 10]);
+        let session = session_for(&file, 320, 240, 0);
+        let err = find_first_diff(&core, &session, &AtomicBool::new(false))
             .err()
             .unwrap();
         match err {
