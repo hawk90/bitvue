@@ -68,6 +68,8 @@ When the current frame is a P frame, **reference arrows** are drawn in the films
 the frames it references, labelled `REF0`, `REF1`, ... (sample clip, frame 3: `REF0` to `REF5` point to frame 0, `REF6`
 points to frame 1). Hovering over a thumbnail shows a tooltip with the frame number, type, `Size`, `PTS`, `Temporal` and
 `References`.
+At the default window size (1280x800) a frame with many references can have its deepest lines below the filmstrip's
+lower edge (sample clip, frame 6: two of four lines visible); scroll the filmstrip down or drag its lower edge (#698).
 
 ## 4. Filmstrip views
 
@@ -77,7 +79,7 @@ Choose a view with the drop-down at the top right of the filmstrip (it shows `Th
 |---|---|---|
 | `Thumbnails` | Frame thumbnails | Red border = I, green border = P. The `D:` and `C:` numbers are display and coding order |
 | `Frame Sizes` | A bar per frame | Taller bars cost more bits. The left axis is size (`BITRATE`), the right axis is QP. The pop-up at the top right switches `Bitrate Bar`, `Bitrate Curve`, `Avg Size`, `Min Size`, `Max Size`, `Moving Avg`, `Block Min QP` and `Block Max QP` on and off |
-| `B-Pyramid` | Reference hierarchy | Frames are dots on a line. Red = I, green = P. `Show All Refs` shows every reference |
+| `B-Pyramid` | Reference hierarchy | Frames are dots on a line. Red = I, green = P. `Show All Refs` shows every reference. The `REF` labels are drawn below their lines and fall outside the panel, so they cannot be read (#697) |
 | `HRD Buffer` | Decoder smoothing buffer over time | Runs the AV1 decoder model (spec Annex E) for the first operating point and plots the bits in the smoothing buffer against time, the buffer size limit, and the selected frame's removal. AV1 signals no bit rate or buffer size: both are the limits of the stream's level, tier and profile (Annex A.3). Each frame's arrival and removal times come from the signaled `decoder_buffer_delay`, `encoder_buffer_delay`, `low_delay_mode_flag`, `num_units_in_decoding_tick` and every frame's `buffer_removal_time` (decoding schedule mode, aomenc `--timing-info=model`), or from when a frame buffer is free (resource availability mode: `timing_info` with an equal picture interval and no decoder model, aomenc `--timing-info=constant`). The header counts frames that break a requirement of Annex E.6 (underflow, overflow, `decoder_buffer_delay` limits, late decode or display); hover a frame for its times and violations. For a stream with no timing, and for AVC and HEVC, it shows `No HRD information in this stream.` ([Known issues](#known-issues)) |
 | `Enhanced` | GOP and scene navigation | `GOP` previous/next buttons, `SCENE` previous/next buttons and scene-change markers |
 
