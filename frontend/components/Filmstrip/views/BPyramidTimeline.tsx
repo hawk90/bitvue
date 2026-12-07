@@ -196,6 +196,8 @@ export const BPyramidTimeline = forwardRef<
 
     const svgRef = useRef<SVGSVGElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
+    // The arrow SVG is positioned in `.bpyramid-levels`, not in the scrolling container (#702).
+    const levelsRef = useRef<HTMLDivElement>(null);
 
     // Path calculator for arrows from circle edges (left-to-left or right-to-right)
     const calculateStraightPath: PathCalculator = useCallback(
@@ -267,6 +269,7 @@ export const BPyramidTimeline = forwardRef<
     // Use shared hook for pre-rendered arrows
     const { allArrowData, svgWidth } = usePreRenderedArrows({
       containerRef,
+      originRef: levelsRef,
       frames,
       getFrameTypeColor,
       calculatePath: showAllArrows ? calculateBelowPath : calculateStraightPath,
@@ -289,6 +292,7 @@ export const BPyramidTimeline = forwardRef<
     return (
       <div className="bpyramid-timeline-container" ref={containerRef}>
         <div
+          ref={levelsRef}
           className={`bpyramid-levels ${showAllArrows ? "bpyramid-levels--with-graph" : ""}`}
           style={{ position: "relative" }}
         >
