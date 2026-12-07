@@ -19,6 +19,12 @@ import {
   FrameInfoBase,
 } from "../../usePreRenderedArrows";
 import { getFrameTypeColor } from "../../../types/video";
+import {
+  ARROW_LABEL_HALF_HEIGHT,
+  THUMBNAIL_ARROW_LANES,
+  arrowAreaHeight as reservedArrowAreaHeight,
+  laneOffset,
+} from "../../arrowLanes";
 
 interface VirtualizedThumbnailsViewProps {
   frames: FrameInfo[];
@@ -53,13 +59,6 @@ const VISIBLE_WINDOW = 50; // Number of frames to render around current position
 // won't get an on-canvas arrow -- but it's not silently lost data either: the frame's full
 // `ref_frames` list is always in its real hover tooltip regardless.
 const MAX_EXTRA_WINDOW_FOR_REFS = 100;
-
-// Shared with `calculateThumbnailPath` (draws each stacked line's turn point at
-// `sourceBottom + ARROW_BASE_OFFSET + slotIndex * ARROW_SPACING_PER_SLOT`) and with the
-// `arrowAreaHeight` reservation below -- keeping one source of truth for both means the reserved
-// space and the actual line positions can never drift apart.
-const ARROW_BASE_OFFSET = 30;
-const ARROW_SPACING_PER_SLOT = 12;
 
 function VirtualizedThumbnailsView({
   frames,
@@ -116,8 +115,7 @@ function VirtualizedThumbnailsView({
     ) => {
       // `slotIndex` is already scoped per direction (usePreRenderedArrows tracks backward/forward
       // refs as separate stacks), so refs on both sides of this frame don't pile into one tower.
-      const verticalOffset =
-        ARROW_BASE_OFFSET + slotIndex * ARROW_SPACING_PER_SLOT;
+      const verticalOffset = laneOffset(THUMBNAIL_ARROW_LANES, slotIndex);
       // Fan the takeoff point instead of every stacked line dropping from the exact same pixel
       // (must match usePreRenderedArrows' identical `sourceX` formula, which positions this
       // slot's label on the same point) -- leans each line toward the side it's about to turn.
@@ -140,6 +138,7 @@ function VirtualizedThumbnailsView({
     frames: visibleFrames,
     getFrameTypeColor,
     calculatePath: calculateThumbnailPath,
+    lanes: THUMBNAIL_ARROW_LANES,
     enabled: true,
     recalcKey: `${start}-${end}`,
   });
@@ -150,10 +149,10 @@ function VirtualizedThumbnailsView({
   // `baseOffset`/`spacingPerSlot` since that's what actually positions each line's turn point.
   // `maxStackDepth` comes from the whole mounted window (not just the selected frame), so
   // switching between two already-mounted frames never causes this to jump.
-  const arrowAreaHeight =
-    maxStackDepth > 0
-      ? ARROW_BASE_OFFSET + (maxStackDepth - 1) * ARROW_SPACING_PER_SLOT + 20
-      : 0;
+  const arrowAreaHeight = reservedArrowAreaHeight(
+    THUMBNAIL_ARROW_LANES,
+    maxStackDepth,
+  );
 
   const handleMouseEnter = (frame: FrameInfo, e: React.MouseEvent) => {
     onHoverFrame(frame, e.clientX, e.clientY);
@@ -265,9 +264,9 @@ function VirtualizedThumbnailsView({
                       (arrow.labelX ?? arrow.sourceX) -
                       (arrow.label.length * 5.5 + 6) / 2
                     }
-                    y={arrow.labelY - 7}
+                    y={arrow.labelY - ARROW_LABEL_HALF_HEIGHT}
                     width={arrow.label.length * 5.5 + 6}
-                    height={14}
+                    height={ARROW_LABEL_HALF_HEIGHT * 2}
                     style={{ fill: "var(--bg-app)" }}
                     opacity={isVisible ? 0.95 : 0}
                     visibility={renderVisibility}

@@ -25,6 +25,12 @@ import {
   FrameInfoBase,
 } from "../../usePreRenderedArrows";
 import { getFrameTypeColor, isKeyframe } from "../../../types/video";
+import type { ArrowLanes } from "../../arrowLanes";
+
+// Label lanes as they were before `arrowLanes.ts` (the hook's former hardcoded 30/12). They do not
+// match `calculateBelowPath` (16/8) or `calculateStraightPath` (0/10), so labels here are not on
+// their own lines -- kept unchanged in #686, tracked in #697.
+const BPYRAMID_LABEL_LANES: ArrowLanes = { baseOffset: 30, spacingPerSlot: 12 };
 
 /**
  * Analyze all frames and derive a real GOP-hierarchy level per frame from the reference graph:
@@ -261,6 +267,7 @@ export const BPyramidTimeline = forwardRef<
       frames,
       getFrameTypeColor,
       calculatePath: showAllArrows ? calculateBelowPath : calculateStraightPath,
+      lanes: BPYRAMID_LABEL_LANES,
       enabled: true,
     });
 

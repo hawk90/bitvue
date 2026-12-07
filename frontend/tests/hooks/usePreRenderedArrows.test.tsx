@@ -17,36 +17,53 @@ import {
   type PathCalculator,
   type FrameInfoBase,
 } from "@/components/usePreRenderedArrows";
+import {
+  type ArrowLanes,
+  laneOffset,
+  THUMBNAIL_ARROW_LANES,
+} from "@/components/arrowLanes";
+
+// Lanes the hook places labels on; the path below draws on the same ones.
+const LANES: ArrowLanes = { baseOffset: 30, spacingPerSlot: 12 };
 
 // Same ㄷ-shaped path convention `ThumbnailsView.tsx`/`VirtualizedThumbnailsView.tsx` both use --
 // the horizontal segment (and therefore where a label for that slot should sit) is at
 // `sourceBottom + verticalOffset`.
-const calculatePath: PathCalculator = (
-  sourcePos: ArrowPosition,
-  targetPos: ArrowPosition,
-  _sourceFrame: FrameInfoBase,
-  _targetFrame: FrameInfoBase,
-  slotIndex: number,
-) => {
-  const verticalOffset = 30 + slotIndex * 12;
-  const sourceBottom = sourcePos.bottom ?? 0;
-  const targetBottom = targetPos.bottom ?? 0;
-  return `M ${sourcePos.centerX} ${sourceBottom} L ${sourcePos.centerX} ${sourceBottom + verticalOffset} L ${targetPos.centerX} ${targetBottom + verticalOffset} L ${targetPos.centerX} ${targetBottom}`;
-};
+const pathOnLanes =
+  (lanes: ArrowLanes): PathCalculator =>
+  (
+    sourcePos: ArrowPosition,
+    targetPos: ArrowPosition,
+    _sourceFrame: FrameInfoBase,
+    _targetFrame: FrameInfoBase,
+    slotIndex: number,
+  ) => {
+    const verticalOffset = laneOffset(lanes, slotIndex);
+    const sourceBottom = sourcePos.bottom ?? 0;
+    const targetBottom = targetPos.bottom ?? 0;
+    return `M ${sourcePos.centerX} ${sourceBottom} L ${sourcePos.centerX} ${sourceBottom + verticalOffset} L ${targetPos.centerX} ${targetBottom + verticalOffset} L ${targetPos.centerX} ${targetBottom}`;
+  };
+
+const calculatePath = pathOnLanes(LANES);
 
 function TestHarness({
   frames,
   onResult,
+  lanes = LANES,
+  pathCalculator = calculatePath,
 }: {
   frames: FrameInfoBase[];
   onResult: (data: ReturnType<typeof usePreRenderedArrows>) => void;
+  lanes?: ArrowLanes;
+  pathCalculator?: PathCalculator;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const result = usePreRenderedArrows({
     containerRef,
     frames,
     getFrameTypeColor: () => "#39f",
-    calculatePath,
+    calculatePath: pathCalculator,
+    lanes,
     enabled: true,
   });
   onResult(result);
@@ -153,6 +170,38 @@ describe("usePreRenderedArrows", () => {
     const horizontalSegmentY = Number(arrow.pathData.split(" ")[5]);
     expect(arrow.labelY).toBe(horizontalSegmentY);
 
+    vi.useRealTimers();
+  });
+
+  it("places labels on the lanes it is given, so the thumbnail lanes keep label and line together (#686)", async () => {
+    vi.useFakeTimers();
+    const frames: FrameInfoBase[] = [
+      { frame_index: 0, frame_type: "I", size: 100 },
+      { frame_index: 1, frame_type: "P", size: 100 },
+      { frame_index: 2, frame_type: "P", size: 100, ref_frames: [1, 0] },
+    ];
+    let latest: ReturnType<typeof usePreRenderedArrows> | null = null;
+    const { container } = render(
+      <TestHarness
+        frames={frames}
+        onResult={(r) => (latest = r)}
+        lanes={THUMBNAIL_ARROW_LANES}
+        pathCalculator={pathOnLanes(THUMBNAIL_ARROW_LANES)}
+      />,
+    );
+    stubFrameRects(container);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150);
+    });
+
+    const arrows = latest!.allArrowData;
+    expect(arrows.map((a) => [a.slotIndex, a.labelY])).toEqual([
+      [0, 60 + 14],
+      [1, 60 + 14 + 6],
+    ]);
+    for (const arrow of arrows) {
+      expect(arrow.labelY).toBe(Number(arrow.pathData.split(" ")[5]));
+    }
     vi.useRealTimers();
   });
 
