@@ -12,6 +12,7 @@ import {
 import type { FrameInfo } from "@/types/video";
 import { usePreRenderedArrows } from "@/components/usePreRenderedArrows";
 import { getFrameTypeColor } from "@/types/video";
+import { laneOffset } from "@/components/arrowLanes";
 
 // Mock usePreRenderedArrows hook
 vi.mock("@/components/usePreRenderedArrows", () => ({
@@ -766,5 +767,55 @@ describe("analyzeTemporalLevels", () => {
 
     expect(result.gopBoundaries).toContain(0);
     expect(result.gopBoundaries).toContain(2);
+  });
+});
+
+describe("BPyramidTimeline arrow lanes (#697)", () => {
+  // The hook (mocked here) puts each label at `source bottom + laneOffset(lanes, slot)`. Whatever
+  // calculatePath the component hands it must draw that slot's horizontal run at the same y, in
+  // both modes, or the label floats off its line.
+  const lastHookArgs = () => {
+    const calls = vi.mocked(usePreRenderedArrows).mock.calls;
+    return calls[calls.length - 1][0];
+  };
+  const source = { centerX: 100, top: 20, bottom: 32 };
+  const target = { centerX: 40, top: 20, bottom: 32 };
+
+  it.each([false, true])(
+    "draws each slot's horizontal run on the lane its label uses (showAllArrows=%s)",
+    (showAllArrows) => {
+      render(
+        <BPyramidTimeline {...defaultProps} showAllArrows={showAllArrows} />,
+      );
+      const { calculatePath, lanes } = lastHookArgs();
+      for (const slot of [0, 1, 3]) {
+        const d = calculatePath(
+          source,
+          target,
+          mockFrames[2],
+          mockFrames[0],
+          slot,
+        );
+        const ys = d
+          .split(" ")
+          .filter((_: string, i: number) => i % 3 === 2)
+          .map(Number);
+        // Straight mode is one horizontal segment; "Show All Refs" is down, across, up -- the
+        // across part is the middle two points.
+        const runY = ys.length === 2 ? ys[0] : ys[1];
+        expect(runY).toBe(source.bottom + laneOffset(lanes, slot));
+      }
+    },
+  );
+
+  it("asks the hook to recompute when Show All Refs is toggled", () => {
+    const { rerender } = render(
+      <BPyramidTimeline {...defaultProps} showAllArrows={false} />,
+    );
+    const before = lastHookArgs();
+    rerender(<BPyramidTimeline {...defaultProps} showAllArrows={true} />);
+    const after = lastHookArgs();
+    expect(after.recalcKey).not.toBe(before.recalcKey);
+    expect(after.lanes).not.toEqual(before.lanes);
   });
 });
