@@ -11,7 +11,7 @@
 #![allow(unused_doc_comments)]
 //! Parity Baseline Evaluation
 //!
-//! This test runs a baseline evaluation of bitvue against the VQ Analyzer parity matrix.
+//! This test runs a baseline evaluation of bitvue against the parity matrix.
 //! It assesses implementation status for all 31 parity items.
 
 use crate::parity_harness::{

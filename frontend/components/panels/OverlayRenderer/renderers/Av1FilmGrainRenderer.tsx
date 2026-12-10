@@ -12,7 +12,7 @@
  * When film grain is DISABLED:
  *   - Shows a centered "disabled" notice
  *
- * VQ Analyzer parity: the before/after pixel comparison requires two decoded
+ * A before/after pixel comparison requires two decoded
  * buffers (pre-grain and post-grain). Bitvue renders the grain texture as a
  * simulation until a dedicated `pre_grain_frame` field is added to FrameInfo.
  */

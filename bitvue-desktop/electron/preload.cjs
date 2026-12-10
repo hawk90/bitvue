@@ -38,7 +38,7 @@ contextBridge.exposeInMainWorld("bitvue", {
     ),
   cancelDecodedFrameYuv: (requestId) =>
     ipcRenderer.invoke("bitvue:cancelDecodedFrameYuv", requestId),
-  // Debug YUV (VQ Analyzer "Load Reference YUV" workflow) -- one global reference-file session,
+  // Debug YUV (reference-YUV comparison workflow) -- one global reference-file session,
   // not per-stream. See bitvue-sidecar's debug_yuv module doc.
   loadDebugYuv: (params) => ipcRenderer.invoke("bitvue:loadDebugYuv", params),
   unloadDebugYuv: () => ipcRenderer.invoke("bitvue:unloadDebugYuv"),

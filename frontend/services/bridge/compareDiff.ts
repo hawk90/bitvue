@@ -1,6 +1,5 @@
 /**
- * Compare/diff domain — the single-stream debug-YUV reference-file workflow (VQ Analyzer "Load
- * Reference YUV") and the dual-stream A/B compare workspace (docs/DEVELOPMENT_PHASES.md Phase
+ * Compare/diff domain — the single-stream debug-YUV reference-file workflow and the dual-stream A/B compare workspace (docs/DEVELOPMENT_PHASES.md Phase
  * 7.5). Two related but distinct features sharing one file: both are "diff against a second
  * source of pixels," just with a different second source (an on-disk reference file vs. stream
  * B). See `services/bridge/core.ts`'s module doc for how this file fits into the overall bridge
@@ -117,7 +116,7 @@ export interface DiffHeatmapResult {
   max_value: number;
 }
 
-// -- Debug YUV (VQ Analyzer "Load Reference YUV" workflow) --------------------------------------
+// -- Debug YUV (reference-YUV comparison workflow) ---------------------------------------------
 //
 // One global reference-file session, not per-StreamId -- see bitvue-sidecar's debug_yuv module
 // doc. `loadDebugYuv`'s domain failure (bad path, file too small for the declared resolution) is

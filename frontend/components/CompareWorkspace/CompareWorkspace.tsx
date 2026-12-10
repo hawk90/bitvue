@@ -180,7 +180,7 @@ function CompareWorkspace({
 
         <div className="compare-actions">
           {/* CMP-02 -- Side-by-side (two panels) vs Split (single-canvas H/V wipe divider,
-              SplitView.tsx). Mirrors StreamEye's Compare view-mode switch. */}
+              SplitView.tsx). */}
           <div
             className="view-mode-toggle"
             role="group"

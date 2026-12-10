@@ -13,7 +13,7 @@
  * lower QP (high quality) are brightened; higher QP blocks are darkened —
  * matching typical LMCS behavior where low-QP regions receive positive bias.
  *
- * Color map (VQ Analyzer parity):
+ * Color map:
  *   Large positive delta → warm yellow/red  (#FF8800)
  *   Near zero            → neutral grey     (#888888)
  *   Large negative delta → cool blue/purple (#4444CC)

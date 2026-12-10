@@ -4,7 +4,7 @@
  * Renders a row of toggle buttons — one per available info overlay for the
  * currently loaded codec.  Buttons are hidden when no codec is loaded.
  *
- * VQ Analyzer parity:
+ * Mapping:
  *   Mode menu → Info Overlays sub-menu items map to these toggles.
  *   Multiple overlays can be active simultaneously.
  */

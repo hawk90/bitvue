@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/parity_check.sh
 #
-# Phase 12: VQ Analyzer Parity Verification
+# Phase 12: Parity Verification
 #
 # Downloads public test vectors and validates bitvue's output against
 # known-good reference values.  Can also be run with --local to skip

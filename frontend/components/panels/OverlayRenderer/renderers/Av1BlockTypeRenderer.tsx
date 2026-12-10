@@ -3,7 +3,7 @@
  *
  * Info overlay: colors each block by prediction mode category.
  *
- * Color scheme (VQ Analyzer parity):
+ * Color scheme:
  *   INTRA        → blue   rgba(66,135,245,0.50)
  *   INTER        → green  rgba(52,168,83,0.50)
  *   SKIP         → yellow rgba(251,188,5,0.50)

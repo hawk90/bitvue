@@ -3,7 +3,7 @@
  *
  * F9 mode for VVC: shows which CTU-sized blocks have ALF applied.
  *
- * Color scheme (VQ Analyzer parity):
+ * Color scheme:
  *   ALF applied:     blue (#4488FF, 40% opacity fill)
  *   ALF not applied: grey (#888888, 15% opacity fill)
  *

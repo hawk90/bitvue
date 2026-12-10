@@ -2,7 +2,7 @@
  * YuvDiff Context
  *
  * State management for the YUVDiff (debug YUV) comparison mode.
- * Mirrors the VQ Analyzer "Load Debug YUV" workflow:
+ * Debug YUV (reference-YUV comparison) workflow:
  *   1. User opens a raw YUV reference file via the Debug menu.
  *   2. Context stores the loaded state + display mode choice.
  *   3. VideoCanvas fetches frames via get_debug_yuv_frame when active.

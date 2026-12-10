@@ -3,7 +3,7 @@
  *
  * F1 mode for VVC: renders luma and chroma coding tree boundaries separately.
  *
- * Color scheme (VQ Analyzer parity):
+ * Color scheme:
  *   tree_type 0 or 1 (luma / single-tree): blue border (#4488FF)
  *   tree_type 2       (chroma):             red  border (#FF4444)
  *

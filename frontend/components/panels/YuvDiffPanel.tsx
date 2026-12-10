@@ -2,7 +2,7 @@
  * YUV Diff Panel
  *
  * Control panel for the YUVDiff (debug YUV) comparison mode.
- * Mirrors VQ Analyzer's "Debug YUV" / "Load Reference YUV" workflow:
+ * Debug YUV (reference-YUV comparison) workflow:
  *
  *   [Decoded] [Reference] [Diff] [Amplified ×N]
  *   PSNR Y: 42.3 dB  U: 43.1 dB  V: 42.8 dB  Avg: 42.5 dB

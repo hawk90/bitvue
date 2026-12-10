@@ -12,7 +12,7 @@
  *
  * Without a bit grid (other codecs) it falls back to the paths below. Their legend says "bpp".
  *
- * Color scale (VQ Analyzer parity, jet-like):
+ * Color scale (jet-like):
  *   0 bpp (fully skipped) → deep blue  (#0000CC)
  *   1 bpp (normal)        → green      (#00CC00)
  *   ≥3 bpp (complex)      → red        (#CC0000)

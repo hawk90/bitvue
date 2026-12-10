@@ -1,6 +1,6 @@
-//! Full parity matrix - extracted from VQ Analyzer UI State Space
+//! Full parity matrix - UI state space checklist
 
-/// Full parity matrix JSON with all competitor features extracted from VQ Analyzer images
+/// Full parity matrix JSON (UI feature checklist)
 /// Categories: IA, Interaction, Contract, Evidence, Performance, FailureUX, Accessibility
 pub const FULL_PARITY_MATRIX_JSON: &str = r#"{
   "meta": {
@@ -300,5 +300,5 @@ pub fn get_full_parity_matrix(
 
 /// Get the number of parity items in the full matrix
 pub fn get_full_parity_item_count() -> usize {
-    31 // 31 parity items extracted from VQ Analyzer
+    31 // 31 parity items
 }
