@@ -41,10 +41,13 @@ expect() {
   if [ "$got" = "$want" ]; then echo "ok   $name"; else echo "FAIL $name: want '$want' got '$got'"; fails=$((fails+1)); fi
 }
 
-ARCHIVE=' 500 http://azure.archive.ubuntu.com/ubuntu resolute/main amd64 Packages'
-MSONLY=' 500 https://packages.microsoft.com/ubuntu/26.04/prod resolute/main amd64 Packages'
+# `apt-cache policy` as GitHub's Ubuntu images print it: the archive is a mirror list, so its URL
+# never appears, only its Release fields (o=Ubuntu).
+MS=$' 500 https://packages.microsoft.com/ubuntu/26.04/prod resolute/main amd64 Packages\n     release o=microsoft-ubuntu-resolute-prod resolute,a=resolute,n=resolute,l=microsoft-ubuntu-resolute-prod resolute,c=main,b=amd64\n     origin packages.microsoft.com'
+ARCHIVE=$'Package files:\n 100 /var/lib/dpkg/status\n     release a=now\n'"$MS"$'\n 500 mirror+file:/etc/apt/apt-mirrors.txt resolute/main amd64 Packages\n     release v=26.04,o=Ubuntu,a=resolute,n=resolute,l=Ubuntu,c=main,b=amd64'
+MSONLY=$'Package files:\n 100 /var/lib/dpkg/status\n     release a=now\n'"$MS"
 
-expect "archive present: one update, no fallback, Microsoft list removed" \
+expect "archive present as a mirror list (GitHub images): one update, no fallback, Microsoft list removed" \
   "rc=0 updates=1 fallback=no ms=removed" "$(run a "$ARCHIVE" "$ARCHIVE" 0)"
 expect "archive missing (2026-12-10): fallback added for the codename, update again" \
   "rc=0 updates=2 fallback=yes ms=removed Suites: resolute resolute-updates resolute-backports resolute-security" \

@@ -8,6 +8,11 @@
 #     repo and `libdav1d-dev` was "Unable to locate". When no Ubuntu archive shows up in
 #     `apt-cache policy` after an update, the archive is added and update runs again.
 #
+# The archive is recognised by its Release file (`o=Ubuntu` on a `release` line), not by its
+# URL: GitHub's images list it as `mirror+file:/etc/apt/apt-mirrors.txt`, so `apt-cache policy`
+# never shows archive.ubuntu.com there (the first version matched the URL and added the archive on
+# every healthy runner, seen in #726's own CI).
+#
 # Overridable for the self-test (apt-sources.test.sh): APT_ETC, SUDO, APT_GET, APT_CACHE, OS_RELEASE.
 set -euo pipefail
 
@@ -17,7 +22,7 @@ APT_GET=${APT_GET:-apt-get}
 APT_CACHE=${APT_CACHE:-apt-cache}
 OS_RELEASE=${OS_RELEASE:-/etc/os-release}
 FALLBACK_LIST="$APT_ETC/sources.list.d/bitvue-ubuntu-archive.sources"
-UBUNTU_ARCHIVE_RE='(archive|ports|security)\.ubuntu\.com'
+UBUNTU_ARCHIVE_RE='^ +release .*\bo=Ubuntu,'
 
 update() {
   local attempt
@@ -51,6 +56,9 @@ if ! has_ubuntu_archive; then
   # shellcheck disable=SC1090
   codename=$(. "$OS_RELEASE" && echo "${VERSION_CODENAME:?no VERSION_CODENAME in $OS_RELEASE}")
   echo "::warning::no Ubuntu archive in apt sources; adding $FALLBACK_LIST for $codename"
+  echo "::group::apt-cache policy before the fallback"
+  "$APT_CACHE" policy || true
+  echo "::endgroup::"
   $SUDO tee "$FALLBACK_LIST" > /dev/null <<SOURCES
 Types: deb
 URIs: http://azure.archive.ubuntu.com/ubuntu/
