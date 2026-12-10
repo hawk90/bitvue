@@ -22,24 +22,49 @@ import {
   usePreRenderedArrows,
   ArrowPosition,
   PathCalculator,
-  FrameInfoBase,
 } from "../../usePreRenderedArrows";
 import { getFrameTypeColor, isKeyframe } from "../../../types/video";
-import { type ArrowLanes, laneOffset } from "../../arrowLanes";
+import { type ArrowLanes } from "../../arrowLanes";
 
 const CIRCLE_RADIUS = 6; // 12px diameter circles
 
-// Lanes are measured from the circle's bottom edge (where `usePreRenderedArrows` measures a label's
-// y from), and each path below draws its horizontal segment on them, so a label sits on its own
-// line (#697: the labels used the thumbnail filmstrip's 30/12 and fell 36px+ below their lines,
-// outside the panel).
-// Default view: lane 0 runs through the circle centers, one lane per 10px below that.
-const STRAIGHT_LANES: ArrowLanes = {
-  baseOffset: -CIRCLE_RADIUS,
-  spacingPerSlot: 10,
-};
-// "Show All Refs": below the row, down -> across -> up.
-const BELOW_LANES: ArrowLanes = { baseOffset: 16, spacingPerSlot: 8 };
+// Reference lines run straight from circle to circle, as in the AV1 spec's temporal-layer figures
+// (7.x scalability metadata, L1T2/L1T3) and the reference analyzer's Hierarchy view: the levels put
+// the circles on different rows, so a straight line already shows the hierarchy. No per-line
+// labels -- the reference name is in each line's tooltip (#704: lane-0 labels sat on the circle
+// row, under the circles in between). The hook still places labels on lanes; this view ignores them.
+const NO_LANES: ArrowLanes = { baseOffset: 0, spacingPerSlot: 0 };
+// Same-row references (e.g. P -> earlier P on level 0) would be collinear with each other and with
+// every circle between them: bow them above the row instead, higher for farther targets so two
+// such lines never coincide.
+const SAME_ROW_BOW_MIN = 8;
+const SAME_ROW_BOW_PER_PX = 0.08;
+const SAME_ROW_BOW_MAX = 24;
+
+/** Line from the edge of the source circle to the edge of the target circle (centers given). */
+export function bpyramidRefPath(
+  sx: number,
+  sy: number,
+  tx: number,
+  ty: number,
+): string {
+  const dx = tx - sx;
+  const dy = ty - sy;
+  if (Math.abs(dy) < 1) {
+    // Same row: quadratic arc over the row, leaving and entering through the circles' tops.
+    const bow = Math.min(
+      SAME_ROW_BOW_MAX,
+      SAME_ROW_BOW_MIN + Math.abs(dx) * SAME_ROW_BOW_PER_PX,
+    );
+    const midX = (sx + tx) / 2;
+    // A quadratic's peak is half its control point's offset.
+    return `M ${sx} ${sy - CIRCLE_RADIUS} Q ${midX} ${sy - 2 * bow} ${tx} ${ty - CIRCLE_RADIUS}`;
+  }
+  const len = Math.hypot(dx, dy);
+  const ux = dx / len;
+  const uy = dy / len;
+  return `M ${sx + ux * CIRCLE_RADIUS} ${sy + uy * CIRCLE_RADIUS} L ${tx - ux * CIRCLE_RADIUS} ${ty - uy * CIRCLE_RADIUS}`;
+}
 
 /**
  * Analyze all frames and derive a real GOP-hierarchy level per frame from the reference graph:
@@ -199,69 +224,16 @@ export const BPyramidTimeline = forwardRef<
     // The arrow SVG is positioned in `.bpyramid-levels`, not in the scrolling container (#702).
     const levelsRef = useRef<HTMLDivElement>(null);
 
-    // Path calculator for arrows from circle edges (left-to-left or right-to-right)
-    const calculateStraightPath: PathCalculator = useCallback(
-      (
-        sourcePos: ArrowPosition,
-        targetPos: ArrowPosition,
-        _sourceFrame: FrameInfoBase,
-        _targetFrame: FrameInfoBase,
-        slotIndex: number,
-      ) => {
-        const circleRadius = CIRCLE_RADIUS;
-        const verticalOffset = laneOffset(STRAIGHT_LANES, slotIndex);
-
-        // Determine direction based on horizontal position
-        const goRight = targetPos.centerX > sourcePos.centerX;
-
-        // Start from left or right edge of source circle, with vertical offset
-        const startX = goRight
-          ? sourcePos.centerX + circleRadius
-          : sourcePos.centerX - circleRadius;
-        const startY = (sourcePos.bottom ?? sourcePos.top) + verticalOffset;
-
-        // End at left or right edge of target circle, with vertical offset
-        const endX = goRight
-          ? targetPos.centerX - circleRadius
-          : targetPos.centerX + circleRadius;
-        const endY = (targetPos.bottom ?? targetPos.top) + verticalOffset;
-
-        // Arrow path: horizontal line from source to target
-        return `M ${startX} ${startY} L ${endX} ${endY}`;
-      },
-      [],
-    );
-
-    // Path calculator for showAllArrows ("Show All Refs" toggle): routes below the frame row instead of
-    // straight through circle centers. calculateStraightPath's near-zero vertical offset is fine
-    // when only one frame's 1-2 arrows are visible at a time (the original B-Pyramid behavior),
-    // but with every frame's arrows shown at once, most single-ref frames all land on slotIndex 0
-    // -- i.e. the same near-zero offset -- and the resulting pile of overlapping horizontal lines
-    // draws straight through the frame circles themselves rather than around them. Dropping below
-    // the row (down -> across -> up, matching ThumbnailsView/VirtualizedThumbnailsView's shape)
-    // keeps arrows visually clear of frame boundaries regardless of how many stack up.
-    const calculateBelowPath: PathCalculator = useCallback(
-      (
-        sourcePos: ArrowPosition,
-        targetPos: ArrowPosition,
-        sourceFrame: FrameInfoBase,
-        targetFrame: FrameInfoBase,
-        slotIndex: number,
-      ) => {
-        // `slotIndex` is already scoped per direction (usePreRenderedArrows tracks
-        // backward/forward refs as separate stacks), so refs on both sides don't pile into one
-        // tower.
-        const verticalOffset = laneOffset(BELOW_LANES, slotIndex);
-        // Fan the takeoff point instead of every stacked line dropping from the exact same pixel
-        // (must match usePreRenderedArrows' identical `sourceX` formula, which positions this
-        // slot's label on the same point) -- leans each line toward the side it's about to turn.
-        const isForward = targetFrame.frame_index > sourceFrame.frame_index;
-        const fanSpacing = 6;
-        const fannedSourceX =
-          sourcePos.centerX + (isForward ? -1 : 1) * slotIndex * fanSpacing;
-        const sourceBottom = sourcePos.bottom ?? sourcePos.top;
-        const targetBottom = targetPos.bottom ?? targetPos.top;
-        return `M ${fannedSourceX} ${sourceBottom} L ${fannedSourceX} ${sourceBottom + verticalOffset} L ${targetPos.centerX} ${targetBottom + verticalOffset} L ${targetPos.centerX} ${targetBottom}`;
+    const calculateRefPath: PathCalculator = useCallback(
+      (sourcePos: ArrowPosition, targetPos: ArrowPosition) => {
+        const centerY = (p: ArrowPosition) =>
+          p.bottom === undefined ? p.top : (p.top + p.bottom) / 2;
+        return bpyramidRefPath(
+          sourcePos.centerX,
+          centerY(sourcePos),
+          targetPos.centerX,
+          centerY(targetPos),
+        );
       },
       [],
     );
@@ -272,11 +244,9 @@ export const BPyramidTimeline = forwardRef<
       originRef: levelsRef,
       frames,
       getFrameTypeColor,
-      calculatePath: showAllArrows ? calculateBelowPath : calculateStraightPath,
-      lanes: showAllArrows ? BELOW_LANES : STRAIGHT_LANES,
-      // The hook computes once and only recomputes when this key changes: without it, toggling
-      // "Show All Refs" kept the previous mode's paths and label lanes (#697).
-      recalcKey: showAllArrows ? "below" : "straight",
+      // Same paths in both views: "Show All Refs" only changes which lines are drawn.
+      calculatePath: calculateRefPath,
+      lanes: NO_LANES,
       enabled: true,
     });
 
@@ -293,7 +263,7 @@ export const BPyramidTimeline = forwardRef<
       <div className="bpyramid-timeline-container" ref={containerRef}>
         <div
           ref={levelsRef}
-          className={`bpyramid-levels ${showAllArrows ? "bpyramid-levels--with-graph" : ""}`}
+          className="bpyramid-levels"
           style={{ position: "relative" }}
         >
           {levels.map((levelData) => (
@@ -383,7 +353,8 @@ export const BPyramidTimeline = forwardRef<
                   refY="3"
                   orient="auto"
                 >
-                  <path d="M 0 0 L 6 3 L 0 6 z" fill="currentColor" />
+                  {/* The line's own color: `currentColor` drew every head in the text color. */}
+                  <path d="M 0 0 L 6 3 L 0 6 z" fill="context-stroke" />
                 </marker>
               </defs>
               {allArrowData.map((arrow) => {
@@ -395,13 +366,6 @@ export const BPyramidTimeline = forwardRef<
                   : showAllArrows && !isSelectedSource
                     ? 0.25
                     : 0.7;
-                // With every frame's arrows shown at once (showAllArrows), rendering every
-                // dimmed arrow's slot label too just tiles hundreds of overlapping "REF0"/"REF1"
-                // strings into solid noise bands with no per-frame info at that density -- keep
-                // labels only for the frame the user actually selected.
-                const showLabel =
-                  isVisible && (!showAllArrows || isSelectedSource);
-
                 return (
                   <g
                     key={`${arrow.sourceFrameIndex}-${arrow.targetFrameIndex}-${arrow.slotIndex}`}
@@ -410,26 +374,14 @@ export const BPyramidTimeline = forwardRef<
                       d={arrow.pathData}
                       fill="none"
                       stroke={arrow.color}
-                      strokeWidth="1.5"
+                      strokeWidth={isSelectedSource ? 1.5 : 1}
                       strokeOpacity={opacity}
                       visibility={isVisible ? "visible" : "hidden"}
+                      pointerEvents={isVisible ? "visibleStroke" : "none"}
                       markerEnd="url(#bpyramid-arrowhead)"
-                    />
-                    {/* Slot label at the start of the arrow */}
-                    <text
-                      x={arrow.labelX ?? arrow.sourceX}
-                      y={arrow.labelY}
-                      fill={arrow.color}
-                      fontSize="7"
-                      fontFamily="monospace"
-                      fontWeight="600"
-                      opacity={opacity}
-                      visibility={showLabel ? "visible" : "hidden"}
-                      textAnchor="middle"
-                      dominantBaseline="middle"
                     >
-                      {arrow.label}
-                    </text>
+                      <title>{`Frame ${arrow.sourceFrameIndex} → frame ${arrow.targetFrameIndex} (${arrow.label})`}</title>
+                    </path>
                   </g>
                 );
               })}

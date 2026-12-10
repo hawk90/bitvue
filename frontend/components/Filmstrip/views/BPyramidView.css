@@ -40,10 +40,7 @@
   display: flex;
   flex-direction: column;
 
-  /* "Show All Refs" mode (showAllArrows) routes every frame's arrows below the row at once, which
-     can need much more vertical room than the per-selection B-Pyramid view ever did -- scroll
-     instead of clipping (previously `auto hidden`) so that graph is reachable rather than cut
-     off. */
+  /* Scroll rather than clip when the levels are taller than the panel. */
   overflow: auto;
 }
 
@@ -51,13 +48,10 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  /* Room for the top level's same-row reference arcs, which rise up to SAME_ROW_BOW_MAX (24px)
+     above the circle centers (BPyramidTimeline.tsx); the scroll container clips anything above. */
+  padding-top: 20px;
   padding-bottom: 24px;
-}
-
-/* "Show All Refs" mode: extra room below the frame row for the "below-row" arrow graph
-   (BPyramidTimeline's calculateBelowPath) so it doesn't need to rely on scrolling alone. */
-.bpyramid-levels--with-graph {
-  padding-bottom: 160px;
 }
 
 .bpyramid-level-row {

@@ -8,11 +8,11 @@ import { render, screen, fireEvent } from "@/test/test-utils";
 import {
   BPyramidTimeline,
   analyzeTemporalLevels,
+  bpyramidRefPath,
 } from "../Filmstrip/views/BPyramidTimeline";
 import type { FrameInfo } from "@/types/video";
 import { usePreRenderedArrows } from "@/components/usePreRenderedArrows";
 import { getFrameTypeColor } from "@/types/video";
-import { laneOffset } from "@/components/arrowLanes";
 
 // Mock usePreRenderedArrows hook
 vi.mock("@/components/usePreRenderedArrows", () => ({
@@ -458,6 +458,35 @@ describe("BPyramidTimeline SVG arrows", () => {
     expect(paths[0]).toHaveAttribute("visibility", "visible");
   });
 
+  it("draws no line labels and names the reference in the line's tooltip (#704)", () => {
+    vi.mocked(usePreRenderedArrows).mockReturnValue({
+      allArrowData: [
+        {
+          sourceFrameIndex: 4,
+          targetFrameIndex: 0,
+          slotIndex: 0,
+          label: "LAST,GOLDEN",
+          color: "#4444ff",
+          pathData: "M0,0 L10,10",
+          sourceX: 100,
+          sourceY: 50,
+          labelY: 45,
+        },
+      ],
+      svgWidth: 1000,
+    });
+
+    render(<BPyramidTimeline {...defaultProps} currentFrameIndex={4} />);
+
+    expect(document.querySelector(".bpyramid-arrows-overlay text")).toBeNull();
+    const path = document.querySelector(".bpyramid-arrows-overlay > g > path");
+    expect(path?.querySelector("title")?.textContent).toBe(
+      "Frame 4 → frame 0 (LAST,GOLDEN)",
+    );
+    // Hover reaches the visible line only.
+    expect(path).toHaveAttribute("pointer-events", "visibleStroke");
+  });
+
   it("should hide arrows when not on current frame", () => {
     vi.mocked(usePreRenderedArrows).mockReturnValue({
       allArrowData: [
@@ -770,52 +799,71 @@ describe("analyzeTemporalLevels", () => {
   });
 });
 
-describe("BPyramidTimeline arrow lanes (#697)", () => {
-  // The hook (mocked here) puts each label at `source bottom + laneOffset(lanes, slot)`. Whatever
-  // calculatePath the component hands it must draw that slot's horizontal run at the same y, in
-  // both modes, or the label floats off its line.
+describe("BPyramidTimeline reference lines (#704)", () => {
   const lastHookArgs = () => {
     const calls = vi.mocked(usePreRenderedArrows).mock.calls;
     return calls[calls.length - 1][0];
   };
-  const source = { centerX: 100, top: 20, bottom: 32 };
-  const target = { centerX: 40, top: 20, bottom: 32 };
+  const points = (d: string) =>
+    d.replace(/[MLQ]/g, " ").trim().split(/\s+/).map(Number);
 
-  it.each([false, true])(
-    "draws each slot's horizontal run on the lane its label uses (showAllArrows=%s)",
-    (showAllArrows) => {
-      render(
-        <BPyramidTimeline {...defaultProps} showAllArrows={showAllArrows} />,
-      );
-      const { calculatePath, lanes } = lastHookArgs();
-      for (const slot of [0, 1, 3]) {
-        const d = calculatePath(
-          source,
-          target,
-          mockFrames[2],
-          mockFrames[0],
-          slot,
-        );
-        const ys = d
-          .split(" ")
-          .filter((_: string, i: number) => i % 3 === 2)
-          .map(Number);
-        // Straight mode is one horizontal segment; "Show All Refs" is down, across, up -- the
-        // across part is the middle two points.
-        const runY = ys.length === 2 ? ys[0] : ys[1];
-        expect(runY).toBe(source.bottom + laneOffset(lanes, slot));
-      }
-    },
-  );
+  it("runs a straight line between circle edges when the levels differ", () => {
+    // Source center (100, 20), target center (40, 60): 6px in from each center along the line.
+    const [x0, y0, x1, y1, ...rest] = points(bpyramidRefPath(100, 20, 40, 60));
+    expect(rest).toHaveLength(0);
+    expect(bpyramidRefPath(100, 20, 40, 60)).not.toContain("Q");
+    expect(Math.hypot(x0 - 100, y0 - 20)).toBeCloseTo(6);
+    expect(Math.hypot(x1 - 40, y1 - 60)).toBeCloseTo(6);
+    // On the center-to-center line.
+    expect((y0 - 20) / (x0 - 100)).toBeCloseTo((60 - 20) / (40 - 100));
+    expect((y1 - 20) / (x1 - 100)).toBeCloseTo((60 - 20) / (40 - 100));
+  });
 
-  it("asks the hook to recompute when Show All Refs is toggled", () => {
+  it("bows same-row lines over the row, higher for farther targets", () => {
+    const near = bpyramidRefPath(100, 50, 60, 50);
+    const far = bpyramidRefPath(100, 50, 0, 50);
+    for (const d of [near, far]) {
+      const [sx, sy, , cy, tx, ty] = points(d);
+      expect(d).toContain("Q");
+      // Leaves and enters through the circles' tops, never through the circles in between.
+      expect(sy).toBe(44);
+      expect(ty).toBe(44);
+      expect(cy).toBeLessThan(44);
+      expect(sx).toBe(100);
+      expect([60, 0]).toContain(tx);
+    }
+    expect(points(far)[3]).toBeLessThan(points(near)[3]);
+    // Even adjacent circles get a visible arc.
+    expect(
+      50 - points(bpyramidRefPath(20, 50, 0, 50))[3],
+    ).toBeGreaterThanOrEqual(16);
+  });
+
+  it("measures from circle centers, not tops", () => {
+    render(<BPyramidTimeline {...defaultProps} />);
+    const { calculatePath } = lastHookArgs();
+    const d = calculatePath(
+      { centerX: 100, top: 14, bottom: 26 },
+      { centerX: 40, top: 54, bottom: 66 },
+      mockFrames[2],
+      mockFrames[0],
+      0,
+    );
+    expect(d).toBe(bpyramidRefPath(100, 20, 40, 60));
+  });
+
+  it("uses the same paths whether Show All Refs is on or off", () => {
     const { rerender } = render(
       <BPyramidTimeline {...defaultProps} showAllArrows={false} />,
     );
     const before = lastHookArgs();
     rerender(<BPyramidTimeline {...defaultProps} showAllArrows={true} />);
     const after = lastHookArgs();
-    expect(after.recalcKey).not.toBe(before.recalcKey);
-    expect(after.lanes).not.toEqual(before.lanes);
+    const src = { centerX: 100, top: 14, bottom: 26 };
+    const dst = { centerX: 40, top: 54, bottom: 66 };
+    expect(after.calculatePath(src, dst, mockFrames[2], mockFrames[0], 2)).toBe(
+      before.calculatePath(src, dst, mockFrames[2], mockFrames[0], 2),
+    );
+    expect(after.lanes).toEqual(before.lanes);
   });
 });
