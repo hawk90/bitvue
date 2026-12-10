@@ -48,6 +48,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+
   /* Room for the top level's same-row reference arcs, which rise up to SAME_ROW_BOW_MAX (24px)
      above the circle centers (BPyramidTimeline.tsx); the scroll container clips anything above. */
   padding-top: 20px;
