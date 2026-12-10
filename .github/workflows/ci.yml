@@ -3,7 +3,7 @@ name: CI
 # Pipeline shape (everything below `changes` runs in parallel -- there is no serial gate chain):
 #
 #   changes ─┬─ rust-lint   test-allocator check + fmt + clippy + bench compile + `--locked` (ubuntu, ~2 min)
-#            ├─ rust-test   one job per crate per OS (19 x 3, 12 at a time, as in #37)
+#            ├─ rust-test   one job per crate per OS (up to 19 x 3, 12 at a time, as in #37)
 #            ├─ rust-vmaf   bitvue-metrics with the optional `vmaf` feature, 3 OSes
 #            ├─ rust-vvdec  bitvue-decode with the optional `vvdec` feature (real VVC stream), 3 OSes
 #            ├─ rust-ffmpeg bitvue-decode with the optional `ffmpeg` feature (real H.264/H.265/VP9 clips), Linux + macOS
@@ -15,7 +15,10 @@ name: CI
 #            └─ desktop     sidecar build, tsc, vitest, Electron selftest under xvfb
 #   ci-ok    aggregate: the single check to require in branch protection (skipped jobs count as ok)
 #
-# A job is skipped when its inputs did not change (see the `changes` filters). Caches are saved
+# A job is skipped when its inputs did not change (see the `changes` filters). On a PR the crate
+# jobs narrow further to the crates the change reaches through the dependency graph
+# (scripts/ci_select.py, #727): rust-test runs those crates, VMAF/vvdec/FFmpeg run when
+# bitvue-metrics/bitvue-decode are among them, fuzz-build and desktop when a crate they build changed. Caches are saved
 # only from `main`: PR runs restore main's cache but never write one, otherwise per-PR caches
 # evict main's (the repo's Actions cache was over its 10 GB limit with 57 PR-scoped entries).
 
@@ -52,15 +55,24 @@ jobs:
     timeout-minutes: 5
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
-      fuzz: ${{ steps.filter.outputs.fuzz }}
+      fuzz: ${{ steps.filter.outputs.fuzz == 'true' || (steps.filter.outputs.rust == 'true' && steps.select.outputs.fuzz == 'true') }}
       frontend: ${{ steps.filter.outputs.frontend }}
-      desktop: ${{ steps.filter.outputs.desktop }}
+      desktop: ${{ steps.filter.outputs.desktop == 'true' || (steps.filter.outputs.rust == 'true' && steps.select.outputs.app == 'true') }}
+      # From scripts/ci_select.py: which crates a PR's change reaches through the dependency graph
+      crates: ${{ steps.select.outputs.crates }}
+      vmaf: ${{ steps.select.outputs.vmaf }}
+      decode: ${{ steps.select.outputs.decode }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
         id: filter
         with:
+          list-files: json
           filters: |
+            # every changed path, for scripts/ci_select.py
+            all:
+              - '**'
+
             # A workflow/action edit counts as a change for every filter: it is the one change
             # that can break a job without touching the code the job tests.
             rust:
@@ -75,15 +87,14 @@ jobs:
               - 'scripts/parity_check.sh'
               - 'scripts/run_regression_suite.sh'
               - 'scripts/check_test_alloc.sh'
+              - 'scripts/ci_select.py'
               - '.github/workflows/ci.yml'
               - '.github/actions/**'
             # fuzz/ is not a workspace member, so no other job compiles it; it breaks whenever a
             # crate it depends on changes its API.
+            # Crate changes count only for the crates the fuzz targets build (ci_select.py `fuzz`).
             fuzz:
               - 'fuzz/**'
-              - 'crates/**'
-              - 'Cargo.toml'
-              - 'rust-toolchain.toml'
               - 'scripts/check_fuzz_targets.sh'
               - '.github/workflows/ci.yml'
               - '.github/actions/**'
@@ -96,16 +107,28 @@ jobs:
               - 'package-lock.json'
               - '.github/workflows/ci.yml'
             # The desktop job is the end-to-end one (real sidecar, real renderer), so anything
-            # in the app stack triggers it.
+            # in the app stack triggers it. Crate changes count only for the crates the sidecar
+            # builds (ci_select.py `app`).
             desktop:
               - 'bitvue-desktop/**'
               - 'frontend/**'
-              - 'crates/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'test_data/**'
               - '.github/workflows/ci.yml'
               - '.github/actions/**'
+      # Reads `cargo metadata` (the runner's stable cargo: the pinned toolchain is not needed to
+      # read manifests and would cost an install here). The self-test replays past failures and
+      # checks build-electron-app.yml's crate list against the graph.
+      - name: Select crates from the dependency graph
+        id: select
+        env:
+          RUSTUP_TOOLCHAIN: stable
+          EVENT: ${{ github.event_name }}
+          FILES: ${{ steps.filter.outputs.all_files }}
+        run: |
+          python3 scripts/ci_select.py --self-test
+          python3 scripts/ci_select.py --event "$EVENT" --files-env FILES
 
   # ================================
   # 2. Rust
@@ -167,38 +190,18 @@ jobs:
   rust-test:
     name: Test (${{ matrix.crate }}, ${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.crates != '[]'
     strategy:
       fail-fast: false
-      # 19 crates x 3 OSes = 57 jobs. The account has 20 concurrent runners, so letting all 57
+      # Up to 19 crates x 3 OSes = 57 jobs. The account has 20 concurrent runners, so letting all 57
       # queue at once starves every other run; capping the matrix leaves slots for the rest.
       max-parallel: 12
       matrix:
         os: [ubuntu-26.04, macos-latest, windows-latest]
-        # Every workspace member with tests. Not listed, with the reason:
-        #   bitvue, bitvue-codecs       re-export facades, no tests
-        #   bitvue-benchmarks           criterion benches only (compiled by rust-lint)
-        #   abseil (crates/vendor)      private fork, excluded everywhere (CLAUDE.md)
-        crate:
-          - bitvue-engine
-          - bitvue-protocol
-          - bitvue-sidecar
-          - bitvue-indexer
-          - bitvue-formats
-          - bitvue-avc
-          - bitvue-hevc
-          - bitvue-vp9
-          - bitvue-vvc
-          - bitvue-av1-codec
-          - bitvue-mpeg2-codec
-          - bitvue-avs3
-          - bitvue-jpegxs
-          - bitvue-vc3
-          - bitvue-codecs-parser
-          - bitvue-decode
-          - bitvue-metrics
-          - bitvue-cli
-          - bitvue-mcp
+        # On a PR, the changed crates and every crate that depends on them; on main, or when a
+        # file every crate reads changes (Cargo.lock, test_data/, ...), all 19 tested members.
+        # The list and the untested members with their reasons are in scripts/ci_select.py (#727).
+        crate: ${{ fromJSON(needs.changes.outputs.crates) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -228,7 +231,7 @@ jobs:
   rust-vmaf:
     name: VMAF (${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.vmaf == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -301,7 +304,7 @@ jobs:
   rust-vvdec:
     name: VVC (vvdec) (${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.decode == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -353,7 +356,7 @@ jobs:
   rust-ffmpeg:
     name: FFmpeg (${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.decode == 'true'
     strategy:
       fail-fast: false
       matrix:
