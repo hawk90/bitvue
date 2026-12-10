@@ -27,7 +27,7 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Commands {
-    /// Decode a bitstream with VQ Analyzer-compatible flags
+    /// Decode a bitstream and report stats, MD5 or PSNR
     ///
     /// Examples:
     ///   bitvue decode input.ivf --av1 --frames 100 --stats --md5
