@@ -322,16 +322,16 @@ Get the latest release for your platform:
 
 ## Comparison
 
-| Feature | Bitvue | VQAnalyzer | GitlHEVCAnalyzer |
-|---------|--------|------------|------------------|
-| **AV1 Support** | ✅ | ❌ | ❌ |
-| **VVC Support** | ✅ | ✅ | ❌ |
-| **VP9 Support** | ✅ | ❌ | ❌ |
-| **Open Source** | ✅ AGPL-3.0 | ❌ Proprietary | ✅ GPL-3.0 |
-| **Cross-Platform** | ✅ Win/Mac/Linux | ✅ Win/Mac/Linux | ❌ Windows only |
-| **Quality Metrics** | ✅ PSNR/SSIM, ⚠️ VMAF opt-in | ✅ | ✅ PSNR/SSIM |
-| **Modern UI** | ✅ React/Electron | ⚠️ Qt | ⚠️ Qt |
-| **Active Development** | ✅ | ✅ | ⚠️ Limited |
+| | Bitvue | VQ Analyzer | Elecard StreamEye | GitlHEVCAnalyzer |
+|---|---|---|---|---|
+| **Codecs** | AV1, HEVC, AVC, VP9, VVC, MPEG-2, AVS3 (CLI); AV1 only in the desktop app for now ([#643](https://github.com/hawk90/bitvue/issues/643)) | AV1, HEVC, AVC, VP9, VVC, MPEG-2, AVS3, AVM, JPEG XS, VC-3, APV | AV1, HEVC, MV-HEVC, AVC, VP9, VVC, MPEG-1/2, AVS3, APV (Basic edition: AV1, VP9, VVC, AVS3 as paid plugins) | HEVC |
+| **License** | Open source, AGPL-3.0 | Commercial | Commercial (Basic and full editions) | Open source, modified Apache 2.0 (commercial use by request) |
+| **Platforms** | Windows, macOS, Linux | Windows, macOS, Linux | Windows, macOS, Linux | Windows binary; Linux and macOS from source |
+| **Quality metrics** | PSNR, SSIM (VMAF: opt-in build) | PSNR, SSIM | PSNR, SSIM, VMAF and others (full edition) | — |
+
+Competitor entries are from each vendor's public product pages, release notes and READMEs as of December 2026
+(VQ Analyzer 7.10.0, StreamEye 2026 / v4.11, GitlHEVCAnalyzer master). Product names are trademarks of their
+owners; Bitvue is not affiliated with them. Corrections welcome via an issue.
 
 ---
 
