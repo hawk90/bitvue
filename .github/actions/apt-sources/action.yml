@@ -1,0 +1,13 @@
+name: apt sources
+description: >-
+  Runs `apt-get update` on a Linux runner after making sure the Ubuntu archive is a source and
+  dropping the unused packages.microsoft.com list (#725). Use it instead of a bare
+  `apt-get update`, then `sudo apt-get install -y ...`. Does nothing on other runners.
+
+runs:
+  using: composite
+  steps:
+    - name: Prepare apt sources and update
+      if: runner.os == 'Linux'
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/apt-sources.sh"'
