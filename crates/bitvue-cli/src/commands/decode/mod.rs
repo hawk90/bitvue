@@ -1,6 +1,6 @@
-//! decode — VQ Analyzer-compatible analysis flags
+//! decode — batch decode with analysis flags
 //!
-//! Mirrors the VQ Analyzer CLI interface:
+//! Usage:
 //!   bitvue decode <file> [-hevc|-av1|-vp9|-avc] [-frames N] [--md5] [--stats]
 //!                        [-o out.yuv] [--y4m] [--psnr --reference ref.ivf]
 //!                        [--regress] [--dump-bitdepth N] [--fast N]
