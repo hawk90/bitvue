@@ -536,6 +536,7 @@ dependencies = [
  "bitvue-protocol",
  "bitvue-test-alloc",
  "image",
+ "proptest",
  "serde",
  "serde_json",
  "tempfile",
