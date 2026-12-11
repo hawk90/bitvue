@@ -10,6 +10,7 @@ const bridge = vi.hoisted(() => ({
   loadDebugYuv: vi.fn(),
   unloadDebugYuv: vi.fn(),
   setDebugYuvOffset: vi.fn(),
+  setDebugYuvCrop: vi.fn(),
   getYuvDiffMetrics: vi.fn(),
   getYuvDiffMetricsAll: vi.fn(),
   findFirstDiffFrame: vi.fn(),
@@ -19,6 +20,7 @@ vi.mock("@/services/electronBridgeService", () => ({
   loadDebugYuv: bridge.loadDebugYuv,
   unloadDebugYuv: bridge.unloadDebugYuv,
   setDebugYuvOffset: bridge.setDebugYuvOffset,
+  setDebugYuvCrop: bridge.setDebugYuvCrop,
   getYuvDiffMetrics: bridge.getYuvDiffMetrics,
   getYuvDiffMetricsAll: bridge.getYuvDiffMetricsAll,
   findFirstDiffFrame: bridge.findFirstDiffFrame,
@@ -68,6 +70,7 @@ describe("YuvDiffContext whole-stream metrics", () => {
     bridge.loadDebugYuv.mockResolvedValue({ success: true, frame_count: 5 });
     bridge.unloadDebugYuv.mockResolvedValue(undefined);
     bridge.setDebugYuvOffset.mockResolvedValue(undefined);
+    bridge.setDebugYuvCrop.mockResolvedValue(undefined);
   });
 
   it("does nothing until a reference is loaded", async () => {
@@ -103,7 +106,14 @@ describe("YuvDiffContext whole-stream metrics", () => {
       await hook.result.current.computeStreamMetrics();
     });
     expect(hook.result.current.streamMetrics).not.toBeNull();
-    act(() => hook.result.current.invalidateStreamMetrics());
+    await act(async () => {
+      await hook.result.current.setCrop({
+        left: 2,
+        right: 0,
+        top: 0,
+        bottom: 0,
+      });
+    });
     expect(hook.result.current.streamMetrics).toBeNull();
   });
 
@@ -138,5 +148,117 @@ describe("YuvDiffContext whole-stream metrics", () => {
     expect(hook.result.current.streamMetrics).toBeNull();
     expect(hook.result.current.error).toContain("8x8");
     expect(hook.result.current.loading).toBe(false);
+  });
+});
+
+const CROP = { left: 2, right: 0, top: 4, bottom: 0 };
+const NO_CROP = { left: 0, right: 0, top: 0, bottom: 0 };
+const REFUSED =
+  "bitvue-sidecar request failed [INVALID_RANGE]: crop L0 R0 T16 B0 leaves nothing of a 16x16 frame";
+
+describe("YuvDiffContext crop (#736)", () => {
+  beforeEach(() => {
+    Object.values(bridge).forEach((m) => m.mockReset());
+    bridge.loadDebugYuv.mockResolvedValue({ success: true, frame_count: 5 });
+    bridge.unloadDebugYuv.mockResolvedValue(undefined);
+    bridge.setDebugYuvCrop.mockResolvedValue(undefined);
+    bridge.getYuvDiffMetricsAll.mockResolvedValue(ALL);
+  });
+
+  it("takes on a crop only once the sidecar accepted it", async () => {
+    let accept!: () => void;
+    bridge.setDebugYuvCrop.mockReturnValueOnce(
+      new Promise<void>((resolve) => (accept = resolve)),
+    );
+    const hook = await loaded();
+    let pending!: Promise<void>;
+    act(() => {
+      pending = hook.result.current.setCrop(CROP);
+    });
+    expect(bridge.setDebugYuvCrop).toHaveBeenCalledWith(CROP);
+    expect(hook.result.current.crop).toEqual(NO_CROP);
+    await act(async () => {
+      accept();
+      await pending;
+    });
+    expect(hook.result.current.crop).toEqual(CROP);
+  });
+
+  it("keeps the crop and the whole-stream result when the sidecar refuses a crop", async () => {
+    const hook = await loaded();
+    await act(async () => {
+      await hook.result.current.setCrop(CROP);
+      await hook.result.current.computeStreamMetrics();
+    });
+    bridge.setDebugYuvCrop.mockRejectedValueOnce(new Error(REFUSED));
+    let refusal: unknown;
+    await act(async () => {
+      await hook.result.current
+        .setCrop({ left: 0, right: 0, top: 16, bottom: 0 })
+        .catch((e: unknown) => (refusal = e));
+    });
+    expect((refusal as Error).message).toBe(REFUSED);
+    expect(hook.result.current.crop).toEqual(CROP);
+    expect(hook.result.current.streamMetrics).toEqual(ALL);
+  });
+
+  it("a reloaded reference has the crop it was loaded with, not the previous file's", async () => {
+    const hook = await loaded();
+    await act(async () => {
+      await hook.result.current.setCrop(CROP);
+    });
+    await act(async () => {
+      await hook.result.current.loadFile({
+        path: "/tmp/other.yuv",
+        width: 16,
+        height: 16,
+        format: "i420",
+        bitdepth: 8,
+      });
+    });
+    expect(hook.result.current.crop).toEqual(NO_CROP);
+
+    const given = { left: 0, right: 2, top: 0, bottom: 2 };
+    await act(async () => {
+      await hook.result.current.loadFile({
+        path: "/tmp/third.yuv",
+        width: 16,
+        height: 16,
+        format: "i420",
+        bitdepth: 8,
+        crop: given,
+      });
+    });
+    expect(hook.result.current.crop).toEqual(given);
+  });
+
+  it("a failed load keeps the crop of the reference still loaded", async () => {
+    const hook = await loaded();
+    await act(async () => {
+      await hook.result.current.setCrop(CROP);
+    });
+    bridge.loadDebugYuv.mockResolvedValueOnce({
+      success: false,
+      error: "no such file",
+    });
+    await act(async () => {
+      await hook.result.current.loadFile({
+        path: "/tmp/missing.yuv",
+        width: 16,
+        height: 16,
+        format: "i420",
+        bitdepth: 8,
+      });
+    });
+    expect(hook.result.current.crop).toEqual(CROP);
+  });
+
+  it("unloading forgets the crop", async () => {
+    const hook = await loaded();
+    await act(async () => {
+      await hook.result.current.setCrop(CROP);
+    });
+    act(() => hook.result.current.unloadFile());
+    expect(hook.result.current.crop).toEqual(NO_CROP);
   });
 });
