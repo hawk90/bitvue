@@ -597,6 +597,44 @@ mod tests {
         assert!(fed > before.0, "continued forward from {before:?}");
     }
 
+    /// White-box guard: `advance_to` asked for an index the session already served past and
+    /// pruned (`can_serve` keeps `get_decoded_frame_yuv` from ever asking) refuses with the
+    /// internal-error message instead of answering with a neighbouring frame, and leaves the
+    /// session untouched: the index it last served and the ones after it are still correct.
+    #[test]
+    fn an_index_already_pruned_is_refused_not_answered_with_another_frame() {
+        let stream = first_frames(6);
+        let refs = references(&stream, 6);
+        let mut session = Session::start(identity(), &stream).unwrap();
+        let served = session.advance_to(3, &no_cancel()).unwrap();
+        assert_eq!(to_wire(&served).bytes, refs[3]);
+        let state = |s: &Session| {
+            let held: Vec<usize> = s.pending.iter().map(|(i, _)| *i).collect();
+            (s.fed_count, s.decoded_count, held, s.flushed)
+        };
+        let before = state(&session);
+        assert_eq!(before.2, [3], "only the served frame is kept");
+        for index in [0, 1, 2] {
+            assert!(!session.can_serve(index), "index {index}");
+            let message = expect_other(session.advance_to(index, &no_cancel()).unwrap_err());
+            assert_eq!(
+                message,
+                "internal error: session advanced past frame_index without capturing it \
+                 (please report)",
+                "index {index}"
+            );
+            assert_eq!(state(&session), before, "index {index}: nothing changed");
+        }
+        assert_eq!(
+            to_wire(&session.advance_to(3, &no_cancel()).unwrap()).bytes,
+            refs[3]
+        );
+        assert_eq!(
+            to_wire(&session.advance_to(5, &no_cancel()).unwrap()).bytes,
+            refs[5]
+        );
+    }
+
     /// The end-of-stream drain has its own cancel checkpoint and runs at most once. Stream
     /// `[f0, temporal delimiter, f1]` has 3 packets and 2 pictures: serving index 1 feeds every
     /// packet without draining, so asking for index 2 goes straight to the drain. A cancel there

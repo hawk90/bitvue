@@ -1091,6 +1091,68 @@ mod tests {
         );
     }
 
+    /// Streams with fewer pictures than packets, so a batch's largest index is never decoded and
+    /// the batch reaches the end-of-stream drain: a packet holding only a temporal delimiter,
+    /// and a first packet whose second frame `get_frame` fails on (a decode error the batch
+    /// loop stops on). Whatever the batch answers for the index without a picture (#755: today
+    /// it is left out without an error; a refusal is what that issue asks for), it never
+    /// invents one, never loses an index that has a picture, and every thumbnail it does give
+    /// is the clean fixture's frame at that index (differential oracle).
+    #[test]
+    fn a_batch_past_the_last_picture_never_answers_with_another_frame() {
+        use crate::test_support::{
+            ivf_of_chunks, stream_with_a_broken_second_frame_in_the_first_packet,
+        };
+        let td: &[u8] = &[0x12, 0x00];
+        let cases: [(&str, Vec<u8>, usize, &[usize]); 4] = [
+            (
+                "[f0, TD, f1]",
+                stream_with_a_packet_that_shows_nothing(),
+                2,
+                &[2, 0, 1],
+            ),
+            (
+                "[f0+broken, TD]",
+                stream_with_a_broken_second_frame_in_the_first_packet(&[td]),
+                1,
+                &[1, 0],
+            ),
+            (
+                "[f0+broken, TD, TD]",
+                stream_with_a_broken_second_frame_in_the_first_packet(&[td, td]),
+                1,
+                &[0, 2],
+            ),
+            ("[TD, TD]", ivf_of_chunks(&[td, td]), 0, &[1]),
+        ];
+        for (name, stream, pictures, request) in cases {
+            match get_thumbnails(&stream, request, 40, &no_cancel()) {
+                Ok(thumbs) => {
+                    let mut want: Vec<usize> =
+                        request.iter().copied().filter(|&i| i < pictures).collect();
+                    want.sort_unstable();
+                    assert_eq!(
+                        thumbs.iter().map(|t| t.frame_index).collect::<Vec<_>>(),
+                        want,
+                        "{name}"
+                    );
+                    for thumb in &thumbs {
+                        let clean =
+                            get_thumbnails(AV1_IVF_FIXTURE, &[thumb.frame_index], 40, &no_cancel())
+                                .unwrap();
+                        assert_eq!(
+                            thumb.data_url, clean[0].data_url,
+                            "{name} frame {}",
+                            thumb.frame_index
+                        );
+                    }
+                }
+                Err(GetThumbnailsError::Other(message)) => assert!(!message.is_empty(), "{name}"),
+                Err(e) => panic!("{name}: {e:?}"),
+            }
+        }
+    }
+
     /// The height limit's message names the frame, the width and the height it would have
     /// been; a zero source width counts as one pixel instead of dividing by zero.
     #[test]
