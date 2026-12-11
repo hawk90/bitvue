@@ -279,4 +279,324 @@ mod tests {
         assert!(!response.ok);
         assert_eq!(response.error.unwrap().code, WireErrorCode::InvalidData);
     }
+
+    fn export(core: &Core, params: serde_json::Value) -> Response {
+        export_evidence_bundle_command(
+            core,
+            &Request {
+                id: 9,
+                method: "export_evidence_bundle".to_string(),
+                params,
+            },
+        )
+    }
+
+    fn read_json(path: &std::path::Path) -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    const METADATA_FILES: [&str; 7] = [
+        "bundle_manifest.json",
+        "env.json",
+        "version.json",
+        "selection_state.json",
+        "order_type.json",
+        "backend_fingerprint.json",
+        "warnings.json",
+    ];
+
+    /// Equivalence classes of the screenshot data URL: only the exact PNG prefix followed by
+    /// standard, padded base64 decodes; every other shape is dropped rather than failing.
+    #[test]
+    fn decode_screenshot_data_url_takes_only_a_png_base64_url() {
+        let png = b"\x89PNG\r\n\x1a\n";
+        let b64 = STANDARD.encode(png);
+        assert_eq!(
+            decode_screenshot_data_url(&format!("data:image/png;base64,{b64}")),
+            Some(png.to_vec())
+        );
+        for bad in [
+            format!("data:image/jpeg;base64,{b64}"),
+            format!("DATA:image/png;base64,{b64}"),
+            format!("data:image/png,{b64}"),
+            format!("data:image/png;base64;{b64}"),
+            format!("data:image/png;base64{b64}"),
+            format!("data:image/png;base64,,{b64}"),
+            format!(" data:image/png;base64,{b64}"),
+            format!("data:image/png;base64, {b64}"),
+            format!("data:image/png;base64,{b64}\n"),
+            format!("data:image/png;base64,{}", b64.trim_end_matches('=')),
+            "data:image/png;base64,!!!!".to_string(),
+            // URL-safe alphabet: 0xFB 0xFF encodes to "-_8=" there, "+/8=" in standard.
+            "data:image/png;base64,-_8=".to_string(),
+            b64.clone(),
+            String::new(),
+        ] {
+            assert_eq!(decode_screenshot_data_url(&bad), None, "{bad:?}");
+        }
+        assert_eq!(
+            decode_screenshot_data_url("data:image/png;base64,+/8="),
+            Some(vec![0xFB, 0xFF])
+        );
+    }
+
+    proptest::proptest! {
+        /// Round trip: any non-empty byte string survives encode -> data URL -> decode.
+        #[test]
+        fn decode_screenshot_data_url_round_trips_any_bytes(
+            bytes in proptest::collection::vec(proptest::num::u8::ANY, 1..512),
+        ) {
+            let url = format!("data:image/png;base64,{}", STANDARD.encode(&bytes));
+            proptest::prop_assert_eq!(decode_screenshot_data_url(&url), Some(bytes));
+        }
+    }
+
+    /// No stream A means an empty fingerprint. With one open it is 16 hex digits, the same on
+    /// every call, and it changes with the file's path and with its length; stream B alone does
+    /// not count.
+    #[test]
+    fn stream_fingerprint_follows_stream_a_path_and_length() {
+        let core = Core::new();
+        assert_eq!(stream_fingerprint(&core), "");
+        crate::test_support::open_fixture_bytes(&core, "B", b"0123456789");
+        assert_eq!(
+            stream_fingerprint(&core),
+            "",
+            "stream B is not fingerprinted"
+        );
+
+        let open = |bytes: &[u8]| {
+            let core = Core::new();
+            crate::test_support::open_fixture_bytes(&core, "A", bytes);
+            let first = stream_fingerprint(&core);
+            assert_eq!(first, stream_fingerprint(&core), "not reproducible");
+            assert_eq!(first.len(), 16, "{first}");
+            assert!(first
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+            (core, first)
+        };
+        let (core_a, ten) = open(b"0123456789");
+        let (_, other_path) = open(b"0123456789");
+        let (_, eleven) = open(b"0123456789A");
+        assert_ne!(ten, other_path, "a different path must change it");
+        assert_ne!(ten, eleven);
+
+        // Metamorphic: the same path with a different length gives a different fingerprint.
+        let path = core_a
+            .get_stream(StreamId::A)
+            .read()
+            .file_path
+            .clone()
+            .unwrap();
+        let by_hand = |len: u64| {
+            let mut h = DefaultHasher::new();
+            path.hash(&mut h);
+            len.hash(&mut h);
+            format!("{:016x}", h.finish())
+        };
+        assert_eq!(ten, by_hand(10));
+        assert_ne!(ten, by_hand(11));
+    }
+
+    fn fingerprint_by_hand(path: &std::path::Path, len: u64) -> u64 {
+        let mut h = DefaultHasher::new();
+        path.hash(&mut h);
+        len.hash(&mut h);
+        h.finish()
+    }
+
+    /// Boundary: a hash whose top hex digit is 0 still gives 16 digits (zero-padded). Picks a
+    /// file name whose fingerprint has that property, then opens it as stream A.
+    #[test]
+    fn stream_fingerprint_keeps_leading_zeros() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = (0..10_000)
+            .map(|i| dir.path().join(format!("clip_{i}.ivf")))
+            .find(|p| fingerprint_by_hand(p, 4) >> 60 == 0)
+            .unwrap();
+        std::fs::write(&path, b"abcd").unwrap();
+        let core = Core::new();
+        let response = crate::dispatch(
+            &core,
+            &Request {
+                id: 1,
+                method: "open_stream".to_string(),
+                params: serde_json::json!({"stream": "A", "path": path}),
+            },
+        );
+        assert!(response.ok, "{response:?}");
+        let fingerprint = stream_fingerprint(&core);
+        assert!(fingerprint.starts_with('0'), "{fingerprint}");
+        assert_eq!(
+            fingerprint,
+            format!("{:016x}", fingerprint_by_hand(&path, 4))
+        );
+    }
+
+    /// The bundle is what the request asked for: defaults when fields are left out, the given
+    /// values otherwise, the fingerprint of stream A, the seven metadata files in order, and a
+    /// `total_bytes` equal to the sizes on disk.
+    #[test]
+    fn export_writes_the_request_into_the_bundle() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::new();
+        crate::test_support::open_fixture_bytes(&core, "A", b"abcdef");
+        let fingerprint = stream_fingerprint(&core);
+
+        let cases = [
+            (
+                serde_json::json!({"output_dir": dir.path().join("defaults")}),
+                ("player", "normal", "display"),
+                serde_json::json!({"selected_entity": null, "selected_byte_range": null, "order_type": "display"}),
+            ),
+            (
+                serde_json::json!({
+                    "output_dir": dir.path().join("given"),
+                    "workspace": "compare",
+                    "mode": "diff",
+                    "order_type": "decode",
+                    "selected_entity": {"kind": "frame", "id": "f3", "frame_index": 3, "byte_offset": 128},
+                    "selected_byte_range": [0, u64::MAX],
+                }),
+                ("compare", "diff", "decode"),
+                serde_json::json!({
+                    "selected_entity": {"kind": "frame", "id": "f3", "frame_index": 3, "byte_offset": 128},
+                    "selected_byte_range": [0, u64::MAX],
+                    "order_type": "decode",
+                }),
+            ),
+        ];
+        for (params, (workspace, mode, order), selection) in cases {
+            let response = export(&core, params);
+            assert!(response.ok, "{response:?}");
+            let result = response.result.unwrap();
+            let bundle = std::path::PathBuf::from(result["bundle_path"].as_str().unwrap());
+            let files: Vec<String> =
+                serde_json::from_value(result["files_created"].clone()).unwrap();
+            assert_eq!(files, METADATA_FILES);
+            let on_disk: u64 = files
+                .iter()
+                .map(|f| std::fs::metadata(bundle.join(f)).unwrap().len())
+                .sum();
+            assert_eq!(result["total_bytes"], on_disk);
+            assert_eq!(result["error"], serde_json::Value::Null);
+
+            let manifest = read_json(&bundle.join("bundle_manifest.json"));
+            assert_eq!(manifest["workspace"], workspace);
+            assert_eq!(manifest["mode"], mode);
+            assert_eq!(manifest["order_type"], order);
+            assert_eq!(manifest["stream_fingerprint"], fingerprint.as_str());
+            assert_eq!(manifest["selection_state"], selection);
+            assert_eq!(read_json(&bundle.join("selection_state.json")), selection);
+            assert_eq!(
+                read_json(&bundle.join("order_type.json")),
+                serde_json::json!({"order_type": order})
+            );
+        }
+    }
+
+    /// A malformed screenshot URL is dropped: the export still succeeds, with no screenshots
+    /// directory and no screenshot in `files_created`.
+    #[test]
+    fn export_with_a_malformed_screenshot_still_succeeds_without_one() {
+        let dir = tempfile::tempdir().unwrap();
+        for (i, url) in [
+            "data:image/jpeg;base64,AAAA",
+            "data:image/png;base64,***",
+            "x",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let out = dir.path().join(i.to_string());
+            let response = export(
+                &Core::new(),
+                serde_json::json!({"output_dir": out, "screenshot_data_url": url}),
+            );
+            assert!(response.ok, "{url}: {response:?}");
+            let result = response.result.unwrap();
+            assert_eq!(result["files_created"], serde_json::json!(METADATA_FILES));
+            let bundle = std::path::PathBuf::from(result["bundle_path"].as_str().unwrap());
+            assert!(!bundle.join("screenshots").exists(), "{url}");
+        }
+    }
+
+    /// Error injection: an output directory that cannot be created is answered with `INTERNAL`
+    /// and the reason, under the request's id, and nothing is written.
+    #[test]
+    fn export_into_a_path_that_cannot_hold_a_directory_is_an_internal_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a_file");
+        std::fs::write(&file, b"x").unwrap();
+        for out in [file.clone(), file.join("below_a_file")] {
+            let response = export(&Core::new(), serde_json::json!({"output_dir": out}));
+            assert!(!response.ok, "{out:?}");
+            assert_eq!(response.id, 9);
+            assert!(response.result.is_none());
+            let error = response.error.unwrap();
+            assert_eq!(error.code, WireErrorCode::Internal);
+            assert!(
+                error
+                    .message
+                    .starts_with("Failed to create bundle directory: "),
+                "{}",
+                error.message
+            );
+        }
+        assert_eq!(std::fs::read(&file).unwrap(), b"x");
+    }
+
+    /// Error injection on unix: a read-only output directory refuses the bundle directory.
+    #[cfg(unix)]
+    #[test]
+    fn export_into_a_read_only_directory_is_an_internal_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+        // Root ignores the mode bits; only check the refusal where it actually applies.
+        let writable = std::fs::create_dir(locked.join("probe")).is_ok();
+        let response = export(&Core::new(), serde_json::json!({"output_dir": locked}));
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+        if writable {
+            return;
+        }
+        let error = response.error.unwrap();
+        assert_eq!(error.code, WireErrorCode::Internal);
+        assert!(
+            error
+                .message
+                .starts_with("Failed to create bundle directory: "),
+            "{}",
+            error.message
+        );
+    }
+
+    /// Params of the wrong shape are `INVALID_DATA` before anything is written.
+    #[test]
+    fn export_params_of_the_wrong_shape_are_invalid_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("never");
+        for params in [
+            serde_json::json!({"output_dir": 3}),
+            serde_json::json!({"output_dir": out, "order_type": "Display"}),
+            serde_json::json!({"output_dir": out, "order_type": "presentation"}),
+            serde_json::json!({"output_dir": out, "selected_byte_range": [1]}),
+            serde_json::json!({"output_dir": out, "selected_byte_range": [-1, 2]}),
+            serde_json::json!({"output_dir": out, "selected_entity": {"kind": "frame"}}),
+            serde_json::json!({"output_dir": out, "screenshot_data_url": 1}),
+            serde_json::json!({"output_dir": out, "workspace": null}),
+        ] {
+            let response = export(&Core::new(), params.clone());
+            assert!(!response.ok, "{params}");
+            assert_eq!(
+                response.error.unwrap().code,
+                WireErrorCode::InvalidData,
+                "{params}"
+            );
+        }
+        assert!(!out.exists());
+    }
 }
