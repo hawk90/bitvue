@@ -247,6 +247,222 @@ mod tests {
         );
     }
 
+    /// The fixture's real sequence header with every tool flag that `codec_features` reads turned off.
+    fn header_with_no_tools() -> SequenceHeader {
+        let (_hdr, frames) = bitvue_av1_codec::ivf::parse_ivf_frames(AV1_IVF_FIXTURE).unwrap();
+        let (_, mut seq) =
+            bitvue_av1_codec::overlay_extraction::find_sequence_header(&frames).unwrap();
+        seq.enable_cdef = false;
+        seq.enable_restoration = false;
+        seq.film_grain_params_present = false;
+        seq.enable_superres = false;
+        seq.enable_warped_motion = false;
+        seq.enable_dual_filter = false;
+        seq.enable_jnt_comp = false;
+        seq.enable_masked_compound = false;
+        seq.enable_interintra_compound = false;
+        seq.enable_ref_frame_mvs = false;
+        seq.enable_filter_intra = false;
+        seq.enable_intra_edge_filter = false;
+        seq.use_128x128_superblock = false;
+        seq.seq_choose_screen_content_tools = false;
+        seq.seq_force_screen_content_tools = 0;
+        seq.enable_order_hint = false;
+        seq
+    }
+
+    #[test]
+    fn codec_features_names_each_enabled_tool_and_nothing_else() {
+        assert_eq!(codec_features(&header_with_no_tools()), Vec::<&str>::new());
+
+        type Enable = fn(&mut SequenceHeader);
+        let one_at_a_time: [(Enable, &str); 17] = [
+            (|s| s.enable_cdef = true, "CDEF"),
+            (|s| s.enable_restoration = true, "Loop Restoration"),
+            (|s| s.film_grain_params_present = true, "Film Grain"),
+            (|s| s.enable_superres = true, "Super Resolution"),
+            (|s| s.enable_warped_motion = true, "Warped Motion"),
+            (|s| s.enable_dual_filter = true, "Dual Filter"),
+            (|s| s.enable_jnt_comp = true, "Distance-Weighted Compound"),
+            (|s| s.enable_masked_compound = true, "Masked Compound"),
+            (
+                |s| s.enable_interintra_compound = true,
+                "Inter-Intra Compound",
+            ),
+            (|s| s.enable_ref_frame_mvs = true, "Reference Frame MVs"),
+            (|s| s.enable_filter_intra = true, "Filter Intra"),
+            (|s| s.enable_intra_edge_filter = true, "Intra Edge Filter"),
+            (|s| s.use_128x128_superblock = true, "128x128 Superblocks"),
+            // Screen content tools are on when the sequence forces them on (1) or leaves the choice
+            // to each frame (choose flag, which the parser records as SELECT = 2).
+            (
+                |s| s.seq_choose_screen_content_tools = true,
+                "Screen Content Tools",
+            ),
+            (
+                |s| s.seq_force_screen_content_tools = 1,
+                "Screen Content Tools",
+            ),
+            (
+                |s| s.seq_force_screen_content_tools = 2,
+                "Screen Content Tools",
+            ),
+            (|s| s.enable_order_hint = true, "Order Hint"),
+        ];
+        for (enable, name) in one_at_a_time {
+            let mut seq = header_with_no_tools();
+            enable(&mut seq);
+            assert_eq!(codec_features(&seq), vec![name]);
+        }
+    }
+
+    #[test]
+    fn codec_features_lists_every_combination_in_table_order() {
+        // Exhaustive over the 14 plain flags x choose-screen-content x force-screen-content 0/1/2:
+        // the list is exactly the enabled tools, each once, in this fixed order.
+        const NAMES: [&str; 15] = [
+            "CDEF",
+            "Loop Restoration",
+            "Film Grain",
+            "Super Resolution",
+            "Warped Motion",
+            "Dual Filter",
+            "Distance-Weighted Compound",
+            "Masked Compound",
+            "Inter-Intra Compound",
+            "Reference Frame MVs",
+            "Filter Intra",
+            "Intra Edge Filter",
+            "128x128 Superblocks",
+            "Screen Content Tools",
+            "Order Hint",
+        ];
+        let base = header_with_no_tools();
+        for bits in 0u32..1 << 15 {
+            for force in 0u8..=2 {
+                let on = |i: u32| bits >> i & 1 == 1;
+                let mut seq = base.clone();
+                seq.enable_cdef = on(0);
+                seq.enable_restoration = on(1);
+                seq.film_grain_params_present = on(2);
+                seq.enable_superres = on(3);
+                seq.enable_warped_motion = on(4);
+                seq.enable_dual_filter = on(5);
+                seq.enable_jnt_comp = on(6);
+                seq.enable_masked_compound = on(7);
+                seq.enable_interintra_compound = on(8);
+                seq.enable_ref_frame_mvs = on(9);
+                seq.enable_filter_intra = on(10);
+                seq.enable_intra_edge_filter = on(11);
+                seq.use_128x128_superblock = on(12);
+                seq.seq_choose_screen_content_tools = on(13);
+                seq.seq_force_screen_content_tools = force;
+                seq.enable_order_hint = on(14);
+                let want: Vec<&str> = NAMES
+                    .iter()
+                    .enumerate()
+                    .filter(|&(i, _)| match i {
+                        13 => on(13) || force != 0,
+                        _ => on(i as u32),
+                    })
+                    .map(|(_, &n)| n)
+                    .collect();
+                assert_eq!(codec_features(&seq), want, "bits {bits:015b} force {force}");
+            }
+        }
+    }
+
+    #[test]
+    fn get_coding_flow_analysis_rejects_input_it_cannot_use() {
+        let not_ivf = get_coding_flow_analysis(b"definitely not an IVF file", 0).unwrap_err();
+        assert!(not_ivf.starts_with("IVF parse error"), "{not_ivf}");
+
+        let no_frames = get_coding_flow_analysis(&crate::test_support::ivf_of_chunks(&[]), 0);
+        assert_eq!(
+            no_frames.unwrap_err(),
+            "frame_index 0 out of range (stream has 0 frames)"
+        );
+
+        let no_header =
+            crate::test_support::ivf_of_chunks(&[crate::test_support::SHOW_EXISTING_SLOT_0]);
+        assert_eq!(
+            get_coding_flow_analysis(&no_header, 0).unwrap_err(),
+            "no sequence header found in the first few frames"
+        );
+    }
+
+    /// Six stages in order, input done, no entropy or reconstruction, current_stage = last done.
+    fn assert_stage_invariants(result: &Value, what: &str) {
+        let stages = result["stages"].as_array().unwrap();
+        let ids: Vec<&str> = stages.iter().map(|s| s["id"].as_str().unwrap()).collect();
+        let order: Vec<&str> = STAGE_ORDER.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, order, "{what}");
+        assert_eq!(stages[0]["completed"], true, "{what}");
+        assert_eq!(stages[4]["completed"], false, "{what}");
+        assert_eq!(stages[5]["completed"], false, "{what}");
+        let last_done = stages
+            .iter()
+            .rev()
+            .find(|s| s["completed"] == true)
+            .map(|s| s["id"].clone());
+        assert_eq!(Some(result["current_stage"].clone()), last_done, "{what}");
+    }
+
+    #[test]
+    fn get_coding_flow_analysis_on_a_cut_short_file_errors_without_a_partial_frame() {
+        // The IVF reader drops a packet cut short, so a file cut inside frame 0 has no frames.
+        let (_hdr, frames) = bitvue_av1_codec::ivf::parse_ivf_frames(AV1_IVF_FIXTURE).unwrap();
+        let frame0_end = 32 + 12 + frames[0].data.len();
+        for cut in [0, 31] {
+            let err = get_coding_flow_analysis(&AV1_IVF_FIXTURE[..cut], 0).unwrap_err();
+            assert!(err.starts_with("IVF parse error"), "cut {cut}: {err}");
+        }
+        for cut in [32, 43, 44, frame0_end - 1] {
+            assert_eq!(
+                get_coding_flow_analysis(&AV1_IVF_FIXTURE[..cut], 0).unwrap_err(),
+                "frame_index 0 out of range (stream has 0 frames)",
+                "cut {cut}"
+            );
+        }
+        let whole_first = get_coding_flow_analysis(&AV1_IVF_FIXTURE[..frame0_end], 0).unwrap();
+        assert_eq!(whole_first["current_stage"], "quantization");
+        assert_stage_invariants(&whole_first, "frame 0 alone");
+    }
+
+    #[test]
+    fn get_coding_flow_analysis_on_a_frame_cut_short_errors_or_keeps_its_invariants() {
+        // Frame 0's packet cut at many lengths but framed as a whole packet, so the truncated OBUs
+        // reach the parser: no panic, and every answer keeps the stage invariants.
+        let (_hdr, frames) = bitvue_av1_codec::ivf::parse_ivf_frames(AV1_IVF_FIXTURE).unwrap();
+        let frame0 = &frames[0].data;
+        let (mut answered, mut refused) = (0, 0);
+        for cut in (1..frame0.len()).step_by(frame0.len() / 29).chain(1..40) {
+            let ivf = crate::test_support::ivf_of_chunks(&[&frame0[..cut]]);
+            match get_coding_flow_analysis(&ivf, 0) {
+                Ok(result) => {
+                    let what = format!("frame 0 cut to {cut} bytes");
+                    assert_stage_invariants(&result, &what);
+                    // A frame missing its tail was not decoded: no decode stage may claim it.
+                    assert_eq!(result["current_stage"], "input", "{what}");
+                    assert_eq!(result["provenance"], "scaffold", "{what}");
+                    answered += 1;
+                }
+                Err(e) => {
+                    assert_eq!(
+                        e, "no sequence header found in the first few frames",
+                        "cut {cut}"
+                    );
+                    refused += 1;
+                }
+            }
+        }
+        // Cuts before the end of the sequence header are refused, later ones answered: both seen.
+        assert!(
+            answered > 0 && refused > 0,
+            "answered {answered}, refused {refused}"
+        );
+    }
+
     #[test]
     fn get_coding_flow_analysis_non_first_frame_still_works() {
         let result = get_coding_flow_analysis(AV1_IVF_FIXTURE, 5).unwrap();
