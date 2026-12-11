@@ -10,6 +10,7 @@ import {
   DockableLayout,
   PANEL_SIZES,
   BOTTOM_ROW_MIN_PANEL_WIDTH_PX,
+  filmstripBarDefaultSize,
 } from "../DockableLayout";
 
 // Mock components for testing
@@ -270,12 +271,26 @@ describe("PANEL_SIZES constants", () => {
   it("should have correct default values", () => {
     expect(PANEL_SIZES.LEFT_SIDEBAR).toBe(25);
     expect(PANEL_SIZES.MAIN_CONTENT).toBe(75);
-    expect(PANEL_SIZES.FILMSTRIP_BAR).toBe(24);
     expect(PANEL_SIZES.YUV_VIEWER).toBe(60);
     expect(PANEL_SIZES.BOTTOM_PANEL).toBe(40);
-    // Filmstrip + body fill the outer vertical Group; viewer + bottom row fill the main column.
-    expect(PANEL_SIZES.FILMSTRIP_BAR + PANEL_SIZES.BODY).toBe(100);
+    // Viewer + bottom row fill the main column.
     expect(PANEL_SIZES.YUV_VIEWER + PANEL_SIZES.BOTTOM_PANEL).toBe(100);
+  });
+});
+
+// #698: the bar's content (timeline, cards, up to 7 arrow lanes) is a fixed pixel height, so its
+// default is px; a short window caps it so the viewer keeps its share.
+describe("filmstripBarDefaultSize", () => {
+  it("is 210px on the default 800px window and on taller ones", () => {
+    expect(filmstripBarDefaultSize(800)).toBe("210px");
+    expect(filmstripBarDefaultSize(1080)).toBe("210px");
+    expect(filmstripBarDefaultSize(2160)).toBe("210px");
+  });
+
+  it("is capped at 30% of a short window", () => {
+    expect(filmstripBarDefaultSize(600)).toBe("180px");
+    expect(filmstripBarDefaultSize(699)).toBe("210px"); // 209.7 rounds up to the cap
+    expect(filmstripBarDefaultSize(650)).toBe("195px");
   });
 });
 

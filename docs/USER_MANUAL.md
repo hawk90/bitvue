@@ -68,8 +68,10 @@ When the current frame is a P frame, **reference arrows** are drawn in the films
 the frames it references, labelled `REF0`, `REF1`, ... (sample clip, frame 3: `REF0` to `REF5` point to frame 0, `REF6`
 points to frame 1). Hovering over a thumbnail shows a tooltip with the frame number, type, `Size`, `PTS`, `Temporal` and
 `References`.
-At the default window size (1280x800) a frame with many references can have its deepest lines below the filmstrip's
-lower edge (sample clip, frame 6: two of four lines visible); scroll the filmstrip down or drag its lower edge (#698).
+The filmstrip opens 210px tall, enough for the deepest AV1 reference stack (7 lines) at the default window size (1280x800)
+and above. On a window shorter than 700px it opens at 30% of the window height so the player keeps its room, and the
+deepest lines can sit below its lower edge (900x600, sample clip frame 6: two of four lines fully visible); scroll the
+filmstrip down or drag its lower edge (#698).
 
 ## 4. Filmstrip views
 
