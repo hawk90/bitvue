@@ -16,16 +16,23 @@ pub(crate) fn bytes_per_sample(bitdepth: u8) -> usize {
 /// Per-frame byte size for `format`/`bitdepth` at `width`x`height` -- the same total regardless of
 /// planar (I420/I422/I444) vs semi-planar (NV12/NV21) layout, since both store the same sample
 /// count, just arranged differently in memory.
-pub(crate) fn frame_byte_size(width: u32, height: u32, format: YuvFormat, bitdepth: u8) -> usize {
+/// `None` when the size does not fit in a `usize` (#744): a width and height near `u32::MAX` would
+/// otherwise panic on overflow in a debug build and wrap to a wrong size in a release one.
+pub(crate) fn frame_byte_size(
+    width: u32,
+    height: u32,
+    format: YuvFormat,
+    bitdepth: u8,
+) -> Option<usize> {
     let bps = bytes_per_sample(bitdepth);
     let (h_ratio, v_ratio) = format.chroma_ratio();
     let w = width as usize;
     let h = height as usize;
     let cw = width.div_ceil(h_ratio) as usize;
     let ch = height.div_ceil(v_ratio) as usize;
-    let luma = w * h;
-    let chroma = 2 * cw * ch;
-    (luma + chroma) * bps
+    let luma = w.checked_mul(h)?;
+    let chroma = cw.checked_mul(ch)?.checked_mul(2)?;
+    luma.checked_add(chroma)?.checked_mul(bps)
 }
 
 /// One frame's planes, post-crop -- the common representation both the reference file and a real
@@ -343,24 +350,94 @@ mod tests {
     #[test]
     fn frame_byte_size_i420_matches_the_standard_1_5x_formula() {
         // 4x4 I420: 16 luma + 2*(2*2) chroma = 24 bytes.
-        assert_eq!(frame_byte_size(4, 4, YuvFormat::I420, 8), 24);
+        assert_eq!(frame_byte_size(4, 4, YuvFormat::I420, 8), Some(24));
     }
 
     #[test]
     fn frame_byte_size_i444_has_full_res_chroma() {
         // 4x4 I444: 16 luma + 2*16 chroma = 48 bytes.
-        assert_eq!(frame_byte_size(4, 4, YuvFormat::I444, 8), 48);
+        assert_eq!(frame_byte_size(4, 4, YuvFormat::I444, 8), Some(48));
     }
 
     #[test]
     fn frame_byte_size_odd_dimensions_round_up_chroma() {
         // 3x3 I420: chroma dims ceil(3/2)=2 each way -> 9 + 2*4 = 17 bytes.
-        assert_eq!(frame_byte_size(3, 3, YuvFormat::I420, 8), 17);
+        assert_eq!(frame_byte_size(3, 3, YuvFormat::I420, 8), Some(17));
     }
 
     #[test]
     fn frame_byte_size_10bit_doubles_bytes() {
-        assert_eq!(frame_byte_size(4, 4, YuvFormat::I420, 10), 48);
+        assert_eq!(frame_byte_size(4, 4, YuvFormat::I420, 10), Some(48));
+    }
+
+    /// The size in exact (u128) arithmetic, with the chroma ratios written out here rather than
+    /// taken from the code under test.
+    fn true_frame_size(width: u32, height: u32, format: YuvFormat, bitdepth: u8) -> u128 {
+        let (hr, vr) = match format {
+            YuvFormat::I420 | YuvFormat::Nv12 | YuvFormat::Nv21 => (2, 2),
+            YuvFormat::I422 => (2, 1),
+            YuvFormat::I444 => (1, 1),
+        };
+        let (w, h) = (width as u128, height as u128);
+        let chroma = 2 * w.div_ceil(hr) * h.div_ceil(vr);
+        (w * h + chroma) * if bitdepth > 8 { 2 } else { 1 }
+    }
+
+    fn check_against_true_size(width: u32, height: u32, format: YuvFormat, bitdepth: u8) {
+        let truth = true_frame_size(width, height, format, bitdepth);
+        let want = usize::try_from(truth).ok();
+        assert_eq!(
+            frame_byte_size(width, height, format, bitdepth),
+            want,
+            "{width}x{height} {format:?} {bitdepth}-bit (true size {truth})"
+        );
+    }
+
+    /// #744: every pair of boundary sizes, every format and both sample widths. The size is the
+    /// exact one when it fits in a usize and `None` when it does not -- never a wrapped value and
+    /// never a panic.
+    #[test]
+    fn frame_byte_size_is_exact_or_none_at_every_boundary() {
+        let edges = [
+            0,
+            1,
+            2,
+            3,
+            65_535,
+            65_536,
+            (1 << 31) - 1,
+            1 << 31,
+            (1 << 31) + 1,
+            u32::MAX - 1,
+            u32::MAX,
+        ];
+        let mut none = 0;
+        for format in FORMATS {
+            for bitdepth in [8, 16] {
+                for &width in &edges {
+                    for &height in &edges {
+                        check_against_true_size(width, height, format, bitdepth);
+                        none +=
+                            usize::from(frame_byte_size(width, height, format, bitdepth).is_none());
+                    }
+                }
+            }
+        }
+        assert!(none > 0, "no boundary case overflowed");
+    }
+
+    proptest::proptest! {
+        /// Random sizes, weighted to the region where the frame size crosses usize::MAX
+        /// (width x height around 2^61..2^63).
+        #[test]
+        fn frame_byte_size_matches_exact_arithmetic(
+            width in proptest::prop_oneof![proptest::num::u32::ANY, (1u32 << 30)..=u32::MAX],
+            height in proptest::prop_oneof![proptest::num::u32::ANY, (1u32 << 30)..=u32::MAX],
+            format in proptest::sample::select(FORMATS.to_vec()),
+            bitdepth in proptest::sample::select(vec![8u8, 10, 12, 16]),
+        ) {
+            check_against_true_size(width, height, format, bitdepth);
+        }
     }
 
     #[test]

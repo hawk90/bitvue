@@ -152,7 +152,16 @@ pub fn load(params: LoadParams) -> Result<Session, String> {
     }
     let meta =
         std::fs::metadata(&params.path).map_err(|e| format!("cannot open {}: {e}", params.path))?;
-    let frame_size = frame_byte_size(params.width, params.height, params.format, params.bitdepth);
+    let frame_size = frame_byte_size(params.width, params.height, params.format, params.bitdepth)
+        .ok_or_else(|| {
+        format!(
+            "a {}x{} {} {}-bit frame is too large to address",
+            params.width,
+            params.height,
+            params.format.chroma_subsampling_str(),
+            params.bitdepth
+        )
+    })?;
     let frame_count = (meta.len() as usize) / frame_size;
     if frame_count == 0 {
         return Err(format!(
@@ -382,7 +391,7 @@ mod tests {
         for format in formats {
             for bitdepth in [8u8, 10, 12, 16] {
                 for (width, height) in [(1, 1), (2, 2), (3, 5), (5, 3), (7, 1)] {
-                    let fs = frame_byte_size(width, height, format, bitdepth);
+                    let fs = frame_byte_size(width, height, format, bitdepth).unwrap();
                     let open = |len: usize| {
                         let file = file_of(len);
                         load(LoadParams {
@@ -500,5 +509,34 @@ mod tests {
         let mut w = v.clone();
         w["crop"] = serde_json::json!({"left": 2});
         assert!(parse(w).is_err(), "a crop needs all four edges");
+    }
+
+    /// #744: a size whose frame does not fit in memory addresses is refused with the size in the
+    /// reason, for any file; one that fits but is larger than the file is the ordinary
+    /// "smaller than one frame" error with the exact size.
+    #[test]
+    fn load_refuses_a_frame_too_large_to_address() {
+        let file = file_of(64);
+        let path = file.path().to_str().unwrap();
+        for (format, name) in [(YuvFormat::I444, "444"), (YuvFormat::I420, "420")] {
+            let err = load(LoadParams {
+                format,
+                ..params(path, u32::MAX, u32::MAX, 16, None)
+            })
+            .err()
+            .unwrap();
+            assert_eq!(
+                err,
+                format!("a 4294967295x4294967295 {name} 16-bit frame is too large to address")
+            );
+        }
+        let err = load(params(path, u32::MAX, 1, 8, None)).err().unwrap();
+        let fs = u32::MAX as usize + 2 * (u32::MAX as usize).div_ceil(2);
+        assert_eq!(
+            err,
+            format!(
+                "file is smaller than one frame (64 bytes < {fs} bytes/frame -- check resolution/format/bit depth)"
+            )
+        );
     }
 }
