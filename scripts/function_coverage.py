@@ -2,7 +2,7 @@
 """Per-function and per-file production LINE coverage of one crate (test code excluded).
 
 Reads the profile data and test binaries that `scripts/branch_coverage.py <crate>` leaves behind
-(/tmp/<crate>.profdata, target/llvm-cov-target), so run that first. Counts are unioned (max) over all
+(<target dir>/llvm-cov-target/<crate>.profdata and <crate>.bins.json), so run that first. Counts are unioned (max) over all
 test binaries. Line rule (same as llvm-cov): a line's count is the largest count among the region
 entries starting on it and the segment already in force when the line begins; a line with no entry
 takes the count of the wrapping segment.
@@ -34,11 +34,17 @@ def main():
     os.chdir(root)
     sysroot = subprocess.check_output(["rustc", "+nightly", "--print", "sysroot"], text=True).strip()
     tools = glob.glob(sysroot + "/lib/rustlib/*/bin")[0]
-    prof = f"/tmp/{crate}.profdata"
-    bins = [p for p in glob.glob(f"target/llvm-cov-target/debug/build/{crate}/*/out/*")
-            if os.path.isfile(p) and os.access(p, os.X_OK) and not re.search(r"\.(o|d|rmeta|rlib|dylib|so)$", p)]
-    if not bins or not os.path.exists(prof):
+    meta = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--format-version", "1", "--no-deps"], text=True))
+    cov = os.path.join(meta["target_directory"], "llvm-cov-target")
+    prof = os.path.join(cov, f"{crate}.profdata")
+    listed = os.path.join(cov, f"{crate}.bins.json")
+    if not os.path.exists(prof) or not os.path.exists(listed):
         sys.exit(f"no coverage data for {crate}: run `python3 scripts/branch_coverage.py {crate}` first")
+    with open(listed) as fh:
+        bins = [p for p in json.load(fh) if os.path.isfile(p)]
+    if not bins:
+        sys.exit(f"the test binaries of the last branch_coverage.py run for {crate} are gone: run it again")
     src = f"crates/{crate}/src/"
 
     lines = {}   # path -> {line: max count over binaries}

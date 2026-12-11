@@ -113,3 +113,6 @@ frontend/.design-sync-dist.css
 #   git clone --depth 1 https://code.videolan.org/videolan/dav1d.git .refs/dav1d
 # `git grep` skips them (untracked + ignored); use `grep -rn` / `rg --no-ignore` inside .refs/.
 /.refs/
+
+# Python bytecode (scripts/*.py imported by each other or by tests)
+__pycache__/
