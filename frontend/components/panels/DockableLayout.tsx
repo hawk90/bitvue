@@ -31,21 +31,35 @@ export const PANEL_SIZES = {
   LEFT_SIDEBAR: 25,
   /** Main content area width percentage (calculated) */
   MAIN_CONTENT: 75,
-  /** Filmstrip/Timeline bar default height percentage (a resizable Panel). 24% of the 800px
-      default window is ~190px: timeline + card row + room for a few reference arrows; a deeper
-      arrow stack scrolls inside the bar (`ThumbnailsView.css`) and the boundary is draggable.
-      It was 34, which left a ~100px empty band under the cards while Stream Tree and Syntax
-      Detail showed one to three rows (#489). */
-  FILMSTRIP_BAR: 24,
   /** YUV viewer height percentage of the main column (the viewer above, the bottom row below). */
   YUV_VIEWER: 60,
   /** Bottom row height percentage of the main column: tall enough for Info/Details/Stats/
       Diagnostics' real content (e.g. Info's File/Frames/Duration rows) and the Bitrate bar graph
       at the 1280x800 default window without clipping (29 left ~150px and hid the bars, #617). */
   BOTTOM_PANEL: 40,
-  /** Everything under the filmstrip (left sidebar + main column). */
-  BODY: 76,
 } as const;
+
+/** Filmstrip/Timeline bar default height in px. Its content has a fixed pixel height -- timeline,
+ *  card row, and the reference-arrow lanes, at most 58px for AV1's 7 unique targets
+ *  (`arrowAreaHeight`) -- so a percentage either clipped the deepest lanes (24% of the 800px
+ *  default window left 2 of frame 6's 4 lines hidden, #698) or left an empty band under the
+ *  cards on a tall window (34%, #489). 210px fits 7 lanes. */
+export const FILMSTRIP_BAR_DEFAULT_PX = 210;
+/** On a short window the viewer matters more than the deepest lanes, so the default never takes
+ *  more than this share of the window height; the rest of the arrow stack scrolls inside the bar
+ *  (`ThumbnailsView.css`) and the boundary stays draggable. */
+export const FILMSTRIP_BAR_MAX_WINDOW_FRACTION = 0.3;
+
+/** Default size of the filmstrip bar for a window `windowHeight` px tall, as a px string
+ *  (react-resizable-panels 4 reads a bare number as px too, but the unit keeps that explicit;
+ *  everything under the bar takes the rest). */
+export function filmstripBarDefaultSize(windowHeight: number): string {
+  const px = Math.min(
+    FILMSTRIP_BAR_DEFAULT_PX,
+    windowHeight * FILMSTRIP_BAR_MAX_WINDOW_FRACTION,
+  );
+  return `${Math.round(px)}px`;
+}
 
 /** Narrowest a bottom-row panel can be and still show its content (Bitrate's header and bars,
  *  Diagnostics' filter chips). Below `panels * this` the row switches to one tab at a time (#628). */
@@ -328,7 +342,7 @@ export const DockableLayout = memo(function DockableLayout({
         {topPanels && topPanels.length > 0 && (
           <>
             <Panel
-              defaultSize={PANEL_SIZES.FILMSTRIP_BAR}
+              defaultSize={filmstripBarDefaultSize(window.innerHeight)}
               minSize={PANEL_MIN_SIZES.FILMSTRIP_BAR}
               collapsible={true}
               id="filmstrip-bar"
@@ -348,7 +362,6 @@ export const DockableLayout = memo(function DockableLayout({
             (beside the viewer AND the bottom row), so Stream Tree and Syntax Detail get room at
             the default window size (#489); the viewer and the bottom row split the right column. */}
         <Panel
-          defaultSize={PANEL_SIZES.BODY}
           minSize={PANEL_MIN_SIZES.BODY}
           id="main-area"
           className="main-area-panel"
