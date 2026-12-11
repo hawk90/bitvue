@@ -95,7 +95,9 @@ impl Session {
     /// been produced (including "the exact frame we just returned", the common repeat-request
     /// case), or it's ahead of the current position and reachable by continuing to feed forward.
     fn can_serve(&self, frame_index: usize) -> bool {
-        frame_index + 1 >= self.decoded_count
+        // `frame_index` comes off the wire, so `usize::MAX` is possible: saturate rather than
+        // overflow (a panic in debug, a needless restart in release -- #750).
+        frame_index.saturating_add(1) >= self.decoded_count
     }
 
     /// Decodes forward (if needed) until `frame_index` has been produced, returning it. Fully
@@ -503,6 +505,35 @@ mod tests {
         assert_eq!(
             expect_other(err),
             "frame_index 0 out of range (stream has 0 frames)"
+        );
+    }
+
+    /// `usize::MAX` on a stream that already has a session is refused with the frame count, and
+    /// the session is kept where it was rather than restarted (#750).
+    #[test]
+    fn the_largest_index_on_a_live_session_is_refused_without_a_restart() {
+        let stream = first_frames(4);
+        let sessions = DecodeSessions::new();
+        sessions
+            .get_decoded_frame_yuv(StreamId::A, identity(), &stream, 0, &no_cancel())
+            .unwrap();
+        let before = position(&sessions, StreamId::A);
+        // White-box mark: a restarted session starts with `flushed` false.
+        sessions.a.lock().unwrap().as_mut().unwrap().flushed = true;
+        let err = sessions
+            .get_decoded_frame_yuv(StreamId::A, identity(), &stream, usize::MAX, &no_cancel())
+            .unwrap_err();
+        assert_eq!(
+            expect_other(err),
+            format!(
+                "frame_index {} out of range (stream has 4 frames)",
+                usize::MAX
+            )
+        );
+        assert_eq!(position(&sessions, StreamId::A), before);
+        assert!(
+            sessions.a.lock().unwrap().as_ref().unwrap().flushed,
+            "not restarted"
         );
     }
 
