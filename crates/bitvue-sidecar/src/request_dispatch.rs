@@ -611,6 +611,31 @@ mod tests {
         assert!(!flag.load(Ordering::SeqCst));
     }
 
+    /// A job that dies without sending (a panic outside the handler's own guard) is answered with
+    /// an Internal error at once, not after the deadline, and is not counted as a timeout: the
+    /// cancel flag stays clear.
+    #[test]
+    fn run_with_deadline_answers_a_job_that_dies_without_a_result() {
+        let flag = AtomicBool::new(false);
+        let started = std::time::Instant::now();
+        let frames = run_with_deadline(Duration::from_secs(30), 9, "dies", &flag, || {
+            panic!("job died before sending")
+        });
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "waited for the deadline"
+        );
+        let response = first_response(&frames);
+        assert_eq!(response.id, 9);
+        let error = response.error.unwrap();
+        assert_eq!(error.code, WireErrorCode::Internal);
+        assert_eq!(
+            error.message,
+            "request 'dies' worker ended without a result"
+        );
+        assert!(!flag.load(Ordering::SeqCst));
+    }
+
     use super::*;
     use crate::test_support::open_real_fixture;
     use bitvue_protocol::CancelParams;
@@ -679,6 +704,229 @@ mod tests {
         rx.recv_timeout(Duration::from_secs(1))
             .expect("waiter should acquire the permit once it's released");
         waiter.join().unwrap();
+    }
+
+    /// Stream A and B open and indexed (4 frames each), a 3-frame 320x240 debug-YUV reference loaded, and a
+    /// compare workspace built: every routed handler has real state to answer from.
+    fn loaded_state() -> (
+        Core,
+        DebugYuvSlot,
+        compare::CompareSlot,
+        DecodeSessionsSlot,
+        tempfile::NamedTempFile,
+    ) {
+        // The fixture's first four frames as both streams: real content, quick to index and scan.
+        let (_hdr, frames) =
+            bitvue_av1_codec::ivf::parse_ivf_frames(crate::test_support::AV1_IVF_FIXTURE).unwrap();
+        let chunks: Vec<&[u8]> = frames[..4].iter().map(|f| f.data.as_slice()).collect();
+        let short = crate::test_support::ivf_of_chunks(&chunks);
+        let core = Core::new();
+        for stream in ["A", "B"] {
+            crate::test_support::open_fixture_bytes(&core, stream, &short);
+            let indexed = dispatch(
+                &core,
+                &Request {
+                    id: 1,
+                    method: "index_stream".to_string(),
+                    params: serde_json::json!({"stream": stream}),
+                },
+            );
+            assert!(indexed.ok, "{indexed:?}");
+        }
+        let reference = crate::test_support::write_i420_fixture(320, 240, &[16, 128, 235]);
+        let debug_yuv_state = crate::test_support::fresh_debug_yuv_state();
+        let compare_state = crate::test_support::fresh_compare_state();
+        let request = |method: &str, params| Request {
+            id: 1,
+            method: method.to_string(),
+            params,
+        };
+        let loaded = debug_yuv::load_debug_yuv(
+            &debug_yuv_state,
+            &request(
+                "load_debug_yuv",
+                serde_json::json!({"path": reference.path(), "width": 320, "height": 240,
+                    "format": "i420", "bitdepth": 8}),
+            ),
+        );
+        assert!(loaded.ok, "{loaded:?}");
+        let created = compare::create_compare_workspace(
+            &core,
+            &compare_state,
+            &request("create_compare_workspace", serde_json::json!({})),
+        );
+        assert!(created.ok, "{created:?}");
+        let sessions: DecodeSessionsSlot = Arc::new(crate::decode_session::DecodeSessions::new());
+        (core, debug_yuv_state, compare_state, sessions, reference)
+    }
+
+    /// Every method `compute_frames` routes itself reaches its own handler: the frames it returns
+    /// are byte-for-byte what calling that handler directly returns on an identical fresh state.
+    /// A swapped or missing arm answers with another handler's reply or `dispatch`'s
+    /// unknown-method error instead.
+    #[test]
+    fn compute_frames_routes_each_method_to_its_own_handler() {
+        type Direct = fn(
+            &Core,
+            &DebugYuvSlot,
+            &compare::CompareSlot,
+            &DecodeSessionsSlot,
+            &Request,
+        ) -> Vec<(FrameKind, Vec<u8>)>;
+        let cases: Vec<(&str, serde_json::Value, Direct)> = vec![
+            (
+                "get_hex_range",
+                serde_json::json!({"stream": "A", "offset": 3, "len": 9}),
+                |c, _, _, _, r| commands::data_plane::get_hex_range(c, r),
+            ),
+            (
+                "get_decoded_frame_yuv",
+                serde_json::json!({"stream": "A", "frame_index": 1}),
+                |c, _, _, d, r| {
+                    commands::data_plane::get_decoded_frame_yuv(c, d, r, &AtomicBool::new(false))
+                },
+            ),
+            (
+                "get_frame_analysis",
+                serde_json::json!({"frame_index": 1}),
+                |c, _, _, _, r| frame_analysis::get_frame_analysis_command(c, r),
+            ),
+            (
+                "get_debug_yuv_frame",
+                serde_json::json!({"frame_index": 1, "mode": "reference"}),
+                |c, y, _, _, r| debug_yuv::get_debug_yuv_frame(c, y, r),
+            ),
+            (
+                "load_debug_yuv",
+                serde_json::json!({"path": "/nonexistent/ref-320x240.yuv", "width": 320,
+                    "height": 240, "format": "i420", "bitdepth": 8}),
+                |_, y, _, _, r| single_control_frame(debug_yuv::load_debug_yuv(y, r)),
+            ),
+            (
+                "unload_debug_yuv",
+                serde_json::json!({}),
+                |_, y, _, _, r| single_control_frame(debug_yuv::unload_debug_yuv(y, r)),
+            ),
+            (
+                "set_debug_yuv_offset",
+                serde_json::json!({"offset": 1}),
+                |_, y, _, _, r| single_control_frame(debug_yuv::set_debug_yuv_offset(y, r)),
+            ),
+            (
+                "set_debug_yuv_crop",
+                serde_json::json!({"crop": {"left": 2, "right": 2, "top": 2, "bottom": 2}}),
+                |_, y, _, _, r| single_control_frame(debug_yuv::set_debug_yuv_crop(y, r)),
+            ),
+            (
+                "get_yuv_diff_metrics",
+                serde_json::json!({"frame_index": 2}),
+                |c, y, _, _, r| single_control_frame(debug_yuv::get_yuv_diff_metrics(c, y, r)),
+            ),
+            (
+                "get_yuv_diff_metrics_all",
+                serde_json::json!({}),
+                |c, y, _, _, r| {
+                    single_control_frame(debug_yuv::get_yuv_diff_metrics_all(
+                        c,
+                        y,
+                        r,
+                        &AtomicBool::new(false),
+                    ))
+                },
+            ),
+            (
+                "find_first_diff_frame",
+                serde_json::json!({}),
+                |c, y, _, _, r| {
+                    single_control_frame(debug_yuv::find_first_diff_frame(
+                        c,
+                        y,
+                        r,
+                        &AtomicBool::new(false),
+                    ))
+                },
+            ),
+            (
+                "index_stream",
+                serde_json::json!({"stream": "B"}),
+                |c, _, _, _, r| single_control_frame(index_stream(c, r, &AtomicBool::new(false))),
+            ),
+            (
+                "get_thumbnails",
+                serde_json::json!({"stream": "A", "frame_indices": [0, 2]}),
+                |c, _, _, _, r| {
+                    single_control_frame(decode_bridge::get_thumbnails_command(
+                        c,
+                        r,
+                        &AtomicBool::new(false),
+                    ))
+                },
+            ),
+            (
+                "create_compare_workspace",
+                serde_json::json!({}),
+                |c, _, k, _, r| single_control_frame(compare::create_compare_workspace(c, k, r)),
+            ),
+            (
+                "get_aligned_frame",
+                serde_json::json!({"stream_a_frame_idx": 3}),
+                |_, _, k, _, r| single_control_frame(compare::get_aligned_frame(k, r)),
+            ),
+            (
+                "set_sync_mode",
+                serde_json::json!({"mode": "Full"}),
+                |_, _, k, _, r| single_control_frame(compare::set_sync_mode(k, r)),
+            ),
+            (
+                "set_manual_offset",
+                serde_json::json!({"offset": 2}),
+                |_, _, k, _, r| single_control_frame(compare::set_manual_offset(k, r)),
+            ),
+            ("reset_offset", serde_json::json!({}), |_, _, k, _, r| {
+                single_control_frame(compare::reset_offset(k, r))
+            }),
+            (
+                "get_diff_frame",
+                serde_json::json!({"stream_a_frame_idx": 1, "mode": "abs"}),
+                |c, _, k, _, r| single_control_frame(compare::get_diff_frame(c, k, r)),
+            ),
+            (
+                "find_first_diff_frame_ab",
+                serde_json::json!({}),
+                |c, _, k, _, r| {
+                    single_control_frame(compare::find_first_diff_frame(
+                        c,
+                        k,
+                        r,
+                        &AtomicBool::new(false),
+                    ))
+                },
+            ),
+        ];
+        for (method, params, direct) in cases {
+            let request = Request {
+                id: 77,
+                method: method.to_string(),
+                params,
+            };
+            let (core, yuv, cmp, sessions, _ref_file) = loaded_state();
+            let want = direct(&core, &yuv, &cmp, &sessions, &request);
+            let (core, yuv, cmp, sessions, _ref_file2) = loaded_state();
+            let got = compute_frames(
+                &core,
+                &yuv,
+                &cmp,
+                &sessions,
+                &request,
+                &AtomicBool::new(false),
+            );
+            // Every case answers with a wire-level success (the missing reference file is a
+            // domain failure inside `load_debug_yuv`'s result), so a match is never two identical
+            // refusals.
+            let head: Response = serde_json::from_slice(&want[0].1).unwrap();
+            assert!(head.ok, "{method}: {head:?}");
+            assert_eq!(got, want, "{method}");
+        }
     }
 
     #[test]
