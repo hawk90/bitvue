@@ -247,6 +247,75 @@ mod tests {
         );
     }
 
+    /// The fixture's real sequence header with every tool flag that `codec_features` reads turned off.
+    fn header_with_no_tools() -> SequenceHeader {
+        let (_hdr, frames) = bitvue_av1_codec::ivf::parse_ivf_frames(AV1_IVF_FIXTURE).unwrap();
+        let (_, mut seq) =
+            bitvue_av1_codec::overlay_extraction::find_sequence_header(&frames).unwrap();
+        seq.enable_cdef = false;
+        seq.enable_restoration = false;
+        seq.film_grain_params_present = false;
+        seq.enable_superres = false;
+        seq.enable_warped_motion = false;
+        seq.enable_dual_filter = false;
+        seq.enable_jnt_comp = false;
+        seq.enable_masked_compound = false;
+        seq.enable_interintra_compound = false;
+        seq.enable_ref_frame_mvs = false;
+        seq.enable_filter_intra = false;
+        seq.enable_intra_edge_filter = false;
+        seq.use_128x128_superblock = false;
+        seq.seq_choose_screen_content_tools = false;
+        seq.seq_force_screen_content_tools = 0;
+        seq.enable_order_hint = false;
+        seq
+    }
+
+    #[test]
+    fn codec_features_names_each_enabled_tool_and_nothing_else() {
+        assert_eq!(codec_features(&header_with_no_tools()), Vec::<&str>::new());
+
+        type Enable = fn(&mut SequenceHeader);
+        let one_at_a_time: [(Enable, &str); 17] = [
+            (|s| s.enable_cdef = true, "CDEF"),
+            (|s| s.enable_restoration = true, "Loop Restoration"),
+            (|s| s.film_grain_params_present = true, "Film Grain"),
+            (|s| s.enable_superres = true, "Super Resolution"),
+            (|s| s.enable_warped_motion = true, "Warped Motion"),
+            (|s| s.enable_dual_filter = true, "Dual Filter"),
+            (|s| s.enable_jnt_comp = true, "Distance-Weighted Compound"),
+            (|s| s.enable_masked_compound = true, "Masked Compound"),
+            (
+                |s| s.enable_interintra_compound = true,
+                "Inter-Intra Compound",
+            ),
+            (|s| s.enable_ref_frame_mvs = true, "Reference Frame MVs"),
+            (|s| s.enable_filter_intra = true, "Filter Intra"),
+            (|s| s.enable_intra_edge_filter = true, "Intra Edge Filter"),
+            (|s| s.use_128x128_superblock = true, "128x128 Superblocks"),
+            // Screen content tools are on when the sequence forces them on (1) or leaves the choice
+            // to each frame (choose flag, which the parser records as SELECT = 2).
+            (
+                |s| s.seq_choose_screen_content_tools = true,
+                "Screen Content Tools",
+            ),
+            (
+                |s| s.seq_force_screen_content_tools = 1,
+                "Screen Content Tools",
+            ),
+            (
+                |s| s.seq_force_screen_content_tools = 2,
+                "Screen Content Tools",
+            ),
+            (|s| s.enable_order_hint = true, "Order Hint"),
+        ];
+        for (enable, name) in one_at_a_time {
+            let mut seq = header_with_no_tools();
+            enable(&mut seq);
+            assert_eq!(codec_features(&seq), vec![name]);
+        }
+    }
+
     #[test]
     fn get_coding_flow_analysis_non_first_frame_still_works() {
         let result = get_coding_flow_analysis(AV1_IVF_FIXTURE, 5).unwrap();
