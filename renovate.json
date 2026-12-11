@@ -60,6 +60,25 @@
       "automerge": true
     },
     {
+      "description": "Node is pinned by three managers at once: .node-version (nodenv), engines/devEngines (npm) and setup-node's node-version (github-actions). Split across the two groups above, each PR failed npm ci with EBADDEVENGINES until the other merged (#690/#691, #724). Keep every Node bump in one PR; this rule must come after both group rules so its groupName wins",
+      "matchDepNames": [
+        "node"
+      ],
+      "groupName": "node"
+    },
+    {
+      "description": "Same group is not enough: npm/nodenv look Node up on nodejs.org (node-version datasource) but github-actions looks it up in actions/node-versions, whose release of a version lands days later, so with minimumReleaseAge one PR held setup-node at 26.14.0 and devEngines at ^26.15.0 (dry-run 2026-12-11, #724). Use nodejs.org for setup-node too, with an extractVersion that reads its v-prefixed versions (the manager's default expects actions/node-versions tags like 26.14.0-123); setup-node downloads from nodejs.org when its manifest lacks the version",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDepNames": [
+        "node"
+      ],
+      "overrideDatasource": "node-version",
+      "overridePackageName": "node",
+      "extractVersion": "^v?(?<version>\\d+\\.\\d+\\.\\d+)$"
+    },
+    {
       "description": "Major updates: listed on the Dependency Dashboard; a PR is opened only after ticking its checkbox",
       "matchUpdateTypes": [
         "major"
