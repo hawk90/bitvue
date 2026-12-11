@@ -1138,4 +1138,334 @@ mod tests {
             );
         }
     }
+
+    // ---- #572: metric arithmetic against an independent oracle, offsets, crops, batch vs single ----
+
+    /// Independent PSNR: SSE over the plane on the common (higher) bit depth, `MAX = 2^bd - 1`,
+    /// 100 dB for identical planes (the wire sentinel).
+    fn oracle_psnr(a: &[u16], b: &[u16], bd: u8) -> f64 {
+        let max = f64::from((1u32 << bd) - 1);
+        let sse: u64 = a
+            .iter()
+            .zip(b)
+            .map(|(&x, &y)| {
+                let d = i64::from(x) - i64::from(y);
+                (d * d) as u64
+            })
+            .sum();
+        if sse == 0 {
+            100.0
+        } else {
+            10.0 * (max * max / (sse as f64 / a.len() as f64)).log10()
+        }
+    }
+
+    fn planes16(w: u32, h: u32, bd: u8, y: Vec<u16>, u: Vec<u16>, v: Vec<u16>) -> Planes16 {
+        Planes16 {
+            width: w,
+            height: h,
+            chroma_width: w.div_ceil(2),
+            chroma_height: h.div_ceil(2),
+            bit_depth: bd,
+            y,
+            u,
+            v,
+        }
+    }
+
+    /// Each plane's PSNR comes from that plane alone, the average weighs luma 6:1:1, an
+    /// identical plane is the 100 dB sentinel, and SSIM is luma's (a chroma-only difference
+    /// leaves it at 1).
+    #[test]
+    fn metrics_keep_each_plane_apart_and_weigh_luma_six_to_one() {
+        let (w, h) = (8u32, 8u32);
+        let c = 16usize;
+        let reference = planes16(w, h, 8, vec![100; 64], vec![50; c], vec![60; c]);
+        let decoded = planes16(w, h, 8, vec![110; 64], vec![52; c], vec![60; c]);
+        let m = metrics_for_planes(7, reference, decoded).unwrap();
+        let want_y = 10.0 * (255.0f64 * 255.0 / 100.0).log10();
+        let want_u = 10.0 * (255.0f64 * 255.0 / 4.0).log10();
+        assert!((m.psnr_y - want_y).abs() < 1e-9, "{}", m.psnr_y);
+        assert!((m.psnr_u - want_u).abs() < 1e-9, "{}", m.psnr_u);
+        assert_eq!(m.psnr_v, 100.0);
+        let want_avg = (6.0 * want_y + want_u + 100.0) / 8.0;
+        assert!((m.psnr_avg - want_avg).abs() < 1e-9, "{}", m.psnr_avg);
+        assert_eq!(m.frame_index, 7);
+        assert_eq!(m.max_diff_y, 10);
+        assert!(m.has_mismatch);
+        assert!(m.ssim_y < 1.0, "{}", m.ssim_y);
+
+        // Luma identical, chroma different: SSIM stays luma's.
+        let reference = planes16(w, h, 8, vec![100; 64], vec![50; c], vec![60; c]);
+        let decoded = planes16(w, h, 8, vec![100; 64], vec![90; c], vec![10; c]);
+        let m = metrics_for_planes(0, reference, decoded).unwrap();
+        assert_eq!((m.psnr_y, m.ssim_y, m.max_diff_y), (100.0, 1.0, 0));
+        assert!(m.psnr_u < 100.0 && m.psnr_v < 100.0);
+        assert!(m.psnr_u != m.psnr_v, "U and V are measured separately");
+    }
+
+    /// The smallest luma difference -- one code in one sample -- is a mismatch.
+    #[test]
+    fn a_one_code_luma_difference_is_a_mismatch() {
+        for bd in [8u8, 10] {
+            let mut y = vec![100u16; 64];
+            let reference = planes16(8, 8, bd, y.clone(), vec![50; 16], vec![50; 16]);
+            y[63] = 101;
+            let decoded = planes16(8, 8, bd, y, vec![50; 16], vec![50; 16]);
+            let m = metrics_for_planes(0, reference, decoded).unwrap();
+            assert_eq!((m.max_diff_y, m.has_mismatch), (1, true), "{bd}-bit");
+            assert!(m.psnr_y < 100.0);
+        }
+    }
+
+    /// A plane past the metrics library's size limit is an error carrying its message, not a
+    /// number.
+    #[test]
+    fn metrics_past_the_size_limit_are_an_error() {
+        let w = 15361u32;
+        let c = w.div_ceil(2) as usize;
+        let make = || planes16(w, 1, 8, vec![0; w as usize], vec![0; c], vec![0; c]);
+        let err = metrics_for_planes(0, make(), make()).err().unwrap();
+        assert_eq!(
+            err,
+            "Invalid data: Dimensions exceed maximum: 15361x1 (max 15360x15360)"
+        );
+    }
+
+    /// Raw samples for two same-size frames of (possibly different) bit depths:
+    /// `(w, h, depth_a, depth_b, [ya, ua, va, yb, ub, vb])`.
+    #[allow(clippy::type_complexity)]
+    fn arb_pair() -> impl proptest::strategy::Strategy<Value = (u32, u32, u8, u8, Vec<Vec<u16>>)> {
+        use proptest::prelude::*;
+        let depths =
+            proptest::sample::select(vec![(8u8, 8u8), (8, 10), (10, 8), (10, 10), (12, 8)]);
+        (1u32..20, 1u32..20, depths).prop_flat_map(|(w, h, (da, db))| {
+            let n = (w * h) as usize;
+            let cn = (w.div_ceil(2) * h.div_ceil(2)) as usize;
+            let plane = |bd: u8, len: usize| proptest::collection::vec(0..=(1u16 << bd) - 1, len);
+            (
+                Just(w),
+                Just(h),
+                Just(da),
+                Just(db),
+                (
+                    plane(da, n),
+                    plane(da, cn),
+                    plane(da, cn),
+                    plane(db, n),
+                    plane(db, cn),
+                    plane(db, cn),
+                )
+                    .prop_map(|(a, b, c, d, e, f)| vec![a, b, c, d, e, f]),
+            )
+        })
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(128))]
+
+        /// Against the oracle on the common bit depth, and symmetric: swapping reference and
+        /// decoded gives the same PSNR, max difference and (to rounding) SSIM.
+        #[test]
+        fn metrics_match_the_oracle_and_are_symmetric((w, h, da, db, p) in arb_pair()) {
+            use proptest::prelude::*;
+            let a = || planes16(w, h, da, p[0].clone(), p[1].clone(), p[2].clone());
+            let b = || planes16(w, h, db, p[3].clone(), p[4].clone(), p[5].clone());
+            let bd = da.max(db);
+            let (sa, sb) = (a().scaled_to(bd), b().scaled_to(bd));
+            let m = metrics_for_planes(0, a(), b()).unwrap();
+            let want_y = oracle_psnr(&sa.y, &sb.y, bd);
+            let want_u = oracle_psnr(&sa.u, &sb.u, bd);
+            let want_v = oracle_psnr(&sa.v, &sb.v, bd);
+            prop_assert!((m.psnr_y - want_y).abs() < 1e-9, "{} vs {}", m.psnr_y, want_y);
+            prop_assert!((m.psnr_u - want_u).abs() < 1e-9);
+            prop_assert!((m.psnr_v - want_v).abs() < 1e-9);
+            let max_diff = sa.y.iter().zip(&sb.y).map(|(x, y)| x.abs_diff(*y)).max().unwrap();
+            prop_assert_eq!(m.max_diff_y, max_diff);
+            prop_assert_eq!(m.has_mismatch, max_diff > 0);
+            let swapped = metrics_for_planes(0, b(), a()).unwrap();
+            prop_assert_eq!(swapped.psnr_y, m.psnr_y);
+            prop_assert_eq!(swapped.psnr_avg, m.psnr_avg);
+            prop_assert_eq!(swapped.max_diff_y, m.max_diff_y);
+            prop_assert!((swapped.ssim_y - m.ssim_y).abs() < 1e-12);
+        }
+    }
+
+    /// Display frame `i` meets reference frame `i + offset`, for a negative and a positive
+    /// offset: a reference file shifted by one frame either way lines up again, in every
+    /// single-frame path.
+    #[test]
+    fn the_offset_pairs_display_frame_i_with_reference_frame_i_plus_offset() {
+        let core = clip_core();
+        let frames = clip_frames_i420(&core, 4);
+        let y_len = 194 * 72;
+        // The reference starts one frame late (no frame 0): offset -1.
+        let late = reference_file(&frames[1..]);
+        // The reference has one extra frame in front: offset +1.
+        let mut early_frames = vec![vec![7u8; frames[0].len()]];
+        early_frames.extend_from_slice(&frames[..3]);
+        let early = reference_file(&early_frames);
+        // Display frames 1..4 meet late[0..3]; display frames 0..3 meet early[1..4].
+        for (file, offset, shown) in [(&late, -1i64, 1..4usize), (&early, 1, 0..3)] {
+            let session = session_for(file, 194, 72, offset);
+            for i in shown {
+                let reference = get_frame(&core, &session, i, "reference", None).unwrap();
+                assert_eq!(reference.bytes, frames[i], "offset {offset} frame {i}");
+                let diff = get_frame(&core, &session, i, "diff", None).unwrap();
+                assert!(
+                    diff.bytes[..y_len].iter().all(|&b| b == 0),
+                    "offset {offset} frame {i}"
+                );
+                let m = compute_frame_metrics(&core, &session, i).unwrap();
+                assert_eq!((m.frame_index, m.max_diff_y, m.has_mismatch), (i, 0, false));
+                assert_eq!(
+                    (m.psnr_y, m.psnr_u, m.psnr_v, m.psnr_avg),
+                    (100.0, 100.0, 100.0, 100.0)
+                );
+            }
+        }
+        // The frames just outside each pairing: -1 has nothing before the file, +1 runs off
+        // its end.
+        let session = session_for(&late, 194, 72, -1);
+        assert_eq!(
+            get_frame(&core, &session, 0, "reference", None)
+                .err()
+                .unwrap(),
+            "frame 0 + offset -1 is negative -- no reference frame there"
+        );
+        let session = session_for(&early, 194, 72, 1);
+        assert_eq!(
+            get_frame(&core, &session, 3, "diff", None).err().unwrap(),
+            "reference frame 4 out of range (file has 4 frames)"
+        );
+    }
+
+    /// Cropping commutes with diffing: the diff of the cropped frames is the crop of the full
+    /// diff, and its descriptor describes the cropped luma with neutral half-size chroma.
+    #[test]
+    fn a_cropped_diff_is_the_crop_of_the_full_diff() {
+        let core = clip_core();
+        let file = write_i420_fixture(194, 72, &[100]);
+        let full = session_for(&file, 194, 72, 0);
+        let full_diff = get_frame(&core, &full, 0, "diff", None).unwrap();
+        let mut cropped = session_for(&file, 194, 72, 0);
+        cropped.crop = crate::debug_yuv::Crop {
+            left: 2,
+            right: 3,
+            top: 4,
+            bottom: 1,
+        };
+        cropped.crop.check(194, 72, cropped.format).unwrap();
+        let (cw, ch): (u32, u32) = (194 - 5, 72 - 5); // 189x67
+        let diff = get_frame(&core, &cropped, 0, "diff", None).unwrap();
+        let d = &diff.descriptor;
+        let (ccw, cch) = (cw.div_ceil(2), ch.div_ceil(2));
+        assert_eq!(
+            (d.width, d.height, d.bit_depth, d.chroma_subsampling),
+            (cw, ch, 8, "420")
+        );
+        assert_eq!(
+            (d.y_stride, d.u_stride, d.v_stride),
+            (cw as usize, ccw as usize, ccw as usize)
+        );
+        let (y_len, c_len) = ((cw * ch) as usize, (ccw * cch) as usize);
+        assert_eq!((d.y_len, d.u_len, d.v_len), (y_len, c_len, c_len));
+        assert_eq!(diff.bytes.len(), y_len + 2 * c_len);
+        let want: Vec<u8> = (4..4 + ch as usize)
+            .flat_map(|row| {
+                let start = row * 194 + 2;
+                full_diff.bytes[start..start + cw as usize].to_vec()
+            })
+            .collect();
+        assert_eq!(&diff.bytes[..y_len], &want[..]);
+        assert!(diff.bytes[y_len..].iter().all(|&b| b == 128));
+    }
+
+    /// In the compare modes the decode comes first: a display index past the end of stream A
+    /// is the decoder's out-of-range error even when the reference is also too short, and the
+    /// last frame is still served.
+    #[test]
+    fn a_display_index_past_stream_a_is_the_decoders_error() {
+        let core = clip_core();
+        let frames = clip_frames_i420(&core, CLIP_FRAMES);
+        let file = reference_file(&frames[..2]);
+        let session = session_for(&file, 194, 72, 0);
+        let want =
+            format!("frame_index {CLIP_FRAMES} out of range (stream has {CLIP_FRAMES} frames)");
+        for mode in ["decoded", "diff", "amplified"] {
+            assert_eq!(
+                get_frame(&core, &session, CLIP_FRAMES, mode, None)
+                    .err()
+                    .unwrap(),
+                want,
+                "{mode}"
+            );
+        }
+        assert_eq!(
+            compute_frame_metrics(&core, &session, CLIP_FRAMES)
+                .err()
+                .unwrap(),
+            want
+        );
+        let last = get_frame(&core, &session, CLIP_FRAMES - 1, "decoded", None).unwrap();
+        assert_eq!(last.bytes, frames[CLIP_FRAMES - 1]);
+    }
+
+    /// The whole-stream pass gives, frame by frame, exactly what the single-frame path gives,
+    /// and stops where the reference runs out (a positive offset runs out sooner).
+    #[test]
+    fn all_metrics_equal_the_single_frame_metrics_and_stop_with_the_reference() {
+        let core = clip_core();
+        let mut frames = clip_frames_i420(&core, 5);
+        frames[2][100] ^= 0x10;
+        frames[3][194 * 72 + 5] ^= 0x01; // chroma only
+        let file = reference_file(&frames);
+        let flag = AtomicBool::new(false);
+        for (offset, count) in [(0i64, 5usize), (1, 4), (4, 1)] {
+            let session = session_for(&file, 194, 72, offset);
+            let all = compute_all_metrics(&core, &session, &flag).unwrap();
+            assert_eq!(all.len(), count, "offset {offset}");
+            for (i, m) in all.iter().enumerate() {
+                let single = compute_frame_metrics(&core, &session, i).unwrap();
+                assert_eq!(m.frame_index, i);
+                assert_eq!(
+                    (
+                        m.psnr_y,
+                        m.psnr_u,
+                        m.psnr_v,
+                        m.psnr_avg,
+                        m.ssim_y,
+                        m.max_diff_y,
+                        m.has_mismatch
+                    ),
+                    (
+                        single.psnr_y,
+                        single.psnr_u,
+                        single.psnr_v,
+                        single.psnr_avg,
+                        single.ssim_y,
+                        single.max_diff_y,
+                        single.has_mismatch
+                    ),
+                    "offset {offset} frame {i}"
+                );
+            }
+        }
+        let session = session_for(&file, 194, 72, 0);
+        let all = compute_all_metrics(&core, &session, &flag).unwrap();
+        let flags: Vec<(u16, bool)> = all.iter().map(|m| (m.max_diff_y, m.has_mismatch)).collect();
+        let d = (frames[2][100] ^ 0x10).abs_diff(frames[2][100]);
+        assert_eq!(
+            flags,
+            vec![
+                (0, false),
+                (0, false),
+                (u16::from(d), true),
+                (0, false),
+                (0, false)
+            ]
+        );
+        assert!(all[3].psnr_u < 100.0 && all[3].psnr_y == 100.0);
+        assert_eq!(all[0].psnr_avg, 100.0);
+    }
 }
