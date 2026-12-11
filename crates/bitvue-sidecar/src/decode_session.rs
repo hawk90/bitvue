@@ -28,7 +28,7 @@
 //! don't contend, each has its own slot.
 
 use crate::decode_bridge::{to_wire, DecodedYuvFrame};
-use bitvue_av1_codec::ivf::{parse_ivf_frames, IvfFrame};
+use crate::decode_feed::{FeedError, FrameFeed};
 use bitvue_decode::{Av1Decoder, DecodedFrame};
 use bitvue_engine::StreamId;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -51,43 +51,30 @@ impl From<String> for DecodeSessionError {
 
 struct Session {
     byte_cache_identity: usize,
-    decoder: Av1Decoder,
-    frames: Vec<IvfFrame>,
-    /// How many IVF frames have been fed to the decoder so far.
-    fed_count: usize,
-    /// How many decoded output frames have been produced so far (<= fed_count -- dav1d buffers
-    /// internally, output can lag input).
-    decoded_count: usize,
+    /// The live decoder and how far it got: packets fed, pictures produced (output can lag
+    /// input), and whether the end-of-stream drain already ran -- only ever needed once, for
+    /// streams shorter than dav1d's internal pipeline depth (see `decode_bridge`'s doc on why
+    /// this is a real fallback, not a rare edge case: some real AOM conformance vectors are as
+    /// short as 2 frames).
+    feed: FrameFeed<Av1Decoder>,
     /// Every decoded frame produced but not yet "settled" (see `advance_to`'s pruning), i.e.
-    /// indices `[decoded_count - pending.len(), decoded_count)`. NOT just the single most recent
-    /// frame: a single `send_data_owned` + drain batch can yield more than one output frame at
-    /// once (dav1d's internal pipeline catching up), and the caller's *next* sequential request
-    /// is very likely to land on one of those "bonus" frames rather than the one that was
-    /// actually asked for this call -- discarding everything but the last one silently returned
-    /// stale data for that case (caught by `forward_sequential_matches_from_scratch_decode`
-    /// during development: frame_index=3 came back as a byte-for-byte duplicate of frame 2).
-    /// Pruned after every successful lookup to whatever's still >= the served index, so this
-    /// stays bounded by dav1d's pipeline depth (small, bounded), not stream length.
+    /// indices `[feed.decoded() - pending.len(), feed.decoded())`. Pruned after every
+    /// successful lookup to whatever's still >= the served index, so this stays bounded (it
+    /// holds the served frame, kept for an immediate repeat request), not stream length.
     pending: Vec<(usize, DecodedFrame)>,
-    /// Whether the end-of-stream flush (`drain_decoder_frames`) has already run -- only ever
-    /// needed once, for streams shorter than dav1d's internal pipeline depth (see
-    /// `decode_bridge`'s doc on why this is a real fallback, not a rare edge case: some real AOM
-    /// conformance vectors are as short as 2 frames).
-    flushed: bool,
+    /// A decode error was handed out. The decoder is left mid-packet past it, so carrying on
+    /// would answer the next request with a misleading "produced only N frame(s)" instead of
+    /// the cause: the next request restarts and reports the same error (#822).
+    failed: bool,
 }
 
 impl Session {
     fn start(byte_cache_identity: usize, data: &[u8]) -> Result<Self, String> {
-        let (_hdr, frames) = parse_ivf_frames(data).map_err(|e| format!("IVF parse error: {e}"))?;
-        let decoder = Av1Decoder::new().map_err(|e| format!("decoder init: {e}"))?;
         Ok(Self {
             byte_cache_identity,
-            decoder,
-            frames,
-            fed_count: 0,
-            decoded_count: 0,
+            feed: FrameFeed::open(data)?,
             pending: Vec::new(),
-            flushed: false,
+            failed: false,
         })
     }
 
@@ -97,71 +84,45 @@ impl Session {
     fn can_serve(&self, frame_index: usize) -> bool {
         // `frame_index` comes off the wire, so `usize::MAX` is possible: saturate rather than
         // overflow (a panic in debug, a needless restart in release -- #750).
-        frame_index.saturating_add(1) >= self.decoded_count
+        !self.failed && frame_index.saturating_add(1) >= self.feed.decoded()
     }
 
-    /// Decodes forward (if needed) until `frame_index` has been produced, returning it. Fully
-    /// drains every `send_data_owned` batch before feeding the next frame (matching
-    /// `decode_bridge::get_decoded_frame_yuv`'s established feed-then-fully-drain pattern)
-    /// rather than stopping mid-batch the instant the target appears -- leaving dav1d's output
-    /// queue partially drained across calls isn't a documented-safe way to interleave more
-    /// `send_data_owned` calls, so this always finishes a batch once started.
+    /// Decodes forward (if needed) until `frame_index` has been produced, returning it. The feed
+    /// never sends a packet while the previous one's output is unread, so stopping right at the
+    /// target and continuing on the next request is safe.
     ///
-    /// `cancel_flag` is checked once per fed IVF packet (mirroring `debug_yuv::find_first_diff`'s
-    /// per-packet/per-decoded-frame checkpoints) -- a fast-scrub session's stream mutex (see this
-    /// module's "Thread safety" doc) means a request the user already scrubbed past can otherwise
-    /// sit there decoding to completion before the next request even gets a chance to run.
+    /// `cancel_flag` is checked once per fed IVF packet and before the end-of-stream drain
+    /// (mirroring `debug_yuv::find_first_diff`'s checkpoints) -- a fast-scrub session's stream
+    /// mutex (see this module's "Thread safety" doc) means a request the user already scrubbed
+    /// past can otherwise sit there decoding to completion before the next request even gets a
+    /// chance to run.
     fn advance_to(
         &mut self,
         frame_index: usize,
         cancel_flag: &AtomicBool,
     ) -> Result<DecodedFrame, DecodeSessionError> {
-        if frame_index >= self.frames.len() {
+        if frame_index >= self.feed.packet_count() {
             return Err(DecodeSessionError::Other(format!(
                 "frame_index {frame_index} out of range (stream has {} frames)",
-                self.frames.len()
+                self.feed.packet_count()
             )));
         }
 
-        while self.fed_count < self.frames.len() && self.decoded_count <= frame_index {
-            if cancel_flag.load(Ordering::SeqCst) {
-                return Err(DecodeSessionError::Cancelled);
+        while self.feed.decoded() <= frame_index {
+            match self.feed.next_frame(Some(cancel_flag)) {
+                Ok(Some(produced)) => self.pending.push(produced),
+                Ok(None) => {
+                    return Err(DecodeSessionError::Other(format!(
+                        "decoder produced only {} frame(s), needed index {frame_index}",
+                        self.feed.decoded()
+                    )))
+                }
+                Err(FeedError::Cancelled) => return Err(DecodeSessionError::Cancelled),
+                Err(e) => {
+                    self.failed = true;
+                    return Err(DecodeSessionError::Other(e.to_string()));
+                }
             }
-            let f = &self.frames[self.fed_count];
-            self.decoder
-                .send_data_owned(f.data.clone(), f.timestamp as i64)
-                .map_err(|e| format!("decode send: {e}"))?;
-            self.fed_count += 1;
-            while let Ok(frame) = self.decoder.get_frame() {
-                self.pending.push((self.decoded_count, frame));
-                self.decoded_count += 1;
-            }
-        }
-
-        // Deliberately not dec.flush() -- see Av1Decoder::drain_decoder_frames' doc: flush()
-        // clears dav1d's internal state (for seeking) rather than draining it, discarding every
-        // still-buffered frame on streams shorter than dav1d's thread-pipeline depth.
-        if self.decoded_count <= frame_index && self.fed_count >= self.frames.len() && !self.flushed
-        {
-            if cancel_flag.load(Ordering::SeqCst) {
-                return Err(DecodeSessionError::Cancelled);
-            }
-            self.flushed = true;
-            let mut extra = Vec::new();
-            self.decoder
-                .drain_decoder_frames(&mut extra)
-                .map_err(|e| format!("decode drain: {e}"))?;
-            for frame in extra {
-                self.pending.push((self.decoded_count, frame));
-                self.decoded_count += 1;
-            }
-        }
-
-        if self.decoded_count <= frame_index {
-            return Err(DecodeSessionError::Other(format!(
-                "decoder produced only {} frame(s), needed index {frame_index}",
-                self.decoded_count
-            )));
         }
 
         let result = self
@@ -177,8 +138,8 @@ impl Session {
             })?;
         // Bound memory: drop everything strictly before the index we just served -- but keep
         // frame_index itself, since `can_serve` explicitly allows an immediate repeat request
-        // for the exact same index (decoded_count == frame_index + 1) to be served from here
-        // again with no further decoding.
+        // for the exact same index (decoded == frame_index + 1) to be served from here again
+        // with no further decoding.
         self.pending.retain(|(idx, _)| *idx >= frame_index);
         Ok(result)
     }
@@ -239,6 +200,7 @@ mod tests {
     use super::*;
     use crate::decode_bridge;
     use crate::test_support::AV1_IVF_FIXTURE;
+    use bitvue_av1_codec::ivf::parse_ivf_frames;
 
     fn identity() -> usize {
         1 // fixed fake ByteCache identity for tests -- data is passed directly, not via Core
@@ -373,10 +335,10 @@ mod tests {
     fn cancel_inside_advance_to_stops_before_feeding_a_packet() {
         let mut session = Session::start(identity(), AV1_IVF_FIXTURE).unwrap();
         session.advance_to(2, &no_cancel()).unwrap();
-        let fed = session.fed_count;
+        let fed = session.feed.fed();
         let err = session.advance_to(10, &AtomicBool::new(true)).unwrap_err();
         assert!(matches!(err, DecodeSessionError::Cancelled));
-        assert_eq!(session.fed_count, fed, "no packet fed after the cancel");
+        assert_eq!(session.feed.fed(), fed, "no packet fed after the cancel");
         // The session stays usable: the next request continues from where it stopped.
         let frame = session.advance_to(10, &no_cancel()).unwrap();
         let reference = decode_bridge::get_decoded_frame_yuv(AV1_IVF_FIXTURE, 10).unwrap();
@@ -400,8 +362,8 @@ mod tests {
 
         let message = expect_other(session.advance_to(3, &no_cancel()).unwrap_err());
         assert_eq!(message, "decoder produced only 3 frame(s), needed index 3");
-        assert!(session.flushed, "the end-of-stream drain ran");
-        assert_eq!(session.fed_count, 4);
+        assert!(session.feed.drained(), "the end-of-stream drain ran");
+        assert_eq!(session.feed.fed(), 4);
 
         // Earlier frames are still served correctly, by a restart since the session is past them.
         let sessions = DecodeSessions::new();
@@ -466,7 +428,7 @@ mod tests {
             .collect()
     }
 
-    /// (fed_count, decoded_count) of a stream's live session.
+    /// (packets fed, pictures decoded) of a stream's live session.
     fn position(sessions: &DecodeSessions, stream: StreamId) -> (usize, usize) {
         let slot = match stream {
             StreamId::A => &sessions.a,
@@ -474,7 +436,7 @@ mod tests {
         };
         let guard = slot.lock().unwrap();
         let session = guard.as_ref().expect("a session exists");
-        (session.fed_count, session.decoded_count)
+        (session.feed.fed(), session.feed.decoded())
     }
 
     /// Boundary values for the index: the last frame is served, one past it and `usize::MAX`
@@ -518,8 +480,15 @@ mod tests {
             .get_decoded_frame_yuv(StreamId::A, identity(), &stream, 0, &no_cancel())
             .unwrap();
         let before = position(&sessions, StreamId::A);
-        // White-box mark: a restarted session starts with `flushed` false.
-        sessions.a.lock().unwrap().as_mut().unwrap().flushed = true;
+        // White-box mark: a restarted session has not drained.
+        sessions
+            .a
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .feed
+            .mark_drained();
         let err = sessions
             .get_decoded_frame_yuv(StreamId::A, identity(), &stream, usize::MAX, &no_cancel())
             .unwrap_err();
@@ -532,13 +501,13 @@ mod tests {
         );
         assert_eq!(position(&sessions, StreamId::A), before);
         assert!(
-            sessions.a.lock().unwrap().as_ref().unwrap().flushed,
+            sessions.a.lock().unwrap().as_ref().unwrap().feed.drained(),
             "not restarted"
         );
     }
 
-    /// The reuse rule's boundary: after serving `k`, any index from `decoded_count - 1` on is
-    /// served by the same decoder (its position only moves forward), and `decoded_count - 2` is
+    /// The reuse rule's boundary: after serving `k`, any index from `decoded - 1` on is
+    /// served by the same decoder (its position only moves forward), and `decoded - 2` is
     /// a backward seek that restarts it from the first packet. Every answer is the from-scratch
     /// frame either way.
     #[test]
@@ -561,15 +530,21 @@ mod tests {
 
         // The newest decoded frame: served again by the same session. A restart would land on
         // the same position, so mark the session first (white-box: a fresh session starts with
-        // `flushed` false) and check the mark survives.
-        sessions.a.lock().unwrap().as_mut().unwrap().flushed = true;
+        // not drained) and check the mark survives.
+        sessions
+            .a
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .feed
+            .mark_drained();
         assert_eq!(get(decoded - 1), refs[decoded - 1]);
         assert_eq!(position(&sessions, StreamId::A), (fed, decoded));
         assert!(
-            sessions.a.lock().unwrap().as_ref().unwrap().flushed,
+            sessions.a.lock().unwrap().as_ref().unwrap().feed.drained(),
             "not restarted"
         );
-        sessions.a.lock().unwrap().as_mut().unwrap().flushed = false;
 
         // One further back: the session restarts, so it has fed fewer packets than before.
         assert_eq!(get(decoded - 2), refs[decoded - 2]);
@@ -610,7 +585,13 @@ mod tests {
         assert_eq!(to_wire(&served).bytes, refs[3]);
         let state = |s: &Session| {
             let held: Vec<usize> = s.pending.iter().map(|(i, _)| *i).collect();
-            (s.fed_count, s.decoded_count, held, s.flushed)
+            (
+                s.feed.fed(),
+                s.feed.decoded(),
+                held,
+                s.feed.drained(),
+                s.failed,
+            )
         };
         let before = state(&session);
         assert_eq!(before.2, [3], "only the served frame is kept");
@@ -650,21 +631,21 @@ mod tests {
         let frame1 = session.advance_to(1, &no_cancel()).unwrap();
         let reference = decode_bridge::get_decoded_frame_yuv(AV1_IVF_FIXTURE, 1).unwrap();
         assert_eq!(to_wire(&frame1).bytes, reference.bytes);
-        assert_eq!((session.fed_count, session.decoded_count), (3, 2));
-        assert!(!session.flushed);
+        assert_eq!((session.feed.fed(), session.feed.decoded()), (3, 2));
+        assert!(!session.feed.drained());
 
         let err = session.advance_to(2, &AtomicBool::new(true)).unwrap_err();
         assert!(matches!(err, DecodeSessionError::Cancelled));
         assert!(
-            !session.flushed,
+            !session.feed.drained(),
             "a cancelled drain is left for the next request"
         );
 
         for _ in 0..2 {
             let message = expect_other(session.advance_to(2, &no_cancel()).unwrap_err());
             assert_eq!(message, "decoder produced only 2 frame(s), needed index 2");
-            assert!(session.flushed);
-            assert_eq!(session.decoded_count, 2);
+            assert!(session.feed.drained());
+            assert_eq!(session.feed.decoded(), 2);
         }
         // Once drained, a cancel no longer matters at the end of the stream: there is nothing
         // left to do, so the answer is the missing picture, not `Cancelled`.
@@ -699,6 +680,62 @@ mod tests {
                 });
             }
         });
+    }
+
+    /// #822 through a session: frame 0 of a first packet that also holds a broken frame is
+    /// served; the next index reports the decode error itself (it used to say "decoder produced
+    /// only 1 frame(s)"), and so does asking again -- the session restarts instead of carrying
+    /// on past the error. Frame 0 is still served afterwards. Each step is checked against a
+    /// from-scratch decode (differential).
+    #[test]
+    fn a_decode_error_is_reported_with_its_cause_and_again_on_a_retry() {
+        use crate::test_support::{
+            stream_with_a_broken_second_frame_in_the_first_packet, BROKEN_FRAME_ERROR,
+        };
+        let td: &[u8] = &[0x12, 0x00];
+        let stream = stream_with_a_broken_second_frame_in_the_first_packet(&[td, td]);
+        let reference0 = decode_bridge::get_decoded_frame_yuv(&stream, 0).unwrap();
+        let sessions = DecodeSessions::new();
+        let get = |index| {
+            sessions.get_decoded_frame_yuv(StreamId::A, identity(), &stream, index, &no_cancel())
+        };
+        assert_eq!(get(0).unwrap().bytes, reference0.bytes);
+        for index in [1, 1, 2] {
+            assert_eq!(
+                expect_other(get(index).unwrap_err()),
+                BROKEN_FRAME_ERROR,
+                "{index}"
+            );
+            assert_eq!(
+                decode_bridge::get_decoded_frame_yuv(&stream, index).unwrap_err(),
+                BROKEN_FRAME_ERROR
+            );
+            let slot = sessions.a.lock().unwrap();
+            assert!(slot.as_ref().unwrap().failed, "{index}");
+            assert!(!slot.as_ref().unwrap().can_serve(index), "{index}");
+        }
+        assert_eq!(get(0).unwrap().bytes, reference0.bytes);
+        assert!(!sessions.a.lock().unwrap().as_ref().unwrap().failed);
+    }
+
+    /// A cancel and a short stream are not decode errors: neither marks the session failed, so
+    /// the next request continues on it.
+    #[test]
+    fn a_cancel_or_a_short_stream_keeps_the_session() {
+        let (_hdr, frames) = parse_ivf_frames(AV1_IVF_FIXTURE).unwrap();
+        let td: &[u8] = &[0x12, 0x00];
+        let stream = crate::test_support::ivf_of_chunks(&[&frames[0].data, td]);
+        let mut session = Session::start(identity(), &stream).unwrap();
+        session.advance_to(0, &no_cancel()).unwrap();
+        let cancelled = session.advance_to(1, &AtomicBool::new(true)).unwrap_err();
+        assert!(matches!(cancelled, DecodeSessionError::Cancelled));
+        assert!(!session.failed);
+        assert_eq!(
+            expect_other(session.advance_to(1, &no_cancel()).unwrap_err()),
+            "decoder produced only 1 frame(s), needed index 1"
+        );
+        assert!(!session.failed);
+        assert!(session.can_serve(1));
     }
 
     #[derive(Debug, Clone, Copy)]
@@ -749,9 +786,9 @@ mod tests {
                     let guard = slot.lock().unwrap();
                     let s = guard.as_ref().unwrap();
                     proptest::prop_assert_eq!(s.byte_cache_identity, r.identity);
-                    proptest::prop_assert!(s.decoded_count <= s.fed_count);
+                    proptest::prop_assert!(s.feed.decoded() <= s.feed.fed());
                     let held: Vec<usize> = s.pending.iter().map(|(i, _)| *i).collect();
-                    let want: Vec<usize> = (r.index..s.decoded_count).collect();
+                    let want: Vec<usize> = (r.index..s.feed.decoded()).collect();
                     proptest::prop_assert_eq!(held, want);
                 }
                 Ok(())

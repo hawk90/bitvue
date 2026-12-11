@@ -8,6 +8,7 @@ use super::planes::{
 };
 use super::Session;
 use crate::decode_bridge::{self, DecodedYuvFrame};
+use crate::decode_feed::{FeedError, FrameFeed};
 use bitvue_engine::{Core, StreamId};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -22,6 +23,15 @@ pub enum FindFirstDiffError {
     Other(String),
 }
 
+impl From<FeedError> for FindFirstDiffError {
+    fn from(e: FeedError) -> Self {
+        match e {
+            FeedError::Cancelled => FindFirstDiffError::Cancelled,
+            other => FindFirstDiffError::Other(other.to_string()),
+        }
+    }
+}
+
 /// Reads stream A's raw bytes and decodes `frame_index` via the same `decode_bridge` logic
 /// `get_decoded_frame_yuv` uses -- shared here so "decoded"/"diff"/"amplified" modes see exactly
 /// the same pixels the main preview pane would.
@@ -34,10 +44,9 @@ fn decode_stream_a_frame(core: &Core, frame_index: usize) -> Result<DecodedYuvFr
         .ok_or_else(|| "stream A not open".to_string())?
         .clone();
     drop(state);
-    let full_len = byte_cache.len() as usize;
     let data = byte_cache
-        .read_range(0, full_len)
-        .map_err(|e| e.to_string())?;
+        .read_range(0, byte_cache.len() as usize)
+        .expect("reading a whole mapped file cannot fail");
     decode_bridge::get_decoded_frame_yuv(data, frame_index)
 }
 
@@ -263,56 +272,18 @@ fn for_each_decoded_frame(
         .ok_or_else(|| FindFirstDiffError::Other("stream A not open".to_string()))?
         .clone();
     drop(state);
-    let full_len = byte_cache.len() as usize;
+    // The whole mapped file: a range of exactly its length cannot be out of bounds, and the
+    // mapping's length never changes after it is made.
     let data = byte_cache
-        .read_range(0, full_len)
-        .map_err(|e| FindFirstDiffError::Other(e.to_string()))?;
+        .read_range(0, byte_cache.len() as usize)
+        .expect("reading a whole mapped file cannot fail");
 
-    let (_hdr, frames) = bitvue_av1_codec::ivf::parse_ivf_frames(data)
-        .map_err(|e| FindFirstDiffError::Other(format!("IVF parse error: {e}")))?;
-    let mut dec = bitvue_decode::Av1Decoder::new()
-        .map_err(|e| FindFirstDiffError::Other(format!("decoder init: {e}")))?;
-    let mut decoded_count = 0usize;
-
-    for f in &frames {
+    let mut feed = FrameFeed::open(data).map_err(FindFirstDiffError::Other)?;
+    while let Some((index, decoded)) = feed.next_frame(Some(cancel_flag))? {
         if cancel_flag.load(Ordering::SeqCst) {
             return Err(FindFirstDiffError::Cancelled);
         }
-        dec.send_data_owned(f.data.clone(), f.timestamp as i64)
-            .map_err(|e| FindFirstDiffError::Other(format!("decode send: {e}")))?;
-        // NoFrame (EAGAIN) just means this packet has no more output; any other error is a real
-        // decode failure and must not look like "the stream ended early".
-        loop {
-            let decoded = match dec.get_frame() {
-                Ok(decoded) => decoded,
-                Err(bitvue_decode::decoder::DecodeError::NoFrame) => break,
-                Err(e) => return Err(FindFirstDiffError::Other(format!("decode: {e}"))),
-            };
-            if cancel_flag.load(Ordering::SeqCst) {
-                return Err(FindFirstDiffError::Cancelled);
-            }
-            let index = decoded_count;
-            decoded_count += 1;
-            if visit(index, &decoded) {
-                return Ok(());
-            }
-        }
-    }
-    if cancel_flag.load(Ordering::SeqCst) {
-        return Err(FindFirstDiffError::Cancelled);
-    }
-    // Not dec.flush() -- see decode_bridge::get_decoded_frame_yuv's comment: flush() clears
-    // dav1d's internal state instead of draining buffered frames.
-    let mut remaining = Vec::new();
-    dec.drain_decoder_frames(&mut remaining)
-        .map_err(|e| FindFirstDiffError::Other(e.to_string()))?;
-    for decoded in &remaining {
-        if cancel_flag.load(Ordering::SeqCst) {
-            return Err(FindFirstDiffError::Cancelled);
-        }
-        let index = decoded_count;
-        decoded_count += 1;
-        if visit(index, decoded) {
+        if visit(index, &decoded) {
             break;
         }
     }
@@ -1071,17 +1042,25 @@ mod tests {
         );
     }
 
-    /// Error injection on the decoder's output side: the only packet holds the key frame and a
-    /// broken frame, so `get_frame` itself fails right after the first picture. That is a decode
-    /// error, not the end of the stream: the scan reports it after visiting frame 0, and the
-    /// two callers fail instead of answering "no difference in 1 frame" or frame 0's metrics
-    /// alone, even though the reference matches frame 0 exactly and has a frame 1.
+    /// #822 through the scan: frame 0 of a first packet that also holds a broken frame is
+    /// visited (and compared) before the decode error, which every caller then reports with
+    /// its cause -- not "no difference" / frame 0's metrics alone, though the reference
+    /// matches frame 0 and has a frame 1. A mismatch in frame 0 is still found first: the
+    /// error behind it is never read. `get_frame`'s decoded mode reports it for index 1.
     #[test]
-    fn a_decode_error_after_a_picture_of_the_same_packet_is_an_error_not_the_end_of_the_stream() {
+    fn a_decode_error_after_a_picture_of_the_same_packet_is_reported_by_every_scan() {
         use crate::test_support::{
             stream_with_a_broken_second_frame_in_the_first_packet, AV1_IVF_FIXTURE,
+            BROKEN_FRAME_ERROR,
         };
-        for rest in [&[][..], &[&[0x12u8, 0x00][..]][..]] {
+        let frame0 = decode_bridge::get_decoded_frame_yuv(AV1_IVF_FIXTURE, 0).unwrap();
+        let (w, h) = (frame0.descriptor.width, frame0.descriptor.height);
+        let matching = reference_file(&[frame0.bytes.clone(), frame0.bytes.clone()]);
+        let mut changed = frame0.bytes.clone();
+        changed[0] ^= 0xFF;
+        let differing = reference_file(&[changed, frame0.bytes]);
+        let td: &[u8] = &[0x12, 0x00];
+        for rest in [&[][..], &[td][..]] {
             let core = Core::new();
             let stream = stream_with_a_broken_second_frame_in_the_first_packet(rest);
             crate::test_support::open_fixture_bytes(&core, "A", &stream);
@@ -1091,23 +1070,33 @@ mod tests {
                 false
             });
             match result {
-                Err(FindFirstDiffError::Other(m)) => assert!(m.starts_with("decode: "), "{m}"),
+                Err(FindFirstDiffError::Other(m)) => assert_eq!(m, BROKEN_FRAME_ERROR),
                 other => panic!("expected a decode error, got {other:?}"),
             }
             assert_eq!(visited, [0], "{} trailing packet(s)", rest.len());
 
-            let frame0 = decode_bridge::get_decoded_frame_yuv(AV1_IVF_FIXTURE, 0).unwrap();
-            let (w, h) = (frame0.descriptor.width, frame0.descriptor.height);
-            let file = reference_file(&[frame0.bytes.clone(), frame0.bytes]);
-            let session = session_for(&file, w, h, 0);
+            let session = session_for(&matching, w, h, 0);
             let flag = AtomicBool::new(false);
             for err in [
                 find_first_diff(&core, &session, &flag).err().unwrap(),
                 compute_all_metrics(&core, &session, &flag).err().unwrap(),
             ] {
                 assert!(
-                    matches!(&err, FindFirstDiffError::Other(m) if m.starts_with("decode: ")),
+                    matches!(&err, FindFirstDiffError::Other(m) if m == BROKEN_FRAME_ERROR),
                     "{err:?}"
+                );
+            }
+            let session = session_for(&differing, w, h, 0);
+            assert_eq!(
+                find_first_diff(&core, &session, &flag).unwrap(),
+                (Some(0), 1)
+            );
+            if !rest.is_empty() {
+                assert_eq!(
+                    get_frame(&core, &session, 1, "decoded", None)
+                        .err()
+                        .unwrap(),
+                    BROKEN_FRAME_ERROR
                 );
             }
         }

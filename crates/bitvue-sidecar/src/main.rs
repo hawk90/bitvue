@@ -82,6 +82,7 @@ mod context_menu;
 mod deblocking;
 mod debug_yuv;
 mod decode_bridge;
+mod decode_feed;
 mod decode_session;
 mod evidence_export;
 mod frame_analysis;
