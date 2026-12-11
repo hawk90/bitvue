@@ -545,4 +545,370 @@ mod tests {
             }
         }
     }
+
+    /// Every `.ivf` under `test_data/`, read at run time: (file name, bytes).
+    fn every_ivf_fixture() -> Vec<(String, Vec<u8>)> {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../test_data");
+        let mut clips: Vec<(String, Vec<u8>)> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("ivf"))
+            .map(|path| {
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                (name, std::fs::read(&path).unwrap())
+            })
+            .collect();
+        clips.sort();
+        assert!(clips.len() >= 20, "{} clips", clips.len());
+        clips
+    }
+
+    /// The AV1 clips the command answers for (decodable, with a sequence header).
+    fn answerable_clips() -> Vec<(String, Vec<u8>)> {
+        every_ivf_fixture()
+            .into_iter()
+            .filter(|(_, data)| get_coding_flow_analysis(data, 0).is_ok())
+            .collect()
+    }
+
+    /// Differential against `get_frame_analysis`, the command that sends the same frame's grids
+    /// to the overlays: each stage's `data_size` is exactly how many grid cells that stage filled
+    /// (prediction modes and transform sizes that are set, every QP cell), the QP count is the
+    /// grid's own `grid_w * grid_h`, the input size is the packet's length, a stage is complete
+    /// exactly when its count is non-zero, and both commands agree on the provenance.
+    #[test]
+    fn stage_sizes_are_the_frame_analysis_grid_counts_on_every_clip() {
+        let clips = answerable_clips();
+        assert!(clips.len() >= 20, "{} answerable clips", clips.len());
+        let mut checked = 0;
+        for (name, data) in &clips {
+            let (_hdr, frames) = bitvue_av1_codec::ivf::parse_ivf_frames(data).unwrap();
+            let last = frames.len() - 1;
+            let mut indices = vec![0, 1.min(last), last / 2, last];
+            indices.dedup();
+            for index in indices {
+                let what = format!("{name} frame {index}");
+                let flow = get_coding_flow_analysis(data, index).unwrap();
+                let grids = crate::frame_analysis::get_frame_analysis(data, index).unwrap();
+                assert_eq!(flow["frame_index"], index, "{what}");
+                assert_eq!(flow["provenance"], grids["provenance"], "{what}");
+
+                let set = |grid: &str, key: &str| -> u64 {
+                    grids[grid][key].as_array().map_or(0, |cells| {
+                        cells.iter().filter(|c| !c.is_null()).count() as u64
+                    })
+                };
+                let qp_cells = grids["qp_grid"]["qp"]
+                    .as_array()
+                    .map_or(0, |q| q.len() as u64);
+                if grids["qp_grid"].is_object() {
+                    let shape = &grids["qp_grid"];
+                    assert_eq!(
+                        qp_cells,
+                        shape["grid_w"].as_u64().unwrap() * shape["grid_h"].as_u64().unwrap(),
+                        "{what}"
+                    );
+                }
+                let want = [
+                    frames[index].data.len() as u64,
+                    set("prediction_mode_grid", "modes"),
+                    set("transform_grid", "tx_sizes"),
+                    qp_cells,
+                ];
+                let stages = flow["stages"].as_array().unwrap();
+                for (stage, size) in stages.iter().zip(want) {
+                    assert_eq!(stage["data_size"], size, "{what} {}", stage["id"]);
+                    assert_eq!(stage["completed"], size > 0, "{what} {}", stage["id"]);
+                }
+                assert_stage_invariants(&flow, &what);
+                checked += 1;
+            }
+        }
+        assert!(checked >= 60, "{checked} frames checked");
+    }
+
+    /// The same differential on the two damaged streams: the undecodable frame reports every
+    /// decode stage as filled with nothing (`0`, not `null`) and stays at `input`, and the
+    /// corrupted inter frame still reports what it filled, flagged `unverified`.
+    #[test]
+    fn damaged_frames_report_what_they_filled() {
+        let undecodable = crate::test_support::stream_with_an_undecodable_frame();
+        let (_hdr, frames) = bitvue_av1_codec::ivf::parse_ivf_frames(&undecodable).unwrap();
+        let flow = get_coding_flow_analysis(&undecodable, 1).unwrap();
+        let sizes: Vec<Value> = flow["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["data_size"].clone())
+            .collect();
+        assert_eq!(
+            sizes,
+            vec![
+                json!(frames[1].data.len()),
+                json!(0),
+                json!(0),
+                json!(0),
+                Value::Null,
+                Value::Null
+            ]
+        );
+        assert_eq!(flow["current_stage"], "input");
+        assert_eq!(flow["frame_index"], 1);
+        // The key frame before it is untouched by the damage after it.
+        assert_eq!(
+            get_coding_flow_analysis(&undecodable, 0).unwrap(),
+            get_coding_flow_analysis(&crate::test_support::ivf_of_chunks(&[&frames[0].data]), 0)
+                .unwrap()
+        );
+
+        let corrupted = crate::test_support::stream_with_a_corrupted_inter_frame();
+        let flow = get_coding_flow_analysis(&corrupted, 2).unwrap();
+        let grids = crate::frame_analysis::get_frame_analysis(&corrupted, 2).unwrap();
+        assert_eq!(flow["provenance"], "unverified");
+        // The decode stopped part-way, so part of each grid is empty: the stages count only the
+        // cells that were filled (140 of the 300 are empty here), not the grid's size.
+        for (stage, grid, key) in [
+            (1, "prediction_mode_grid", "modes"),
+            (2, "transform_grid", "tx_sizes"),
+        ] {
+            let cells = grids[grid][key].as_array().unwrap();
+            let filled = cells.iter().filter(|c| !c.is_null()).count();
+            assert_eq!((filled, cells.len()), (160, 300), "{grid}");
+            assert_eq!(flow["stages"][stage]["data_size"], filled, "{grid}");
+            assert_eq!(flow["stages"][stage]["completed"], true, "{grid}");
+        }
+        assert_eq!(
+            flow["stages"][3]["data_size"],
+            grids["qp_grid"]["qp"].as_array().unwrap().len()
+        );
+        assert_stage_invariants(&flow, "corrupted inter frame");
+    }
+
+    /// Boundary values for the index, and the inputs that cannot be analysed, each refused with
+    /// its exact reason: the last frame is answered, one past it and `usize::MAX` name the frame
+    /// count, a VP9 IVF has no AV1 sequence header, and a frame whose grid would be too large to
+    /// allocate reports the decode error instead of a partial answer.
+    #[test]
+    fn refusals_name_their_cause() {
+        let last = get_coding_flow_analysis(AV1_IVF_FIXTURE, 249).unwrap();
+        assert_eq!(last["frame_index"], 249);
+        for index in [250, 251, usize::MAX] {
+            assert_eq!(
+                get_coding_flow_analysis(AV1_IVF_FIXTURE, index).unwrap_err(),
+                format!("frame_index {index} out of range (stream has 250 frames)")
+            );
+        }
+        let vp9 = include_bytes!("../../../test_data/vp9_test.ivf");
+        assert_eq!(
+            get_coding_flow_analysis(vp9, 0).unwrap_err(),
+            "no sequence header found in the first few frames"
+        );
+        let oversized = include_bytes!("../../../test_data/av1_fuzz_oversized_frame.ivf");
+        assert_eq!(
+            get_coding_flow_analysis(oversized, 0).unwrap_err(),
+            "Decode error: Grid exceeds maximum size: 4096x4096 = 16777216 blocks"
+        );
+        assert_eq!(
+            get_coding_flow_analysis(oversized, 1).unwrap_err(),
+            "frame_index 1 out of range (stream has 1 frames)"
+        );
+    }
+
+    /// Oracle from how each clip was encoded: super-resolution is listed exactly for the
+    /// `superres` clips and film grain exactly for the `filmgrain` clips. Metamorphic: the list
+    /// is a sequence-level property, so every frame of a clip reports the same one, and it is
+    /// always a subsequence of the fixed table order with no repeats.
+    #[test]
+    fn features_follow_how_each_clip_was_encoded_and_not_the_frame() {
+        const ORDER: [&str; 15] = [
+            "CDEF",
+            "Loop Restoration",
+            "Film Grain",
+            "Super Resolution",
+            "Warped Motion",
+            "Dual Filter",
+            "Distance-Weighted Compound",
+            "Masked Compound",
+            "Inter-Intra Compound",
+            "Reference Frame MVs",
+            "Filter Intra",
+            "Intra Edge Filter",
+            "128x128 Superblocks",
+            "Screen Content Tools",
+            "Order Hint",
+        ];
+        let (mut superres, mut grain) = (0, 0);
+        for (name, data) in answerable_clips() {
+            let (_hdr, frames) = bitvue_av1_codec::ivf::parse_ivf_frames(&data).unwrap();
+            let first = get_coding_flow_analysis(&data, 0).unwrap()["codec_features"].clone();
+            let last = get_coding_flow_analysis(&data, frames.len() - 1).unwrap();
+            assert_eq!(last["codec_features"], first, "{name}");
+
+            let listed: Vec<&str> = first
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| f.as_str().unwrap())
+                .collect();
+            let positions: Vec<usize> = listed
+                .iter()
+                .map(|f| {
+                    ORDER
+                        .iter()
+                        .position(|o| o == f)
+                        .unwrap_or_else(|| panic!("{f}"))
+                })
+                .collect();
+            assert!(
+                positions.windows(2).all(|w| w[0] < w[1]),
+                "{name}: {listed:?}"
+            );
+
+            let is_superres = name.contains("superres");
+            let is_grain = name.contains("filmgrain");
+            assert_eq!(listed.contains(&"Super Resolution"), is_superres, "{name}");
+            assert_eq!(listed.contains(&"Film Grain"), is_grain, "{name}");
+            superres += is_superres as usize;
+            grain += is_grain as usize;
+        }
+        assert_eq!((superres, grain), (3, 3));
+    }
+
+    /// Contract with `CodingFlowView.tsx`, which highlights the stage whose id equals
+    /// `current_stage`: the ids and labels are the view's `ENCODER_STAGES` in the same order, and
+    /// every id is one of its `CodingStage` literals.
+    #[test]
+    fn stages_are_the_coding_flow_views_stages_in_order() {
+        let view = include_str!("../../../frontend/components/Player/views/CodingFlowView.tsx");
+        let table = &view[view.find("const ENCODER_STAGES").unwrap()..];
+        let table = &table[..table.find("];").unwrap()];
+        let quoted = |line: &str, key: &str| -> Option<String> {
+            let rest = line.trim().strip_prefix(key)?;
+            Some(
+                rest.trim()
+                    .trim_end_matches(',')
+                    .trim_matches('"')
+                    .to_string(),
+            )
+        };
+        let ids: Vec<String> = table.lines().filter_map(|l| quoted(l, "id:")).collect();
+        let labels: Vec<String> = table.lines().filter_map(|l| quoted(l, "label:")).collect();
+        let ours: Vec<(String, String)> = STAGE_ORDER
+            .iter()
+            .map(|(id, label)| (id.to_string(), label.to_string()))
+            .collect();
+        assert_eq!(ids.into_iter().zip(labels).collect::<Vec<_>>(), ours);
+
+        let union = &view[view.find("type CodingStage =").unwrap()..];
+        let union = &union[..union.find(';').unwrap()];
+        let literals: Vec<&str> = union.split('"').skip(1).step_by(2).collect();
+        let result = get_coding_flow_analysis(AV1_IVF_FIXTURE, 0).unwrap();
+        for stage in result["stages"].as_array().unwrap() {
+            assert!(literals.contains(&stage["id"].as_str().unwrap()), "{stage}");
+        }
+        assert!(literals.contains(&result["current_stage"].as_str().unwrap()));
+    }
+
+    /// Contract with `CodingFlowAnalysisWireResult` / `CodingFlowStageWire` in
+    /// `frontend/services/bridge/frameAnalysis.ts`: each stage has exactly the interface's
+    /// fields, and the result carries every field the interface declares.
+    #[test]
+    fn the_result_carries_the_frontends_wire_fields() {
+        let source = include_str!("../../../frontend/services/bridge/frameAnalysis.ts");
+        let fields = |name: &str| -> std::collections::BTreeSet<String> {
+            let start = source
+                .find(&format!("export interface {name} "))
+                .unwrap_or_else(|| panic!("{name}"));
+            let body = &source[start..];
+            let body = &body[body.find('{').unwrap() + 1..body.find("\n}").unwrap()];
+            body.lines()
+                .filter_map(|l| l.trim().split_once(':'))
+                .map(|(f, _)| f.trim_end_matches('?').to_string())
+                .collect()
+        };
+        let keys = |v: &Value| -> std::collections::BTreeSet<String> {
+            v.as_object().unwrap().keys().cloned().collect()
+        };
+        let result = get_coding_flow_analysis(AV1_IVF_FIXTURE, 0).unwrap();
+        for stage in result["stages"].as_array().unwrap() {
+            assert_eq!(keys(stage), fields("CodingFlowStageWire"), "{stage}");
+        }
+        let ours = keys(&result);
+        for field in fields("CodingFlowAnalysisWireResult") {
+            assert!(ours.contains(&field), "{field} missing from {ours:?}");
+        }
+    }
+
+    fn request(id: u32, params: Value) -> Request {
+        Request {
+            id,
+            method: "get_coding_flow_analysis".to_string(),
+            params,
+        }
+    }
+
+    /// The command over stream A answers with exactly the pure function's result, and each
+    /// failure with its wire code and message: params of the wrong shape are `INVALID_DATA`
+    /// before the stream is looked at, a stream B alone is `NOT_FOUND`, and a frame the analysis
+    /// refuses is `FRAME_NOT_FOUND` with the analysis's own message.
+    #[test]
+    fn the_command_answers_with_the_pure_result_or_its_wire_code() {
+        use bitvue_protocol::WireErrorCode::{FrameNotFound, InvalidData, NotFound};
+
+        let only_b = Core::new();
+        open_real_fixture(&only_b, "B");
+        for (params, code) in [
+            (json!({}), InvalidData),
+            (json!({"frame_index": -1}), InvalidData),
+            (json!({"frame_index": 1.5}), InvalidData),
+            (json!({"frame_index": "0"}), InvalidData),
+            (json!({"frame_index": null}), InvalidData),
+            (json!(null), InvalidData),
+            (json!({"frame_index": 0}), NotFound),
+        ] {
+            let response = crate::dispatch(&only_b, &request(31, params.clone()));
+            assert!(!response.ok, "{params}");
+            assert_eq!(response.id, 31);
+            let error = response.error.unwrap();
+            assert_eq!(error.code, code, "{params}: {}", error.message);
+            if code == NotFound {
+                assert_eq!(error.message, "stream not open");
+            }
+        }
+
+        let core = Core::new();
+        open_real_fixture(&core, "A");
+        for index in [0usize, 1, 5, 249] {
+            let response = crate::dispatch(&core, &request(32, json!({"frame_index": index})));
+            assert_eq!(response.id, 32);
+            assert_eq!(
+                response.result.unwrap(),
+                get_coding_flow_analysis(AV1_IVF_FIXTURE, index).unwrap(),
+                "frame {index}"
+            );
+        }
+        let response = crate::dispatch(&core, &request(33, json!({"frame_index": 250})));
+        assert!(!response.ok);
+        let error = response.error.unwrap();
+        assert_eq!(error.code, FrameNotFound);
+        assert_eq!(
+            error.message,
+            "frame_index 250 out of range (stream has 250 frames)"
+        );
+
+        let vp9 = Core::new();
+        crate::test_support::open_fixture_bytes(
+            &vp9,
+            "A",
+            include_bytes!("../../../test_data/vp9_test.ivf"),
+        );
+        let error = crate::dispatch(&vp9, &request(34, json!({"frame_index": 0})))
+            .error
+            .unwrap();
+        assert_eq!(error.code, FrameNotFound);
+        assert_eq!(
+            error.message,
+            "no sequence header found in the first few frames"
+        );
+    }
 }
