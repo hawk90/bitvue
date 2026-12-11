@@ -56,7 +56,8 @@ pub(crate) fn write_i420_fixture(
 ) -> tempfile::NamedTempFile {
     let mut file = tempfile::NamedTempFile::new().unwrap();
     let frame_size =
-        crate::debug_yuv::frame_byte_size(width, height, crate::debug_yuv::YuvFormat::I420, 8);
+        crate::debug_yuv::frame_byte_size(width, height, crate::debug_yuv::YuvFormat::I420, 8)
+            .unwrap();
     for &fill in frames {
         file.write_all(&vec![fill; frame_size]).unwrap();
     }
