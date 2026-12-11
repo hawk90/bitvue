@@ -339,4 +339,351 @@ fn request_past_its_deadline_gets_an_error_and_the_sidecar_stays_alive() {
     assert!(status.success(), "sidecar exited with {status:?}");
 }
 
+/// Spawns the real sidecar with piped stdio and the given extra environment.
+fn spawn_sidecar(env: &[(&str, &str)]) -> std::process::Child {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bitvue-sidecar"));
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("failed to spawn bitvue-sidecar binary")
+}
+
+/// Every reply frame on a channel, so a missing one fails after a timeout instead of hanging.
+fn reply_channel<R: Read + Send + 'static>(
+    mut stdout: R,
+) -> std::sync::mpsc::Receiver<(FrameHeader, Vec<u8>)> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut header_buf = [0u8; FRAME_HEADER_LEN];
+        while stdout.read_exact(&mut header_buf).is_ok() {
+            let header = FrameHeader::decode(&header_buf).unwrap();
+            let mut payload = vec![0u8; header.payload_len as usize];
+            if stdout.read_exact(&mut payload).is_err() || tx.send((header, payload)).is_err() {
+                break;
+            }
+        }
+    });
+    rx
+}
+
+fn next_response(rx: &std::sync::mpsc::Receiver<(FrameHeader, Vec<u8>)>, what: &str) -> Response {
+    let (header, body) = rx
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .unwrap_or_else(|_| panic!("no reply within 60s for {what}"));
+    assert_eq!(header.kind, FrameKind::Control, "{what}");
+    let response: Response = serde_json::from_slice(&body).unwrap();
+    assert_eq!(header.correlation_id, response.id, "{what}");
+    response
+}
+
+/// #572, concurrency + cancellation through the real process: `spawn_request` runs at most 16
+/// requests at once (`MAX_CONCURRENT_REQUESTS`); a request cancelled while it waits for a slot,
+/// or before its worker even started, never runs and is answered `CANCELLED "cancelled before
+/// execution started"`; finished requests leave the cancel registry.
+///
+/// Every request is an `open_stream` on a FIFO, which blocks in `open(2)` until a writer appears,
+/// so whatever requests take the slots hold them until the test releases the FIFO. 16 are sent
+/// to fill the slots, 8 more queue behind them, then all 24 are cancelled, and 32 more are each
+/// sent together with their cancel in one write (usually cancelled before their worker starts).
+/// The outcome does not depend on scheduling: at most 16 of the 56 ever run, every other one is
+/// answered with the cancel reply, and nothing but a cancel reply arrives before the release.
+#[cfg(unix)]
+#[test]
+fn requests_cancelled_while_waiting_for_a_slot_never_run() {
+    const SLOTS: usize = 16; // request_dispatch::MAX_CONCURRENT_REQUESTS
+    let dir = tempfile::tempdir().unwrap();
+    let fifo = dir.path().join("blocks.ivf");
+    let made = Command::new("mkfifo").arg(&fifo).status().unwrap();
+    assert!(made.success());
+    let open_fifo = |out: &mut Vec<u8>, id: u32| {
+        let stream = if id.is_multiple_of(2) { "A" } else { "B" };
+        let params = serde_json::json!({"stream": stream, "path": fifo.to_str().unwrap()});
+        write_request(out, id, "open_stream", params);
+    };
+    let cancel = |out: &mut Vec<u8>, id: u32| {
+        write_request(
+            out,
+            1000 + id,
+            "cancel_request",
+            serde_json::json!({"target_id": id}),
+        );
+    };
+
+    let mut child = spawn_sidecar(&[]);
+    let mut stdin = child.stdin.take().unwrap();
+    let rx = reply_channel(child.stdout.take().unwrap());
+    // The timing below counts from when the sidecar reads, so wait until it is up: the first
+    // start of a freshly built binary can take seconds (macOS scans it).
+    write_request(
+        &mut stdin,
+        999,
+        "hello",
+        serde_json::json!({"client_version": "t"}),
+    );
+    assert!(next_response(&rx, "hello").ok);
+    let mut send = |bytes: Vec<u8>| {
+        stdin.write_all(&bytes).unwrap();
+        stdin.flush().unwrap();
+    };
+
+    let holders: Vec<u32> = (1..=SLOTS as u32).collect();
+    let queued: Vec<u32> = (101..=108).collect();
+    let raced: Vec<u32> = (201..=232).collect();
+    let mut buf = Vec::new();
+    holders.iter().for_each(|&id| open_fifo(&mut buf, id));
+    send(std::mem::take(&mut buf));
+    // Time for the 16 workers to take every slot and block in open(2) ...
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    queued.iter().for_each(|&id| open_fifo(&mut buf, id));
+    send(std::mem::take(&mut buf));
+    // ... and for the next 8 to reach the slot wait.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    holders
+        .iter()
+        .chain(&queued)
+        .for_each(|&id| cancel(&mut buf, id));
+    for &id in &raced {
+        open_fifo(&mut buf, id);
+        cancel(&mut buf, id);
+    }
+    send(std::mem::take(&mut buf));
+
+    // Every cancel is answered by the reader loop itself and finds its target registered
+    // (registration happens before the reader reads the next frame).
+    let is_cancel_reply = |response: &Response| {
+        let error = response.error.as_ref().expect("a failure");
+        assert!(!response.ok);
+        assert_eq!(error.code, WireErrorCode::Cancelled, "{response:?}");
+        assert_eq!(error.message, "cancelled before execution started");
+        assert_eq!(error.offset, None);
+    };
+    let all = holders.len() + queued.len() + raced.len();
+    let mut answered = std::collections::HashMap::new();
+    let mut cancel_acks = 0;
+    while cancel_acks < all {
+        let response = next_response(&rx, "a cancel ack");
+        if response.id >= 1000 {
+            assert!(response.ok, "{response:?}");
+            assert_eq!(response.result.unwrap(), serde_json::json!({"found": true}));
+            cancel_acks += 1;
+        } else {
+            // A request that ran cannot finish while its FIFO blocks.
+            is_cancel_reply(&response);
+            assert!(
+                raced.contains(&response.id),
+                "{response:?} was answered without a slot"
+            );
+            answered.insert(response.id, response);
+        }
+    }
+
+    // Release the FIFO: a writer open completes every blocked reader's open(2); closing it gives
+    // EOF. Repeat until everything is answered, in case a worker reaches open(2) late.
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let releaser = {
+        let (stop, fifo) = (std::sync::Arc::clone(&stop), fifo.clone());
+        std::thread::spawn(move || {
+            while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                drop(std::fs::OpenOptions::new().write(true).open(&fifo));
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        })
+    };
+    while answered.len() < all {
+        let response = next_response(&rx, "a request after the release");
+        let id = response.id;
+        assert!(
+            answered.insert(id, response).is_none(),
+            "{id} answered twice"
+        );
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    // The releaser may be blocked in a writer open with no reader left: give it one.
+    let _reader = {
+        use std::os::unix::fs::OpenOptionsExt;
+        #[cfg(target_os = "linux")]
+        const O_NONBLOCK: i32 = 0o4000;
+        #[cfg(not(target_os = "linux"))]
+        const O_NONBLOCK: i32 = 0x0004;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(O_NONBLOCK)
+            .open(&fifo)
+    };
+    releaser.join().unwrap();
+
+    let mut ran = 0;
+    for response in answered.values() {
+        if response.ok {
+            // Ran to completion: open(2) returned, and the FIFO's empty contents fail the open.
+            assert_eq!(
+                response.result.as_ref().unwrap()["events"][0]["type"],
+                "DiagnosticAdded"
+            );
+            ran += 1;
+        } else {
+            is_cancel_reply(response);
+        }
+    }
+    // Normally exactly the 16 holders run; under heavy load a holder can still be waiting for its
+    // slot when the cancels arrive, so only the bound is asserted.
+    assert!(
+        ran <= SLOTS,
+        "{ran} requests ran, more than the {SLOTS} slots: {answered:#?}"
+    );
+    assert!(ran > 0, "nothing ran: the slots were never held");
+
+    // Finished requests left the registry: a cancel for any of them finds nothing.
+    for (n, id) in [1, 101, 201].into_iter().enumerate() {
+        let cid = 5000 + n as u32;
+        write_request(
+            &mut stdin,
+            cid,
+            "cancel_request",
+            serde_json::json!({"target_id": id}),
+        );
+        let late = next_response(&rx, "a late cancel");
+        assert_eq!(
+            late.result.unwrap(),
+            serde_json::json!({"found": false}),
+            "{id}"
+        );
+    }
+
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}
+
+/// #572, error injection: every write of a worker's reply fails (stdout is a pipe nobody reads,
+/// so `write(2)` gives EPIPE). The sidecar logs one line per request -- one, not one per frame,
+/// for a two-frame `get_hex_range` reply -- keeps reading, and still exits cleanly on stdin EOF.
+///
+/// The pipe is a FIFO whose ends are opened with `O_CLOEXEC` atomically, then the read end is
+/// closed. A plain `Stdio::piped()` read end would not do: on macOS its close-on-exec flag is set
+/// after creation, so a child another test spawns at that moment can inherit it and keep the
+/// pipe readable. A read-only stdout would not do either: Rust's stdout treats EBADF as success.
+#[cfg(unix)]
+#[test]
+fn a_reply_that_cannot_be_written_is_logged_once_and_the_sidecar_carries_on() {
+    use std::os::unix::fs::OpenOptionsExt;
+    #[cfg(target_os = "linux")]
+    const O_NONBLOCK: i32 = 0o4000;
+    #[cfg(not(target_os = "linux"))]
+    const O_NONBLOCK: i32 = 0x0004;
+    let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/../../test_data/av1_test.ivf");
+    let dir = tempfile::tempdir().unwrap();
+    let fifo = dir.path().join("stdout");
+    assert!(Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap()
+        .success());
+    let read_end = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NONBLOCK)
+        .open(&fifo)
+        .unwrap();
+    let write_end = std::fs::OpenOptions::new().write(true).open(&fifo).unwrap();
+    drop(read_end); // nobody can read the child's stdout from here on
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bitvue-sidecar"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::from(write_end))
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("failed to spawn bitvue-sidecar binary");
+    let mut stdin = child.stdin.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let (tx, lines) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        for line in std::io::BufReader::new(stderr).lines() {
+            if tx.send(line.unwrap()).is_err() {
+                break;
+            }
+        }
+    });
+    // Every "error writing" line in order: the next one must be for `method`.
+    let next_write_error = |method: &str| loop {
+        let line = lines
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .unwrap_or_else(|_| panic!("no write error logged for {method}"));
+        if line.contains("error writing") {
+            let prefix = format!("bitvue-sidecar: error writing response for {method}: ");
+            assert!(
+                line.starts_with(&prefix),
+                "expected {prefix:?}, got {line:?}"
+            );
+            return;
+        }
+    };
+
+    write_request(
+        &mut stdin,
+        1,
+        "open_stream",
+        serde_json::json!({"stream": "A", "path": fixture}),
+    );
+    next_write_error("open_stream");
+    // open_stream has run (its reply was attempted), so get_hex_range answers with two frames.
+    write_request(
+        &mut stdin,
+        2,
+        "get_hex_range",
+        serde_json::json!({"stream": "A", "offset": 0, "len": 16}),
+    );
+    next_write_error("get_hex_range");
+    write_request(
+        &mut stdin,
+        3,
+        "hello",
+        serde_json::json!({"client_version": "x"}),
+    );
+    next_write_error("hello");
+
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    let rest: Vec<String> = lines.iter().collect();
+    assert!(
+        !rest.iter().any(|l| l.contains("error writing")),
+        "a reply's failed write was logged more than once: {rest:?}"
+    );
+}
+
+/// #572: a `BITVUE_REQUEST_DEADLINE_MS` that is not a whole number of milliseconds is ignored
+/// (the 10-minute default applies), rather than becoming a zero deadline that fails every request.
+#[test]
+fn an_unparsable_deadline_override_falls_back_to_the_default() {
+    for value in ["abc", "-1", "1.5", ""] {
+        let mut child = spawn_sidecar(&[("BITVUE_REQUEST_DEADLINE_MS", value)]);
+        let mut stdin = child.stdin.take().unwrap();
+        let rx = reply_channel(child.stdout.take().unwrap());
+        let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/../../test_data/av1_test.ivf");
+        write_request(
+            &mut stdin,
+            1,
+            "open_stream",
+            serde_json::json!({"stream": "A", "path": fixture}),
+        );
+        assert!(next_response(&rx, "open_stream").ok, "{value:?}");
+        write_request(
+            &mut stdin,
+            2,
+            "get_thumbnails",
+            serde_json::json!({"stream": "A", "frame_indices": [0, 1, 2]}),
+        );
+        let response = next_response(&rx, "get_thumbnails");
+        // Not indexed yet is a domain answer; a deadline error is what must not appear.
+        if let Some(error) = &response.error {
+            assert!(!error.message.contains("deadline"), "{value:?}: {error:?}");
+        }
+        drop(stdin);
+        assert!(child.wait().unwrap().success());
+    }
+}
+
 bitvue_test_alloc::install!();

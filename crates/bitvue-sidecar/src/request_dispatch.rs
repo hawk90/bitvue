@@ -1168,4 +1168,642 @@ mod tests {
             "a cancelled index run must not write partial container/units state"
         );
     }
+
+    // ---- #572: dispatch / compute_frames / cancel / deadline contracts ----
+
+    fn request(id: u32, method: &str, params: serde_json::Value) -> Request {
+        Request {
+            id,
+            method: method.to_string(),
+            params,
+        }
+    }
+
+    /// The one control frame's body as raw JSON, so a test sees the exact wire shape the
+    /// frontend's `WireResponse`/`WireError` types (bitvue-desktop/src/protocol.ts) parse.
+    fn only_control_json(frames: &[(FrameKind, Vec<u8>)]) -> serde_json::Value {
+        assert_eq!(frames.len(), 1, "expected exactly one frame");
+        assert_eq!(frames[0].0, FrameKind::Control);
+        serde_json::from_slice(&frames[0].1).unwrap()
+    }
+
+    fn fixture_path() -> String {
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../test_data/av1_test.ivf").to_string()
+    }
+
+    /// Every method `compute_frames` answers itself, with the method name and params that make
+    /// its handler succeed on `loaded_state()`.
+    const CANCELLABLE: [(&str, &str); 6] = [
+        (
+            "get_decoded_frame_yuv",
+            r#"{"stream": "A", "frame_index": 3}"#,
+        ),
+        ("get_yuv_diff_metrics_all", "{}"),
+        ("find_first_diff_frame", "{}"),
+        ("index_stream", r#"{"stream": "B"}"#),
+        (
+            "get_thumbnails",
+            r#"{"stream": "A", "frame_indices": [0, 1, 2, 3]}"#,
+        ),
+        ("find_first_diff_frame_ab", "{}"),
+    ];
+
+    /// Differential (flag on vs. off) + contract: each of the six long-running handlers is given
+    /// this request's own cancel flag, not a fresh one. With the flag already set every one of
+    /// them answers `CANCELLED` through `compute_frames`; the same request with the flag clear
+    /// succeeds (so the refusal comes from the flag, not from the params or the state).
+    #[test]
+    fn compute_frames_hands_the_requests_own_cancel_flag_to_each_long_running_handler() {
+        for (method, params) in CANCELLABLE {
+            let request = request(31, method, serde_json::from_str(params).unwrap());
+            let (core, yuv, cmp, sessions, _ref) = loaded_state();
+            let clear = compute_frames(
+                &core,
+                &yuv,
+                &cmp,
+                &sessions,
+                &request,
+                &AtomicBool::new(false),
+            );
+            let head: Response = serde_json::from_slice(&clear[0].1).unwrap();
+            assert!(head.ok, "{method} with a clear flag: {head:?}");
+
+            let (core, yuv, cmp, sessions, _ref) = loaded_state();
+            let set = compute_frames(
+                &core,
+                &yuv,
+                &cmp,
+                &sessions,
+                &request,
+                &AtomicBool::new(true),
+            );
+            let json = only_control_json(&set);
+            assert_eq!(json["id"], 31, "{method}");
+            assert_eq!(json["ok"], false, "{method}");
+            assert_eq!(json["error"]["code"], "CANCELLED", "{method}: {json}");
+        }
+    }
+
+    /// Metamorphic: `index_stream`/`get_thumbnails` have an arm in both `compute_frames` and
+    /// `dispatch`. With a clear flag the two paths agree byte for byte; with a set flag only the
+    /// `compute_frames` arm sees it -- `dispatch`'s arm documents that it never cancels.
+    #[test]
+    fn index_stream_and_thumbnails_agree_across_both_arms_until_the_flag_is_set() {
+        for (method, params) in [CANCELLABLE[3], CANCELLABLE[4]] {
+            let request = request(32, method, serde_json::from_str(params).unwrap());
+            let (core, yuv, cmp, sessions, _ref) = loaded_state();
+            let via_compute = compute_frames(
+                &core,
+                &yuv,
+                &cmp,
+                &sessions,
+                &request,
+                &AtomicBool::new(false),
+            );
+            let via_dispatch = single_control_frame(dispatch(&core, &request));
+            assert_eq!(via_compute, via_dispatch, "{method}");
+
+            let flag = AtomicBool::new(true);
+            let cancelled = compute_frames(&core, &yuv, &cmp, &sessions, &request, &flag);
+            assert_eq!(only_control_json(&cancelled)["error"]["code"], "CANCELLED");
+            assert!(
+                dispatch(&core, &request).ok,
+                "{method}: dispatch must ignore cancels"
+            );
+        }
+    }
+
+    /// The methods only `dispatch` answers, with params that make each succeed on
+    /// `loaded_state()`, and the handler each must reach.
+    type DispatchCase = (
+        &'static str,
+        serde_json::Value,
+        fn(&Core, &Request) -> Response,
+    );
+
+    fn dispatch_only_cases() -> Vec<DispatchCase> {
+        let out = tempfile::tempdir().unwrap().keep();
+        vec![
+            (
+                "open_stream",
+                serde_json::json!({"stream": "B", "path": fixture_path()}),
+                commands::stream::open_stream,
+            ),
+            (
+                "select_frame",
+                serde_json::json!({"stream": "A", "frame_index": 2}),
+                commands::selection::select_frame,
+            ),
+            (
+                "select_unit",
+                serde_json::json!({"stream": "A", "unit_type": "OBU_FRAME", "offset": 12, "size": 30}),
+                commands::selection::select_unit,
+            ),
+            (
+                "select_syntax",
+                serde_json::json!({"stream": "A", "node_id": "n1", "start_bit": 8, "end_bit": 40}),
+                commands::selection::select_syntax,
+            ),
+            (
+                "select_bit_range",
+                serde_json::json!({"stream": "A", "start_bit": 8, "end_bit": 40}),
+                commands::selection::select_bit_range,
+            ),
+            (
+                "select_spatial_block",
+                serde_json::json!({"stream": "A", "x": 16, "y": 8, "w": 8, "h": 8}),
+                commands::selection::select_spatial_block,
+            ),
+            (
+                "close_stream",
+                serde_json::json!({"stream": "B"}),
+                commands::stream::close_stream,
+            ),
+            (
+                "index_stream",
+                serde_json::json!({"stream": "A"}),
+                |c, r| index_stream(c, r, &AtomicBool::new(false)),
+            ),
+            (
+                "get_stream_info",
+                serde_json::json!({"stream": "A"}),
+                commands::stream_query::get_stream_info,
+            ),
+            (
+                "get_frames_chunk",
+                serde_json::json!({"stream": "A", "offset": 1, "limit": 2}),
+                commands::stream_query::get_frames_chunk,
+            ),
+            (
+                "get_frame_syntax",
+                serde_json::json!({"stream": "A", "frame_index": 1}),
+                commands::stream_query::get_frame_syntax,
+            ),
+            (
+                "get_timeline",
+                serde_json::json!({"stream": "A"}),
+                commands::stream_query::get_timeline,
+            ),
+            (
+                "get_thumbnails",
+                serde_json::json!({"stream": "A", "frame_indices": [1]}),
+                |c, r| decode_bridge::get_thumbnails_command(c, r, &AtomicBool::new(false)),
+            ),
+            (
+                "get_av1_features",
+                serde_json::json!({"frame_index": 1}),
+                av1_features::get_av1_features_command,
+            ),
+            (
+                "get_hrd_info",
+                serde_json::json!({}),
+                hrd_info::get_hrd_info_command,
+            ),
+            (
+                "get_coding_flow_analysis",
+                serde_json::json!({"frame_index": 1}),
+                coding_flow::get_coding_flow_analysis_command,
+            ),
+            (
+                "get_deblocking_analysis",
+                serde_json::json!({"frame_index": 1}),
+                deblocking::get_deblocking_analysis_command,
+            ),
+            (
+                "get_codec_extended_info",
+                serde_json::json!({"frame_index": 1}),
+                codec_extended_info::get_codec_extended_info_command,
+            ),
+            (
+                "get_residual_analysis",
+                serde_json::json!({"frame_index": 1}),
+                residual_analysis::get_residual_analysis_command,
+            ),
+            (
+                "get_context_menu_items",
+                serde_json::json!({"scope": "HexView", "has_byte_range": true}),
+                |_, r| context_menu::get_context_menu_items(r),
+            ),
+            (
+                "export_evidence_bundle",
+                serde_json::json!({"output_dir": out.join("bundle").to_str().unwrap()}),
+                evidence_export::export_evidence_bundle_command,
+            ),
+        ]
+    }
+
+    /// An evidence bundle's directory name carries the export time and its manifest the
+    /// timestamps, so two exports differ there and in `total_bytes`; everything else must match.
+    fn stable(mut response: serde_json::Value) -> serde_json::Value {
+        if let Some(result) = response["result"].as_object_mut() {
+            if result.contains_key("bundle_path") {
+                result.remove("bundle_path");
+                result.remove("total_bytes");
+            }
+        }
+        response
+    }
+
+    /// Differential against the handler itself: every method `dispatch` routes reaches its own
+    /// handler (same response on an identical fresh state), and `compute_frames` hands every one
+    /// of them to `dispatch` unchanged (the fallthrough is exactly one control frame holding
+    /// `dispatch`'s response).
+    #[test]
+    fn dispatch_routes_each_method_to_its_own_handler_and_compute_frames_falls_through_to_it() {
+        for (method, params, direct) in dispatch_only_cases() {
+            let request = request(78, method, params);
+            let (core, ..) = loaded_state();
+            let want = direct(&core, &request);
+            assert!(want.ok, "{method}: {want:?}");
+            let want = stable(serde_json::to_value(&want).unwrap());
+
+            let (core, ..) = loaded_state();
+            let got = stable(serde_json::to_value(dispatch(&core, &request)).unwrap());
+            assert_eq!(got, want, "{method} via dispatch");
+
+            let (core, yuv, cmp, sessions, _ref) = loaded_state();
+            let frames = compute_frames(
+                &core,
+                &yuv,
+                &cmp,
+                &sessions,
+                &request,
+                &AtomicBool::new(false),
+            );
+            assert_eq!(
+                stable(only_control_json(&frames)),
+                want,
+                "{method} via compute_frames"
+            );
+        }
+    }
+
+    /// Contract with `HelloResult` in bitvue-desktop/src/protocol.ts: exactly
+    /// `{protocol_version, capabilities: []}`, the version being this build's `PROTOCOL_VERSION`.
+    /// Unknown extra params are accepted (only `client_version` is read).
+    #[test]
+    fn hello_answers_the_protocol_version_and_no_capabilities() {
+        let core = Core::new();
+        for params in [
+            serde_json::json!({"client_version": "0.1.0"}),
+            serde_json::json!({"client_version": ""}),
+            serde_json::json!({"client_version": "x", "extra": [1, 2]}),
+        ] {
+            let response =
+                serde_json::to_value(dispatch(&core, &request(5, "hello", params))).unwrap();
+            assert_eq!(
+                response,
+                serde_json::json!({"id": 5, "ok": true,
+                    "result": {"protocol_version": PROTOCOL_VERSION, "capabilities": []}})
+            );
+        }
+    }
+
+    /// Error injection + differential: hello params that are not a `HelloParams` (each partition:
+    /// missing field, wrong type, null, scalar) are `INVALID_DATA` carrying serde's own message
+    /// for that input, computed independently here. (A JSON array is not in the list: serde reads
+    /// it as the struct's fields in order, so `["0.1.0"]` is a valid hello.)
+    #[test]
+    fn hello_with_bad_params_is_invalid_data_with_serdes_message() {
+        let core = Core::new();
+        for params in [
+            serde_json::json!({}),
+            serde_json::json!({"client_version": 3}),
+            serde_json::json!(null),
+            serde_json::json!("0.1.0"),
+        ] {
+            let expected = serde_json::from_value::<HelloParams>(params.clone())
+                .expect_err("not a HelloParams")
+                .to_string();
+            let response =
+                serde_json::to_value(dispatch(&core, &request(6, "hello", params))).unwrap();
+            assert_eq!(
+                response,
+                serde_json::json!({"id": 6, "ok": false,
+                    "error": {"code": "INVALID_DATA", "message": expected}})
+            );
+        }
+    }
+
+    const KNOWN_METHODS: &[&str] = &[
+        "hello",
+        "open_stream",
+        "select_frame",
+        "select_unit",
+        "select_syntax",
+        "select_bit_range",
+        "select_spatial_block",
+        "close_stream",
+        "index_stream",
+        "get_stream_info",
+        "get_frames_chunk",
+        "get_frame_syntax",
+        "get_timeline",
+        "get_thumbnails",
+        "get_av1_features",
+        "get_hrd_info",
+        "get_coding_flow_analysis",
+        "get_deblocking_analysis",
+        "get_codec_extended_info",
+        "get_residual_analysis",
+        "get_context_menu_items",
+        "export_evidence_bundle",
+        "get_hex_range",
+        "get_decoded_frame_yuv",
+        "get_frame_analysis",
+        "get_debug_yuv_frame",
+        "load_debug_yuv",
+        "unload_debug_yuv",
+        "set_debug_yuv_offset",
+        "set_debug_yuv_crop",
+        "get_yuv_diff_metrics",
+        "get_yuv_diff_metrics_all",
+        "find_first_diff_frame",
+        "get_thumbnails",
+        "create_compare_workspace",
+        "get_aligned_frame",
+        "set_sync_mode",
+        "set_manual_offset",
+        "reset_offset",
+        "get_diff_frame",
+        "find_first_diff_frame_ab",
+    ];
+
+    fn assert_not_implemented(core: &Core, id: u32, method: &str) {
+        let expected = serde_json::json!({"id": id, "ok": false,
+            "error": {"code": "INTERNAL", "message": format!("method not implemented yet: {method}")}});
+        let request = request(id, method, serde_json::json!({"stream": "A"}));
+        assert_eq!(
+            serde_json::to_value(dispatch(core, &request)).unwrap(),
+            expected,
+            "{method:?}"
+        );
+        let frames = compute_frames(
+            core,
+            &crate::test_support::fresh_debug_yuv_state(),
+            &crate::test_support::fresh_compare_state(),
+            &Arc::new(crate::decode_session::DecodeSessions::new()),
+            &request,
+            &AtomicBool::new(false),
+        );
+        assert_eq!(only_control_json(&frames), expected, "{method:?}");
+    }
+
+    /// Equivalence partitions + boundary values for the method name: empty, near misses of real
+    /// names (case, whitespace, NUL, prefix), and the two names that exist elsewhere but not in
+    /// `dispatch` -- `cancel_request` (answered by main.rs's reader loop only) and the test-only
+    /// panic hook (a `compute_frames` arm). Each is `INTERNAL "method not implemented yet: <name>"`
+    /// with the request id echoed, through both entry points (the panic hook only through
+    /// `dispatch`).
+    #[test]
+    fn method_names_outside_the_routing_table_are_not_implemented_with_the_name_echoed() {
+        let core = Core::new();
+        for (id, method) in [
+            (0, ""),
+            (1, "HELLO"),
+            (2, " hello"),
+            (3, "hello\0"),
+            (4, "get_hex"),
+            (5, "get_hex_range_"),
+            (6, "cancel_request"),
+            (u32::MAX, "méthode-🎬"),
+        ] {
+            assert_not_implemented(&core, id, method);
+        }
+        let response = dispatch(
+            &core,
+            &request(9, "__test_trigger_panic__", serde_json::json!({})),
+        );
+        assert_eq!(
+            response.error.unwrap().message,
+            "method not implemented yet: __test_trigger_panic__"
+        );
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+
+        /// Property: any method name outside the routing table, with any id, is answered with the
+        /// same not-implemented contract -- never a panic, never a success, id echoed.
+        #[test]
+        fn any_unknown_method_is_not_implemented(id in proptest::prelude::any::<u32>(),
+                                                 method in "\\PC{0,24}") {
+            proptest::prop_assume!(!KNOWN_METHODS.contains(&method.as_str()));
+            proptest::prop_assume!(method != "__test_trigger_panic__");
+            assert_not_implemented(&Core::new(), id, &method);
+        }
+
+        /// Property (differential against a plain set model): for any registered ids and any
+        /// target, `found` is exactly "target is registered", and the only flag set afterwards is
+        /// the target's own.
+        #[test]
+        fn cancel_sets_exactly_the_targets_flag(
+            ids in proptest::collection::hash_set(proptest::prelude::any::<u32>(), 0..8),
+            pick in proptest::prelude::any::<proptest::sample::Index>(),
+            stranger in proptest::prelude::any::<u32>(),
+            use_registered in proptest::prelude::any::<bool>(),
+        ) {
+            let registry: CancelRegistry = Arc::new(Mutex::new(HashMap::new()));
+            let flags: HashMap<u32, Arc<AtomicBool>> =
+                ids.iter().map(|&id| (id, Arc::new(AtomicBool::new(false)))).collect();
+            registry.lock().unwrap().extend(flags.iter().map(|(k, v)| (*k, Arc::clone(v))));
+            let mut sorted: Vec<u32> = ids.iter().copied().collect();
+            sorted.sort_unstable();
+            let target = if use_registered && !sorted.is_empty() {
+                sorted[pick.index(sorted.len())]
+            } else {
+                stranger
+            };
+
+            let response = compute_cancel_response(&registry, &request(1, "cancel_request",
+                serde_json::json!({"target_id": target})));
+            proptest::prop_assert_eq!(response.result.unwrap(),
+                serde_json::json!({"found": ids.contains(&target)}));
+            for (id, flag) in &flags {
+                proptest::prop_assert_eq!(flag.load(Ordering::SeqCst), *id == target, "id {}", id);
+            }
+            let left = registry.lock().unwrap().len();
+            proptest::prop_assert_eq!(left, ids.len(), "cancel never removes");
+        }
+    }
+
+    /// Boundary values for `target_id` (0 and u32::MAX) + metamorphic idempotence: cancelling the
+    /// same target twice answers `found: true` both times and leaves the same state.
+    #[test]
+    fn cancel_target_id_boundaries_and_repeat_cancel() {
+        for target in [0u32, u32::MAX] {
+            let registry: CancelRegistry = Arc::new(Mutex::new(HashMap::new()));
+            let flag = Arc::new(AtomicBool::new(false));
+            registry.lock().unwrap().insert(target, Arc::clone(&flag));
+            let cancel = request(
+                target,
+                "cancel_request",
+                serde_json::json!({"target_id": target}),
+            );
+            for _ in 0..2 {
+                let response =
+                    serde_json::to_value(compute_cancel_response(&registry, &cancel)).unwrap();
+                assert_eq!(
+                    response,
+                    serde_json::json!({"id": target, "ok": true, "result": {"found": true}})
+                );
+                assert!(flag.load(Ordering::SeqCst));
+            }
+        }
+    }
+
+    /// Error injection + differential: `target_id` out of `u32` range (-1, 2^32), of the wrong
+    /// type, null, or missing, and null params, are each `INVALID_DATA` with
+    /// serde's message for that input -- and set no flag, not even a registered id's that the bad
+    /// value might wrap or truncate to.
+    #[test]
+    fn cancel_with_bad_target_id_is_invalid_data_and_sets_nothing() {
+        let registry: CancelRegistry = Arc::new(Mutex::new(HashMap::new()));
+        let flags: Vec<Arc<AtomicBool>> =
+            (0..2).map(|_| Arc::new(AtomicBool::new(false))).collect();
+        registry.lock().unwrap().insert(0, Arc::clone(&flags[0]));
+        registry
+            .lock()
+            .unwrap()
+            .insert(u32::MAX, Arc::clone(&flags[1]));
+        for params in [
+            serde_json::json!({"target_id": -1}),
+            serde_json::json!({"target_id": 4_294_967_296u64}),
+            serde_json::json!({"target_id": "7"}),
+            serde_json::json!({"target_id": 1.5}),
+            serde_json::json!({"target_id": null}),
+            serde_json::json!({}),
+            serde_json::json!(null),
+        ] {
+            let expected = serde_json::from_value::<CancelParams>(params.clone())
+                .expect_err("not a CancelParams")
+                .to_string();
+            let response = serde_json::to_value(compute_cancel_response(
+                &registry,
+                &request(8, "cancel_request", params),
+            ))
+            .unwrap();
+            assert_eq!(
+                response,
+                serde_json::json!({"id": 8, "ok": false,
+                    "error": {"code": "INVALID_DATA", "message": expected}})
+            );
+        }
+        assert!(flags.iter().all(|f| !f.load(Ordering::SeqCst)));
+    }
+
+    /// Differential: when the handler does not panic, the guard is transparent -- it returns
+    /// exactly `compute_frames`'s frames, data frames included (`get_hex_range` answers two).
+    #[test]
+    fn panic_guard_passes_a_normal_answer_through_unchanged() {
+        let request = request(
+            12,
+            "get_hex_range",
+            serde_json::json!({"stream": "A", "offset": 0, "len": 24}),
+        );
+        let (core, yuv, cmp, sessions, _ref) = loaded_state();
+        let flag = AtomicBool::new(false);
+        let guarded =
+            compute_frames_with_panic_guard(&core, &yuv, &cmp, &sessions, &request, &flag);
+        let direct = compute_frames(&core, &yuv, &cmp, &sessions, &request, &flag);
+        assert_eq!(guarded.len(), 2);
+        assert_eq!(
+            guarded[1],
+            (
+                FrameKind::Data,
+                crate::test_support::AV1_IVF_FIXTURE[..24].to_vec()
+            )
+        );
+        assert_eq!(guarded, direct);
+    }
+
+    /// Contract: a panicking handler is answered with exactly one control frame,
+    /// `INTERNAL "internal error: handler panicked: <payload>"`, under the request's own id.
+    #[test]
+    fn panic_guard_reply_has_the_exact_wire_shape() {
+        let core = Core::new();
+        let frames = compute_frames_with_panic_guard(
+            &core,
+            &crate::test_support::fresh_debug_yuv_state(),
+            &crate::test_support::fresh_compare_state(),
+            &Arc::new(crate::decode_session::DecodeSessions::new()),
+            &request(u32::MAX, "__test_trigger_panic__", serde_json::json!(null)),
+            &AtomicBool::new(false),
+        );
+        assert_eq!(
+            only_control_json(&frames),
+            serde_json::json!({"id": u32::MAX, "ok": false, "error": {"code": "INTERNAL",
+                "message": "internal error: handler panicked: intentional test panic"}})
+        );
+    }
+
+    /// Boundary value (a zero deadline) + contract: the timeout reply's exact message names the
+    /// method and the deadline, the cancel flag is set for a cooperative handler, and the
+    /// abandoned-worker count goes up. The job is held on a channel so the timeout is certain,
+    /// then released so the thread does not leak past the test.
+    #[test]
+    fn run_with_deadline_timeout_reply_names_method_and_deadline() {
+        let flag = AtomicBool::new(false);
+        let before = ABANDONED_WORKERS.load(Ordering::SeqCst);
+        let (release, wait) = mpsc::channel::<()>();
+        let frames = run_with_deadline(Duration::ZERO, 41, "get_thumbnails", &flag, move || {
+            let _ = wait.recv();
+            vec![(FrameKind::Control, b"late".to_vec())]
+        });
+        release.send(()).unwrap();
+        assert_eq!(
+            only_control_json(&frames),
+            serde_json::json!({"id": 41, "ok": false, "error": {"code": "INTERNAL",
+                "message": "request 'get_thumbnails' exceeded its 0ns deadline and was abandoned"}})
+        );
+        assert!(flag.load(Ordering::SeqCst));
+        assert!(ABANDONED_WORKERS.load(Ordering::SeqCst) > before);
+    }
+
+    /// Equivalence partitions of `index_stream`'s input: params of the wrong shape, an unknown
+    /// stream id, and a valid id whose stream is not open -- each answered (never a panic), the
+    /// first two with the shared parse errors' exact code and message.
+    #[test]
+    fn index_stream_rejects_bad_params_and_unknown_streams() {
+        let core = Core::new();
+        let flag = AtomicBool::new(false);
+        let missing = index_stream(
+            &core,
+            &request(1, "index_stream", serde_json::json!({})),
+            &flag,
+        );
+        let error = missing.error.unwrap();
+        assert_eq!(
+            (error.code, error.message.as_str()),
+            (WireErrorCode::InvalidData, "missing field `stream`")
+        );
+
+        for bad in ["C", "", "a"] {
+            let response = index_stream(
+                &core,
+                &request(2, "index_stream", serde_json::json!({"stream": bad})),
+                &flag,
+            );
+            let error = response.error.unwrap();
+            assert_eq!(error.code, WireErrorCode::InvalidData);
+            assert_eq!(
+                error.message,
+                format!("unknown stream id: {bad} (expected \"A\" or \"B\")")
+            );
+        }
+
+        // Not open: a domain diagnostic in a wire success, not a wire error -- and not a cancel
+        // either, even with the flag set, since there is no indexing loop to stop.
+        for set in [false, true] {
+            let not_open = index_stream(
+                &core,
+                &request(3, "index_stream", serde_json::json!({"stream": "A"})),
+                &AtomicBool::new(set),
+            );
+            assert!(not_open.ok, "{not_open:?}");
+            let events = &not_open.result.unwrap()["events"];
+            assert_eq!(events.as_array().unwrap().len(), 1);
+            assert_eq!(events[0]["type"], "DiagnosticAdded");
+        }
+    }
 }
