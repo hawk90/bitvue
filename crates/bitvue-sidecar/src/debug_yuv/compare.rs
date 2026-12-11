@@ -956,4 +956,114 @@ mod tests {
         .unwrap();
         assert_eq!(visited, 4);
     }
+
+    #[test]
+    fn same_width_different_height_is_rejected_by_every_metrics_path() {
+        // The size checks are `width != || height !=`: only a height difference reaches the
+        // second operand.
+        let core = clip_core(); // 194x72
+        let tall = write_i420_fixture(194, 80, &[128, 128]);
+        let session = session_for(&tall, 194, 80, 0);
+        let err = compute_frame_metrics(&core, &session, 0).err().unwrap();
+        assert!(
+            err.contains("194x72 but reference frame (after crop) is 194x80"),
+            "{err}"
+        );
+        let flag = AtomicBool::new(false);
+        for err in [
+            find_first_diff(&core, &session, &flag).err().unwrap(),
+            compute_all_metrics(&core, &session, &flag).err().unwrap(),
+        ] {
+            match err {
+                FindFirstDiffError::Other(m) => assert!(
+                    m.starts_with(
+                        "decoded frame 0 is 194x72 but reference frame (after crop) is 194x80"
+                    ),
+                    "{m}"
+                ),
+                FindFirstDiffError::Cancelled => panic!("not cancelled"),
+            }
+        }
+    }
+
+    /// The first three frames of the fixture with frames 0 and 1 in one IVF packet: the decoder
+    /// returns both from that one packet.
+    fn core_with_two_frames_in_the_first_packet() -> Core {
+        use crate::test_support::{ivf_of_chunks, open_fixture_bytes, AV1_IVF_FIXTURE};
+        let (_hdr, frames) = bitvue_av1_codec::ivf::parse_ivf_frames(AV1_IVF_FIXTURE).unwrap();
+        let first = [frames[0].data.as_slice(), frames[1].data.as_slice()].concat();
+        let core = Core::new();
+        open_fixture_bytes(&core, "A", &ivf_of_chunks(&[&first, &frames[2].data]));
+        core
+    }
+
+    #[test]
+    fn a_packet_holding_two_frames_visits_both() {
+        let core = core_with_two_frames_in_the_first_packet();
+        let mut visited = Vec::new();
+        for_each_decoded_frame(&core, &AtomicBool::new(false), |index, _| {
+            visited.push(index);
+            false
+        })
+        .unwrap();
+        assert_eq!(visited, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn cancelling_on_the_first_of_two_frames_in_one_packet_stops_before_the_second() {
+        let core = core_with_two_frames_in_the_first_packet();
+        let flag = AtomicBool::new(false);
+        let mut visited = Vec::new();
+        let result = for_each_decoded_frame(&core, &flag, |index, _| {
+            visited.push(index);
+            flag.store(true, Ordering::SeqCst);
+            false
+        });
+        assert!(
+            matches!(result, Err(FindFirstDiffError::Cancelled)),
+            "{result:?}"
+        );
+        assert_eq!(
+            visited,
+            vec![0],
+            "the second frame of the packet is not visited"
+        );
+    }
+
+    #[test]
+    fn a_packet_the_decoder_rejects_is_an_error_not_the_end_of_the_stream() {
+        let core = Core::new();
+        crate::test_support::open_fixture_bytes(
+            &core,
+            "A",
+            &crate::test_support::stream_with_an_undecodable_frame(),
+        );
+        let mut visited = Vec::new();
+        let result = for_each_decoded_frame(&core, &AtomicBool::new(false), |index, _| {
+            visited.push(index);
+            false
+        });
+        match result {
+            Err(FindFirstDiffError::Other(m)) => assert!(m.starts_with("decode send:"), "{m}"),
+            other => panic!("expected a decode error, got {other:?}"),
+        }
+        assert_eq!(
+            visited,
+            vec![0],
+            "the frame before the rejected packet was visited"
+        );
+    }
+
+    #[test]
+    fn a_stream_that_is_not_ivf_is_a_parse_error() {
+        let core = Core::new();
+        crate::test_support::open_fixture_bytes(&core, "A", b"definitely not an IVF file");
+        let result = for_each_decoded_frame(&core, &AtomicBool::new(false), |_, _| {
+            panic!("nothing can be decoded")
+        });
+        match result {
+            Err(FindFirstDiffError::Other(m)) => assert!(m.starts_with("IVF parse error:"), "{m}"),
+            other => panic!("expected an IVF parse error, got {other:?}"),
+        }
+    }
 }
