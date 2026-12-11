@@ -1071,6 +1071,48 @@ mod tests {
         );
     }
 
+    /// Error injection on the decoder's output side: the only packet holds the key frame and a
+    /// broken frame, so `get_frame` itself fails right after the first picture. That is a decode
+    /// error, not the end of the stream: the scan reports it after visiting frame 0, and the
+    /// two callers fail instead of answering "no difference in 1 frame" or frame 0's metrics
+    /// alone, even though the reference matches frame 0 exactly and has a frame 1.
+    #[test]
+    fn a_decode_error_after_a_picture_of_the_same_packet_is_an_error_not_the_end_of_the_stream() {
+        use crate::test_support::{
+            stream_with_a_broken_second_frame_in_the_first_packet, AV1_IVF_FIXTURE,
+        };
+        for rest in [&[][..], &[&[0x12u8, 0x00][..]][..]] {
+            let core = Core::new();
+            let stream = stream_with_a_broken_second_frame_in_the_first_packet(rest);
+            crate::test_support::open_fixture_bytes(&core, "A", &stream);
+            let mut visited = Vec::new();
+            let result = for_each_decoded_frame(&core, &AtomicBool::new(false), |index, _| {
+                visited.push(index);
+                false
+            });
+            match result {
+                Err(FindFirstDiffError::Other(m)) => assert!(m.starts_with("decode: "), "{m}"),
+                other => panic!("expected a decode error, got {other:?}"),
+            }
+            assert_eq!(visited, [0], "{} trailing packet(s)", rest.len());
+
+            let frame0 = decode_bridge::get_decoded_frame_yuv(AV1_IVF_FIXTURE, 0).unwrap();
+            let (w, h) = (frame0.descriptor.width, frame0.descriptor.height);
+            let file = reference_file(&[frame0.bytes.clone(), frame0.bytes]);
+            let session = session_for(&file, w, h, 0);
+            let flag = AtomicBool::new(false);
+            for err in [
+                find_first_diff(&core, &session, &flag).err().unwrap(),
+                compute_all_metrics(&core, &session, &flag).err().unwrap(),
+            ] {
+                assert!(
+                    matches!(&err, FindFirstDiffError::Other(m) if m.starts_with("decode: ")),
+                    "{err:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_stream_that_is_not_ivf_is_a_parse_error() {
         let core = Core::new();

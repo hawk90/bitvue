@@ -168,3 +168,17 @@ pub(crate) fn stream_with_a_corrupted_inter_frame() -> Vec<u8> {
     }
     ivf_of_chunks(&[&frames[0].data, &frames[1].data, &corrupted])
 }
+
+/// The fixture's key frame with `stream_with_an_undecodable_frame`'s tile-less frame appended in
+/// the same IVF packet, then `rest` as packets of their own. dav1d takes the packet and hands
+/// out the key frame; the next `get_picture` parses the broken frame and fails with a real
+/// decode error ("Invalid argument"), not "no frame yet".
+pub(crate) fn stream_with_a_broken_second_frame_in_the_first_packet(rest: &[&[u8]]) -> Vec<u8> {
+    let (_hdr, frames) = bitvue_av1_codec::ivf::parse_ivf_frames(AV1_IVF_FIXTURE).unwrap();
+    let undecodable = stream_with_an_undecodable_frame();
+    let (_hdr, broken) = bitvue_av1_codec::ivf::parse_ivf_frames(&undecodable).unwrap();
+    let first = [frames[0].data.as_slice(), broken[1].data.as_slice()].concat();
+    let mut chunks: Vec<&[u8]> = vec![&first];
+    chunks.extend_from_slice(rest);
+    ivf_of_chunks(&chunks)
+}
