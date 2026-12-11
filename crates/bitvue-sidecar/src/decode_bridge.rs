@@ -13,13 +13,13 @@
 //! than solved preemptively. `get_thumbnails` does at least batch this: one decode pass captures
 //! every requested index up to the batch's max, rather than one pass per index.
 
-use bitvue_av1_codec::ivf::parse_ivf_frames;
+use crate::decode_feed::{FeedError, FrameFeed};
 use bitvue_decode::decoder::ChromaFormat;
-use bitvue_decode::{Av1Decoder, DecodedFrame};
+use bitvue_decode::DecodedFrame;
 use bitvue_engine::{CachedFrame, Thumbnail, ThumbnailCache};
 use bitvue_protocol::{FrameKind, Response};
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 /// [`get_thumbnails`]'s error type -- distinguishes a genuine failure (bad data, out-of-range
 /// index) from a cooperative mid-decode cancellation, so `bitvue-sidecar`'s handler can report
@@ -33,6 +33,15 @@ pub enum GetThumbnailsError {
     /// `INVALID_DATA`, not as a missing frame.
     InvalidArgument(String),
     Other(String),
+}
+
+impl From<FeedError> for GetThumbnailsError {
+    fn from(e: FeedError) -> Self {
+        match e {
+            FeedError::Cancelled => GetThumbnailsError::Cancelled,
+            other => GetThumbnailsError::Other(other.to_string()),
+        }
+    }
 }
 
 /// Longest side a thumbnail may have. The frontend asks for 120px; this only exists so a bad
@@ -131,50 +140,22 @@ impl DecodedYuvFrame {
 }
 
 pub fn get_decoded_frame_yuv(data: &[u8], frame_index: usize) -> Result<DecodedYuvFrame, String> {
-    let (_hdr, frames) = parse_ivf_frames(data).map_err(|e| format!("IVF parse error: {e}"))?;
-    if frame_index >= frames.len() {
+    let mut feed = FrameFeed::open(data)?;
+    if frame_index >= feed.packet_count() {
         return Err(format!(
             "frame_index {frame_index} out of range (stream has {} frames)",
-            frames.len()
+            feed.packet_count()
         ));
     }
-
-    let mut dec = Av1Decoder::new().map_err(|e| format!("decoder init: {e}"))?;
-    let mut decoded: Vec<DecodedFrame> = Vec::new();
-
-    for f in &frames {
-        dec.send_data_owned(f.data.clone(), f.timestamp as i64)
-            .map_err(|e| format!("decode send: {e}"))?;
-        drain(&mut dec, &mut decoded);
-        if decoded.len() > frame_index {
-            break;
+    while let Some((index, frame)) = feed.next_frame(None).map_err(|e| e.to_string())? {
+        if index == frame_index {
+            return Ok(to_wire(&frame));
         }
     }
-    if decoded.len() <= frame_index {
-        // Deliberately not dec.flush() -- see Av1Decoder::drain_decoder_frames' doc: flush()
-        // clears dav1d's internal state (for seeking) rather than draining it, which discarded
-        // every still-buffered frame on streams shorter than dav1d's thread-pipeline depth (e.g.
-        // real AOM conformance vectors as short as 2 frames -- confirmed via reproduction).
-        dec.drain_decoder_frames(&mut decoded)
-            .map_err(|e| format!("decode drain: {e}"))?;
-    }
-
-    let frame = decoded.get(frame_index).ok_or_else(|| {
-        format!(
-            "decoder produced only {} frame(s), needed index {frame_index}",
-            decoded.len()
-        )
-    })?;
-
-    Ok(to_wire(frame))
-}
-
-/// Matches `bitvue-cli`'s `drain_frames_yuv`: any `get_frame()` error just means "no frame ready
-/// yet", not a fatal condition -- stop draining, the caller will feed more data or flush.
-fn drain(dec: &mut Av1Decoder, out: &mut Vec<DecodedFrame>) {
-    while let Ok(f) = dec.get_frame() {
-        out.push(f);
-    }
+    Err(format!(
+        "decoder produced only {} frame(s), needed index {frame_index}",
+        feed.decoded()
+    ))
 }
 
 pub(crate) fn to_wire(frame: &DecodedFrame) -> DecodedYuvFrame {
@@ -243,24 +224,20 @@ pub fn get_thumbnails(
     cancel_flag: &AtomicBool,
 ) -> Result<Vec<ThumbnailResult>, GetThumbnailsError> {
     check_thumbnail_width(target_width)?;
-    let (_hdr, frames) = parse_ivf_frames(data)
-        .map_err(|e| GetThumbnailsError::Other(format!("IVF parse error: {e}")))?;
+    let mut feed = FrameFeed::open(data).map_err(GetThumbnailsError::Other)?;
     let wanted: HashSet<usize> = frame_indices.iter().copied().collect();
     let max_wanted = match wanted.iter().max() {
         Some(&m) => m,
         None => return Ok(Vec::new()),
     };
-    if max_wanted >= frames.len() {
+    if max_wanted >= feed.packet_count() {
         return Err(GetThumbnailsError::Other(format!(
             "frame_index {max_wanted} out of range (stream has {} frames)",
-            frames.len()
+            feed.packet_count()
         )));
     }
 
-    let mut dec =
-        Av1Decoder::new().map_err(|e| GetThumbnailsError::Other(format!("decoder init: {e}")))?;
     let mut results = Vec::with_capacity(wanted.len());
-    let mut decoded_count = 0usize;
 
     let capture = |decoded: &DecodedFrame,
                    index: usize,
@@ -294,36 +271,13 @@ pub fn get_thumbnails(
         Ok(())
     };
 
-    for f in &frames {
-        // Checked once per encoded packet -- each iteration does a real AV1 decode, so this is a
-        // per-frame checkpoint, not a per-instruction one. `frame_indices` batches can be large
-        // (a full filmstrip), and this loop re-decodes from the start of the stream every call
-        // (see module doc), so it's worth being cancellable mid-batch.
-        if cancel_flag.load(Ordering::SeqCst) {
-            return Err(GetThumbnailsError::Cancelled);
-        }
-        dec.send_data_owned(f.data.clone(), f.timestamp as i64)
-            .map_err(|e| GetThumbnailsError::Other(format!("decode send: {e}")))?;
-        while let Ok(frame) = dec.get_frame() {
-            capture(&frame, decoded_count, &mut results)?;
-            decoded_count += 1;
-        }
-        if decoded_count > max_wanted {
+    // The feed checks `cancel_flag` before each packet and before the end-of-stream drain:
+    // each is a real AV1 decode, and a batch can be a whole filmstrip re-decoded from the start
+    // of the stream (see module doc), so it is worth being cancellable mid-batch.
+    while let Some((index, frame)) = feed.next_frame(Some(cancel_flag))? {
+        capture(&frame, index, &mut results)?;
+        if index == max_wanted {
             break;
-        }
-    }
-    if decoded_count <= max_wanted {
-        if cancel_flag.load(Ordering::SeqCst) {
-            return Err(GetThumbnailsError::Cancelled);
-        }
-        // See get_decoded_frame_yuv's comment -- flush() would discard buffered frames instead
-        // of draining them.
-        let mut remaining = Vec::new();
-        dec.drain_decoder_frames(&mut remaining)
-            .map_err(|e| GetThumbnailsError::Other(format!("decode drain: {e}")))?;
-        for frame in &remaining {
-            capture(frame, decoded_count, &mut results)?;
-            decoded_count += 1;
         }
     }
 
@@ -432,6 +386,8 @@ pub fn get_thumbnails_command(
 mod tests {
     use super::*;
     use crate::test_support::{open_fixture_bytes, open_real_fixture};
+    use bitvue_av1_codec::ivf::parse_ivf_frames;
+    use bitvue_decode::Av1Decoder;
     use bitvue_engine::Core;
     use bitvue_protocol::{Request, WireErrorCode};
 
@@ -1352,5 +1308,74 @@ mod tests {
             call(serde_json::json!({"stream": "B", "frame_indices": []})),
             serde_json::json!([])
         );
+    }
+
+    // -- #822: a decode error is reported with its cause, not as a short stream ---------------
+
+    /// The #822 streams: a first packet holding the key frame and a broken frame, then 0-2
+    /// temporal-delimiter packets (so frame index 1 and 2 are in range).
+    fn broken_streams() -> Vec<Vec<u8>> {
+        use crate::test_support::stream_with_a_broken_second_frame_in_the_first_packet as broken;
+        let td: &[u8] = &[0x12, 0x00];
+        vec![broken(&[]), broken(&[td]), broken(&[td, td])]
+    }
+
+    /// Single frame: frame 0, decoded before the broken frame, is the clean fixture's frame 0;
+    /// any later index reports the decode error itself (it used to say "decoder produced only
+    /// 1 frame(s)"). Differential: the clean fixture serves those indices.
+    #[test]
+    fn get_decoded_frame_yuv_reports_a_decode_error_with_its_cause() {
+        use crate::test_support::BROKEN_FRAME_ERROR;
+        let clean0 = get_decoded_frame_yuv(AV1_IVF_FIXTURE, 0).unwrap();
+        for (packets, stream) in broken_streams().iter().enumerate() {
+            let frame0 = get_decoded_frame_yuv(stream, 0).unwrap();
+            assert_eq!(frame0.bytes, clean0.bytes, "{} packets", packets + 1);
+            for index in 1..=packets {
+                assert_eq!(
+                    get_decoded_frame_yuv(stream, index).unwrap_err(),
+                    BROKEN_FRAME_ERROR,
+                    "index {index} of {} packets",
+                    packets + 1
+                );
+                assert!(get_decoded_frame_yuv(AV1_IVF_FIXTURE, index).is_ok());
+            }
+        }
+    }
+
+    /// Thumbnails: a batch that needs a picture behind the broken frame fails with the decode
+    /// error instead of leaving that index out (the #755 symptom for this stream); a batch
+    /// that ends at frame 0 never reads the error and is the clean fixture's thumbnail. The
+    /// command reports the error as `FRAME_NOT_FOUND` with the cause in the message.
+    #[test]
+    fn get_thumbnails_reports_a_decode_error_instead_of_dropping_the_index() {
+        use crate::test_support::BROKEN_FRAME_ERROR;
+        let clean = get_thumbnails(AV1_IVF_FIXTURE, &[0], 40, &no_cancel()).unwrap();
+        for stream in broken_streams().iter().skip(1) {
+            for batch in [&[0, 1][..], &[1], &[1, 0, 1]] {
+                assert_eq!(
+                    other_message(get_thumbnails(stream, batch, 40, &no_cancel())),
+                    BROKEN_FRAME_ERROR,
+                    "{batch:?}"
+                );
+            }
+            let only0 = get_thumbnails(stream, &[0, 0], 40, &no_cancel()).unwrap();
+            assert_eq!(only0.len(), 1);
+            assert_eq!(only0[0].data_url, clean[0].data_url);
+        }
+
+        let core = Core::new();
+        open_fixture_bytes(&core, "A", &broken_streams()[1]);
+        let response = crate::dispatch(
+            &core,
+            &Request {
+                id: 822,
+                method: "get_thumbnails".to_string(),
+                params: serde_json::json!({"stream": "A", "frame_indices": [0, 1]}),
+            },
+        );
+        assert!(!response.ok);
+        let error = response.error.unwrap();
+        assert_eq!(error.code, WireErrorCode::FrameNotFound);
+        assert_eq!(error.message, BROKEN_FRAME_ERROR);
     }
 }

@@ -315,6 +315,37 @@ mod tests {
         assert_eq!(response.error.unwrap().code, WireErrorCode::FrameNotFound);
     }
 
+    /// #822 on the wire: a frame behind a broken frame of the same packet is a
+    /// `FRAME_NOT_FOUND` whose message is the decode error, not "decoder produced only 1
+    /// frame(s)", and no Data frame follows.
+    #[test]
+    fn get_decoded_frame_yuv_reports_a_decode_error_with_its_cause() {
+        use crate::test_support::{
+            open_fixture_bytes, stream_with_a_broken_second_frame_in_the_first_packet,
+            BROKEN_FRAME_ERROR,
+        };
+        let core = Core::new();
+        let stream = stream_with_a_broken_second_frame_in_the_first_packet(&[&[0x12, 0x00]]);
+        open_fixture_bytes(&core, "A", &stream);
+        let sessions = crate::decode_session::DecodeSessions::new();
+        let request = |index: usize| Request {
+            id: 822,
+            method: "get_decoded_frame_yuv".to_string(),
+            params: serde_json::json!({"stream": "A", "frame_index": index}),
+        };
+        let no_cancel = std::sync::atomic::AtomicBool::new(false);
+        assert_eq!(
+            get_decoded_frame_yuv(&core, &sessions, &request(0), &no_cancel).len(),
+            2
+        );
+        let frames = get_decoded_frame_yuv(&core, &sessions, &request(1), &no_cancel);
+        assert_eq!(frames.len(), 1, "error path should not emit a Data frame");
+        let response: Response = serde_json::from_slice(&frames[0].1).unwrap();
+        let error = response.error.unwrap();
+        assert_eq!(error.code, WireErrorCode::FrameNotFound);
+        assert_eq!(error.message, BROKEN_FRAME_ERROR);
+    }
+
     /// Real regression coverage for the axis-6 cancellation wiring (JS side calls
     /// `cancel_request` against a stale filmstrip-scrub request's correlation id -- see
     /// `SidecarClient.getDecodedFrameYuvCancellable`). A flag already set before the handler
