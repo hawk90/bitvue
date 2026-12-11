@@ -444,4 +444,249 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, DecodeSessionError::Cancelled));
     }
+
+    /// The fixture's first `n` frames as a stream of their own -- enough to exercise every path
+    /// while keeping each from-scratch reference decode cheap.
+    fn first_frames(n: usize) -> Vec<u8> {
+        let (_hdr, frames) = parse_ivf_frames(AV1_IVF_FIXTURE).unwrap();
+        let chunks: Vec<&[u8]> = frames[..n].iter().map(|f| &f.data[..]).collect();
+        crate::test_support::ivf_of_chunks(&chunks)
+    }
+
+    /// Every frame of `stream` decoded from scratch, the oracle the session must match.
+    fn references(stream: &[u8], n: usize) -> Vec<Vec<u8>> {
+        (0..n)
+            .map(|i| {
+                decode_bridge::get_decoded_frame_yuv(stream, i)
+                    .unwrap()
+                    .bytes
+            })
+            .collect()
+    }
+
+    /// (fed_count, decoded_count) of a stream's live session.
+    fn position(sessions: &DecodeSessions, stream: StreamId) -> (usize, usize) {
+        let slot = match stream {
+            StreamId::A => &sessions.a,
+            StreamId::B => &sessions.b,
+        };
+        let guard = slot.lock().unwrap();
+        let session = guard.as_ref().expect("a session exists");
+        (session.fed_count, session.decoded_count)
+    }
+
+    /// Boundary values for the index: the last frame is served, one past it and `usize::MAX`
+    /// are refused with the frame count, and a stream with no frames refuses index 0.
+    #[test]
+    fn frame_index_boundaries_are_served_or_refused_with_the_frame_count() {
+        let stream = first_frames(4);
+        let refs = references(&stream, 4);
+        let sessions = DecodeSessions::new();
+        let last = sessions
+            .get_decoded_frame_yuv(StreamId::A, identity(), &stream, 3, &no_cancel())
+            .unwrap();
+        assert_eq!(last.bytes, refs[3]);
+        for index in [4, 5, usize::MAX] {
+            let fresh = DecodeSessions::new();
+            let err = fresh
+                .get_decoded_frame_yuv(StreamId::B, identity(), &stream, index, &no_cancel())
+                .unwrap_err();
+            assert_eq!(
+                expect_other(err),
+                format!("frame_index {index} out of range (stream has 4 frames)")
+            );
+        }
+        let header_only = crate::test_support::ivf_of_chunks(&[]);
+        let err = DecodeSessions::new()
+            .get_decoded_frame_yuv(StreamId::A, identity(), &header_only, 0, &no_cancel())
+            .unwrap_err();
+        assert_eq!(
+            expect_other(err),
+            "frame_index 0 out of range (stream has 0 frames)"
+        );
+    }
+
+    /// The reuse rule's boundary: after serving `k`, any index from `decoded_count - 1` on is
+    /// served by the same decoder (its position only moves forward), and `decoded_count - 2` is
+    /// a backward seek that restarts it from the first packet. Every answer is the from-scratch
+    /// frame either way.
+    #[test]
+    fn a_backward_seek_restarts_and_anything_else_continues() {
+        let stream = first_frames(6);
+        let refs = references(&stream, 6);
+        let sessions = DecodeSessions::new();
+        let get = |index| {
+            sessions
+                .get_decoded_frame_yuv(StreamId::A, identity(), &stream, index, &no_cancel())
+                .unwrap()
+                .bytes
+        };
+        assert_eq!(get(3), refs[3]);
+        let (fed, decoded) = position(&sessions, StreamId::A);
+        assert!(
+            decoded >= 4 && fed >= decoded,
+            "fed {fed} decoded {decoded}"
+        );
+
+        // The newest decoded frame: served again by the same session. A restart would land on
+        // the same position, so mark the session first (white-box: a fresh session starts with
+        // `flushed` false) and check the mark survives.
+        sessions.a.lock().unwrap().as_mut().unwrap().flushed = true;
+        assert_eq!(get(decoded - 1), refs[decoded - 1]);
+        assert_eq!(position(&sessions, StreamId::A), (fed, decoded));
+        assert!(
+            sessions.a.lock().unwrap().as_ref().unwrap().flushed,
+            "not restarted"
+        );
+        sessions.a.lock().unwrap().as_mut().unwrap().flushed = false;
+
+        // One further back: the session restarts, so it has fed fewer packets than before.
+        assert_eq!(get(decoded - 2), refs[decoded - 2]);
+        let (fed_after, decoded_after) = position(&sessions, StreamId::A);
+        assert!(fed_after < fed, "restarted: fed {fed_after} < {fed}");
+        assert_eq!(decoded_after, decoded - 1);
+    }
+
+    /// A request the session refuses (out of range) leaves its position alone, and the next
+    /// request continues forward from there instead of restarting.
+    #[test]
+    fn a_refused_request_keeps_the_session_where_it_was() {
+        let stream = first_frames(6);
+        let refs = references(&stream, 6);
+        let sessions = DecodeSessions::new();
+        let get = |index| {
+            sessions.get_decoded_frame_yuv(StreamId::A, identity(), &stream, index, &no_cancel())
+        };
+        assert_eq!(get(2).unwrap().bytes, refs[2]);
+        let before = position(&sessions, StreamId::A);
+        assert!(get(6).is_err());
+        assert_eq!(position(&sessions, StreamId::A), before);
+        assert_eq!(get(4).unwrap().bytes, refs[4]);
+        let (fed, _) = position(&sessions, StreamId::A);
+        assert!(fed > before.0, "continued forward from {before:?}");
+    }
+
+    /// The end-of-stream drain has its own cancel checkpoint and runs at most once. Stream
+    /// `[f0, temporal delimiter, f1]` has 3 packets and 2 pictures: serving index 1 feeds every
+    /// packet without draining, so asking for index 2 goes straight to the drain. A cancel there
+    /// stops before draining (and leaves it to the next request); the next request drains and
+    /// reports the missing picture; a third does not drain again.
+    #[test]
+    fn the_end_of_stream_drain_can_be_cancelled_and_runs_once() {
+        let (_hdr, frames) = parse_ivf_frames(AV1_IVF_FIXTURE).unwrap();
+        let td_only: &[u8] = &[0x12, 0x00];
+        let stream =
+            crate::test_support::ivf_of_chunks(&[&frames[0].data, td_only, &frames[1].data]);
+        let mut session = Session::start(identity(), &stream).unwrap();
+        let frame1 = session.advance_to(1, &no_cancel()).unwrap();
+        let reference = decode_bridge::get_decoded_frame_yuv(AV1_IVF_FIXTURE, 1).unwrap();
+        assert_eq!(to_wire(&frame1).bytes, reference.bytes);
+        assert_eq!((session.fed_count, session.decoded_count), (3, 2));
+        assert!(!session.flushed);
+
+        let err = session.advance_to(2, &AtomicBool::new(true)).unwrap_err();
+        assert!(matches!(err, DecodeSessionError::Cancelled));
+        assert!(
+            !session.flushed,
+            "a cancelled drain is left for the next request"
+        );
+
+        for _ in 0..2 {
+            let message = expect_other(session.advance_to(2, &no_cancel()).unwrap_err());
+            assert_eq!(message, "decoder produced only 2 frame(s), needed index 2");
+            assert!(session.flushed);
+            assert_eq!(session.decoded_count, 2);
+        }
+        // Once drained, a cancel no longer matters at the end of the stream: there is nothing
+        // left to do, so the answer is the missing picture, not `Cancelled`.
+        let message = expect_other(session.advance_to(2, &AtomicBool::new(true)).unwrap_err());
+        assert_eq!(message, "decoder produced only 2 frame(s), needed index 2");
+        // Frame 1 is still the one served for its index after all that.
+        let again = session.advance_to(1, &no_cancel()).unwrap();
+        assert_eq!(to_wire(&again).bytes, reference.bytes);
+    }
+
+    /// Requests from several threads at once: the same stream's requests take turns on its lock
+    /// and the two streams run side by side; every answer is still the from-scratch frame.
+    #[test]
+    fn concurrent_requests_on_both_streams_get_the_right_frames() {
+        let stream = first_frames(5);
+        let refs = references(&stream, 5);
+        let sessions = DecodeSessions::new();
+        std::thread::scope(|scope| {
+            for (t, order) in [[0, 4, 2], [4, 1, 3], [3, 3, 0], [2, 0, 4]]
+                .iter()
+                .enumerate()
+            {
+                let (sessions, stream, refs) = (&sessions, &stream, &refs);
+                scope.spawn(move || {
+                    let id = if t % 2 == 0 { StreamId::A } else { StreamId::B };
+                    for &index in order {
+                        let frame = sessions
+                            .get_decoded_frame_yuv(id, identity(), stream, index, &no_cancel())
+                            .unwrap();
+                        assert_eq!(frame.bytes, refs[index], "thread {t} frame {index}");
+                    }
+                });
+            }
+        });
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    struct Request {
+        on_b: bool,
+        identity: usize,
+        index: usize,
+    }
+
+    fn requests() -> impl proptest::strategy::Strategy<Value = Vec<Request>> {
+        use proptest::prelude::*;
+        proptest::collection::vec(
+            (any::<bool>(), 1usize..=2, 0usize..6).prop_map(|(on_b, identity, index)| Request {
+                on_b,
+                identity,
+                index,
+            }),
+            1..10,
+        )
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
+
+        /// Model-based: any sequence of requests -- either stream, a changing file identity,
+        /// indices in any order, repeats -- gets exactly the from-scratch frame each time, and
+        /// after every answer the session holds only the frames from the one it served up to
+        /// the newest decoded, in order (bounded memory, nothing stale).
+        #[test]
+        fn any_request_sequence_gets_the_from_scratch_frames(sequence in requests()) {
+            thread_local! {
+                static ORACLE: (Vec<u8>, Vec<Vec<u8>>) = {
+                    let stream = first_frames(6);
+                    let refs = references(&stream, 6);
+                    (stream, refs)
+                };
+            }
+            ORACLE.with(|(stream, refs)| {
+                let sessions = DecodeSessions::new();
+                for r in &sequence {
+                    let id = if r.on_b { StreamId::B } else { StreamId::A };
+                    let frame = sessions
+                        .get_decoded_frame_yuv(id, r.identity, stream, r.index, &no_cancel())
+                        .unwrap();
+                    proptest::prop_assert_eq!(&frame.bytes, &refs[r.index], "{:?}", r);
+
+                    let slot = if r.on_b { &sessions.b } else { &sessions.a };
+                    let guard = slot.lock().unwrap();
+                    let s = guard.as_ref().unwrap();
+                    proptest::prop_assert_eq!(s.byte_cache_identity, r.identity);
+                    proptest::prop_assert!(s.decoded_count <= s.fed_count);
+                    let held: Vec<usize> = s.pending.iter().map(|(i, _)| *i).collect();
+                    let want: Vec<usize> = (r.index..s.decoded_count).collect();
+                    proptest::prop_assert_eq!(held, want);
+                }
+                Ok(())
+            })?;
+        }
+    }
 }
