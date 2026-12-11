@@ -965,4 +965,911 @@ mod tests {
         assert!(!missing.ok);
         assert_eq!(missing.error.unwrap().code, WireErrorCode::NotFound);
     }
+
+    fn req(id: u32, method: &str, params: serde_json::Value) -> Request {
+        Request {
+            id,
+            method: method.to_string(),
+            params,
+        }
+    }
+
+    /// The only control frame of a data-plane reply that carries no data.
+    fn lone_control(frames: Vec<(FrameKind, Vec<u8>)>) -> Response {
+        assert_eq!(frames.len(), 1, "an error reply has no Data frame");
+        assert_eq!(frames[0].0, FrameKind::Control);
+        serde_json::from_slice(&frames[0].1).unwrap()
+    }
+
+    fn wire_error(response: Response) -> (u32, WireErrorCode, String) {
+        assert!(!response.ok, "expected a failure, got {response:?}");
+        let error = response.error.unwrap();
+        (response.id, error.code, error.message)
+    }
+
+    fn frame(
+        core: &Core,
+        state: &crate::DebugYuvSlot,
+        params: serde_json::Value,
+    ) -> Vec<(FrameKind, Vec<u8>)> {
+        get_debug_yuv_frame(core, state, &req(400, "get_debug_yuv_frame", params))
+    }
+
+    /// Equivalence class "no session": every command that needs one answers with the same
+    /// NOT_FOUND message under its own request id, and `get_debug_yuv_frame` sends it as a lone
+    /// control frame. Unloading with nothing loaded is not an error.
+    #[test]
+    fn every_command_without_a_session_is_the_same_not_found() {
+        let core = Core::new();
+        let state = fresh_debug_yuv_state();
+        let not_found = |id| {
+            (
+                id,
+                WireErrorCode::NotFound,
+                "no debug YUV file loaded".to_string(),
+            )
+        };
+        let no = AtomicBool::new(false);
+        assert_eq!(
+            wire_error(set_debug_yuv_offset(
+                &state,
+                &req(
+                    401,
+                    "set_debug_yuv_offset",
+                    serde_json::json!({"offset": 0})
+                )
+            )),
+            not_found(401)
+        );
+        let zero_crop = serde_json::json!({"crop": {"left": 0, "right": 0, "top": 0, "bottom": 0}});
+        assert_eq!(
+            wire_error(set_debug_yuv_crop(
+                &state,
+                &req(402, "set_debug_yuv_crop", zero_crop)
+            )),
+            not_found(402)
+        );
+        assert_eq!(
+            wire_error(get_yuv_diff_metrics(
+                &core,
+                &state,
+                &req(
+                    403,
+                    "get_yuv_diff_metrics",
+                    serde_json::json!({"frame_index": 0})
+                )
+            )),
+            not_found(403)
+        );
+        assert_eq!(
+            wire_error(find_first_diff_frame(
+                &core,
+                &state,
+                &req(404, "find_first_diff_frame", serde_json::json!({})),
+                &no
+            )),
+            not_found(404)
+        );
+        assert_eq!(
+            wire_error(get_yuv_diff_metrics_all(
+                &core,
+                &state,
+                &req(405, "get_yuv_diff_metrics_all", serde_json::json!({})),
+                &no
+            )),
+            not_found(405)
+        );
+        for mode in ["decoded", "reference", "diff", "amplified"] {
+            let reply = get_debug_yuv_frame(
+                &core,
+                &state,
+                &req(
+                    406,
+                    "get_debug_yuv_frame",
+                    serde_json::json!({"frame_index": 0, "mode": mode}),
+                ),
+            );
+            assert_eq!(wire_error(lone_control(reply)), not_found(406), "{mode}");
+        }
+        let unloaded =
+            unload_debug_yuv(&state, &req(407, "unload_debug_yuv", serde_json::json!({})));
+        assert!(unloaded.ok);
+        assert_eq!(unloaded.id, 407);
+        assert_eq!(unloaded.result.unwrap(), serde_json::json!({}));
+        assert!(state.lock().unwrap().is_none());
+    }
+
+    /// Params of the wrong shape are INVALID_DATA under the request's id -- checked before the
+    /// session, so the answer is the same whether or not one is loaded -- and a refused offset or
+    /// crop leaves the session as it was.
+    #[test]
+    fn malformed_params_are_invalid_data_and_change_nothing() {
+        let core = Core::new();
+        let file = crate::test_support::write_i420_fixture(4, 4, &[0]);
+        let loaded = load_i420_reference(file.path(), 4, 4);
+        {
+            let mut guard = loaded.lock().unwrap();
+            let session = guard.as_mut().unwrap();
+            session.picture_offset = 1;
+            session.crop.right = 1;
+        }
+        let path = file.path().to_str().unwrap();
+        let load_params = [
+            serde_json::json!({}),
+            serde_json::json!({"path": path, "width": "4", "height": 4, "format": "i420", "bitdepth": 8}),
+            serde_json::json!({"path": path, "width": -4, "height": 4, "format": "i420", "bitdepth": 8}),
+            serde_json::json!({"path": path, "width": 4, "height": 4, "format": "I420", "bitdepth": 8}),
+            serde_json::json!({"path": path, "width": 4, "height": 4, "format": "yuv420p", "bitdepth": 8}),
+            serde_json::json!({"path": path, "width": 4, "height": 4, "format": "i420", "bitdepth": 256}),
+            serde_json::json!({"path": path, "width": 4, "height": 4, "format": "i420", "bitdepth": 8, "picture_offset": 0.5}),
+            serde_json::json!({"path": path, "width": 4, "height": 4, "format": "i420", "bitdepth": 8, "crop": {"left": 0}}),
+            serde_json::json!({"path": 7, "width": 4, "height": 4, "format": "i420", "bitdepth": 8}),
+        ];
+        let offset_params = [
+            serde_json::json!({}),
+            serde_json::json!({"offset": null}),
+            serde_json::json!({"offset": "1"}),
+            serde_json::json!({"offset": 1.5}),
+            serde_json::json!({"offset": 9_223_372_036_854_775_808u64}),
+        ];
+        let crop_params = [
+            serde_json::json!({}),
+            serde_json::json!({"crop": null}),
+            serde_json::json!({"crop": {"left": 0, "right": 0, "top": 0}}),
+            serde_json::json!({"crop": {"left": -2, "right": 0, "top": 0, "bottom": 0}}),
+            serde_json::json!({"crop": {"left": 4_294_967_296u64, "right": 0, "top": 0, "bottom": 0}}),
+        ];
+        let index_params = [
+            serde_json::json!({}),
+            serde_json::json!({"frame_index": -1}),
+            serde_json::json!({"frame_index": "0"}),
+            serde_json::json!({"frame_index": 0.5}),
+        ];
+        let frame_params = [
+            serde_json::json!({"frame_index": 0}),
+            serde_json::json!({"mode": "reference"}),
+            serde_json::json!({"frame_index": 0, "mode": 3}),
+            serde_json::json!({"frame_index": 0, "mode": "diff", "amplify": -1}),
+            serde_json::json!({"frame_index": 0, "mode": "diff", "amplify": "8"}),
+        ];
+        for state in [fresh_debug_yuv_state(), loaded.clone()] {
+            let invalid = |response: Response, id: u32| {
+                let (got_id, code, _) = wire_error(response);
+                assert_eq!((got_id, code), (id, WireErrorCode::InvalidData));
+            };
+            for params in &load_params {
+                invalid(
+                    load_debug_yuv(&state, &req(410, "load_debug_yuv", params.clone())),
+                    410,
+                );
+            }
+            for params in &offset_params {
+                invalid(
+                    set_debug_yuv_offset(&state, &req(411, "set_debug_yuv_offset", params.clone())),
+                    411,
+                );
+            }
+            for params in &crop_params {
+                invalid(
+                    set_debug_yuv_crop(&state, &req(412, "set_debug_yuv_crop", params.clone())),
+                    412,
+                );
+            }
+            for params in &index_params {
+                invalid(
+                    get_yuv_diff_metrics(
+                        &core,
+                        &state,
+                        &req(413, "get_yuv_diff_metrics", params.clone()),
+                    ),
+                    413,
+                );
+            }
+            for params in &frame_params {
+                let reply = get_debug_yuv_frame(
+                    &core,
+                    &state,
+                    &req(414, "get_debug_yuv_frame", params.clone()),
+                );
+                invalid(lone_control(reply), 414);
+            }
+        }
+        let guard = loaded.lock().unwrap();
+        let session = guard.as_ref().unwrap();
+        assert_eq!(session.picture_offset, 1);
+        assert_eq!(
+            (
+                session.crop.left,
+                session.crop.right,
+                session.crop.top,
+                session.crop.bottom
+            ),
+            (0, 1, 0, 0)
+        );
+        assert_eq!((session.width, session.frame_count), (4, 1));
+    }
+
+    /// A load that fails is a `success: false` result with zeroed sizes and keeps the session in
+    /// effect; a load that works replaces it outright, taking the offset and crop it was given.
+    #[test]
+    fn a_failed_load_keeps_the_session_and_a_good_one_replaces_it() {
+        let state = fresh_debug_yuv_state();
+        let first = crate::test_support::write_i420_fixture(4, 4, &[1, 2]);
+        let load = |params: serde_json::Value| {
+            let response = load_debug_yuv(&state, &req(420, "load_debug_yuv", params));
+            assert!(
+                response.ok,
+                "a load outcome is never a wire error: {response:?}"
+            );
+            assert_eq!(response.id, 420);
+            response.result.unwrap()
+        };
+        let first_path = first.path().to_str().unwrap().to_string();
+        assert_eq!(
+            load(serde_json::json!({
+                "path": first_path, "width": 4, "height": 4, "format": "i420", "bitdepth": 8,
+            })),
+            serde_json::json!({"success": true, "frame_count": 2, "frame_size": 24, "error": null})
+        );
+
+        let missing = "/nonexistent/bitvue-debug-yuv-commands.yuv";
+        let failed = load(serde_json::json!({
+            "path": missing, "width": 4, "height": 4, "format": "i420", "bitdepth": 8,
+        }));
+        assert_eq!(failed["success"], false);
+        assert_eq!(failed["frame_count"], 0);
+        assert_eq!(failed["frame_size"], 0);
+        assert!(
+            failed["error"]
+                .as_str()
+                .unwrap()
+                .starts_with(&format!("cannot open {missing}: ")),
+            "{failed}"
+        );
+        assert_eq!(failed.as_object().unwrap().len(), 4);
+        let too_small = load(serde_json::json!({
+            "path": first_path, "width": 8, "height": 8, "format": "i420", "bitdepth": 8,
+        }));
+        assert_eq!(
+            too_small,
+            serde_json::json!({
+                "success": false, "frame_count": 0, "frame_size": 0,
+                "error": "file is smaller than one frame (48 bytes < 96 bytes/frame -- check resolution/format/bit depth)",
+            })
+        );
+        {
+            let guard = state.lock().unwrap();
+            let session = guard.as_ref().unwrap();
+            assert_eq!(
+                (session.path.as_str(), session.width),
+                (first_path.as_str(), 4)
+            );
+            assert_eq!(session.frame_count, 2);
+        }
+
+        let second = crate::test_support::write_i420_fixture(8, 8, &[1, 2, 3]);
+        assert_eq!(
+            load(serde_json::json!({
+                "path": second.path().to_str().unwrap(), "width": 8, "height": 8,
+                "format": "i420", "bitdepth": 8, "picture_offset": -2,
+                "crop": {"left": 2, "right": 1, "top": 4, "bottom": 3},
+            })),
+            serde_json::json!({"success": true, "frame_count": 3, "frame_size": 96, "error": null})
+        );
+        let guard = state.lock().unwrap();
+        let session = guard.as_ref().unwrap();
+        assert_eq!(
+            (session.width, session.height, session.frame_count),
+            (8, 8, 3)
+        );
+        assert_eq!(session.picture_offset, -2);
+        assert_eq!(
+            (
+                session.crop.left,
+                session.crop.right,
+                session.crop.top,
+                session.crop.bottom
+            ),
+            (2, 1, 4, 3)
+        );
+    }
+
+    /// Offsets in the range a frontend number can carry are stored as given, and each new one
+    /// replaces the last.
+    #[test]
+    fn offsets_are_stored_as_given() {
+        let file = crate::test_support::write_i420_fixture(4, 4, &[0]);
+        let state = load_i420_reference(file.path(), 4, 4);
+        for offset in [
+            0i64,
+            1,
+            -1,
+            i64::from(i32::MAX) + 1,
+            i64::from(i32::MIN) - 1,
+            (1 << 53) - 1,
+            -((1 << 53) - 1),
+            7,
+        ] {
+            let response = set_debug_yuv_offset(
+                &state,
+                &req(
+                    430,
+                    "set_debug_yuv_offset",
+                    serde_json::json!({"offset": offset}),
+                ),
+            );
+            assert!(response.ok);
+            assert_eq!(response.id, 430);
+            assert_eq!(response.result.unwrap(), serde_json::json!({}));
+            assert_eq!(
+                state.lock().unwrap().as_ref().unwrap().picture_offset,
+                offset
+            );
+        }
+    }
+
+    /// Model of `Crop::check` written from its rules: something must be left in each direction,
+    /// and the crop must start on a chroma sample of the format's grid.
+    fn crop_model(format: &str, w: u32, h: u32, c: (u32, u32, u32, u32)) -> Result<(), String> {
+        let (l, r, t, b) = c;
+        if l + r >= w || t + b >= h {
+            return Err(format!(
+                "crop L{l} R{r} T{t} B{b} leaves nothing of a {w}x{h} frame"
+            ));
+        }
+        let (hr, vr, name) = match format {
+            "i420" | "nv12" | "nv21" => (2, 2, "420"),
+            "i422" => (2, 1, "422"),
+            _ => (1, 1, "444"),
+        };
+        if l % hr != 0 || t % vr != 0 {
+            return Err(format!(
+                "crop L{l} R{r} T{t} B{b} starts inside a {name} chroma sample: left must be a multiple of {hr} and top of {vr}"
+            ));
+        }
+        Ok(())
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(96))]
+
+        /// Any sequence of crops over any format and size: each is accepted exactly when the
+        /// model accepts it (with the model's message otherwise), and the session always holds
+        /// the last accepted crop.
+        #[test]
+        fn crop_requests_follow_the_model(
+            format in proptest::sample::select(vec!["i420", "nv12", "nv21", "i422", "i444"]),
+            w in 1u32..10,
+            h in 1u32..10,
+            crops in proptest::collection::vec((0u32..10, 0u32..10, 0u32..10, 0u32..10), 1..6),
+        ) {
+            let mut file = tempfile::NamedTempFile::new().unwrap();
+            file.write_all(&vec![0u8; (w * h * 3) as usize]).unwrap();
+            let state = fresh_debug_yuv_state();
+            let loaded = load_debug_yuv(&state, &req(440, "load_debug_yuv", serde_json::json!({
+                "path": file.path().to_str().unwrap(), "width": w, "height": h,
+                "format": format, "bitdepth": 8,
+            })));
+            proptest::prop_assert_eq!(&loaded.result.unwrap()["success"], &serde_json::json!(true));
+            let mut in_effect = (0, 0, 0, 0);
+            for (l, r, t, b) in crops {
+                let response = set_debug_yuv_crop(&state, &req(441, "set_debug_yuv_crop", serde_json::json!({
+                    "crop": {"left": l, "right": r, "top": t, "bottom": b},
+                })));
+                match crop_model(format, w, h, (l, r, t, b)) {
+                    Ok(()) => {
+                        proptest::prop_assert!(response.ok, "{:?}", response);
+                        in_effect = (l, r, t, b);
+                    }
+                    Err(message) => {
+                        let (id, code, got) = wire_error(response);
+                        proptest::prop_assert_eq!((id, code), (441, WireErrorCode::InvalidRange));
+                        proptest::prop_assert_eq!(got, message);
+                    }
+                }
+                let crop = state.lock().unwrap().as_ref().unwrap().crop;
+                proptest::prop_assert_eq!((crop.left, crop.right, crop.top, crop.bottom), in_effect);
+            }
+        }
+    }
+
+    /// The frontend's half of the wire: the parsed field names of an `export interface`, and the
+    /// string literals of an `export type` union, in `services/bridge/compareDiff.ts`.
+    const COMPARE_DIFF_TS: &str =
+        include_str!("../../../../frontend/services/bridge/compareDiff.ts");
+
+    fn ts_fields(name: &str) -> std::collections::BTreeSet<String> {
+        let start = COMPARE_DIFF_TS
+            .find(&format!("export interface {name} "))
+            .unwrap_or_else(|| panic!("{name} not in compareDiff.ts"));
+        let body = &COMPARE_DIFF_TS[start..];
+        let body = &body[body.find('{').unwrap() + 1..body.find("\n}").unwrap()];
+        body.lines()
+            .filter_map(|line| line.trim().split_once(':'))
+            .map(|(field, _)| field.trim_end_matches('?').to_string())
+            .collect()
+    }
+
+    fn ts_literals(name: &str) -> Vec<String> {
+        let start = COMPARE_DIFF_TS
+            .find(&format!("export type {name} ="))
+            .unwrap_or_else(|| panic!("{name} not in compareDiff.ts"));
+        let body = &COMPARE_DIFF_TS[start..];
+        let body = &body[..body.find(';').unwrap()];
+        body.split('"')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn keys(value: &serde_json::Value) -> std::collections::BTreeSet<String> {
+        value.as_object().unwrap().keys().cloned().collect()
+    }
+
+    /// Contract with `compareDiff.ts`: every result object has exactly the fields of its
+    /// interface, every `DebugYuvFormat` loads, and every `DebugYuvDisplayMode` is a mode the
+    /// sidecar knows (a name outside the union is refused by name).
+    #[test]
+    fn replies_match_the_frontends_compare_diff_types() {
+        let core = Core::new();
+        let (file, width, height, count) = load_reference_matching_every_real_fixture_frame(&core);
+        let state = load_i420_reference(file.path(), width, height);
+        let no = AtomicBool::new(false);
+
+        let loaded = load_debug_yuv(
+            &fresh_debug_yuv_state(),
+            &req(
+                450,
+                "load_debug_yuv",
+                serde_json::json!({
+                    "path": file.path().to_str().unwrap(), "width": width, "height": height,
+                    "format": "i420", "bitdepth": 8,
+                }),
+            ),
+        );
+        assert_eq!(
+            keys(&loaded.result.unwrap()),
+            ts_fields("LoadDebugYuvResult")
+        );
+        let failed = load_debug_yuv(
+            &fresh_debug_yuv_state(),
+            &req(
+                451,
+                "load_debug_yuv",
+                serde_json::json!({
+                    "path": "/nonexistent/x.yuv", "width": 4, "height": 4,
+                    "format": "i420", "bitdepth": 8,
+                }),
+            ),
+        );
+        assert_eq!(
+            keys(&failed.result.unwrap()),
+            ts_fields("LoadDebugYuvResult")
+        );
+
+        let metrics = get_yuv_diff_metrics(
+            &core,
+            &state,
+            &req(
+                452,
+                "get_yuv_diff_metrics",
+                serde_json::json!({"frame_index": 0}),
+            ),
+        );
+        assert_eq!(
+            keys(&metrics.result.unwrap()),
+            ts_fields("YuvDiffMetricsResult")
+        );
+
+        let all = metrics_all(&core, &state, &no).result.unwrap();
+        assert_eq!(keys(&all), ts_fields("YuvDiffMetricsAllResult"));
+        let frames = all["frames"].as_array().unwrap();
+        assert_eq!(frames.len(), count);
+        for f in frames {
+            assert_eq!(keys(f), ts_fields("YuvDiffMetricsResult"));
+        }
+
+        let first = find_first_diff_frame(
+            &core,
+            &state,
+            &req(453, "find_first_diff_frame", serde_json::json!({})),
+            &no,
+        );
+        assert_eq!(
+            keys(&first.result.unwrap()),
+            ts_fields("FindFirstDiffFrameResult")
+        );
+
+        let formats = ts_literals("DebugYuvFormat");
+        assert_eq!(formats, ["i420", "nv12", "nv21", "i422", "i444"]);
+        for format in &formats {
+            let probe = crate::test_support::write_i420_fixture(4, 4, &[0, 0]);
+            let response = load_debug_yuv(
+                &fresh_debug_yuv_state(),
+                &req(
+                    454,
+                    "load_debug_yuv",
+                    serde_json::json!({
+                        "path": probe.path().to_str().unwrap(), "width": 4, "height": 4,
+                        "format": format, "bitdepth": 8,
+                    }),
+                ),
+            );
+            assert_eq!(response.result.unwrap()["success"], true, "{format}");
+        }
+
+        let modes = ts_literals("DebugYuvDisplayMode");
+        assert_eq!(modes, ["decoded", "reference", "diff", "amplified"]);
+        for mode in &modes {
+            let reply = frame(
+                &core,
+                &state,
+                serde_json::json!({"frame_index": 0, "mode": mode}),
+            );
+            assert_eq!(reply.len(), 2, "{mode}");
+            let ctrl: Response = serde_json::from_slice(&reply[0].1).unwrap();
+            assert!(ctrl.ok, "{mode}: {ctrl:?}");
+        }
+        for mode in ["Diff", "DECODED", "", "amplify"] {
+            let reply = frame(
+                &core,
+                &state,
+                serde_json::json!({"frame_index": 0, "mode": mode}),
+            );
+            assert_eq!(
+                wire_error(lone_control(reply)),
+                (
+                    400,
+                    WireErrorCode::FrameNotFound,
+                    format!("unknown debug YUV display mode: {mode}")
+                )
+            );
+        }
+    }
+
+    /// Error injection, one cause per case, each with the code its command documents: the
+    /// single-frame commands answer FRAME_NOT_FOUND, the whole-stream scans INTERNAL.
+    #[test]
+    fn each_failure_reaches_the_wire_with_its_commands_code() {
+        let no = AtomicBool::new(false);
+        let metrics = |core: &Core, state: &crate::DebugYuvSlot, index: usize| {
+            get_yuv_diff_metrics(
+                core,
+                state,
+                &req(
+                    460,
+                    "get_yuv_diff_metrics",
+                    serde_json::json!({"frame_index": index}),
+                ),
+            )
+        };
+        let first_diff = |core: &Core, state: &crate::DebugYuvSlot| {
+            find_first_diff_frame(
+                core,
+                state,
+                &req(461, "find_first_diff_frame", serde_json::json!({})),
+                &no,
+            )
+        };
+        let all = |core: &Core, state: &crate::DebugYuvSlot| {
+            get_yuv_diff_metrics_all(
+                core,
+                state,
+                &req(462, "get_yuv_diff_metrics_all", serde_json::json!({})),
+                &no,
+            )
+        };
+
+        // A session but no stream A.
+        let file = crate::test_support::write_i420_fixture(4, 4, &[0]);
+        let state = load_i420_reference(file.path(), 4, 4);
+        let bare = Core::new();
+        let not_open = "stream A not open".to_string();
+        assert_eq!(
+            wire_error(metrics(&bare, &state, 0)),
+            (460, WireErrorCode::FrameNotFound, not_open.clone())
+        );
+        for mode in ["decoded", "diff", "amplified"] {
+            let reply = frame(
+                &bare,
+                &state,
+                serde_json::json!({"frame_index": 0, "mode": mode}),
+            );
+            assert_eq!(
+                wire_error(lone_control(reply)),
+                (400, WireErrorCode::FrameNotFound, not_open.clone())
+            );
+        }
+        assert_eq!(
+            wire_error(first_diff(&bare, &state)),
+            (461, WireErrorCode::Internal, not_open.clone())
+        );
+        assert_eq!(
+            wire_error(all(&bare, &state)),
+            (462, WireErrorCode::Internal, not_open)
+        );
+
+        // Stream A open; a reference matching it.
+        let core = Core::new();
+        let (file, width, height, count) = load_reference_matching_every_real_fixture_frame(&core);
+        let state = load_i420_reference(file.path(), width, height);
+        assert_eq!(
+            wire_error(metrics(&core, &state, count)),
+            (
+                460,
+                WireErrorCode::FrameNotFound,
+                format!("frame_index {count} out of range (stream has {count} frames)")
+            )
+        );
+        assert!(metrics(&core, &state, count - 1).ok);
+
+        // The reference side: before its first frame, past its last.
+        state.lock().unwrap().as_mut().unwrap().picture_offset = -1;
+        let reply = frame(
+            &core,
+            &state,
+            serde_json::json!({"frame_index": 0, "mode": "reference"}),
+        );
+        assert_eq!(
+            wire_error(lone_control(reply)),
+            (
+                400,
+                WireErrorCode::FrameNotFound,
+                "frame 0 + offset -1 is negative -- no reference frame there".to_string()
+            )
+        );
+        state.lock().unwrap().as_mut().unwrap().picture_offset = 1;
+        let reply = frame(
+            &core,
+            &state,
+            serde_json::json!({"frame_index": count - 1, "mode": "reference"}),
+        );
+        assert_eq!(
+            wire_error(lone_control(reply)),
+            (
+                400,
+                WireErrorCode::FrameNotFound,
+                format!("reference frame {count} out of range (file has {count} frames)")
+            )
+        );
+        state.lock().unwrap().as_mut().unwrap().picture_offset = 0;
+
+        // A reference declared narrower than the decoded picture.
+        let narrow = load_i420_reference(file.path(), width - 2, height);
+        let size = format!(
+            "{width}x{height} but reference frame (after crop) is {}x{height} -- \
+             load a matching-resolution reference or adjust crop",
+            width - 2
+        );
+        assert_eq!(
+            wire_error(first_diff(&core, &narrow)),
+            (
+                461,
+                WireErrorCode::Internal,
+                format!("decoded frame 0 is {size}")
+            )
+        );
+        assert_eq!(
+            wire_error(all(&core, &narrow)),
+            (
+                462,
+                WireErrorCode::Internal,
+                format!("decoded frame 0 is {size}")
+            )
+        );
+
+        // The reference file shrinks, then disappears, after it was loaded.
+        let path = file.path().to_str().unwrap().to_string();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(0)
+            .unwrap();
+        let reply = frame(
+            &core,
+            &state,
+            serde_json::json!({"frame_index": 0, "mode": "reference"}),
+        );
+        let (id, code, message) = wire_error(lone_control(reply));
+        assert_eq!((id, code), (400, WireErrorCode::FrameNotFound));
+        assert!(message.starts_with("read reference frame 0: "), "{message}");
+        let (id, code, message) = wire_error(all(&core, &state));
+        assert_eq!((id, code), (462, WireErrorCode::Internal));
+        assert!(message.starts_with("read reference frame 0: "), "{message}");
+
+        std::fs::remove_file(&path).unwrap();
+        let (id, code, message) = wire_error(metrics(&core, &state, 0));
+        assert_eq!((id, code), (460, WireErrorCode::FrameNotFound));
+        assert!(
+            message.starts_with(&format!("reopen {path}: ")),
+            "{message}"
+        );
+        let (id, code, message) = wire_error(first_diff(&core, &state));
+        assert_eq!((id, code), (461, WireErrorCode::Internal));
+        assert!(
+            message.starts_with(&format!("reopen {path}: ")),
+            "{message}"
+        );
+    }
+
+    /// A reference that starts at or past the end once offset (forward) has nothing to compare:
+    /// no first diff after zero frames, and a whole-stream result with no frames and `null`
+    /// averages -- not zeros, which the panel would plot as a real 0 dB.
+    #[test]
+    fn an_offset_past_the_reference_compares_nothing_and_averages_null() {
+        let core = Core::new();
+        let (file, width, height, count) = load_reference_matching_every_real_fixture_frame(&core);
+        let state = load_i420_reference(file.path(), width, height);
+        let no = AtomicBool::new(false);
+        for offset in [count as i64, count as i64 + 1] {
+            state.lock().unwrap().as_mut().unwrap().picture_offset = offset;
+            let first = find_first_diff_frame(
+                &core,
+                &state,
+                &req(470, "find_first_diff_frame", serde_json::json!({})),
+                &no,
+            );
+            assert_eq!(
+                first.result.unwrap(),
+                serde_json::json!({"frame_index": null, "total_checked": 0})
+            );
+            assert_eq!(
+                metrics_all(&core, &state, &no).result.unwrap(),
+                serde_json::json!({
+                    "frame_count": 0, "average_psnr": null, "average_ssim": null, "frames": [],
+                })
+            );
+        }
+        // One frame short of the end: exactly the last decoded frame against the last reference
+        // frame is compared, and since the stream's frames differ from each other that one is a
+        // mismatch.
+        state.lock().unwrap().as_mut().unwrap().picture_offset = count as i64 - 1;
+        let all = metrics_all(&core, &state, &no).result.unwrap();
+        assert_eq!(all["frame_count"], 1);
+        assert_eq!(all["frames"][0]["frame_index"], 0);
+        assert_eq!(all["average_psnr"], all["frames"][0]["psnr_avg"]);
+        assert_eq!(all["average_ssim"], all["frames"][0]["ssim_y"]);
+
+        // Offset 0 with an identical reference: nothing differs and every frame was checked.
+        state.lock().unwrap().as_mut().unwrap().picture_offset = 0;
+        let first = find_first_diff_frame(
+            &core,
+            &state,
+            &req(471, "find_first_diff_frame", serde_json::json!({})),
+            &no,
+        );
+        assert_eq!(
+            first.result.unwrap(),
+            serde_json::json!({"frame_index": null, "total_checked": count})
+        );
+    }
+
+    /// Differential: every frame of the whole-stream reply is, field for field, the single-frame
+    /// reply for that index, and the averages are the arithmetic means of the frames'
+    /// `psnr_avg` and `ssim_y`. The reference is damaged differently per frame and per plane so
+    /// that no two fields can be swapped unnoticed.
+    #[test]
+    fn whole_stream_metrics_are_the_single_frame_metrics_and_their_mean() {
+        let core = Core::new();
+        let (file, width, height, count) = load_reference_matching_every_real_fixture_frame(&core);
+        let (w, h) = (width as usize, height as usize);
+        let frame_bytes = w * h * 3 / 2;
+        let chroma = (w / 2) * (h / 2);
+        let mut bytes = std::fs::read(file.path()).unwrap();
+        // frame 0: luma only; frame 1: U only; frame 2: U and V by different amounts; the rest
+        // untouched.
+        for b in &mut bytes[..w * 4] {
+            *b ^= 0x10;
+        }
+        let u1 = frame_bytes + w * h;
+        for b in &mut bytes[u1..u1 + chroma / 2] {
+            *b ^= 0x08;
+        }
+        let u2 = 2 * frame_bytes + w * h;
+        for b in &mut bytes[u2..u2 + chroma] {
+            *b ^= 0x04;
+        }
+        for b in &mut bytes[u2 + chroma..u2 + 2 * chroma] {
+            *b ^= 0x20;
+        }
+        std::fs::write(file.path(), &bytes).unwrap();
+        let state = load_i420_reference(file.path(), width, height);
+
+        let all = metrics_all(&core, &state, &AtomicBool::new(false))
+            .result
+            .unwrap();
+        let frames = all["frames"].as_array().unwrap();
+        assert_eq!(all["frame_count"], count);
+        assert_eq!(frames.len(), count);
+        for (i, f) in frames.iter().enumerate() {
+            let single = get_yuv_diff_metrics(
+                &core,
+                &state,
+                &req(
+                    480,
+                    "get_yuv_diff_metrics",
+                    serde_json::json!({"frame_index": i}),
+                ),
+            );
+            assert_eq!(&single.result.unwrap(), f, "frame {i}");
+        }
+        let f = |i: usize, key: &str| frames[i][key].clone();
+        assert_eq!(f(0, "has_mismatch"), true);
+        assert_eq!(f(0, "max_diff_y"), 0x10);
+        assert!(f(0, "ssim_y").as_f64().unwrap() < 1.0);
+        assert_eq!(
+            (f(0, "psnr_u"), f(0, "psnr_v")),
+            (100.0.into(), 100.0.into())
+        );
+        for i in [1, 2] {
+            assert_eq!(
+                f(i, "has_mismatch"),
+                false,
+                "chroma alone is not a luma mismatch"
+            );
+            assert_eq!((f(i, "psnr_y"), f(i, "ssim_y")), (100.0.into(), 1.0.into()));
+        }
+        assert_eq!(f(1, "psnr_v"), 100.0);
+        assert!(f(1, "psnr_u").as_f64().unwrap() < 100.0);
+        let (u, v) = (
+            f(2, "psnr_u").as_f64().unwrap(),
+            f(2, "psnr_v").as_f64().unwrap(),
+        );
+        assert!(v < u && u < 100.0, "V was damaged more than U: u {u} v {v}");
+        for i in 3..count {
+            assert_eq!(f(i, "psnr_avg"), 100.0);
+        }
+        let mean =
+            |key: &str| frames.iter().map(|f| f[key].as_f64().unwrap()).sum::<f64>() / count as f64;
+        assert_eq!(all["average_psnr"].as_f64().unwrap(), mean("psnr_avg"));
+        assert_eq!(all["average_ssim"].as_f64().unwrap(), mean("ssim_y"));
+        assert!(mean("psnr_avg") < 100.0 && mean("ssim_y") < 1.0);
+    }
+
+    /// The `amplify` param reaches the amplified view: a reference sample raised by 10 shows as
+    /// `128 - 10 * amplify` (clamped), with an absent or zero factor counted as 1, while the
+    /// plain diff shows 10 whatever the factor. Every other sample is neutral and chroma is flat
+    /// mid-gray.
+    #[test]
+    fn the_amplify_param_scales_only_the_amplified_view() {
+        let core = Core::new();
+        let (file, width, height) = load_reference_matching_real_fixture_frame_zero(&core);
+        let mut bytes = std::fs::read(file.path()).unwrap();
+        let y_len = (width * height) as usize;
+        let at = bytes[..y_len].iter().position(|&b| b <= 200).unwrap();
+        bytes[at] += 10;
+        std::fs::write(file.path(), &bytes).unwrap();
+        let state = load_i420_reference(file.path(), width, height);
+
+        let view = |mode: &str, amplify: Option<u32>| {
+            let mut params = serde_json::json!({"frame_index": 0, "mode": mode});
+            if let Some(a) = amplify {
+                params["amplify"] = a.into();
+            }
+            let reply = frame(&core, &state, params);
+            assert_eq!(reply.len(), 2, "{mode} {amplify:?}");
+            let ctrl: Response = serde_json::from_slice(&reply[0].1).unwrap();
+            assert_eq!(ctrl.id, 400);
+            assert_eq!(ctrl.result.unwrap()["y_len"], y_len);
+            reply[1].1.clone()
+        };
+        let expect = |neutral: u8, marked: u8| {
+            let mut y = vec![neutral; y_len];
+            y[at] = marked;
+            let chroma = bytes.len() - y_len;
+            [y, vec![128u8; chroma]].concat()
+        };
+        for amplify in [None, Some(0), Some(1)] {
+            assert_eq!(view("amplified", amplify), expect(128, 118), "{amplify:?}");
+        }
+        assert_eq!(view("amplified", Some(3)), expect(128, 98));
+        assert_eq!(view("amplified", Some(12)), expect(128, 8));
+        assert_eq!(view("amplified", Some(13)), expect(128, 0));
+        assert_eq!(view("amplified", Some(255)), expect(128, 0));
+        for amplify in [None, Some(1), Some(13)] {
+            assert_eq!(view("diff", amplify), expect(0, 10), "{amplify:?}");
+        }
+    }
 }
