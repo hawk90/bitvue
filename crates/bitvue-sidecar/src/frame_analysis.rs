@@ -884,4 +884,754 @@ globalmotion/2/bit_grid d5915201b123675a 1265";
         assert!(!response.ok);
         assert_eq!(response.error.unwrap().code, WireErrorCode::NotFound);
     }
+
+    /// Clips with a shape the golden set lacks: sizes that are not a multiple of 64, superres,
+    /// palette + intra block copy, lossless, and two other encoders.
+    fn invariant_inputs() -> Vec<(&'static str, &'static [u8])> {
+        vec![
+            ("av1_test", AV1_IVF_FIXTURE),
+            (
+                "194x72",
+                include_bytes!("../../../test_data/av1_aomenc_194x72.ivf"),
+            ),
+            (
+                "114x136",
+                include_bytes!("../../../test_data/av1_aomenc_114x136_palette.ivf"),
+            ),
+            (
+                "superres",
+                include_bytes!("../../../test_data/av1_aomenc_superres.ivf"),
+            ),
+            (
+                "intrabc",
+                include_bytes!("../../../test_data/av1_aomenc_intrabc_glyphs.ivf"),
+            ),
+            (
+                "lossless",
+                include_bytes!("../../../test_data/av1_aomenc_lossless_testsrc2.ivf"),
+            ),
+            (
+                "rav1e",
+                include_bytes!("../../../test_data/av1_rav1e_testsrc2.ivf"),
+            ),
+            (
+                "svt",
+                include_bytes!("../../../test_data/av1_svtav1_testsrc2.ivf"),
+            ),
+        ]
+    }
+
+    fn u(v: &Value) -> u64 {
+        v.as_u64().unwrap_or_else(|| panic!("not a u64: {v}"))
+    }
+
+    /// The values `prediction_mode_to_wire` can produce (an exhaustive match: a new
+    /// `PredictionMode` variant does not compile until it is placed here).
+    fn wire_values() -> Vec<u8> {
+        let mut values: Vec<u8> = ALL_PREDICTION_MODES
+            .iter()
+            .map(|&m| prediction_mode_to_wire(m))
+            .collect();
+        values.sort_unstable();
+        values.dedup();
+        values
+    }
+
+    /// Every `PredictionMode` with the AV1 spec's `y_mode` number for the intra ones (spec
+    /// 6.10.22 "intra_frame_y_mode": DC_PRED 0 .. PAETH_PRED 12), and the wire value the frontend
+    /// reserves for the inter ones (`colors.ts`: 64 NEWMV, 65 NEARESTMV, 66 NEARMV, 68 GLOBALMV,
+    /// 69 every compound mode).
+    fn expected_wire(mode: PredictionMode) -> u8 {
+        use PredictionMode::*;
+        match mode {
+            DcPred => 0,
+            VPred => 1,
+            HPred => 2,
+            D45Pred => 3,
+            D135Pred => 4,
+            D113Pred => 5,
+            D157Pred => 6,
+            D203Pred => 7,
+            D67Pred => 8,
+            SmoothPred => 9,
+            SmoothVPred => 10,
+            SmoothHPred => 11,
+            PaethPred => 12,
+            NewMv => 64,
+            NearestMv => 65,
+            NearMv => 66,
+            GlobalMv => 68,
+            NearestNearestMv | NearNearMv | NearestNewMv | NewNearestMv | NearNewMv | NewNearMv
+            | GlobalGlobalMv | NewNewMv => 69,
+        }
+    }
+
+    const ALL_PREDICTION_MODES: [PredictionMode; 25] = {
+        use PredictionMode::*;
+        [
+            DcPred,
+            VPred,
+            HPred,
+            D45Pred,
+            D135Pred,
+            D113Pred,
+            D157Pred,
+            D203Pred,
+            D67Pred,
+            SmoothPred,
+            SmoothVPred,
+            SmoothHPred,
+            PaethPred,
+            NewMv,
+            NearestMv,
+            NearMv,
+            GlobalMv,
+            NearestNearestMv,
+            NearNearMv,
+            NearestNewMv,
+            NewNearestMv,
+            NearNewMv,
+            NewNearMv,
+            GlobalGlobalMv,
+            NewNewMv,
+        ]
+    };
+
+    /// Exhaustive over `PredictionMode` against an independent table: intra modes carry the
+    /// spec's own number, single-reference inter modes their own 64+ code, compound modes share
+    /// 69, and no two non-compound modes share a code.
+    #[test]
+    fn prediction_mode_to_wire_matches_the_spec_numbering_for_every_mode() {
+        for mode in ALL_PREDICTION_MODES {
+            assert_eq!(
+                prediction_mode_to_wire(mode),
+                expected_wire(mode),
+                "{mode:?}"
+            );
+        }
+        assert_eq!(
+            wire_values(),
+            (0..=12).chain([64, 65, 66, 68, 69]).collect::<Vec<u8>>()
+        );
+    }
+
+    /// The numeric keys of `export const {name}: Record<number, string> = { ... };` in a TS file.
+    fn ts_record_keys(source: &str, name: &str) -> Vec<u64> {
+        let start = source
+            .find(&format!("export const {name}: Record<number, string> = {{"))
+            .unwrap_or_else(|| panic!("{name} not found"));
+        let body = &source[start..];
+        let body = &body[body.find('{').unwrap() + 1..body.find("};").unwrap()];
+        body.lines()
+            .filter_map(|line| line.trim().split_once(':'))
+            .filter_map(|(key, _)| key.trim().parse().ok())
+            .collect()
+    }
+
+    /// `Name = N` members of `export enum {name} { ... }` in a TS file.
+    fn ts_enum(source: &str, name: &str) -> Vec<(String, u64)> {
+        let start = source
+            .find(&format!("export enum {name} {{"))
+            .unwrap_or_else(|| panic!("enum {name} not found"));
+        let body = &source[start..];
+        let body = &body[body.find('{').unwrap() + 1..body.find('}').unwrap()];
+        body.lines()
+            .map(|line| line.split("//").next().unwrap().trim())
+            .filter_map(|line| line.trim_end_matches(',').split_once('='))
+            .map(|(k, v)| (k.trim().to_string(), v.trim().parse().unwrap()))
+            .collect()
+    }
+
+    /// Field names of `export interface {name} { ... }` (optional ones marked with `?`).
+    fn ts_fields(source: &str, name: &str) -> Vec<String> {
+        let start = source
+            .find(&format!("export interface {name} {{"))
+            .unwrap_or_else(|| panic!("interface {name} not found"));
+        let body = &source[start..];
+        let body = &body[body.find('{').unwrap() + 1..body.find("\n}").unwrap()];
+        body.lines()
+            .map(|line| line.split("//").next().unwrap().trim())
+            .filter(|line| !line.starts_with('*') && !line.starts_with("/*"))
+            .filter_map(|line| line.split_once(':').map(|(k, _)| k.trim().to_string()))
+            .filter(|k| !k.is_empty())
+            .collect()
+    }
+
+    const VIDEO_TS: &str = include_str!("../../../frontend/types/video.ts");
+    const COLORS_TS: &str =
+        include_str!("../../../frontend/components/panels/OverlayRenderer/utils/colors.ts");
+
+    /// Every wire code the sidecar can send has a colour in the frontend's palette, and every
+    /// transform size has a colour too.
+    #[test]
+    fn every_wire_code_has_a_frontend_colour() {
+        let colours = ts_record_keys(COLORS_TS, "PREDICTION_MODE_COLORS");
+        for value in wire_values() {
+            assert!(colours.contains(&u64::from(value)), "no colour for {value}");
+        }
+        let tx_colours = ts_record_keys(COLORS_TS, "TX_SIZE_COLORS");
+        use bitvue_av1_codec::tile::TxSize;
+        for tx in [
+            TxSize::Tx4x4,
+            TxSize::Tx8x8,
+            TxSize::Tx16x16,
+            TxSize::Tx32x32,
+            TxSize::Tx64x64,
+        ] {
+            assert!(tx_colours.contains(&u64::from(tx as u8)), "{tx:?}");
+        }
+    }
+
+    /// The numeric enums the frontend decodes (`PartitionType`, `BlockMode`) have the same
+    /// name -> number table as the Rust enums whose discriminants go on the wire.
+    #[test]
+    fn partition_and_block_mode_numbers_match_the_frontend_enums() {
+        use bitvue_engine::mv_overlay::BlockMode;
+        use bitvue_engine::partition_grid::PartitionType;
+        let rust_partitions: Vec<(String, u64)> = [
+            PartitionType::None,
+            PartitionType::Horz,
+            PartitionType::Vert,
+            PartitionType::Split,
+            PartitionType::HorzA,
+            PartitionType::HorzB,
+            PartitionType::VertA,
+            PartitionType::VertB,
+            PartitionType::Horz4,
+            PartitionType::Vert4,
+        ]
+        .iter()
+        .map(|p| (format!("{p:?}"), *p as u64))
+        .collect();
+        assert_eq!(ts_enum(VIDEO_TS, "PartitionType"), rust_partitions);
+        let rust_modes: Vec<(String, u64)> = [
+            BlockMode::None,
+            BlockMode::Inter,
+            BlockMode::Intra,
+            BlockMode::Skip,
+            BlockMode::IntraBc,
+            BlockMode::Compound,
+        ]
+        .iter()
+        .map(|m| (format!("{m:?}"), *m as u64))
+        .collect();
+        assert_eq!(ts_enum(VIDEO_TS, "BlockMode"), rust_modes);
+    }
+
+    fn keys(v: &Value) -> Vec<String> {
+        let mut keys: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        keys
+    }
+
+    fn sorted_fields(name: &str) -> Vec<String> {
+        let mut fields: Vec<String> = ts_fields(VIDEO_TS, name)
+            .into_iter()
+            .map(|f| f.trim_end_matches('?').to_string())
+            .collect();
+        fields.sort();
+        fields
+    }
+
+    /// Each grid object has exactly the fields of the frontend interface it is decoded as, and
+    /// the top-level keys are all `FrameAnalysisData` fields (the AVC-only grids stay absent).
+    #[test]
+    fn every_grid_has_exactly_the_frontends_fields() {
+        let result = get_frame_analysis(AV1_IVF_FIXTURE, 2).unwrap();
+        for (key, interface) in [
+            ("qp_grid", "QPGrid"),
+            ("energy_grid", "EnergyGrid"),
+            ("bit_grid", "BitGrid"),
+            ("mv_grid", "MVGrid"),
+            ("partition_grid", "PartitionGrid"),
+            ("prediction_mode_grid", "PredictionModeGrid"),
+            ("transform_grid", "TransformGrid"),
+        ] {
+            assert_eq!(keys(&result[key]), sorted_fields(interface), "{key}");
+        }
+        assert_eq!(
+            keys(&result["mv_grid"]["mv_l0"][0]),
+            sorted_fields("MotionVectorBlock")
+        );
+        assert_eq!(
+            keys(&result["partition_grid"]["blocks"][0]),
+            sorted_fields("PartitionBlock")
+        );
+        let mut top = sorted_fields("FrameAnalysisData");
+        top.retain(|f| f != "mb_type_grid" && f != "ref_idx_grid");
+        assert_eq!(keys(&result), top);
+    }
+
+    /// Structural invariants of every grid on every packet of clips of many shapes: per-cell
+    /// arrays have `grid_w * grid_h` entries, the grid covers the coded frame with no spare
+    /// row/column, enum codes are in their wire ranges, QP lies in `[qp_min, qp_max]`, and the
+    /// partition leaves tile the coded frame exactly once.
+    #[test]
+    fn grids_hold_their_invariants_on_every_packet_of_varied_clips() {
+        let modes: Vec<u64> = wire_values().into_iter().map(u64::from).collect();
+        for (name, data) in invariant_inputs() {
+            let (_hdr, frames) = bitvue_av1_codec::ivf::parse_ivf_frames(data).unwrap();
+            let count = frames.len().min(24);
+            for index in 0..count {
+                let at = format!("{name}/{index}");
+                let r = get_frame_analysis(data, index).unwrap();
+                assert_eq!(u(&r["frame_index"]), index as u64, "{at}");
+                if r["provenance"] == "scaffold" {
+                    continue;
+                }
+                let (fw, fh) = (u(&r["width"]), u(&r["height"]));
+                for (key, arrays) in [
+                    ("qp_grid", &["qp"][..]),
+                    ("energy_grid", &["energy_bpp"][..]),
+                    ("bit_grid", &["bits_per_pixel", "symbols_per_bit"][..]),
+                    ("mv_grid", &["mv_l0", "mv_l1", "mode"][..]),
+                    ("prediction_mode_grid", &["modes"][..]),
+                    ("transform_grid", &["tx_sizes"][..]),
+                ] {
+                    let g = &r[key];
+                    let (gw, gh, bw, bh) = (
+                        u(&g["grid_w"]),
+                        u(&g["grid_h"]),
+                        u(&g["block_w"]),
+                        u(&g["block_h"]),
+                    );
+                    let (cw, ch) = match g.get("coded_width") {
+                        Some(w) => (u(w), u(&g["coded_height"])),
+                        None => (fw, fh),
+                    };
+                    assert!(bw > 0 && bh > 0, "{at} {key}");
+                    assert_eq!((gw, gh), (cw.div_ceil(bw), ch.div_ceil(bh)), "{at} {key}");
+                    for array in arrays {
+                        assert_eq!(
+                            g[*array].as_array().unwrap().len() as u64,
+                            gw * gh,
+                            "{at} {key}.{array}"
+                        );
+                    }
+                }
+                let qp = &r["qp_grid"];
+                let (lo, hi) = (
+                    qp["qp_min"].as_i64().unwrap(),
+                    qp["qp_max"].as_i64().unwrap(),
+                );
+                for v in qp["qp"].as_array().unwrap() {
+                    let v = v.as_i64().unwrap();
+                    assert!(
+                        v == -1 || (lo..=hi).contains(&v),
+                        "{at} qp {v} not in {lo}..={hi}"
+                    );
+                }
+                for m in r["prediction_mode_grid"]["modes"].as_array().unwrap() {
+                    assert!(m.is_null() || modes.contains(&u(m)), "{at} mode {m}");
+                }
+                for t in r["transform_grid"]["tx_sizes"].as_array().unwrap() {
+                    assert!(t.is_null() || u(t) <= 4, "{at} tx {t}");
+                }
+                for m in r["mv_grid"]["mode"].as_array().unwrap() {
+                    assert!(u(m) <= 5, "{at} block mode {m}");
+                }
+                let p = &r["partition_grid"];
+                // Blocks exist wherever the mode-info grid does: `MiCols = 2 * ((width + 7) >> 3)`
+                // 4x4 units (spec 7.3.1), so up to the width rounded up to 8.
+                let (cw, ch) = (
+                    u(&p["coded_width"]).div_ceil(8) * 8,
+                    u(&p["coded_height"]).div_ceil(8) * 8,
+                );
+                assert!([64, 128].contains(&u(&p["sb_size"])), "{at}");
+                let (cols, rows) = (cw.div_ceil(4) as usize, ch.div_ceil(4) as usize);
+                let mut cover = vec![0u8; cols * rows];
+                for b in p["blocks"].as_array().unwrap() {
+                    assert!(u(&b["partition"]) <= 9, "{at}");
+                    let (x, y, w, h) = (u(&b["x"]), u(&b["y"]), u(&b["width"]), u(&b["height"]));
+                    assert!(x < cw && y < ch && w > 0 && h > 0, "{at} block {b}");
+                    for row in (y / 4)..((y + h).min(ch).div_ceil(4)) {
+                        for col in (x / 4)..((x + w).min(cw).div_ceil(4)) {
+                            cover[row as usize * cols + col as usize] += 1;
+                        }
+                    }
+                }
+                assert!(
+                    cover.iter().all(|&c| c == 1),
+                    "{at}: partition leaves cover some 4x4 cells {:?} times",
+                    cover
+                        .iter()
+                        .filter(|&&c| c != 1)
+                        .collect::<std::collections::BTreeSet<_>>()
+                );
+            }
+        }
+    }
+
+    fn analysis_request(id: u32, params: Value) -> Request {
+        Request {
+            id,
+            method: "get_frame_analysis".to_string(),
+            params,
+        }
+    }
+
+    /// The single Control frame of a refused request: (code, message), with the id checked.
+    fn refusal(
+        frames: Vec<(bitvue_protocol::FrameKind, Vec<u8>)>,
+        id: u32,
+    ) -> (WireErrorCode, String) {
+        assert_eq!(frames.len(), 1, "a refusal is Control-only: {frames:?}");
+        assert_eq!(frames[0].0, bitvue_protocol::FrameKind::Control);
+        let response: Response = serde_json::from_slice(&frames[0].1).unwrap();
+        assert!(!response.ok);
+        assert_eq!(response.id, id);
+        let error = response.error.unwrap();
+        (error.code, error.message)
+    }
+
+    /// Boundary values and error classes of the pure function, with their exact messages.
+    #[test]
+    fn get_frame_analysis_refusals_name_their_cause() {
+        let garbage: &[u8] = b"not an ivf";
+        let parse_error = bitvue_av1_codec::ivf::parse_ivf_frames(garbage).unwrap_err();
+        assert_eq!(
+            get_frame_analysis(garbage, 0).unwrap_err(),
+            format!("IVF parse error: {parse_error}")
+        );
+        let header_only = crate::test_support::ivf_of_chunks(&[]);
+        assert_eq!(
+            get_frame_analysis(&header_only, 0).unwrap_err(),
+            "frame_index 0 out of range (stream has 0 frames)"
+        );
+        let (_hdr, frames) = bitvue_av1_codec::ivf::parse_ivf_frames(AV1_IVF_FIXTURE).unwrap();
+        let last = frames.len() - 1;
+        assert_eq!(
+            get_frame_analysis(AV1_IVF_FIXTURE, last).unwrap()["frame_index"],
+            last
+        );
+        for index in [frames.len(), frames.len() + 1, usize::MAX] {
+            assert_eq!(
+                get_frame_analysis(AV1_IVF_FIXTURE, index).unwrap_err(),
+                format!(
+                    "frame_index {index} out of range (stream has {} frames)",
+                    frames.len()
+                )
+            );
+        }
+    }
+
+    /// A packet that cannot be decoded is answered with its size and `scaffold` and nothing
+    /// else: a key frame cut short (real dimensions from its sequence header), and in a stream
+    /// with no sequence header at all a temporal delimiter, an empty packet and junk bytes (the
+    /// documented 1920x1080 fallback size).
+    #[test]
+    fn an_undecodable_packet_gets_only_its_size_and_scaffold() {
+        let (_hdr, frames) = bitvue_av1_codec::ivf::parse_ivf_frames(AV1_IVF_FIXTURE).unwrap();
+        let key = &frames[0].data;
+        for (cut, chunk) in [
+            ("20 bytes", &key[..20]),
+            ("half", &key[..key.len() / 2]),
+            ("all but one", &key[..key.len() - 1]),
+        ] {
+            let ivf = crate::test_support::ivf_of_chunks(&[chunk]);
+            assert_eq!(
+                get_frame_analysis(&ivf, 0).unwrap(),
+                json!({"frame_index": 0, "width": 320, "height": 240, "provenance": "scaffold"}),
+                "key frame cut to {cut}"
+            );
+        }
+        for (what, chunk) in [
+            ("temporal delimiter", &[0x12u8, 0x00][..]),
+            ("empty packet", &[][..]),
+            ("junk", &[0xff, 0xff, 0xff][..]),
+        ] {
+            let ivf = crate::test_support::ivf_of_chunks(&[&[0x12, 0x00], chunk]);
+            assert_eq!(
+                get_frame_analysis(&ivf, 1).unwrap(),
+                json!({"frame_index": 1, "width": 1920, "height": 1080, "provenance": "scaffold"}),
+                "{what}"
+            );
+        }
+    }
+
+    /// Through the command, a frame with no grids is still a success: the Control frame carries
+    /// the size and provenance only, and the QP Data frame is empty.
+    #[test]
+    fn the_command_answers_an_undecoded_frame_with_an_empty_qp_frame() {
+        let core = Core::new();
+        crate::test_support::open_fixture_bytes(
+            &core,
+            "A",
+            &crate::test_support::stream_with_an_undecodable_frame(),
+        );
+        let (response, qp_bytes) = decode_frame_analysis_response(get_frame_analysis_command(
+            &core,
+            &analysis_request(31, json!({"frame_index": 1})),
+        ));
+        assert!(response.ok);
+        assert_eq!(response.id, 31);
+        assert_eq!(
+            response.result.unwrap(),
+            json!({"frame_index": 1, "width": 320, "height": 240, "provenance": "scaffold"})
+        );
+        assert!(qp_bytes.is_empty());
+    }
+
+    /// Each failure of the command with its wire code and exact message: params of the wrong
+    /// shape (serde's message), stream A not open while B is, an index past the end, and a file
+    /// that is not IVF.
+    #[test]
+    fn the_command_answers_each_failure_with_its_wire_code() {
+        let core = Core::new();
+        crate::test_support::open_real_fixture(&core, "B");
+        for params in [
+            json!({}),
+            json!(null),
+            json!({"frame_index": -1}),
+            json!({"frame_index": "0"}),
+            json!({"frame_index": 1.5}),
+            json!({"frame_index": null}),
+        ] {
+            let expected = serde_json::from_value::<GetFrameAnalysisParams>(params.clone())
+                .err()
+                .unwrap()
+                .to_string();
+            assert_eq!(
+                refusal(
+                    get_frame_analysis_command(&core, &analysis_request(40, params.clone())),
+                    40
+                ),
+                (WireErrorCode::InvalidData, expected),
+                "{params}"
+            );
+        }
+        assert_eq!(
+            refusal(
+                get_frame_analysis_command(&core, &analysis_request(41, json!({"frame_index": 0}))),
+                41
+            ),
+            (WireErrorCode::NotFound, "stream not open".to_string())
+        );
+
+        crate::test_support::open_real_fixture(&core, "A");
+        let count = bitvue_av1_codec::ivf::parse_ivf_frames(AV1_IVF_FIXTURE)
+            .unwrap()
+            .1
+            .len();
+        assert_eq!(
+            refusal(
+                get_frame_analysis_command(
+                    &core,
+                    &analysis_request(42, json!({"frame_index": count}))
+                ),
+                42
+            ),
+            (
+                WireErrorCode::FrameNotFound,
+                format!("frame_index {count} out of range (stream has {count} frames)")
+            )
+        );
+
+        let not_ivf = Core::new();
+        let text =
+            b"plain text, long enough to be a file but not an IVF container at all".repeat(4);
+        crate::test_support::open_fixture_bytes(&not_ivf, "A", &text);
+        let parse_error = bitvue_av1_codec::ivf::parse_ivf_frames(&text).unwrap_err();
+        assert_eq!(
+            refusal(
+                get_frame_analysis_command(
+                    &not_ivf,
+                    &analysis_request(43, json!({"frame_index": 0}))
+                ),
+                43
+            ),
+            (
+                WireErrorCode::FrameNotFound,
+                format!("IVF parse error: {parse_error}")
+            )
+        );
+    }
+
+    /// Differential across frames: the command's Control result is the pure function's result
+    /// with `qp_grid.qp` moved out, and the Data frame is exactly that array as little-endian
+    /// `i16`s.
+    #[test]
+    fn the_command_reply_is_the_pure_result_with_qp_moved_to_the_data_frame() {
+        let core = Core::new();
+        crate::test_support::open_real_fixture(&core, "A");
+        for index in [0usize, 1, 2, 5, 65, 249] {
+            let mut expected = get_frame_analysis(AV1_IVF_FIXTURE, index).unwrap();
+            let qp: Vec<i16> = expected["qp_grid"]["qp"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| i16::try_from(v.as_i64().unwrap()).unwrap())
+                .collect();
+            expected["qp_grid"].as_object_mut().unwrap().remove("qp");
+            // Through the same text round trip as the reply: serde_json's default float parsing
+            // can land one ULP off, which is the test's parser, not the wire.
+            let expected: Value =
+                serde_json::from_slice(&serde_json::to_vec(&expected).unwrap()).unwrap();
+
+            let (response, qp_bytes) = decode_frame_analysis_response(get_frame_analysis_command(
+                &core,
+                &analysis_request(50, json!({"frame_index": index})),
+            ));
+            assert!(response.ok, "{index}");
+            let mut result = response.result.unwrap();
+            let sent_qp = result["qp_grid"].as_object_mut().unwrap().remove("qp");
+            assert!(
+                !sent_qp.as_ref().is_some_and(Value::is_array),
+                "frame {index}: qp must not also be in the Control frame"
+            );
+            assert_eq!(result, expected, "frame {index}");
+            let expected_bytes: Vec<u8> = qp.iter().flat_map(|v| v.to_le_bytes()).collect();
+            assert_eq!(qp_bytes, expected_bytes, "frame {index}");
+        }
+    }
+
+    /// `grid_json` by equivalence class: without a coded size it adds exactly the four shape
+    /// keys, with one it adds the coded width and height too, and the grid's own fields are
+    /// merged in unchanged.
+    #[test]
+    fn grid_json_adds_the_shape_and_only_the_coded_size_it_is_given() {
+        let shape = |coded| GridShape {
+            grid_w: 3,
+            grid_h: 2,
+            block_w: 16,
+            block_h: 8,
+            coded,
+        };
+        assert_eq!(
+            grid_json(shape(None), json!({"cells": [1, 2]})),
+            json!({"grid_w": 3, "grid_h": 2, "block_w": 16, "block_h": 8, "cells": [1, 2]})
+        );
+        assert_eq!(
+            grid_json(shape(Some((40, 13))), json!({"cells": []})),
+            json!({
+                "grid_w": 3, "grid_h": 2, "block_w": 16, "block_h": 8,
+                "coded_width": 40, "coded_height": 13, "cells": []
+            })
+        );
+        assert_eq!(
+            grid_json(shape(Some((0, u32::MAX))), json!({})),
+            json!({
+                "grid_w": 3, "grid_h": 2, "block_w": 16, "block_h": 8,
+                "coded_width": 0, "coded_height": u32::MAX
+            })
+        );
+    }
+
+    /// The partition mappers carry every block field as is, by hand-built blocks (the AV1
+    /// extractor itself only produces depth 0 and no tree type, so the clips cannot pin these).
+    #[test]
+    fn partition_mapping_carries_every_field_of_a_block() {
+        use bitvue_engine::partition_grid::PartitionType;
+        let mut grid = PartitionGrid::new(200, 100, 64);
+        grid.add_block(PartitionBlock::new(8, 16, 32, 4, PartitionType::Vert4, 3));
+        grid.add_block(PartitionBlock::new_vvc(
+            0,
+            0,
+            64,
+            64,
+            PartitionType::HorzB,
+            u8::MAX,
+            2,
+        ));
+        assert_eq!(
+            partition_grid_to_json(&grid),
+            json!({
+                "coded_width": 200,
+                "coded_height": 100,
+                "sb_size": 64,
+                "blocks": [
+                    {"x": 8, "y": 16, "width": 32, "height": 4, "partition": 9, "depth": 3,
+                     "tree_type": null},
+                    {"x": 0, "y": 0, "width": 64, "height": 64, "partition": 5, "depth": 255,
+                     "tree_type": 2},
+                ],
+            })
+        );
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(128))]
+
+        /// Random MV and prediction-mode grids map element for element: every vector keeps its
+        /// components and position, a missing mode list is `null`, each block mode is its
+        /// discriminant, and each prediction mode is `expected_wire` of it (or `null`).
+        #[test]
+        fn grids_map_element_for_element(
+            shape in (0u32..64, 0u32..64, 1u32..129, 1u32..129, 0u32..9000, 0u32..9000),
+            mvs in proptest::collection::vec((proptest::num::i32::ANY, proptest::num::i32::ANY), 0..40),
+            block_modes in proptest::option::of(proptest::collection::vec(0usize..6, 0..40)),
+            modes in proptest::collection::vec(proptest::option::of(0usize..25), 0..40),
+        ) {
+            use bitvue_engine::mv_overlay::BlockMode;
+            let (grid_w, grid_h, block_w, block_h, coded_width, coded_height) = shape;
+            const BLOCK_MODES: [BlockMode; 6] = [
+                BlockMode::None,
+                BlockMode::Inter,
+                BlockMode::Intra,
+                BlockMode::Skip,
+                BlockMode::IntraBc,
+                BlockMode::Compound,
+            ];
+            let vectors: Vec<MotionVector> = mvs
+                .iter()
+                .map(|&(dx_qpel, dy_qpel)| MotionVector { dx_qpel, dy_qpel })
+                .collect();
+            let l1: Vec<MotionVector> = vectors.iter().rev().copied().collect();
+            let mv = MVGrid {
+                coded_width,
+                coded_height,
+                block_w,
+                block_h,
+                grid_w,
+                grid_h,
+                mv_l0: vectors.clone(),
+                mv_l1: l1.clone(),
+                mode: block_modes.as_ref().map(|m| m.iter().map(|&i| BLOCK_MODES[i]).collect()),
+            };
+            let json = mv_grid_to_json(&mv);
+            let expected_shape = json!({
+                "grid_w": grid_w, "grid_h": grid_h, "block_w": block_w, "block_h": block_h,
+                "coded_width": coded_width, "coded_height": coded_height,
+            });
+            for (key, value) in expected_shape.as_object().unwrap() {
+                proptest::prop_assert_eq!(&json[key], value);
+            }
+            for (key, list) in [("mv_l0", &vectors), ("mv_l1", &l1)] {
+                let sent: Vec<(i64, i64)> = json[key]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| (v["dx_qpel"].as_i64().unwrap(), v["dy_qpel"].as_i64().unwrap()))
+                    .collect();
+                let want: Vec<(i64, i64)> = list
+                    .iter()
+                    .map(|v| (i64::from(v.dx_qpel), i64::from(v.dy_qpel)))
+                    .collect();
+                proptest::prop_assert_eq!(sent, want);
+            }
+            match &block_modes {
+                None => proptest::prop_assert!(json["mode"].is_null()),
+                Some(m) => proptest::prop_assert_eq!(&json["mode"], &json!(m)),
+            }
+
+            let grid = PredictionModeGrid {
+                coded_width,
+                coded_height,
+                block_w,
+                block_h,
+                grid_w,
+                grid_h,
+                modes: modes.iter().map(|m| m.map(|i| ALL_PREDICTION_MODES[i])).collect(),
+            };
+            let json = prediction_mode_grid_to_json(&grid);
+            let want: Vec<Option<u8>> = modes
+                .iter()
+                .map(|m| m.map(|i| expected_wire(ALL_PREDICTION_MODES[i])))
+                .collect();
+            proptest::prop_assert_eq!(&json["modes"], &json!(want));
+            for (key, value) in expected_shape.as_object().unwrap() {
+                proptest::prop_assert_eq!(&json[key], value);
+            }
+        }
+    }
 }
