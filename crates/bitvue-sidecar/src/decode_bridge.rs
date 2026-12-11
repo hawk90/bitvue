@@ -431,7 +431,7 @@ pub fn get_thumbnails_command(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::open_real_fixture;
+    use crate::test_support::{open_fixture_bytes, open_real_fixture};
     use bitvue_engine::Core;
     use bitvue_protocol::{Request, WireErrorCode};
 
@@ -693,5 +693,602 @@ mod tests {
         );
         assert!(!response.ok);
         assert_eq!(response.error.unwrap().code, WireErrorCode::NotFound);
+    }
+
+    // -- #572: layout, differential, boundaries, error injection ---------------------------
+
+    use bitvue_decode::FrameType;
+    use std::sync::Arc;
+
+    const TESTSRC2: &[u8] = include_bytes!("../../../test_data/av1_aomenc_testsrc2.ivf");
+
+    /// Every picture of `data` from one uninterrupted decode -- the oracle the per-request
+    /// replay must match.
+    fn decode_all(data: &[u8]) -> Vec<DecodedFrame> {
+        let (_hdr, frames) = parse_ivf_frames(data).unwrap();
+        let mut dec = Av1Decoder::new().unwrap();
+        let mut out = Vec::new();
+        for f in &frames {
+            dec.send_data_owned(f.data.clone(), f.timestamp as i64)
+                .unwrap();
+            while let Ok(frame) = dec.get_frame() {
+                out.push(frame);
+            }
+        }
+        dec.drain_decoder_frames(&mut out).unwrap();
+        out
+    }
+
+    fn planes_of(frame: &DecodedFrame) -> Vec<u8> {
+        let mut bytes = frame.y_plane.to_vec();
+        bytes.extend_from_slice(frame.u_plane.as_deref().unwrap_or(&[]));
+        bytes.extend_from_slice(frame.v_plane.as_deref().unwrap_or(&[]));
+        bytes
+    }
+
+    fn png_pixels(data_url: &str) -> image::RgbImage {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let b64 = data_url
+            .strip_prefix("data:image/png;base64,")
+            .expect("a PNG data URL");
+        let png = STANDARD.decode(b64).unwrap();
+        assert_eq!(
+            image::guess_format(&png).unwrap(),
+            image::ImageFormat::Png,
+            "the bytes are a PNG"
+        );
+        image::load_from_memory(&png).unwrap().to_rgb8()
+    }
+
+    fn no_cancel() -> AtomicBool {
+        AtomicBool::new(false)
+    }
+
+    fn other_message<T>(result: Result<T, GetThumbnailsError>) -> String {
+        match result {
+            Err(GetThumbnailsError::Other(message)) => message,
+            Err(e) => panic!("expected Other, got {e:?}"),
+            Ok(_) => panic!("expected Other, got Ok"),
+        }
+    }
+
+    /// `[f0, temporal delimiter, f1]`: three packets, two pictures.
+    fn stream_with_a_packet_that_shows_nothing() -> Vec<u8> {
+        let (_hdr, frames) = parse_ivf_frames(AV1_IVF_FIXTURE).unwrap();
+        crate::test_support::ivf_of_chunks(&[&frames[0].data, &[0x12, 0x00], &frames[1].data])
+    }
+
+    /// Exhaustive over the chroma formats, at even, odd and 1px widths: the descriptor names
+    /// the format, the strides are the tightly packed plane widths (never dav1d's source
+    /// strides), the lengths are the planes' and the bytes are Y, then U, then V.
+    #[test]
+    fn to_wire_lays_out_every_chroma_format() {
+        let cases = [
+            (ChromaFormat::Yuv420, "420", 2usize, 2usize),
+            (ChromaFormat::Yuv422, "422", 2, 1),
+            (ChromaFormat::Yuv444, "444", 1, 1),
+            (ChromaFormat::Monochrome, "420", 0, 0),
+        ];
+        for (format, name, x_div, y_div) in cases {
+            for (width, height) in [(1u32, 1u32), (2, 2), (3, 5), (194, 72), (320, 240)] {
+                let (w, h) = (width as usize, height as usize);
+                let (cw, ch) = match x_div {
+                    0 => (0, 0),
+                    _ => (w / x_div, h / y_div),
+                };
+                let y: Arc<[u8]> = (0..w * h).map(|i| (i % 251) as u8).collect();
+                let chroma = |base: u8| -> Option<Arc<[u8]>> {
+                    (x_div != 0).then(|| vec![base; cw * ch].into())
+                };
+                let frame = DecodedFrame {
+                    width,
+                    height,
+                    bit_depth: 8,
+                    y_plane: y.clone(),
+                    y_stride: 999,
+                    u_plane: chroma(0xA0),
+                    u_stride: 998,
+                    v_plane: chroma(0xB0),
+                    v_stride: 997,
+                    timestamp: 0,
+                    frame_type: Some(FrameType::Key),
+                    qp_avg: None,
+                    chroma_format: format,
+                };
+                let wire = to_wire(&frame);
+                let d = wire.descriptor;
+                let case = format!("{format:?} {width}x{height}");
+                assert_eq!(
+                    (d.width, d.height, d.bit_depth),
+                    (width, height, 8),
+                    "{case}"
+                );
+                assert_eq!(d.chroma_subsampling, name, "{case}");
+                assert_eq!((d.y_stride, d.u_stride, d.v_stride), (w, cw, cw), "{case}");
+                assert_eq!(
+                    (d.y_len, d.u_len, d.v_len),
+                    (w * h, cw * ch, cw * ch),
+                    "{case}"
+                );
+                let mut expected = y.to_vec();
+                expected.extend(std::iter::repeat_n(0xA0, cw * ch));
+                expected.extend(std::iter::repeat_n(0xB0, cw * ch));
+                assert_eq!(wire.bytes, expected, "{case}");
+            }
+        }
+    }
+
+    /// Differential: replaying from the first packet for every index gives the same planes as
+    /// one uninterrupted decode, frame by frame, up to and including the last one.
+    #[test]
+    fn every_frame_matches_one_uninterrupted_decode() {
+        let oracle = decode_all(TESTSRC2);
+        assert_eq!(oracle.len(), 12);
+        for (index, expected) in oracle.iter().enumerate() {
+            let frame = get_decoded_frame_yuv(TESTSRC2, index).unwrap();
+            assert_eq!(frame.bytes, planes_of(expected), "frame {index}");
+            assert_eq!(
+                (frame.descriptor.width, frame.descriptor.height),
+                (expected.width, expected.height)
+            );
+        }
+    }
+
+    /// Fixtures of other sizes (widths that are not multiples of 8, superres, palette,
+    /// lossless, film grain): the descriptor's planes add up to exactly the bytes sent, each
+    /// plane is its stride times its height, and both chroma planes share one shape.
+    #[test]
+    fn the_descriptor_describes_the_bytes_for_every_fixture_shape() {
+        let fixtures: [(&str, &[u8], u32, u32); 5] = [
+            (
+                "194x72",
+                include_bytes!("../../../test_data/av1_aomenc_194x72.ivf"),
+                194,
+                72,
+            ),
+            (
+                "114x136",
+                include_bytes!("../../../test_data/av1_aomenc_114x136_palette.ivf"),
+                114,
+                136,
+            ),
+            (
+                "superres",
+                include_bytes!("../../../test_data/av1_aomenc_superres12.ivf"),
+                352,
+                288,
+            ),
+            (
+                "lossless",
+                include_bytes!("../../../test_data/av1_aomenc_lossless_testsrc2.ivf"),
+                128,
+                128,
+            ),
+            (
+                "filmgrain",
+                include_bytes!("../../../test_data/av1_aomenc_filmgrain.ivf"),
+                352,
+                288,
+            ),
+        ];
+        for (name, data, width, height) in fixtures {
+            let (_hdr, packets) = parse_ivf_frames(data).unwrap();
+            let last = packets.len() - 1;
+            for index in [0, last] {
+                let d = get_decoded_frame_yuv(data, index).unwrap();
+                let desc = d.descriptor;
+                let (w, h) = (width as usize, height as usize);
+                assert_eq!(
+                    (desc.width, desc.height),
+                    (width, height),
+                    "{name}[{index}]"
+                );
+                assert_eq!((desc.chroma_subsampling, desc.bit_depth), ("420", 8));
+                assert_eq!((desc.y_stride, desc.y_len), (w, w * h), "{name}[{index}]");
+                assert_eq!(
+                    (desc.u_stride, desc.u_len, desc.v_stride, desc.v_len),
+                    (w / 2, (w / 2) * (h / 2), w / 2, (w / 2) * (h / 2)),
+                    "{name}[{index}]"
+                );
+                assert_eq!(d.bytes.len(), desc.y_len + desc.u_len + desc.v_len);
+            }
+        }
+    }
+
+    /// Every way `get_decoded_frame_yuv` refuses says why: an unreadable container, an index
+    /// past the packets (at the boundary and at `usize::MAX`), packets that show no picture
+    /// (the end-of-stream drain finds none either) and a packet the decoder rejects. The frames
+    /// before a rejected packet still decode.
+    #[test]
+    fn decoded_frame_errors_name_their_cause() {
+        let err = |data: &[u8], index| get_decoded_frame_yuv(data, index).unwrap_err();
+        assert_eq!(
+            err(b"nope", 0),
+            "IVF parse error: Insufficient data: needed 32 bytes, available 4"
+        );
+        assert_eq!(
+            err(b"", 0),
+            "IVF parse error: Insufficient data: needed 32 bytes, available 0"
+        );
+        assert_eq!(
+            err(&TESTSRC2[..32], 0),
+            "frame_index 0 out of range (stream has 0 frames)"
+        );
+        assert!(get_decoded_frame_yuv(TESTSRC2, 11).is_ok());
+        for index in [12, 13, usize::MAX] {
+            assert_eq!(
+                err(TESTSRC2, index),
+                format!("frame_index {index} out of range (stream has 12 frames)")
+            );
+        }
+
+        let shows_nothing = stream_with_a_packet_that_shows_nothing();
+        assert!(get_decoded_frame_yuv(&shows_nothing, 1).is_ok());
+        assert_eq!(
+            err(&shows_nothing, 2),
+            "decoder produced only 2 frame(s), needed index 2"
+        );
+        let delimiters = crate::test_support::ivf_of_chunks(&[&[0x12, 0x00], &[0x12, 0x00]]);
+        assert_eq!(
+            err(&delimiters, 1),
+            "decoder produced only 0 frame(s), needed index 1"
+        );
+
+        let undecodable = crate::test_support::stream_with_an_undecodable_frame();
+        assert_eq!(
+            get_decoded_frame_yuv(&undecodable, 0).unwrap().bytes,
+            planes_of(&decode_all(AV1_IVF_FIXTURE)[..1][0])
+        );
+        let message = err(&undecodable, 1);
+        assert!(message.starts_with("decode send: "), "{message}");
+    }
+
+    /// A `show_existing_frame` packet is a picture of its own: index 1 is the key frame again.
+    #[test]
+    fn a_show_existing_frame_packet_is_its_own_index() {
+        let (_hdr, frames) = parse_ivf_frames(AV1_IVF_FIXTURE).unwrap();
+        let stream = crate::test_support::ivf_of_chunks(&[
+            &frames[0].data,
+            crate::test_support::SHOW_EXISTING_SLOT_0,
+        ]);
+        let key = get_decoded_frame_yuv(&stream, 0).unwrap();
+        let shown_again = get_decoded_frame_yuv(&stream, 1).unwrap();
+        assert_eq!(shown_again.bytes, key.bytes);
+        let thumbs = get_thumbnails(&stream, &[1, 0], 40, &no_cancel()).unwrap();
+        assert_eq!(
+            thumbs.iter().map(|t| t.frame_index).collect::<Vec<_>>(),
+            [0, 1]
+        );
+        assert_eq!(thumbs[0].data_url, thumbs[1].data_url);
+    }
+
+    /// Metamorphic: a batch answers each distinct index once, in decode order, whatever the
+    /// order and repeats of the request, and each answer is the one asking alone would give.
+    #[test]
+    fn a_batch_answers_each_index_once_in_decode_order_as_if_asked_alone() {
+        let batch = get_thumbnails(TESTSRC2, &[10, 0, 5, 5, 0, 11], 48, &no_cancel()).unwrap();
+        assert_eq!(
+            batch.iter().map(|t| t.frame_index).collect::<Vec<_>>(),
+            [0, 5, 10, 11]
+        );
+        for thumb in &batch {
+            let alone = get_thumbnails(TESTSRC2, &[thumb.frame_index], 48, &no_cancel()).unwrap();
+            assert_eq!(alone.len(), 1);
+            assert_eq!(
+                alone[0].data_url, thumb.data_url,
+                "frame {}",
+                thumb.frame_index
+            );
+            assert_eq!((alone[0].width, alone[0].height), (48, 36));
+        }
+        assert_ne!(
+            batch[0].data_url, batch[1].data_url,
+            "different frames differ"
+        );
+    }
+
+    /// Identity: at the source's own width the thumbnail is the decoded frame's RGB, pixel for
+    /// pixel (the downscale is 1:1), for the first frame and an inter frame.
+    #[test]
+    fn a_thumbnail_at_the_source_width_is_the_decoded_frame() {
+        let oracle = decode_all(TESTSRC2);
+        let thumbs = get_thumbnails(TESTSRC2, &[0, 7], 320, &no_cancel()).unwrap();
+        for thumb in &thumbs {
+            assert_eq!((thumb.width, thumb.height), (320, 240));
+            let pixels = png_pixels(&thumb.data_url);
+            assert_eq!(pixels.dimensions(), (320, 240));
+            assert_eq!(
+                pixels.into_raw(),
+                bitvue_decode::yuv_to_rgb(&oracle[thumb.frame_index]),
+                "frame {}",
+                thumb.frame_index
+            );
+        }
+    }
+
+    /// Boundary values of `target_width` on a 4:3 source: the PNG is exactly
+    /// `target_width x max(1, target_width * 3 / 4)`, from 1px up to the limit.
+    #[test]
+    fn the_thumbnail_size_follows_the_aspect_ratio_at_every_width_boundary() {
+        for width in [
+            1u32,
+            2,
+            3,
+            4,
+            5,
+            119,
+            120,
+            121,
+            319,
+            320,
+            321,
+            4095,
+            MAX_THUMBNAIL_EDGE,
+        ] {
+            let thumbs = get_thumbnails(TESTSRC2, &[0], width, &no_cancel()).unwrap();
+            let expected = (width, (width * 3 / 4).max(1));
+            assert_eq!(
+                (thumbs[0].width, thumbs[0].height),
+                expected,
+                "width {width}"
+            );
+            assert_eq!(png_pixels(&thumbs[0].data_url).dimensions(), expected);
+        }
+    }
+
+    /// The checks run in a fixed order -- width, container, empty request, range, then the
+    /// cancel flag -- and each failure says which.
+    #[test]
+    fn thumbnail_refusals_come_in_order_with_their_messages() {
+        let cancelled = AtomicBool::new(true);
+        for width in [0, MAX_THUMBNAIL_EDGE + 1] {
+            match get_thumbnails(b"nope", &[999], width, &cancelled) {
+                Err(GetThumbnailsError::InvalidArgument(message)) => assert_eq!(
+                    message,
+                    format!("target_width {width} is out of range (1..=4096)")
+                ),
+                other => panic!("width {width}: {:?}", other.err()),
+            }
+        }
+        assert_eq!(
+            other_message(get_thumbnails(b"nope", &[999], 120, &cancelled)),
+            "IVF parse error: Insufficient data: needed 32 bytes, available 4"
+        );
+        assert!(get_thumbnails(TESTSRC2, &[], 120, &cancelled)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            other_message(get_thumbnails(TESTSRC2, &[3, 12, 3], 120, &cancelled)),
+            "frame_index 12 out of range (stream has 12 frames)"
+        );
+        assert_eq!(
+            other_message(get_thumbnails(TESTSRC2, &[usize::MAX], 120, &no_cancel())),
+            format!(
+                "frame_index {} out of range (stream has 12 frames)",
+                usize::MAX
+            )
+        );
+        assert!(matches!(
+            get_thumbnails(TESTSRC2, &[11], 120, &cancelled),
+            Err(GetThumbnailsError::Cancelled)
+        ));
+    }
+
+    /// Error injection: a packet the decoder rejects fails a batch that reaches it, and only
+    /// such a batch -- the frames before it still get thumbnails when asked for on their own.
+    #[test]
+    fn a_rejected_packet_fails_only_the_batches_that_reach_it() {
+        let undecodable = crate::test_support::stream_with_an_undecodable_frame();
+        let message = other_message(get_thumbnails(&undecodable, &[1], 40, &no_cancel()));
+        assert!(message.starts_with("decode send: "), "{message}");
+        let message = other_message(get_thumbnails(&undecodable, &[0, 1], 40, &no_cancel()));
+        assert!(message.starts_with("decode send: "), "{message}");
+        let first = get_thumbnails(&undecodable, &[0], 40, &no_cancel()).unwrap();
+        assert_eq!(first.len(), 1);
+        assert_eq!(
+            first[0].data_url,
+            get_thumbnails(AV1_IVF_FIXTURE, &[0], 40, &no_cancel()).unwrap()[0].data_url
+        );
+    }
+
+    /// The height limit's message names the frame, the width and the height it would have
+    /// been; a zero source width counts as one pixel instead of dividing by zero.
+    #[test]
+    fn the_height_limit_names_the_frame_and_treats_a_zero_width_as_one() {
+        match check_thumbnail_height(1, 65_536, 120) {
+            Err(GetThumbnailsError::InvalidArgument(message)) => assert_eq!(
+                message,
+                "a 1x65536 frame at target_width 120 would be 7864320 pixels tall (limit 4096)"
+            ),
+            other => panic!("{other:?}"),
+        }
+        assert!(check_thumbnail_height(0, MAX_THUMBNAIL_EDGE, 1).is_ok());
+        match check_thumbnail_height(0, MAX_THUMBNAIL_EDGE + 1, 1) {
+            Err(GetThumbnailsError::InvalidArgument(message)) => assert_eq!(
+                message,
+                "a 0x4097 frame at target_width 1 would be 4097 pixels tall (limit 4096)"
+            ),
+            other => panic!("{other:?}"),
+        }
+        // u32::MAX on every side stays exact in u64 instead of wrapping into range.
+        assert!(check_thumbnail_height(1, u32::MAX, u32::MAX).is_err());
+        assert!(check_thumbnail_height(u32::MAX, u32::MAX, MAX_THUMBNAIL_EDGE).is_ok());
+    }
+
+    /// A valid width can still be refused once the frame is decoded: the 114x136 clip is taller
+    /// than wide, so 3435px wide would be 4097px tall. 3434 is the widest it takes.
+    #[test]
+    fn a_tall_source_refuses_a_width_that_would_make_it_too_tall() {
+        let tall: &[u8] = include_bytes!("../../../test_data/av1_aomenc_114x136_palette.ivf");
+        match get_thumbnails(tall, &[1], 3435, &no_cancel()) {
+            Err(GetThumbnailsError::InvalidArgument(message)) => assert_eq!(
+                message,
+                "a 114x136 frame at target_width 3435 would be 4097 pixels tall (limit 4096)"
+            ),
+            other => panic!("{:?}", other.err()),
+        }
+        assert!(check_thumbnail_height(114, 136, 3434).is_ok());
+        let thumbs = get_thumbnails(tall, &[0, 1], 57, &no_cancel()).unwrap();
+        assert_eq!(
+            thumbs
+                .iter()
+                .map(|t| (t.frame_index, t.width, t.height))
+                .collect::<Vec<_>>(),
+            [(0, 57, 68), (1, 57, 68)]
+        );
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(512))]
+
+        /// Against exact u128 arithmetic: the width check accepts exactly `1..=4096`, the
+        /// height check exactly the sizes whose scaled height (floored) is at most 4096.
+        #[test]
+        fn the_size_checks_match_exact_arithmetic(
+            src_width in proptest::prop_oneof![0u32..8, proptest::prelude::any::<u32>()],
+            src_height in proptest::prelude::any::<u32>(),
+            target_width in proptest::prop_oneof![0u32..4100, proptest::prelude::any::<u32>()],
+        ) {
+            proptest::prop_assert_eq!(
+                check_thumbnail_width(target_width).is_ok(),
+                (1..=4096).contains(&target_width)
+            );
+            let height = u128::from(target_width) * u128::from(src_height)
+                / u128::from(src_width.max(1));
+            proptest::prop_assert_eq!(
+                check_thumbnail_height(src_width, src_height, target_width).is_ok(),
+                height <= 4096
+            );
+        }
+    }
+
+    /// The command's reply for each kind of failure: the code, the message and the id. A
+    /// cancelled run is `CANCELLED`, params that do not fit are `INVALID_DATA`, a stream that
+    /// only `B` has open is `NOT_FOUND` for `A`, and an empty container is `FRAME_NOT_FOUND`.
+    #[test]
+    fn the_command_answers_each_failure_with_its_wire_code() {
+        let core = Core::new();
+        open_real_fixture(&core, "B");
+        let call = |params: serde_json::Value, cancel: bool| {
+            get_thumbnails_command(
+                &core,
+                &Request {
+                    id: 41,
+                    method: "get_thumbnails".to_string(),
+                    params,
+                },
+                &AtomicBool::new(cancel),
+            )
+        };
+        let failure = |response: bitvue_protocol::Response| {
+            assert_eq!(response.id, 41);
+            assert!(!response.ok);
+            let error = response.error.unwrap();
+            (error.code, error.message)
+        };
+
+        assert_eq!(
+            failure(call(
+                serde_json::json!({"stream": "B", "frame_indices": [0]}),
+                true
+            )),
+            (WireErrorCode::Cancelled, "cancelled".to_string())
+        );
+        assert_eq!(
+            failure(call(
+                serde_json::json!({"stream": "A", "frame_indices": [0]}),
+                false
+            )),
+            (WireErrorCode::NotFound, "stream not open".to_string())
+        );
+        assert_eq!(
+            failure(call(
+                serde_json::json!({"stream": "C", "frame_indices": [0]}),
+                false
+            )),
+            (
+                WireErrorCode::InvalidData,
+                "unknown stream id: C (expected \"A\" or \"B\")".to_string()
+            )
+        );
+        for params in [
+            serde_json::json!({"stream": "B"}),
+            serde_json::json!({"stream": "B", "frame_indices": [-1]}),
+            serde_json::json!({"stream": "B", "frame_indices": [0], "target_width": -5}),
+            serde_json::json!({"frame_indices": [0]}),
+        ] {
+            let (code, _) = failure(call(params.clone(), false));
+            assert_eq!(code, WireErrorCode::InvalidData, "{params}");
+        }
+
+        open_fixture_bytes(&core, "A", &AV1_IVF_FIXTURE[..32]);
+        assert_eq!(
+            failure(call(
+                serde_json::json!({"stream": "A", "frame_indices": [0]}),
+                false
+            )),
+            (
+                WireErrorCode::FrameNotFound,
+                "frame_index 0 out of range (stream has 0 frames)".to_string()
+            )
+        );
+    }
+
+    /// A success is an array with one object per thumbnail carrying exactly the fields the
+    /// frontend's `BridgeThumbnailResult` reads; a null `target_width` means the default 120,
+    /// and an empty request is an empty array.
+    #[test]
+    fn the_command_reply_has_exactly_the_frontends_fields() {
+        let core = Core::new();
+        open_real_fixture(&core, "B");
+        let call = |params: serde_json::Value| {
+            let response = get_thumbnails_command(
+                &core,
+                &Request {
+                    id: 42,
+                    method: "get_thumbnails".to_string(),
+                    params,
+                },
+                &no_cancel(),
+            );
+            assert_eq!(response.id, 42);
+            assert!(response.ok, "{response:?}");
+            response.result.unwrap()
+        };
+        let reply =
+            call(serde_json::json!({"stream": "B", "frame_indices": [4, 2], "target_width": null}));
+        let items = reply.as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        for (item, index) in items.iter().zip([2, 4]) {
+            let mut keys: Vec<&str> = item
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(|k| k.as_str())
+                .collect();
+            keys.sort_unstable();
+            assert_eq!(
+                keys,
+                [
+                    "frame_index",
+                    "height",
+                    "success",
+                    "thumbnail_data",
+                    "width"
+                ]
+            );
+            assert_eq!(item["frame_index"], index);
+            assert_eq!(
+                (item["width"].as_u64(), item["height"].as_u64()),
+                (Some(120), Some(90))
+            );
+            assert_eq!(item["success"], true);
+            let direct = get_thumbnails(AV1_IVF_FIXTURE, &[index], 120, &no_cancel()).unwrap();
+            assert_eq!(item["thumbnail_data"], direct[0].data_url.as_str());
+        }
+        assert_eq!(
+            call(serde_json::json!({"stream": "B", "frame_indices": []})),
+            serde_json::json!([])
+        );
     }
 }
