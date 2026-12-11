@@ -1,0 +1,19 @@
+[package]
+name = "bitvue-dupfind"
+version = "0.0.0"
+publish = false
+edition = "2021"
+description = "Lists duplicate logic in bitvue's library code by comparing normalized syntax trees"
+
+[[bin]]
+name = "dupfind"
+path = "src/main.rs"
+
+# A crate of its own, not in bitvue's workspace (the root excludes it, like fuzz/)
+[workspace]
+
+[dependencies]
+proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
+quote = "1.0.47"
+syn = { version = "2.0.119", features = ["full", "visit"] }
+walkdir = "2.5.0"
