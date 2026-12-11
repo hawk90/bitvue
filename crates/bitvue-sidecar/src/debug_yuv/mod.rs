@@ -76,12 +76,34 @@ pub struct Crop {
 impl Crop {
     /// A crop must leave at least one column and one row of a `width`x`height` frame. One that
     /// does not would otherwise compare two empty frames and report them identical (#735).
-    pub fn check(&self, width: u32, height: u32) -> Result<(), String> {
+    ///
+    /// It must also start on a chroma sample of `format` (#740): a cropped plane is drawn with
+    /// chroma column `x / h_ratio`, which only lines up with the source when `left` (and `top`)
+    /// is a multiple of the subsampling ratio. Where it ends needs no rule: the last chroma
+    /// sample may cover luma that was cut, as at the edge of any odd-sized picture.
+    pub fn check(&self, width: u32, height: u32, format: YuvFormat) -> Result<(), String> {
         let across = u64::from(self.left) + u64::from(self.right);
         let down = u64::from(self.top) + u64::from(self.bottom);
         if across >= u64::from(width) || down >= u64::from(height) {
             return Err(format!(
                 "crop L{} R{} T{} B{} leaves nothing of a {width}x{height} frame",
+                self.left, self.right, self.top, self.bottom
+            ));
+        }
+        let (h_ratio, v_ratio) = format.chroma_ratio();
+        self.check_start(h_ratio, v_ratio, format.chroma_subsampling_str())
+    }
+
+    /// The chroma-alignment half of [`Crop::check`], for a plane set with this subsampling.
+    pub(crate) fn check_start(
+        &self,
+        h_ratio: u32,
+        v_ratio: u32,
+        subsampling: &str,
+    ) -> Result<(), String> {
+        if !self.left.is_multiple_of(h_ratio) || !self.top.is_multiple_of(v_ratio) {
+            return Err(format!(
+                "crop L{} R{} T{} B{} starts inside a {subsampling} chroma sample: left must be a multiple of {h_ratio} and top of {v_ratio}",
                 self.left, self.right, self.top, self.bottom
             ));
         }
@@ -126,7 +148,7 @@ pub fn load(params: LoadParams) -> Result<Session, String> {
         return Err(format!("unsupported bit depth: {}", params.bitdepth));
     }
     if let Some(crop) = &params.crop {
-        crop.check(params.width, params.height)?;
+        crop.check(params.width, params.height, params.format)?;
     }
     let meta =
         std::fs::metadata(&params.path).map_err(|e| format!("cannot open {}: {e}", params.path))?;
@@ -197,8 +219,8 @@ mod tests {
             top,
             bottom,
         };
-        assert!(crop(3, 4, 0, 7).check(8, 8).is_ok());
-        assert!(crop(0, 0, 0, 0).check(1, 1).is_ok());
+        assert!(crop(3, 4, 0, 7).check(8, 8, YuvFormat::I444).is_ok());
+        assert!(crop(0, 0, 0, 0).check(1, 1, YuvFormat::I444).is_ok());
         for c in [
             crop(4, 4, 0, 0),
             crop(8, 0, 0, 0),
@@ -207,7 +229,7 @@ mod tests {
             crop(u32::MAX, 1, 0, 0), // would wrap to 0 in u32
             crop(0, 0, 1, u32::MAX),
         ] {
-            let err = c.check(8, 8).err().unwrap();
+            let err = c.check(8, 8, YuvFormat::I444).err().unwrap();
             assert!(
                 err.ends_with("leaves nothing of a 8x8 frame"),
                 "{c:?}: {err}"
@@ -236,6 +258,11 @@ mod tests {
             load(params(4)).err().unwrap(),
             "crop L0 R0 T4 B0 leaves nothing of a 4x4 frame"
         );
-        assert_eq!(load(params(3)).unwrap().crop.top, 3);
+        assert_eq!(load(params(2)).unwrap().crop.top, 2);
+        // #740: an odd top starts inside a 4:2:0 chroma row.
+        assert_eq!(
+            load(params(3)).err().unwrap(),
+            "crop L0 R0 T3 B0 starts inside a 420 chroma sample: left must be a multiple of 2 and top of 2"
+        );
     }
 }

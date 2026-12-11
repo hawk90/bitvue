@@ -126,10 +126,20 @@ fn apply_crop<T: Copy>(
         crop.top as usize,
         crop.bottom as usize,
     )?;
+    let subsampling = match (h_ratio, v_ratio) {
+        (1, 1) => "444",
+        (2, 1) => "422",
+        _ => "420",
+    };
+    crop.check_start(h_ratio, v_ratio, subsampling)?;
+    // Keep every chroma sample that covers a kept luma sample (#740): from the one at the (aligned)
+    // start to the one covering the last kept column/row.
     let cl = (crop.left / h_ratio) as usize;
-    let cr = (crop.right / h_ratio) as usize;
     let ct = (crop.top / v_ratio) as usize;
-    let cb = (crop.bottom / v_ratio) as usize;
+    let kept_cols = (yw as u32 + crop.left).div_ceil(h_ratio) as usize;
+    let kept_rows = (yh as u32 + crop.top).div_ceil(v_ratio) as usize;
+    let cr = (planes.chroma_width as usize).saturating_sub(kept_cols);
+    let cb = (planes.chroma_height as usize).saturating_sub(kept_rows);
     let (u, cw, ch) = crop_plane(
         &planes.u,
         planes.chroma_width as usize,
@@ -500,14 +510,48 @@ mod tests {
     #[test]
     fn crop_keeps_exactly_the_samples_inside_it() {
         let (_file, mut session) = numbered_6x4_session();
-        session.crop = crop(1, 2, 1, 0);
+        session.crop = crop(2, 1, 2, 0);
         let p = read_reference_frame(&session, 0).unwrap();
-        assert_eq!((p.width, p.height), (3, 3));
-        assert_eq!(p.y, vec![7, 8, 9, 13, 14, 15, 19, 20, 21]);
-        // Chroma crop is the luma crop halved, rounded down: L0 R1 T0 B0 of the 3x2 planes.
-        assert_eq!((p.chroma_width, p.chroma_height), (2, 2));
-        assert_eq!(p.u, vec![100, 101, 103, 104]);
-        assert_eq!(p.v, vec![200, 201, 203, 204]);
+        assert_eq!((p.width, p.height), (3, 2));
+        assert_eq!(p.y, vec![14, 15, 16, 20, 21, 22]);
+        // Luma columns 2..=4 are covered by chroma columns 1..=2, luma rows 2..=3 by chroma row 1.
+        assert_eq!((p.chroma_width, p.chroma_height), (2, 1));
+        assert_eq!(p.u, vec![104, 105]);
+        assert_eq!(p.v, vec![204, 205]);
+    }
+
+    #[test]
+    fn an_odd_crop_keeps_chroma_lined_up_with_luma_or_is_refused() {
+        // #740. 5x3 I420 (chroma 3x2): cutting the last column and row leaves 4x2 luma, covered by
+        // chroma 2x1 -- not 3x2, which kept a chroma column and row for luma that was cut.
+        let y: Vec<u8> = (0..15).collect();
+        let u: Vec<u8> = (100..106).collect();
+        let v: Vec<u8> = (200..206).collect();
+        let file = crate::test_support::write_i420_frame(5, 3, &y, &u, &v);
+        let mut session = super::super::load(LoadParams {
+            path: file.path().to_str().unwrap().to_string(),
+            width: 5,
+            height: 3,
+            format: YuvFormat::I420,
+            bitdepth: 8,
+            picture_offset: 0,
+            crop: None,
+        })
+        .unwrap();
+        session.crop = crop(0, 1, 0, 1);
+        let p = read_reference_frame(&session, 0).unwrap();
+        assert_eq!(
+            (p.width, p.height, p.chroma_width, p.chroma_height),
+            (4, 2, 2, 1)
+        );
+        assert_eq!((p.u, p.v), (vec![100, 101], vec![200, 201]));
+
+        // Starting at an odd column or row would draw luma x with chroma x / 2 of the wrong pair.
+        for c in [crop(1, 0, 0, 0), crop(0, 0, 1, 0)] {
+            session.crop = c;
+            let err = read_reference_frame(&session, 0).err().unwrap();
+            assert!(err.contains("starts inside a 420 chroma sample"), "{err}");
+        }
     }
 
     #[test]
@@ -515,7 +559,7 @@ mod tests {
         let (_file, mut session) = numbered_6x4_session();
         for (c, width, height, first_row) in [
             (crop(0, 1, 0, 0), 5, 4, vec![0, 1, 2, 3, 4]),
-            (crop(0, 0, 1, 0), 6, 3, vec![6, 7, 8, 9, 10, 11]),
+            (crop(0, 0, 2, 0), 6, 2, vec![12, 13, 14, 15, 16, 17]),
             (crop(0, 0, 0, 1), 6, 3, vec![0, 1, 2, 3, 4, 5]),
         ] {
             session.crop = c;
@@ -559,9 +603,9 @@ mod tests {
             assert_eq!(decoded_to_planes8(&frame, c).err().unwrap(), want);
         }
         // One column and one row left is still a frame.
-        session.crop = crop(2, 3, 1, 2);
+        session.crop = crop(2, 3, 2, 1);
         let p = read_reference_frame(&session, 0).unwrap();
-        assert_eq!((p.width, p.height, p.y.clone()), (1, 1, vec![8]));
+        assert_eq!((p.width, p.height, p.y.clone()), (1, 1, vec![14]));
     }
 
     /// Writes one semi-planar frame: Y, then one interleaved chroma plane with U first (NV12) or V
@@ -674,8 +718,7 @@ mod tests {
 
         /// Round trip: any format, bit depth, size (odd included) and frame of a multi-frame file
         /// with a trailing partial frame reads back as exactly the samples written, at native depth
-        /// and as the top 8 bits; a crop on chroma-aligned edges keeps exactly that window of every
-        /// plane.
+        /// and as the top 8 bits; any crop is refused or keeps exactly its window of every plane.
         #[test]
         fn reference_frames_read_back_what_was_written(
             format_i in 0usize..5,
@@ -744,25 +787,44 @@ mod tests {
             let past_end = read_reference_frame16(&session, frames).err().unwrap();
             proptest::prop_assert!(past_end.contains("out of range"), "{}", past_end);
 
-            // Crop on multiples of the chroma ratio, kept only if it leaves at least one sample.
-            let (l, r, t, b) = (
-                crop_steps[0].saturating_sub(4) * hr,
-                crop_steps[1].saturating_sub(4) * hr,
-                crop_steps[2].saturating_sub(4) * vr,
-                crop_steps[3].saturating_sub(4) * vr,
+            // Any crop of 0..=4 per edge (over half of them 0): one that leaves nothing is refused,
+            // then one starting inside a chroma sample (#740); any other keeps exactly the luma
+            // window and the chroma samples covering it, first `l / hr` to last `(w - r - 1) / hr`.
+            // The decoded-frame path cuts the same frame to the same planes.
+            let [l, r, t, b] = crop_steps.map(|s| s.saturating_sub(4));
+            session.crop = crop(l, r, t, b);
+            let got = read_reference_frame16(&session, index);
+            let wire = planes_to_wire(
+                &read_reference_frame(&Session { crop: Crop::default(), ..session.clone() }, index)
+                    .unwrap(),
+                format.chroma_subsampling_str(),
             );
-            if l + r < w && t + b < h {
-                session.crop = crop(l, r, t, b);
-                let c = read_reference_frame16(&session, index).unwrap();
+            let via_decoded = decoded_to_planes8(&wire, session.crop);
+            let named = format!("crop L{l} R{r} T{t} B{b} ");
+            if l + r >= w || t + b >= h {
+                let err = got.err().unwrap();
+                proptest::prop_assert!(err.starts_with(&(named.clone() + "leaves nothing")), "{}", err);
+                proptest::prop_assert_eq!(via_decoded.err(), Some(err));
+            } else if l % hr != 0 || t % vr != 0 {
+                let err = got.err().unwrap();
+                proptest::prop_assert!(err.starts_with(&(named.clone() + "starts inside")), "{}", err);
+                proptest::prop_assert_eq!(via_decoded.err(), Some(err));
+            } else {
+                let c = got.unwrap();
                 let (lw, lh) = ((w - l - r) as usize, (h - t - b) as usize);
-                let (ccw, cch) = ((w - r).div_ceil(hr) as usize - (l / hr) as usize,
-                                  (h - b).div_ceil(vr) as usize - (t / vr) as usize);
+                let (cx, cy) = ((l / hr) as usize, (t / vr) as usize);
+                let ccw = ((w - r - 1) / hr) as usize - cx + 1;
+                let cch = ((h - b - 1) / vr) as usize - cy + 1;
                 proptest::prop_assert_eq!((c.width as usize, c.height as usize), (lw, lh));
                 proptest::prop_assert_eq!((c.chroma_width as usize, c.chroma_height as usize), (ccw, cch));
-                proptest::prop_assert_eq!(c.y, window(y, wu, l as usize, t as usize, lw, lh));
-                let (cx, cy) = ((l / hr) as usize, (t / vr) as usize);
-                proptest::prop_assert_eq!(c.u, window(u, cw, cx, cy, ccw, cch));
-                proptest::prop_assert_eq!(c.v, window(v, cw, cx, cy, ccw, cch));
+                proptest::prop_assert_eq!(&c.y, &window(y, wu, l as usize, t as usize, lw, lh));
+                proptest::prop_assert_eq!(&c.u, &window(u, cw, cx, cy, ccw, cch));
+                proptest::prop_assert_eq!(&c.v, &window(v, cw, cx, cy, ccw, cch));
+                let d = via_decoded.unwrap();
+                let c8 = c.to_8bit();
+                proptest::prop_assert_eq!((d.width, d.height, d.chroma_width, d.chroma_height),
+                    (c8.width, c8.height, c8.chroma_width, c8.chroma_height));
+                proptest::prop_assert_eq!((d.y, d.u, d.v), (c8.y, c8.u, c8.v));
             }
         }
     }

@@ -1095,7 +1095,7 @@ mod tests {
             top: 100,
             bottom: 0,
         };
-        session.crop.check(320, 240).unwrap(); // the reference keeps 140 rows
+        session.crop.check(320, 240, session.format).unwrap(); // the reference keeps 140 rows
         let want = "crop L0 R0 T100 B0 leaves nothing of a 194x72 plane";
         for mode in ["diff", "amplified"] {
             assert_eq!(

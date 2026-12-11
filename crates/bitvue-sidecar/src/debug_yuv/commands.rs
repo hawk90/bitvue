@@ -92,7 +92,10 @@ pub fn set_debug_yuv_crop(state: &crate::DebugYuvSlot, request: &Request) -> Res
     };
     let mut guard = state.lock().unwrap();
     match guard.as_mut() {
-        Some(session) => match params.crop.check(session.width, session.height) {
+        Some(session) => match params
+            .crop
+            .check(session.width, session.height, session.format)
+        {
             Ok(()) => {
                 session.crop = params.crop;
                 Response::success(request.id, serde_json::json!({}))
@@ -470,7 +473,7 @@ mod tests {
                 },
             )
         };
-        assert!(set(3, 4, 0, 7).ok, "one column and one row left");
+        assert!(set(2, 5, 0, 7).ok, "one column and one row left");
         for (l, r, t, b) in [
             (4, 4, 0, 0),
             (0, 0, 8, 0),
@@ -486,8 +489,18 @@ mod tests {
                 format!("crop L{l} R{r} T{t} B{b} leaves nothing of a 8x8 frame")
             );
         }
+        // #740: a crop starting inside a chroma sample is refused the same way.
+        for (l, t) in [(1, 0), (0, 1), (3, 2)] {
+            let response = set(l, 0, t, 0);
+            let error = response.error.unwrap();
+            assert_eq!(error.code, WireErrorCode::InvalidRange);
+            assert_eq!(
+                error.message,
+                format!("crop L{l} R0 T{t} B0 starts inside a 420 chroma sample: left must be a multiple of 2 and top of 2")
+            );
+        }
         let crop = debug_yuv_state.lock().unwrap().as_ref().unwrap().crop;
-        assert_eq!((crop.left, crop.right, crop.top, crop.bottom), (3, 4, 0, 7));
+        assert_eq!((crop.left, crop.right, crop.top, crop.bottom), (2, 5, 0, 7));
     }
 
     #[test]
