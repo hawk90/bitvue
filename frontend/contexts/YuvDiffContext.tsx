@@ -19,6 +19,7 @@ import {
   loadDebugYuv,
   unloadDebugYuv,
   setDebugYuvOffset as bridgeSetDebugYuvOffset,
+  setDebugYuvCrop as bridgeSetDebugYuvCrop,
   getYuvDiffMetrics,
   getYuvDiffMetricsAll,
   findFirstDiffFrame,
@@ -45,6 +46,15 @@ export interface YuvDiffMetrics {
   has_mismatch: boolean;
 }
 
+export interface YuvDiffCrop {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+const NO_CROP: YuvDiffCrop = { left: 0, right: 0, top: 0, bottom: 0 };
+
 export interface YuvDiffLoadParams {
   path: string;
   width: number;
@@ -52,7 +62,7 @@ export interface YuvDiffLoadParams {
   format: YuvFormat;
   bitdepth: number;
   picture_offset?: number;
-  crop?: { left: number; right: number; top: number; bottom: number };
+  crop?: YuvDiffCrop;
 }
 
 export interface YuvDiffState {
@@ -73,6 +83,9 @@ export interface YuvDiffState {
   bitdepth: number;
   /** Frame offset between display index and reference index. */
   pictureOffset: number;
+  /** The crop the sidecar holds. A load sets it from the load's params (none = no crop), so a
+   *  reloaded reference never shows the previous file's crop (#736). */
+  crop: YuvDiffCrop;
   /** Per-frame quality metrics (populated on demand). */
   metrics: YuvDiffMetrics | null;
   /** PSNR/SSIM of every frame against the reference from one decode pass (`computeStreamMetrics`);
@@ -90,10 +103,11 @@ interface YuvDiffContextType extends YuvDiffState {
   setDisplayMode: (mode: YuvDiffDisplayMode) => void;
   setAmplifyFactor: (factor: number) => void;
   setPictureOffset: (offset: number) => void;
+  /** Sends the crop to the sidecar and takes it on only once the sidecar accepts it; a refused
+   *  crop (#735) rejects with the sidecar's message and leaves the crop in effect unchanged. */
+  setCrop: (crop: YuvDiffCrop) => Promise<void>;
   fetchMetrics: (frameIndex: number) => Promise<YuvDiffMetrics | null>;
   computeStreamMetrics: () => Promise<void>;
-  /** Drops `streamMetrics` -- call when something it depends on (crop) changed. */
-  invalidateStreamMetrics: () => void;
   findFirstDiff: () => Promise<number | null>;
 }
 
@@ -111,6 +125,7 @@ const INITIAL_STATE: YuvDiffState = {
   height: 0,
   bitdepth: 8,
   pictureOffset: 0,
+  crop: NO_CROP,
   metrics: null,
   streamMetrics: null,
   loading: false,
@@ -145,6 +160,7 @@ export function YuvDiffProvider({ children }: { children: ReactNode }) {
         height: params.height,
         bitdepth: params.bitdepth,
         pictureOffset: params.picture_offset ?? 0,
+        crop: params.crop ?? NO_CROP,
         metrics: null,
         streamMetrics: null,
         loading: false,
@@ -181,6 +197,11 @@ export function YuvDiffProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
+  const setCrop = useCallback(async (crop: YuvDiffCrop) => {
+    await bridgeSetDebugYuvCrop(crop);
+    setState((s) => ({ ...s, crop, streamMetrics: null }));
+  }, []);
+
   const fetchMetrics = useCallback(
     async (frameIndex: number): Promise<YuvDiffMetrics | null> => {
       if (!state.isLoaded) return null;
@@ -209,10 +230,6 @@ export function YuvDiffProvider({ children }: { children: ReactNode }) {
     }
   }, [state.isLoaded]);
 
-  const invalidateStreamMetrics = useCallback(() => {
-    setState((s) => ({ ...s, streamMetrics: null }));
-  }, []);
-
   const findFirstDiff = useCallback(async (): Promise<number | null> => {
     if (!state.isLoaded) return null;
     setState((s) => ({ ...s, loading: true, error: null }));
@@ -238,9 +255,9 @@ export function YuvDiffProvider({ children }: { children: ReactNode }) {
         setDisplayMode,
         setAmplifyFactor,
         setPictureOffset,
+        setCrop,
         fetchMetrics,
         computeStreamMetrics,
-        invalidateStreamMetrics,
         findFirstDiff,
       }}
     >

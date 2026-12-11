@@ -11,7 +11,6 @@
  */
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { setDebugYuvCrop } from "../../services/electronBridgeService";
 import { useYuvDiff } from "../../contexts/YuvDiffContext";
 import type { YuvDiffDisplayMode } from "../../contexts/YuvDiffContext";
 import { CropDialog } from "./CropDialog";
@@ -63,21 +62,16 @@ export const YuvDiffPanel = memo(function YuvDiffPanel({
     setDisplayMode,
     setAmplifyFactor,
     setPictureOffset,
+    crop,
+    setCrop,
     fetchMetrics,
     computeStreamMetrics,
-    invalidateStreamMetrics,
     findFirstDiff,
     unloadFile,
   } = useYuvDiff();
 
   const [showCropDialog, setShowCropDialog] = useState(false);
   const [cropError, setCropError] = useState<string | null>(null);
-  const [crop, setCrop] = useState<CropValues>({
-    left: 0,
-    right: 0,
-    top: 0,
-    bottom: 0,
-  });
   const [autoReload, setAutoReload] = useState(false);
   const autoReloadRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -128,22 +122,20 @@ export const YuvDiffPanel = memo(function YuvDiffPanel({
     [setAmplifyFactor],
   );
 
-  // The crop shown is the one the sidecar holds: a refused crop (#735) keeps the dialog open with
-  // the reason and leaves the crop in effect as it was.
+  // The crop shown is the context's, which is the one the sidecar holds (#736): a refused crop
+  // (#735) keeps the dialog open with the reason and leaves the crop in effect as it was.
   const handleCropApply = useCallback(
     async (newCrop: CropValues) => {
       try {
-        await setDebugYuvCrop(newCrop);
+        await setCrop(newCrop);
       } catch (e: unknown) {
         setCropError(e instanceof Error ? e.message : String(e));
         return;
       }
-      setCrop(newCrop);
       setCropError(null);
       setShowCropDialog(false);
-      invalidateStreamMetrics();
     },
-    [invalidateStreamMetrics],
+    [setCrop],
   );
 
   const handleCropCancel = useCallback(() => {

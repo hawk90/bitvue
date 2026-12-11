@@ -1,6 +1,7 @@
 /**
  * YuvDiffPanel's crop and first-diff errors (#735): a crop the sidecar refuses is not shown as
- * applied, and a failed first-diff scan is shown instead of looking like "no difference".
+ * applied, and a failed first-diff scan is shown instead of looking like "no difference". The crop
+ * shown follows the loaded reference (#736).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@/test/test-utils";
@@ -135,5 +136,22 @@ describe("YuvDiffPanel crop and first-diff errors", () => {
     expect(
       screen.queryByText("read reference frame 1: failed to fill whole buffer"),
     ).toBeNull();
+  });
+
+  it("after another reference is loaded the panel shows that reference's crop, not the old one (#736)", async () => {
+    bridge.setDebugYuvCrop.mockResolvedValueOnce(undefined);
+    await renderLoaded();
+    openCropDialogWithTop(4);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Crop✓" })).toBeInTheDocument(),
+    );
+
+    // The sidecar's new session starts with no crop, so the panel must too.
+    await act(async () => {
+      await loadRef();
+    });
+    expect(screen.queryByRole("button", { name: "Crop✓" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Crop…" }));
+    expect(screen.getByLabelText("Top")).toHaveValue(0);
   });
 });
