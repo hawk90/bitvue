@@ -348,6 +348,88 @@ mod tests {
         }
     }
 
+    fn expect_other(err: DecodeSessionError) -> String {
+        match err {
+            DecodeSessionError::Other(message) => message,
+            DecodeSessionError::Cancelled => panic!("expected Other, got Cancelled"),
+        }
+    }
+
+    #[test]
+    fn bytes_that_are_not_ivf_are_an_error_not_a_panic() {
+        let sessions = DecodeSessions::new();
+        let err = sessions
+            .get_decoded_frame_yuv(StreamId::A, identity(), b"not an ivf file", 0, &no_cancel())
+            .unwrap_err();
+        let message = expect_other(err);
+        assert!(message.contains("IVF parse error"), "{message}");
+    }
+
+    /// The pre-cancelled test above stops at `get_decoded_frame_yuv`'s own check and never reaches
+    /// `advance_to`'s per-packet checkpoint, which is what stops a superseded scrub mid-decode.
+    #[test]
+    fn cancel_inside_advance_to_stops_before_feeding_a_packet() {
+        let mut session = Session::start(identity(), AV1_IVF_FIXTURE).unwrap();
+        session.advance_to(2, &no_cancel()).unwrap();
+        let fed = session.fed_count;
+        let err = session.advance_to(10, &AtomicBool::new(true)).unwrap_err();
+        assert!(matches!(err, DecodeSessionError::Cancelled));
+        assert_eq!(session.fed_count, fed, "no packet fed after the cancel");
+        // The session stays usable: the next request continues from where it stopped.
+        let frame = session.advance_to(10, &no_cancel()).unwrap();
+        let reference = decode_bridge::get_decoded_frame_yuv(AV1_IVF_FIXTURE, 10).unwrap();
+        assert_eq!(to_wire(&frame).bytes, reference.bytes);
+    }
+
+    /// More IVF packets than pictures: a packet holding only a temporal delimiter produces no
+    /// output, so the last index is never decoded. The session must fall through to the
+    /// end-of-stream drain and then report it, not hang or return a neighbouring frame.
+    #[test]
+    fn packet_without_a_picture_drains_then_reports_the_missing_frame() {
+        let (_hdr, frames) = parse_ivf_frames(AV1_IVF_FIXTURE).unwrap();
+        let td_only: &[u8] = &[0x12, 0x00];
+        let stream = crate::test_support::ivf_of_chunks(&[
+            &frames[0].data,
+            &frames[1].data,
+            &frames[2].data,
+            td_only,
+        ]);
+        let mut session = Session::start(identity(), &stream).unwrap();
+
+        let message = expect_other(session.advance_to(3, &no_cancel()).unwrap_err());
+        assert_eq!(message, "decoder produced only 3 frame(s), needed index 3");
+        assert!(session.flushed, "the end-of-stream drain ran");
+        assert_eq!(session.fed_count, 4);
+
+        // Earlier frames are still served correctly, by a restart since the session is past them.
+        let sessions = DecodeSessions::new();
+        let frame2 = sessions
+            .get_decoded_frame_yuv(StreamId::A, identity(), &stream, 2, &no_cancel())
+            .unwrap();
+        let reference = decode_bridge::get_decoded_frame_yuv(AV1_IVF_FIXTURE, 2).unwrap();
+        assert_eq!(frame2.bytes, reference.bytes);
+    }
+
+    /// A packet the decoder rejects is an error for that frame (as for a from-scratch decode),
+    /// and the frame before it is still served.
+    #[test]
+    fn packet_the_decoder_rejects_is_an_error() {
+        let stream = crate::test_support::stream_with_an_undecodable_frame();
+        let sessions = DecodeSessions::new();
+        let frame0 = sessions
+            .get_decoded_frame_yuv(StreamId::A, identity(), &stream, 0, &no_cancel())
+            .unwrap();
+        let reference = decode_bridge::get_decoded_frame_yuv(&stream, 0).unwrap();
+        assert_eq!(frame0.bytes, reference.bytes);
+
+        let err = sessions
+            .get_decoded_frame_yuv(StreamId::A, identity(), &stream, 1, &no_cancel())
+            .unwrap_err();
+        let message = expect_other(err);
+        assert!(message.starts_with("decode send:"), "{message}");
+        assert!(decode_bridge::get_decoded_frame_yuv(&stream, 1).is_err());
+    }
+
     /// Real regression coverage for the axis-6 cancellation wiring: a flag already set before the
     /// call starts must stop `advance_to` before it decodes anything, not just theoretically be
     /// checked somewhere in the loop. Pre-setting the flag (rather than flipping it mid-decode
