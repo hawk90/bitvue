@@ -33,17 +33,11 @@ skip = [{run = "test ! -d frontend/node_modules"}]
 [pre-push]
 parallel = true
 
-[pre-push.commands.rust-check]
-run = "cargo check --workspace"
-glob = "*.rs"
-
-[pre-push.commands.rust-clippy]
-run = "cargo clippy --workspace --lib --exclude abseil -- -D warnings"
-glob = "*.rs"
-
-[pre-push.commands.rust-tests]
-run = "cargo test --workspace --exclude abseil --no-fail-fast"
-glob = "*.rs"
+# Clippy (as CI: --all-targets, --locked) and the tests of the crates the push reaches, picked by
+# scripts/ci_select.py from the pushed files. No glob: a test_data/, Cargo.lock or frontend/*.ts
+# change (read by the sidecar's contract tests) must reach the Rust tests too. See the script.
+[pre-push.commands.rust]
+run = "scripts/pre_push_rust.sh {push_files}"
 
 [pre-push.commands.frontend-lint]
 run = "cd frontend && npm run lint --silent"

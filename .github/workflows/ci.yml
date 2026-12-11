@@ -62,6 +62,9 @@ jobs:
       crates: ${{ steps.select.outputs.crates }}
       vmaf: ${{ steps.select.outputs.vmaf }}
       decode: ${{ steps.select.outputs.decode }}
+      # A changed file outside crates/ that a crate compiles in (include_str!: the sidecar's
+      # contract tests read frontend/*.ts), so rust-test runs although the `rust` filter missed it
+      included: ${{ steps.select.outputs.included }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # Stub-based, under a second: checks the apt preparation every Linux job uses (#725).
@@ -193,7 +196,7 @@ jobs:
   rust-test:
     name: Test (${{ matrix.crate }}, ${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.crates != '[]'
+    if: (needs.changes.outputs.rust == 'true' || needs.changes.outputs.included == 'true') && needs.changes.outputs.crates != '[]'
     strategy:
       fail-fast: false
       # Up to 19 crates x 3 OSes = 57 jobs. The account has 20 concurrent runners, so letting all 57
@@ -647,8 +650,10 @@ jobs:
   # ================================
   # 6. Aggregate
   # ================================
-  # Require this one check in branch protection: jobs skipped by the path filters count as
-  # success, a failed or cancelled job does not.
+  # Require this one check in branch protection. Allowlist: only `success` and `skipped` (a job the
+  # path filters left out) pass. Anything else fails, including `abandoned` -- a matrix job that
+  # never got a runner and timed out with no step run, which a failure/cancelled denylist let
+  # through (#767) -- and any result value GitHub adds later.
 
   ci-ok:
     name: CI OK
@@ -657,9 +662,13 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
-      - name: Fail if any job failed or was cancelled
+      - name: Fail unless every job succeeded or was skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          echo '${{ toJSON(needs) }}'
-          if [ '${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}' = 'true' ]; then
+          echo "$NEEDS"
+          bad=$(echo "$NEEDS" | jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | "\(.key)=\(.value.result)"')
+          if [ -n "$bad" ]; then
+            echo "::error::not every job succeeded or was skipped: ${bad//$'\n'/ }"
             exit 1
           fi

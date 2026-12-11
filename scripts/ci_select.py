@@ -10,6 +10,11 @@ Outputs (as `key=value` lines, appended to $GITHUB_OUTPUT when set):
   decode  "true" when bitvue-decode is in `crates` (rust-vvdec / rust-ffmpeg)
   fuzz    "true" when fuzz/ or a crate the fuzz targets build changed
   app     "true" when a crate the sidecar binary builds changed (desktop E2E, Electron package)
+  rust    "true" when any workspace member changed or the whole set runs (the pre-push hook's
+          clippy gate: a member without tests, e.g. bitvue-benchmarks, still needs linting)
+  included "true" when a changed file outside crates/ is compiled into a crate by `include_str!` /
+          `include_bytes!` (e.g. the sidecar's protocol contract tests read frontend/*.ts): the
+          rust-test job must run although the `rust` path filter did not match
 
 The whole set runs when the event is not a pull request (a push to main keeps a full result for
 every merged commit), or when a file every crate depends on changes (GLOBAL), or when a file
@@ -18,6 +23,7 @@ under crates/ belongs to no workspace member.
 Usage:
   ci_select.py --event pull_request --files-json '["crates/bitvue-cli/src/main.rs"]'
   FILES='[...]' ci_select.py --event pull_request --files-env FILES
+  ci_select.py --event local --files-json '["frontend/services/bridge/stream.ts"]'
   ci_select.py --self-test
 """
 from __future__ import annotations
@@ -38,6 +44,13 @@ GLOBAL = re.compile(
     r"^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|\.cargo/|test_data/"
     r"|\.github/workflows/ci\.yml|\.github/actions/|scripts/ci_select\.py)"
 )
+
+# The same for a local pre-push run: the files that change what a test sees, not what CI runs.
+LOCAL_GLOBAL = re.compile(r"^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|\.cargo/|test_data/)")
+
+# `include_str!("../x")`, `include_bytes!(concat!("../dir/", $file))`: the literal path, or the
+# literal prefix of a concat!. Paths are relative to the file that holds the macro.
+INCLUDE = re.compile(r'include_(?:str|bytes)!\(\s*(concat!\(\s*)?"([^"]+)"')
 
 # Workspace members without a rust-test job, with the reason.
 NOT_TESTED = {
@@ -77,6 +90,21 @@ class Graph:
             }
             for n, p in self.members.items()
         }
+        # Files outside a crate's own directory that the crate compiles in, and directory prefixes
+        # for concat!-built paths: path -> crates.
+        self.includes: dict[str, set[str]] = {}
+        self.include_prefixes: dict[str, set[str]] = {}
+        for n, d in self.dirs.items():
+            for rs in sorted((ROOT / d).rglob("*.rs")):
+                text = rs.read_text(encoding="utf-8", errors="replace")
+                for m in INCLUDE.finditer(text):
+                    rel = os.path.normpath(os.path.join(os.path.dirname(str(rs.relative_to(ROOT))), m.group(2)))
+                    if m.group(2).endswith("/"):
+                        rel += "/"  # a directory prefix: keep it from matching "test_data_x"
+                    if rel.startswith(d + "/"):
+                        continue  # owned by the crate already
+                    target = self.include_prefixes if m.group(1) else self.includes
+                    target.setdefault(rel, set()).add(n)
         self.fuzz_roots = {
             name
             for name, spec in fuzz_toml.get("dependencies", {}).items()
@@ -107,6 +135,14 @@ class Graph:
                 todo.extend(self.build_deps[x])
         return out
 
+    def included_by(self, path: str) -> set[str]:
+        """The crates that compile `path` in through include_str!/include_bytes!."""
+        out = set(self.includes.get(path, ()))
+        for prefix, crates in self.include_prefixes.items():
+            if path.startswith(prefix):
+                out |= crates
+        return out
+
     def owner(self, path: str) -> str | None:
         best = None
         for n, d in self.dirs.items():
@@ -117,9 +153,15 @@ class Graph:
 
 def select(graph: Graph, event: str, files: list[str]) -> dict[str, str]:
     tested = graph.tested()
-    full = event != "pull_request" or any(GLOBAL.match(f) for f in files)
+    global_files = LOCAL_GLOBAL if event == "local" else GLOBAL
+    full = event not in ("pull_request", "local") or any(global_files.match(f) for f in files)
     changed: set[str] = set()
+    included = False
     for f in files:
+        by = graph.included_by(f)
+        if by and not f.startswith("crates/"):
+            included = True
+        changed |= by
         if not f.startswith("crates/"):
             continue
         owner = graph.owner(f)
@@ -145,6 +187,8 @@ def select(graph: Graph, event: str, files: list[str]) -> dict[str, str]:
         "decode": str("bitvue-decode" in crates).lower(),
         "fuzz": str(fuzz).lower(),
         "app": str(app).lower(),
+        "rust": str(full or bool(changed)).lower(),
+        "included": str(included).lower(),
     }
 
 
@@ -239,6 +283,34 @@ def self_test(graph: Graph) -> int:
 
     r = sel(["fuzz/fuzz_targets/obu_parser.rs"])
     check("fuzz/ only: fuzz job, no crate tests", r["fuzz"] == "true" and r["crates"] == set(), str(r))
+
+    # include_str!/include_bytes! targets outside crates/ (#hook-scope): the sidecar's contract tests
+    # read the frontend's TypeScript, so a TS-only change must still run them.
+    for f in ["frontend/services/bridge/stream.ts", "bitvue-desktop/src/protocol.ts"]:
+        r = sel([f])
+        check(f"{f}: the sidecar's contract tests run", r["crates"] == {"bitvue-sidecar"}
+              and r["included"] == "true" and r["rust"] == "true", str(r))
+    check("every include target found exists", all((ROOT / p).is_file() for p in graph.includes),
+          str(sorted(p for p in graph.includes if not (ROOT / p).is_file())))
+    check("concat! include prefixes found (test_data/ fixtures)",
+          "test_data/" in graph.include_prefixes, str(graph.include_prefixes))
+    r = sel(["crates/bitvue-sidecar/src/main.rs"])
+    check("a file under crates/ is not an outside include", r["included"] == "false", str(r))
+
+    # --event local (pre-push hook)
+    r = sel([".github/workflows/ci.yml", "scripts/ci_select.py"], event="local")
+    check("local: CI-only files select nothing", r["crates"] == set() and r["rust"] == "false", str(r))
+    for f in ["Cargo.lock", "test_data/x.ivf", "rust-toolchain.toml"]:
+        r = sel([f], event="local")
+        check(f"local: {f} runs the full set", r["crates"] == tested and r["rust"] == "true", str(r))
+    r = sel(["crates/bitvue-cli/src/main.rs"], event="local")
+    check("local: a leaf crate is only itself", r["crates"] == {"bitvue-cli"}, str(r["crates"]))
+    r = sel(["frontend/services/bridge/frameAnalysis.ts"], event="local")
+    check("local: a contract TS file runs the sidecar", r["crates"] == {"bitvue-sidecar"}, str(r))
+    r = sel(["crates/bitvue-benchmarks/benches/overlay.rs"], event="local")
+    check("local: an untested member still gets linted", r["rust"] == "true", str(r))
+    r = sel(["docs/USER_MANUAL.md"], event="local")
+    check("local: docs only, nothing", r["crates"] == set() and r["rust"] == "false", str(r))
 
     # build-electron-app.yml has a static `paths` list (a workflow-level filter cannot call this
     # script); it must name exactly the crates the sidecar builds.

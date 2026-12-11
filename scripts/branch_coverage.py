@@ -7,6 +7,7 @@ Needs the nightly toolchain with llvm-tools (`--branch` is unstable). cargo-llvm
 with the new cargo build-dir layout (test binaries under target/llvm-cov-target/debug/build/<pkg>/<hash>/out/),
 so this runs the tests through it with --no-report and calls llvm-cov directly.
 Test code is excluded: everything after a file's first `#[cfg(test)]`, and tests.rs / *_tests.rs / test_support.rs.
+Leaves <target dir>/llvm-cov-target/<crate>.profdata and <crate>.bins.json for function_coverage.py.
 """
 import glob, json, os, re, subprocess, sys, time
 
@@ -18,23 +19,39 @@ os.chdir(root)
 def run(cmd, **kw):
     return subprocess.run(cmd, check=True, capture_output=True, text=True, **kw).stdout
 
+# cargo-llvm-cov builds under <target dir>/llvm-cov-target, and the target dir follows
+# CARGO_TARGET_DIR, so read it from cargo instead of assuming ./target (#816).
+meta = json.loads(run(["cargo", "metadata", "--format-version", "1", "--no-deps"]))
+cov = os.path.join(meta["target_directory"], "llvm-cov-target")
+pkg = next((p for p in meta["packages"] if p["name"] == crate), None)
+if pkg is None:
+    sys.exit(f"{crate}: not a workspace member")
+kinds = {k for t in pkg["targets"] for k in t["kind"]}
+# The crate's own unit tests (lib and/or bin) and its integration tests; asking for a target kind
+# the crate lacks (--lib on a binary-only crate) is an error, so pick from the manifest (#816).
+targets = (["--lib"] if "lib" in kinds else []) + (["--bins"] if "bin" in kinds else []) + ["--tests"]
+
 run(["cargo", "+nightly", "llvm-cov", "clean", "--workspace"])
 started = time.time()
-for targets in (["--lib", "--tests"], ["--bins", "--tests"]):  # binary-only crates have no --lib
-    if subprocess.run(["cargo", "+nightly", "llvm-cov", "--branch", "-p", crate, *targets, "--no-report"],
-                      capture_output=True, text=True).returncode == 0:
-        break
-else:
-    sys.exit(f"{crate}: tests did not build or pass")
+done = subprocess.run(["cargo", "+nightly", "llvm-cov", "--branch", "-p", crate, *targets, "--no-report"],
+                      capture_output=True, text=True)
+if done.returncode != 0:
+    # A failing test is a result to look at, not a reason to try other targets (#816).
+    tail = (done.stderr + done.stdout).splitlines()[-60:]  # failures list is in stdout
+    sys.exit("\n".join(tail) + f"\n{crate}: tests did not build or pass ({' '.join(targets)})")
 tools = run(["rustc", "+nightly", "--print", "sysroot"]).strip() + "/lib/rustlib/aarch64-apple-darwin/bin"
 tools = tools if os.path.isdir(tools) else glob.glob(run(["rustc", "+nightly", "--print", "sysroot"]).strip() + "/lib/rustlib/*/bin")[0]
-prof = f"/tmp/{crate}.profdata"
-run([f"{tools}/llvm-profdata", "merge", "-o", prof] + glob.glob("target/llvm-cov-target/*.profraw"))
-bins = [p for p in glob.glob(f"target/llvm-cov-target/debug/build/{crate}/*/out/*")
+# Next to the build, not /tmp: worktrees measuring at the same time each have their own (#816).
+prof = os.path.join(cov, f"{crate}.profdata")
+run([f"{tools}/llvm-profdata", "merge", "-o", prof] + glob.glob(os.path.join(cov, "*.profraw")))
+bins = [p for p in glob.glob(os.path.join(cov, f"debug/build/{crate}/*/out/*"))
         if os.access(p, os.X_OK) and not re.search(r"\.(o|d|rmeta|rlib|dylib|so)$", p) and os.path.isfile(p)
         and os.path.getmtime(p) >= started - 1]  # `clean` keeps old binaries in the new build-dir layout
 if not bins:
     sys.exit("no test binaries found")
+# function_coverage.py reads exactly these binaries, not every older one left in the build dir.
+with open(os.path.join(cov, f"{crate}.bins.json"), "w") as fh:
+    json.dump(bins, fh)
 # One export per binary: a combined multi-object export does not add up the counts per file. The merged
 # profile gives every binary the counts of all runs, so take the per-branch maximum over the binaries.
 merged = {}  # path -> {(l1, c1, l2, c2): [true_count, false_count]}
