@@ -831,4 +831,545 @@ mod tests {
         );
         assert_eq!(response.error.unwrap().code, WireErrorCode::Cancelled);
     }
+
+    use crate::test_support::{open_fixture_bytes, AV1_IVF_FIXTURE};
+    use proptest::prelude::*;
+
+    const NO_WORKSPACE: &str = "no compare workspace -- call create_compare_workspace first";
+    const NO_ALIGNED: &str = "no aligned stream B frame for this stream A frame";
+    const FIXTURE_194X72: &[u8] = include_bytes!("../../../test_data/av1_aomenc_194x72.ivf");
+
+    fn req(method: &str, params: serde_json::Value) -> Request {
+        Request {
+            id: 77,
+            method: method.to_string(),
+            params,
+        }
+    }
+
+    /// An IVF whose packets are the fixture's frames `frames[i]`, stamped with `pts[i]`.
+    fn ivf_with_pts(pts: &[u64], frames: &[usize]) -> Vec<u8> {
+        let (_hdr, packets) = bitvue_av1_codec::ivf::parse_ivf_frames(AV1_IVF_FIXTURE).unwrap();
+        let mut out = AV1_IVF_FIXTURE[..32].to_vec();
+        out[24..28].copy_from_slice(&(frames.len() as u32).to_le_bytes());
+        for (&p, &i) in pts.iter().zip(frames) {
+            let data = &packets[i].data;
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&p.to_le_bytes());
+            out.extend_from_slice(data);
+        }
+        out
+    }
+
+    /// The fixture's first `n` frames, pts 0..n.
+    fn first_frames(n: usize) -> Vec<u8> {
+        let idx: Vec<usize> = (0..n).collect();
+        let pts: Vec<u64> = (0..n as u64).collect();
+        ivf_with_pts(&pts, &idx)
+    }
+
+    /// Opens and indexes `a` and `b`, then builds the workspace; returns its summary.
+    fn workspace_of(core: &Core, slot: &CompareSlot, a: &[u8], b: &[u8]) -> serde_json::Value {
+        open_fixture_bytes(core, "A", a);
+        open_fixture_bytes(core, "B", b);
+        for stream in ["A", "B"] {
+            let response = crate::dispatch(
+                core,
+                &req("index_stream", serde_json::json!({ "stream": stream })),
+            );
+            assert!(response.ok, "{response:?}");
+        }
+        let response = create_compare_workspace(core, slot, &req("c", serde_json::json!({})));
+        assert!(response.ok, "{response:?}");
+        response.result.unwrap()
+    }
+
+    fn aligned(slot: &CompareSlot, index: usize) -> serde_json::Value {
+        let response = get_aligned_frame(
+            slot,
+            &req("g", serde_json::json!({ "stream_a_frame_idx": index })),
+        );
+        assert!(response.ok, "{response:?}");
+        response.result.unwrap()
+    }
+
+    fn diff(core: &Core, slot: &CompareSlot, index: usize, mode: &str) -> Response {
+        get_diff_frame(
+            core,
+            slot,
+            &req(
+                "d",
+                serde_json::json!({ "stream_a_frame_idx": index, "mode": mode }),
+            ),
+        )
+    }
+
+    fn first_diff(core: &Core, slot: &CompareSlot) -> Response {
+        find_first_diff_frame(
+            core,
+            slot,
+            &req("f", serde_json::json!({})),
+            &AtomicBool::new(false),
+        )
+    }
+
+    fn failure(response: Response) -> (WireErrorCode, String) {
+        assert!(!response.ok, "expected a failure: {response:?}");
+        let error = response.error.unwrap();
+        (error.code, error.message)
+    }
+
+    fn set_offset(slot: &CompareSlot, offset: i32) {
+        let response = set_manual_offset(slot, &req("o", serde_json::json!({ "offset": offset })));
+        assert!(response.ok, "{response:?}");
+    }
+
+    /// Exact `destride_luma` model: row `r` is `bytes[r*stride .. r*stride+width]`; the padding
+    /// (filled with a sentinel no real pixel uses) never leaks into the output.
+    fn strided(width: usize, height: usize, stride: usize) -> (Vec<u8>, Vec<u8>) {
+        let pixel = |r: usize, c: usize| ((r * 31 + c * 7) % 200) as u8;
+        let mut bytes = vec![0xEE; stride * height];
+        let mut tight = Vec::new();
+        for r in 0..height {
+            for c in 0..width {
+                bytes[r * stride + c] = pixel(r, c);
+                tight.push(pixel(r, c));
+            }
+        }
+        (bytes, tight)
+    }
+
+    #[test]
+    fn destride_luma_drops_exactly_the_row_padding() {
+        for (width, height, stride) in [(1, 1, 1), (3, 2, 3), (3, 2, 4), (2, 3, 7), (5, 0, 8)] {
+            let (bytes, tight) = strided(width, height, stride);
+            let out = destride_luma(&bytes, stride, width as u32, height as u32);
+            assert_eq!(out, tight, "{width}x{height} stride {stride}");
+            assert!(!out.contains(&0xEE));
+        }
+        // The last row needs only `width` bytes, not a whole stride.
+        let (mut bytes, tight) = strided(4, 3, 6);
+        bytes.truncate(2 * 6 + 4);
+        assert_eq!(destride_luma(&bytes, 6, 4, 3), tight);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(256))]
+        #[test]
+        fn destride_luma_matches_the_row_model(
+            width in 1usize..24,
+            height in 0usize..12,
+            pad in 0usize..9,
+        ) {
+            let stride = width + pad;
+            let (bytes, tight) = strided(width, height, stride);
+            let out = destride_luma(&bytes, stride, width as u32, height as u32);
+            prop_assert_eq!(out.len(), width * height);
+            prop_assert_eq!(out, tight);
+        }
+    }
+
+    /// Stream A's index is required before stream B's: with A unindexed and B a non-AV1 stream,
+    /// the answer is A's message, and nothing is stored.
+    #[test]
+    fn create_compare_workspace_reports_the_first_missing_index_and_stores_nothing() {
+        let slot = fresh_compare_state();
+        let (code, message) = failure(create_compare_workspace(
+            &Core::new(),
+            &slot,
+            &req("c", serde_json::json!({})),
+        ));
+        assert_eq!(code, WireErrorCode::NotFound);
+        assert_eq!(
+            message,
+            "No units indexed for this stream -- has index_stream run?"
+        );
+
+        let core = Core::new();
+        open_fixture_bytes(&core, "A", &first_frames(3));
+        let response = crate::dispatch(
+            &core,
+            &req("index_stream", serde_json::json!({"stream": "A"})),
+        );
+        assert!(response.ok, "{response:?}");
+        let (code, message) = failure(create_compare_workspace(
+            &core,
+            &slot,
+            &req("c", serde_json::json!({})),
+        ));
+        assert_eq!(code, WireErrorCode::NotFound);
+        assert_eq!(
+            message,
+            "No units indexed for this stream -- has index_stream run?"
+        );
+        assert!(slot.lock().unwrap().is_none());
+    }
+
+    /// A new workspace replaces the old one, offset and sync mode included.
+    #[test]
+    fn create_compare_workspace_replaces_the_previous_workspace() {
+        let core = Core::new();
+        let slot = fresh_compare_state();
+        let stream = first_frames(4);
+        workspace_of(&core, &slot, &stream, &stream);
+        set_offset(&slot, 2);
+        let response = set_sync_mode(&slot, &req("s", serde_json::json!({"mode": "Full"})));
+        assert!(response.ok, "{response:?}");
+
+        let summary = workspace_of(&core, &slot, &stream, &first_frames(3));
+        assert_eq!(summary["total_frames"], 4);
+        assert_eq!(summary["manual_offset"], 0);
+        assert_eq!(summary["sync_mode"], "Off");
+        let guard = slot.lock().unwrap();
+        let workspace = guard.as_ref().unwrap();
+        assert_eq!(workspace.manual_offset(), 0);
+        assert_eq!(workspace.sync_mode(), SyncMode::Off);
+    }
+
+    /// Every workspace command checks its params before looking for a workspace, and without
+    /// one answers `NOT_FOUND` with the same message, storing nothing.
+    #[test]
+    fn workspace_commands_check_params_then_need_a_workspace() {
+        let core = Core::new();
+        let slot = fresh_compare_state();
+        type Call<'a> = (
+            &'static str,
+            Box<dyn Fn(serde_json::Value) -> Response + 'a>,
+        );
+        let calls: Vec<Call> = vec![
+            (
+                "get_aligned_frame",
+                Box::new(|p| get_aligned_frame(&slot, &req("x", p))),
+            ),
+            (
+                "set_sync_mode",
+                Box::new(|p| set_sync_mode(&slot, &req("x", p))),
+            ),
+            (
+                "set_manual_offset",
+                Box::new(|p| set_manual_offset(&slot, &req("x", p))),
+            ),
+            (
+                "get_diff_frame",
+                Box::new(|p| get_diff_frame(&core, &slot, &req("x", p))),
+            ),
+        ];
+        let good = [
+            serde_json::json!({"stream_a_frame_idx": 0}),
+            serde_json::json!({"mode": "Playhead"}),
+            serde_json::json!({"offset": -3}),
+            serde_json::json!({"stream_a_frame_idx": 0, "mode": "signed"}),
+        ];
+        let bad = [
+            vec![
+                serde_json::json!({}),
+                serde_json::json!({"stream_a_frame_idx": -1}),
+                serde_json::json!({"stream_a_frame_idx": "0"}),
+            ],
+            vec![
+                serde_json::json!({"mode": "playhead"}),
+                serde_json::json!({"mode": "On"}),
+                serde_json::json!({}),
+            ],
+            vec![
+                serde_json::json!({"offset": 2_147_483_648u64}),
+                serde_json::json!({"offset": -2_147_483_649i64}),
+                serde_json::json!({"offset": 1.5}),
+            ],
+            vec![
+                serde_json::json!({"stream_a_frame_idx": 0, "mode": "Abs"}),
+                serde_json::json!({"stream_a_frame_idx": 0}),
+                serde_json::json!({"mode": "abs"}),
+            ],
+        ];
+        for (((name, call), good), bad) in calls.iter().zip(good).zip(bad) {
+            for params in bad {
+                let (code, _) = failure(call(params.clone()));
+                assert_eq!(code, WireErrorCode::InvalidData, "{name} {params}");
+            }
+            assert_eq!(
+                failure(call(good)),
+                (WireErrorCode::NotFound, NO_WORKSPACE.to_string()),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            failure(reset_offset(&slot, &req("r", serde_json::json!({})))),
+            (WireErrorCode::NotFound, NO_WORKSPACE.to_string())
+        );
+        assert_eq!(
+            failure(first_diff(&core, &slot)),
+            (WireErrorCode::NotFound, NO_WORKSPACE.to_string())
+        );
+        assert!(slot.lock().unwrap().is_none());
+    }
+
+    /// Boundary values of the offset round-trip through the wire and the workspace, and
+    /// rejected params leave the stored offset and mode alone.
+    #[test]
+    fn offsets_and_modes_round_trip_and_bad_params_change_nothing() {
+        let core = Core::new();
+        let slot = fresh_compare_state();
+        let stream = first_frames(2);
+        workspace_of(&core, &slot, &stream, &stream);
+        for offset in [i32::MIN, -1, 0, 1, i32::MAX] {
+            let response =
+                set_manual_offset(&slot, &req("o", serde_json::json!({ "offset": offset })));
+            assert_eq!(response.result.unwrap()["manual_offset"], offset);
+            assert_eq!(
+                slot.lock().unwrap().as_ref().unwrap().manual_offset(),
+                offset
+            );
+        }
+        for (mode, expected) in [
+            ("Off", SyncMode::Off),
+            ("Full", SyncMode::Full),
+            ("Playhead", SyncMode::Playhead),
+        ] {
+            let response = set_sync_mode(&slot, &req("s", serde_json::json!({ "mode": mode })));
+            assert_eq!(response.result.unwrap()["sync_mode"], mode);
+            assert_eq!(slot.lock().unwrap().as_ref().unwrap().sync_mode(), expected);
+        }
+        failure(set_manual_offset(
+            &slot,
+            &req("o", serde_json::json!({"offset": "7"})),
+        ));
+        failure(set_sync_mode(
+            &slot,
+            &req("s", serde_json::json!({"mode": "full"})),
+        ));
+        let guard = slot.lock().unwrap();
+        let workspace = guard.as_ref().unwrap();
+        assert_eq!(workspace.manual_offset(), i32::MAX);
+        assert_eq!(workspace.sync_mode(), SyncMode::Playhead);
+        drop(guard);
+        let response = reset_offset(&slot, &req("r", serde_json::json!({})));
+        assert_eq!(response.result.unwrap()["manual_offset"], 0);
+        assert_eq!(slot.lock().unwrap().as_ref().unwrap().manual_offset(), 0);
+    }
+
+    /// Metamorphic: on identical streams, a forward offset `k` shifts the pairing by `k`, and
+    /// frames past the end have no partner (`null`, not an error).
+    #[test]
+    fn a_forward_offset_shifts_the_pairing() {
+        let core = Core::new();
+        let slot = fresh_compare_state();
+        let stream = first_frames(6);
+        workspace_of(&core, &slot, &stream, &stream);
+        let base: Vec<serde_json::Value> = (0..8).map(|i| aligned(&slot, i)).collect();
+        for (i, pair) in base.iter().enumerate().take(6) {
+            assert_eq!(
+                *pair,
+                serde_json::json!({"stream_b_frame_idx": i, "quality": "Exact"})
+            );
+        }
+        let none = serde_json::json!({"stream_b_frame_idx": null, "quality": null});
+        assert_eq!(base[6], none);
+        for k in 0..4usize {
+            set_offset(&slot, k as i32);
+            for i in 0..6 {
+                let expected = if i + k < 6 {
+                    base[i + k].clone()
+                } else {
+                    none.clone()
+                };
+                assert_eq!(aligned(&slot, i), expected, "offset {k} frame {i}");
+            }
+        }
+    }
+
+    /// Independent oracle for the half-res heatmap: decode both frames, average each 2x2 block
+    /// of `a - b` (or `|a - b|`), compare every cell.
+    fn oracle(a: usize, b: usize, signed: bool, stream: &[u8]) -> (u64, u64, Vec<f32>) {
+        let fa = decode_bridge::get_decoded_frame_yuv(stream, a).unwrap();
+        let fb = decode_bridge::get_decoded_frame_yuv(stream, b).unwrap();
+        let (w, h) = (fa.descriptor.width as usize, fa.descriptor.height as usize);
+        let luma = |f: &decode_bridge::DecodedYuvFrame, x: usize, y: usize| {
+            f.bytes[y * f.descriptor.y_stride + x] as f32
+        };
+        let (hw, hh) = (w.div_ceil(2), h.div_ceil(2));
+        let mut cells = Vec::new();
+        for cy in 0..hh {
+            for cx in 0..hw {
+                let mut sum = 0.0f32;
+                let mut count = 0;
+                for y in 2 * cy..(2 * cy + 2).min(h) {
+                    for x in 2 * cx..(2 * cx + 2).min(w) {
+                        let d = luma(&fa, x, y) - luma(&fb, x, y);
+                        sum += if signed { d } else { d.abs() };
+                        count += 1;
+                    }
+                }
+                cells.push(sum / count as f32);
+            }
+        }
+        (hw as u64, hh as u64, cells)
+    }
+
+    fn heatmap_values(result: &serde_json::Value) -> Vec<f32> {
+        result["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap() as f32)
+            .collect()
+    }
+
+    /// Differential and metamorphic: A frame 0 against B frame 1 (offset +1) matches the
+    /// oracle in both modes; A frame 1 against B frame 0 (offset -1) is its exact negation in
+    /// signed mode and the same in abs mode; min/max are the extremes of the cells.
+    #[test]
+    fn get_diff_frame_matches_an_independent_heatmap_and_negates_when_swapped() {
+        let core = Core::new();
+        let slot = fresh_compare_state();
+        let stream = first_frames(3);
+        workspace_of(&core, &slot, &stream, &stream);
+
+        set_offset(&slot, 1);
+        let forward: Vec<serde_json::Value> = ["abs", "signed"]
+            .iter()
+            .map(|mode| diff(&core, &slot, 0, mode).result.unwrap())
+            .collect();
+        set_offset(&slot, -1);
+        let backward: Vec<serde_json::Value> = ["abs", "signed"]
+            .iter()
+            .map(|mode| diff(&core, &slot, 1, mode).result.unwrap())
+            .collect();
+
+        for (result, signed) in [(&forward[0], false), (&forward[1], true)] {
+            let (hw, hh, cells) = oracle(0, 1, signed, &stream);
+            assert_eq!(result["heatmap_width"], hw);
+            assert_eq!(result["heatmap_height"], hh);
+            assert_eq!(result["mode"], if signed { "signed" } else { "abs" });
+            let values = heatmap_values(result);
+            assert_eq!(values, cells);
+            let max = cells.iter().copied().fold(f32::MIN, f32::max);
+            let min = cells.iter().copied().fold(f32::MAX, f32::min);
+            assert_eq!(result["max_value"].as_f64().unwrap() as f32, max);
+            assert_eq!(result["min_value"].as_f64().unwrap() as f32, min);
+            assert!(max > 0.0, "frames 0 and 1 differ");
+        }
+        assert_eq!(heatmap_values(&backward[0]), heatmap_values(&forward[0]));
+        let negated: Vec<f32> = heatmap_values(&forward[1]).iter().map(|v| -v).collect();
+        assert_eq!(heatmap_values(&backward[1]), negated);
+    }
+
+    /// Diff is refused with the workspace's own reason when it is disabled -- for a resolution
+    /// mismatch and for low alignment confidence -- even for a frame that does have a partner,
+    /// and the scan stops at the first frame with the same answer.
+    #[test]
+    fn a_disabled_workspace_refuses_diff_with_its_reason() {
+        let cases = [
+            (
+                first_frames(2),
+                FIXTURE_194X72.to_vec(),
+                "Resolution mismatch: 320x240 vs 194x72 (138% difference)",
+            ),
+            (
+                first_frames(4),
+                first_frames(6),
+                "Low alignment confidence: PTS Nearest method, 33.3% gaps",
+            ),
+        ];
+        for (a, b, reason) in cases {
+            let core = Core::new();
+            let slot = fresh_compare_state();
+            let summary = workspace_of(&core, &slot, &a, &b);
+            assert_eq!(summary["diff_enabled"], false);
+            assert_eq!(summary["disable_reason"], reason);
+            assert_eq!(aligned(&slot, 0)["stream_b_frame_idx"], 0);
+            for mode in ["abs", "signed", "metric"] {
+                assert_eq!(
+                    failure(diff(&core, &slot, 0, mode)),
+                    (WireErrorCode::InvalidData, reason.to_string())
+                );
+            }
+            assert_eq!(
+                failure(first_diff(&core, &slot)),
+                (WireErrorCode::InvalidData, reason.to_string())
+            );
+        }
+    }
+
+    /// A frame with no partner is a `FRAME_NOT_FOUND` for one diff but only a skipped frame for
+    /// the scan, which keeps going: B lacks pts 3, so A frame 3 is skipped and A frame 4 (paired
+    /// with B frame 3, which holds the fixture's frame 3) is the first diff, after 4 checks.
+    #[test]
+    fn the_scan_skips_frames_without_a_partner_and_counts_only_checked_ones() {
+        let core = Core::new();
+        let slot = fresh_compare_state();
+        let a = first_frames(6);
+        let b = ivf_with_pts(&[0, 1, 2, 4, 5], &[0, 1, 2, 3, 4]);
+        let summary = workspace_of(&core, &slot, &a, &b);
+        assert_eq!(summary["diff_enabled"], true);
+        assert_eq!(
+            aligned(&slot, 3)["stream_b_frame_idx"],
+            serde_json::Value::Null
+        );
+        assert_eq!(
+            failure(diff(&core, &slot, 3, "abs")),
+            (WireErrorCode::FrameNotFound, NO_ALIGNED.to_string())
+        );
+        assert_eq!(
+            diff(&core, &slot, 2, "abs").result.unwrap()["max_value"],
+            0.0
+        );
+        let response = first_diff(&core, &slot);
+        assert_eq!(
+            response.result.unwrap(),
+            serde_json::json!({"frame_index": 4, "total_checked": 4})
+        );
+
+        // Same content, B one frame shorter: the trailing A frame is skipped, nothing differs.
+        let core = Core::new();
+        let slot = fresh_compare_state();
+        let summary = workspace_of(&core, &slot, &first_frames(4), &first_frames(5));
+        assert_eq!(summary["total_frames"], 5);
+        assert_eq!(
+            first_diff(&core, &slot).result.unwrap(),
+            serde_json::json!({"frame_index": null, "total_checked": 4})
+        );
+    }
+
+    /// Error injection: a frame that fails to decode is a `FRAME_NOT_FOUND` carrying the decode
+    /// error, and the scan stops there instead of skipping it like a missing partner.
+    #[test]
+    fn a_decode_failure_is_reported_and_stops_the_scan() {
+        let core = Core::new();
+        let slot = fresh_compare_state();
+        let stream = crate::test_support::stream_with_an_undecodable_frame();
+        let summary = workspace_of(&core, &slot, &stream, &stream);
+        assert_eq!(summary["total_frames"], 2);
+        assert!(diff(&core, &slot, 0, "abs").ok);
+        let decode_error = (
+            WireErrorCode::FrameNotFound,
+            "decode send: Decode failed: Invalid argument".to_string(),
+        );
+        assert_eq!(failure(diff(&core, &slot, 1, "abs")), decode_error);
+        assert_eq!(failure(first_diff(&core, &slot)), decode_error);
+    }
+
+    /// The exact-resolution guard: a workspace that considers the pair compatible while the open
+    /// streams' sizes differ gets a clean `INVALID_DATA` naming both sizes, not the heatmap's
+    /// length assertion.
+    #[test]
+    fn diff_needs_an_exact_resolution_match_even_when_the_workspace_allows_it() {
+        let core = Core::new();
+        let slot = fresh_compare_state();
+        workspace_of(&core, &slot, &first_frames(2), FIXTURE_194X72);
+        // Pair A with itself so the alignment is exact; only the open B stream's size differs.
+        let index_a = bitvue_indexer::build_frame_index_map(&core, StreamId::A).unwrap();
+        let workspace = CompareWorkspace::new(index_a.clone(), index_a, (320, 240), (320, 240));
+        assert!(workspace.is_diff_enabled());
+        *slot.lock().unwrap() = Some(workspace);
+        let expected = (
+            WireErrorCode::InvalidData,
+            "diff frame requires an exact resolution match (A=320x240, B=194x72) -- small \
+             tolerance-based resolution differences aren't supported by this pass"
+                .to_string(),
+        );
+        assert_eq!(aligned(&slot, 0)["stream_b_frame_idx"], 0);
+        assert_eq!(failure(diff(&core, &slot, 0, "abs")), expected);
+        assert_eq!(failure(first_diff(&core, &slot)), expected);
+    }
 }
