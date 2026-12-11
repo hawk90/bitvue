@@ -41,21 +41,43 @@ vi.mock("@/contexts/CompareContext", () => ({
   }),
 }));
 
-const { openStream, closeStream, selectFrame, showOpenDialog } = vi.hoisted(
-  () => ({
+const { openStream, closeStream, selectFrame, showOpenDialog, indexStream } =
+  vi.hoisted(() => ({
     openStream: vi.fn(),
     closeStream: vi.fn(),
     selectFrame: vi.fn(),
     showOpenDialog: vi.fn(),
-  }),
-);
+    indexStream: vi.fn(),
+  }));
 
-vi.mock("@/services/electronBridgeService", () => ({
+// The bridge calls are mocked; pure helpers such as `diagnosticMessage` stay real.
+vi.mock("@/services/electronBridgeService", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/services/electronBridgeService")
+  >()),
   openStream,
   closeStream,
   selectFrame,
   showOpenDialog,
+  indexStream,
 }));
+
+/** A `DiagnosticAdded` event the way the sidecar writes it (`command_support.rs`
+ *  `event_to_json`): the diagnostic is an object, not a string. */
+const diagnosticEvent = (message: string) => ({
+  type: "DiagnosticAdded",
+  diagnostic: {
+    id: 1,
+    severity: "Error",
+    message,
+    category: "Container",
+    offset_bytes: 0,
+    timestamp_ms: 0,
+    frame_index: null,
+    count: 1,
+    impact_score: 100,
+  },
+});
 
 describe("useAppFileOperations", () => {
   const onError = vi.fn();
@@ -290,6 +312,82 @@ describe("useAppFileOperations", () => {
         "Failed to Close File",
         "sidecar exited",
       );
+    });
+  });
+
+  describe("handleOpenDependentFile", () => {
+    // `clearAllMocks` keeps queued once-values; drop them so one test cannot feed the next.
+    beforeEach(() => {
+      openStream.mockReset();
+      showOpenDialog.mockReset();
+      indexStream.mockReset();
+    });
+
+    /** Opens stream A for real (through the mocked bridge) so the dependent open's precondition
+     *  holds, then picks `pathB` in the second dialog. */
+    async function openAThenB(
+      pathB: string,
+      openB: { success: boolean; error?: string },
+    ) {
+      showOpenDialog
+        .mockResolvedValueOnce("/tmp/a.ivf")
+        .mockResolvedValueOnce(pathB);
+      openStream
+        .mockResolvedValueOnce({
+          success: true,
+          path: "/tmp/a.ivf",
+          events: [],
+          error: undefined,
+        })
+        .mockResolvedValueOnce({ path: pathB, events: [], ...openB });
+      const hook = renderHook(() =>
+        useAppFileOperations({ onError, onCodecChange }),
+      );
+      await act(async () => {
+        await hook.result.current.handleOpenFile();
+      });
+      await waitFor(() =>
+        expect(hook.result.current.fileInfo?.success).toBe(true),
+      );
+      await act(async () => {
+        await hook.result.current.handleOpenDependentFile();
+      });
+      return hook.result;
+    }
+
+    it("shows the message of a diagnostic from indexing stream B, not [object Object] (#745)", async () => {
+      indexStream.mockResolvedValue([
+        diagnosticEvent("unsupported container: not IVF"),
+      ]);
+
+      const result = await openAThenB("/tmp/b.ivf", { success: true });
+
+      expect(result.current.openError).toBe("unsupported container: not IVF");
+      expect(mockCreateWorkspace).not.toHaveBeenCalled();
+    });
+
+    it("shows stream B's open error and does not index it", async () => {
+      const result = await openAThenB("/tmp/b.ivf", {
+        success: false,
+        error: "Failed to open file: No such file or directory (os error 2)",
+      });
+
+      expect(result.current.openError).toBe(
+        "Failed to open file: No such file or directory (os error 2)",
+      );
+      expect(indexStream).not.toHaveBeenCalled();
+      expect(mockCreateWorkspace).not.toHaveBeenCalled();
+    });
+
+    it("creates the compare workspace when B opens and indexes cleanly", async () => {
+      indexStream.mockResolvedValue([{ type: "ModelUpdated", stream: "B" }]);
+
+      const result = await openAThenB("/tmp/b.ivf", { success: true });
+
+      expect(openStream).toHaveBeenLastCalledWith("B", "/tmp/b.ivf");
+      expect(indexStream).toHaveBeenCalledWith("B");
+      expect(mockCreateWorkspace).toHaveBeenCalledTimes(1);
+      expect(result.current.openError).toBeNull();
     });
   });
 });

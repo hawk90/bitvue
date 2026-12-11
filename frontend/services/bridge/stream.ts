@@ -111,7 +111,7 @@ export async function openStream(
     success: !diagnostic,
     path,
     events,
-    error: diagnostic ? String(diagnostic.diagnostic) : undefined,
+    error: diagnostic ? diagnosticMessage(diagnostic) : undefined,
   };
 }
 
@@ -150,6 +150,19 @@ export interface BridgeDiagnostic {
   frame_index: number | null;
   count: number;
   impact_score: number;
+}
+
+/** The text to show for a `DiagnosticAdded` event: its diagnostic's `message`. The sidecar sends
+ *  the diagnostic as an object (`BridgeDiagnostic`), so turning it into a string directly gives
+ *  "[object Object]" (#745). An event without a usable message gets a fixed fallback rather than
+ *  an empty dialog. */
+export function diagnosticMessage(event: BridgeEvent): string {
+  const diagnostic = event.diagnostic;
+  if (diagnostic != null && typeof diagnostic === "object") {
+    const message = (diagnostic as { message?: unknown }).message;
+    if (typeof message === "string" && message.trim() !== "") return message;
+  }
+  return "Unknown error (the sidecar reported a diagnostic without a message)";
 }
 
 /** Pulls the real, structured diagnostics out of a `BridgeEvent[]` (e.g. `indexStream`'s
