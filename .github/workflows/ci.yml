@@ -57,6 +57,9 @@ jobs:
       desktop: ${{ steps.filter.outputs.desktop }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # Stub-based, under a second: checks the apt preparation every Linux job uses (#725).
+      - name: apt-sources self-test
+        run: bash .github/actions/apt-sources/apt-sources.test.sh
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
         id: filter
         with:
@@ -245,9 +248,12 @@ jobs:
         with:
           shared-key: vmaf-${{ matrix.os }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Prepare apt (Linux)
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/apt-sources
       - name: Build tools (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y meson ninja-build nasm xxd build-essential
+        run: sudo apt-get install -y meson ninja-build nasm xxd build-essential
       - name: Build tools (macOS)
         if: runner.os == 'macOS'
         run: brew install meson ninja
@@ -441,8 +447,9 @@ jobs:
         with:
           tool: cargo-llvm-cov
 
+      - uses: ./.github/actions/apt-sources
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libdav1d-dev pkg-config
+        run: sudo apt-get install -y libdav1d-dev pkg-config
 
       # Use a short CARGO_TARGET_DIR (/tmp/t; the runner cannot create /t) and a per-crate approach to stay under
       # the Linux ARG_MAX limit (131072 bytes).  Each crate is measured
@@ -621,10 +628,9 @@ jobs:
         with:
           shared-key: docs
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/apt-sources
       - name: Install native dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libdav1d-dev pkg-config
+        run: sudo apt-get install -y libdav1d-dev pkg-config
       - name: Build documentation
         # Not `--all-features`: the optional `ffmpeg` feature needs FFmpeg headers/libs (built and
         # tested by the rust-ffmpeg job) and `vmaf` is built and tested by the rust-vmaf job.
