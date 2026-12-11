@@ -563,4 +563,78 @@ mod tests {
         let p = read_reference_frame(&session, 0).unwrap();
         assert_eq!((p.width, p.height, p.y.clone()), (1, 1, vec![8]));
     }
+
+    /// Writes one semi-planar frame: Y, then one interleaved chroma plane with U first (NV12) or V
+    /// first (NV21). Samples are little-endian 16-bit when `bitdepth > 8`.
+    fn semi_planar_session(
+        (width, height): (u32, u32),
+        format: YuvFormat,
+        bitdepth: u8,
+        (y, u, v): (&[u16], &[u16], &[u16]),
+    ) -> (tempfile::NamedTempFile, Session) {
+        let mut samples = y.to_vec();
+        for (&cb, &cr) in u.iter().zip(v) {
+            match format {
+                YuvFormat::Nv12 => samples.extend([cb, cr]),
+                _ => samples.extend([cr, cb]),
+            }
+        }
+        let bytes: Vec<u8> = if bitdepth > 8 {
+            samples.iter().flat_map(|s| s.to_le_bytes()).collect()
+        } else {
+            samples.iter().map(|&s| s as u8).collect()
+        };
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(&bytes).unwrap();
+        let session = super::super::load(LoadParams {
+            path: file.path().to_str().unwrap().to_string(),
+            width,
+            height,
+            format,
+            bitdepth,
+            picture_offset: 0,
+            crop: None,
+        })
+        .unwrap();
+        assert_eq!(
+            session.frame_size,
+            bytes.len(),
+            "fixture is exactly one frame"
+        );
+        (file, session)
+    }
+
+    #[test]
+    fn nv21_takes_v_from_the_first_sample_of_each_pair() {
+        // Every chroma sample distinct, so a swapped pair or a shifted index lands on a wrong value.
+        let y: Vec<u16> = (0..24).collect();
+        let u: Vec<u16> = (100..106).collect();
+        let v: Vec<u16> = (200..206).collect();
+        for format in [YuvFormat::Nv12, YuvFormat::Nv21] {
+            let (_file, session) = semi_planar_session((6, 4), format, 8, (&y, &u, &v));
+            let p = read_reference_frame(&session, 0).unwrap();
+            assert_eq!(p.y, (0..24).collect::<Vec<u8>>(), "{format:?}");
+            assert_eq!(p.u, (100..106).collect::<Vec<u8>>(), "{format:?}");
+            assert_eq!(p.v, (200..206).collect::<Vec<u8>>(), "{format:?}");
+        }
+    }
+
+    #[test]
+    fn semi_planar_10bit_odd_size_pairs_samples_not_bytes() {
+        // 5x3 4:2:0 has 3x2 chroma (rounded up). 10-bit values above 255 put a non-zero high byte in
+        // every sample, so pairing bytes instead of 16-bit samples, or dropping the high byte, shows.
+        let y: Vec<u16> = (0..15).map(|i| 1000 + i).collect();
+        let u: Vec<u16> = (0..6).map(|i| 300 + i).collect();
+        let v: Vec<u16> = (0..6).map(|i| 700 + i).collect();
+        for format in [YuvFormat::Nv12, YuvFormat::Nv21] {
+            let (_file, session) = semi_planar_session((5, 3), format, 10, (&y, &u, &v));
+            let p = read_reference_frame16(&session, 0).unwrap();
+            assert_eq!((p.chroma_width, p.chroma_height), (3, 2), "{format:?}");
+            assert_eq!(
+                (p.y.as_slice(), p.u.as_slice(), p.v.as_slice()),
+                (&y[..], &u[..], &v[..]),
+                "{format:?}"
+            );
+        }
+    }
 }
