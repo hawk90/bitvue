@@ -637,4 +637,133 @@ mod tests {
             );
         }
     }
+
+    /// Model of one raw frame: Y, then U and V either as two planes or interleaved (NV12 U-first,
+    /// NV21 V-first); little-endian 16-bit samples above 8 bits. Written independently of the reader.
+    fn encode_frame(format: YuvFormat, bitdepth: u8, y: &[u16], u: &[u16], v: &[u16]) -> Vec<u8> {
+        let mut samples = y.to_vec();
+        match format {
+            YuvFormat::Nv12 => u.iter().zip(v).for_each(|(&a, &b)| samples.extend([a, b])),
+            YuvFormat::Nv21 => u.iter().zip(v).for_each(|(&a, &b)| samples.extend([b, a])),
+            _ => samples.extend(u.iter().chain(v)),
+        }
+        if bitdepth > 8 {
+            samples.iter().flat_map(|s| s.to_le_bytes()).collect()
+        } else {
+            samples.iter().map(|&s| s as u8).collect()
+        }
+    }
+
+    /// `w`x`h` window of a `stride`-wide plane starting at (`x`, `y`).
+    fn window(p: &[u16], stride: usize, x: usize, y: usize, w: usize, h: usize) -> Vec<u16> {
+        (y..y + h)
+            .flat_map(|r| p[r * stride + x..r * stride + x + w].to_vec())
+            .collect()
+    }
+
+    const FORMATS: [YuvFormat; 5] = [
+        YuvFormat::I420,
+        YuvFormat::Nv12,
+        YuvFormat::Nv21,
+        YuvFormat::I422,
+        YuvFormat::I444,
+    ];
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(256))]
+
+        /// Round trip: any format, bit depth, size (odd included) and frame of a multi-frame file
+        /// with a trailing partial frame reads back as exactly the samples written, at native depth
+        /// and as the top 8 bits; a crop on chroma-aligned edges keeps exactly that window of every
+        /// plane.
+        #[test]
+        fn reference_frames_read_back_what_was_written(
+            format_i in 0usize..5,
+            depth_i in 0usize..4,
+            (w, h) in (1u32..=9, 1u32..=9),
+            frames in 1usize..=3,
+            pick in 0usize..3,
+            // 0..=8 minus 4, floored at 0: over half the edges uncropped, so one- and two-sided crops
+            // come up often.
+            crop_steps in proptest::array::uniform4(0u32..=8),
+            seed in proptest::prelude::any::<u64>(),
+        ) {
+            let format = FORMATS[format_i];
+            let bitdepth = [8u8, 10, 12, 16][depth_i];
+            let index = pick % frames;
+            // Written out here, not taken from `chroma_ratio`, so the model does not share its bugs.
+            let (hr, vr) = match format {
+                YuvFormat::I444 => (1, 1),
+                YuvFormat::I422 => (2, 1),
+                _ => (2, 2),
+            };
+            let (cw, ch) = (w.div_ceil(hr) as usize, h.div_ceil(vr) as usize);
+            let (wu, hu) = (w as usize, h as usize);
+
+            let mut state = seed | 1;
+            let mut sample = || {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 11) as u16 & ((1u32 << bitdepth) - 1) as u16
+            };
+            let mut planes = Vec::new();
+            let mut bytes = Vec::new();
+            for _ in 0..frames {
+                let y: Vec<u16> = (0..wu * hu).map(|_| sample()).collect();
+                let u: Vec<u16> = (0..cw * ch).map(|_| sample()).collect();
+                let v: Vec<u16> = (0..cw * ch).map(|_| sample()).collect();
+                bytes.extend(encode_frame(format, bitdepth, &y, &u, &v));
+                planes.push((y, u, v));
+            }
+            let frame_size = bytes.len() / frames;
+            bytes.extend(std::iter::repeat_n(0xAB, frame_size - 1));
+            let mut file = tempfile::NamedTempFile::new().unwrap();
+            file.write_all(&bytes).unwrap();
+            let mut session = super::super::load(LoadParams {
+                path: file.path().to_str().unwrap().to_string(),
+                width: w,
+                height: h,
+                format,
+                bitdepth,
+                picture_offset: 0,
+                crop: None,
+            })
+            .unwrap();
+            proptest::prop_assert_eq!(session.frame_size, frame_size);
+            proptest::prop_assert_eq!(session.frame_count, frames);
+
+            let (y, u, v) = &planes[index];
+            let p = read_reference_frame16(&session, index).unwrap();
+            proptest::prop_assert_eq!((p.width, p.height, p.bit_depth), (w, h, bitdepth));
+            proptest::prop_assert_eq!((p.chroma_width as usize, p.chroma_height as usize), (cw, ch));
+            proptest::prop_assert_eq!((&p.y, &p.u, &p.v), (y, u, v));
+            let p8 = read_reference_frame(&session, index).unwrap();
+            let top8 = |s: &[u16]| s.iter().map(|&x| (x >> (bitdepth - 8)) as u8).collect::<Vec<u8>>();
+            proptest::prop_assert_eq!((p8.y, p8.u, p8.v), (top8(y), top8(u), top8(v)));
+            let past_end = read_reference_frame16(&session, frames).err().unwrap();
+            proptest::prop_assert!(past_end.contains("out of range"), "{}", past_end);
+
+            // Crop on multiples of the chroma ratio, kept only if it leaves at least one sample.
+            let (l, r, t, b) = (
+                crop_steps[0].saturating_sub(4) * hr,
+                crop_steps[1].saturating_sub(4) * hr,
+                crop_steps[2].saturating_sub(4) * vr,
+                crop_steps[3].saturating_sub(4) * vr,
+            );
+            if l + r < w && t + b < h {
+                session.crop = crop(l, r, t, b);
+                let c = read_reference_frame16(&session, index).unwrap();
+                let (lw, lh) = ((w - l - r) as usize, (h - t - b) as usize);
+                let (ccw, cch) = ((w - r).div_ceil(hr) as usize - (l / hr) as usize,
+                                  (h - b).div_ceil(vr) as usize - (t / vr) as usize);
+                proptest::prop_assert_eq!((c.width as usize, c.height as usize), (lw, lh));
+                proptest::prop_assert_eq!((c.chroma_width as usize, c.chroma_height as usize), (ccw, cch));
+                proptest::prop_assert_eq!(c.y, window(y, wu, l as usize, t as usize, lw, lh));
+                let (cx, cy) = ((l / hr) as usize, (t / vr) as usize);
+                proptest::prop_assert_eq!(c.u, window(u, cw, cx, cy, ccw, cch));
+                proptest::prop_assert_eq!(c.v, window(v, cw, cx, cy, ccw, cch));
+            }
+        }
+    }
 }

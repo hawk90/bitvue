@@ -23,4 +23,5 @@ image = { workspace = true }
 
 [dev-dependencies]
 bitvue-test-alloc = { path = "../bitvue-test-alloc" }
+proptest = "1.12.0"
 tempfile = { workspace = true }
