@@ -43,21 +43,50 @@ fn a_picture_larger_than_av1_level_6_3_is_refused_not_allocated() {
 /// worker asleep on a condition variable) in a few hundred repeats, within seconds, while a fresh
 /// process usually got through it once. `Av1Decoder` turns frame threading off. The repeats run
 /// on a thread so a hang fails the test instead of stalling the run.
+///
+/// A hang is one decode that never returns, so the watchdog fails only when no decode has finished
+/// for [`STALL`]: a slow machine stretches the whole run but still finishes decodes. A deadline on
+/// the whole run instead failed on a loaded machine with nothing hung (#772).
 #[test]
 fn repeated_decodes_of_a_corrupt_clip_never_hang_in_dav1d() {
-    use std::sync::mpsc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    const REPEATS: usize = 2000;
+    // One decode of this file takes milliseconds; tens of seconds with none finishing is a hang.
+    const STALL: Duration = Duration::from_secs(60);
+
     let data = clip("av1_fuzz_dav1d_frame_thread_hang.ivf");
-    let (done, finished) = mpsc::channel();
-    std::thread::spawn(move || {
-        for _ in 0..2000 {
-            let mut decoder = Av1Decoder::new().unwrap();
-            let _ = decoder.decode_all(&data);
+    let finished = Arc::new(AtomicUsize::new(0));
+    let worker = {
+        let finished = Arc::clone(&finished);
+        std::thread::spawn(move || {
+            for _ in 0..REPEATS {
+                let mut decoder = Av1Decoder::new().unwrap();
+                let _ = decoder.decode_all(&data);
+                drop(decoder);
+                finished.fetch_add(1, Ordering::Release);
+            }
+        })
+    };
+
+    let mut seen = 0;
+    let mut last_progress = Instant::now();
+    while seen < REPEATS {
+        std::thread::sleep(Duration::from_millis(50));
+        let now = finished.load(Ordering::Acquire);
+        if now != seen {
+            seen = now;
+            last_progress = Instant::now();
+        } else {
+            assert!(
+                last_progress.elapsed() < STALL,
+                "no decode finished for {STALL:?} after {seen} of {REPEATS}: dav1d hung"
+            );
         }
-        let _ = done.send(());
-    });
-    finished
-        .recv_timeout(std::time::Duration::from_secs(90))
-        .expect("2000 decodes did not finish in 90 s: dav1d hung");
+    }
+    worker.join().expect("decode thread panicked");
 }
 
 bitvue_test_alloc::install!();
