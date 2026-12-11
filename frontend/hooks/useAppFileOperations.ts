@@ -24,6 +24,7 @@ import { useFileState, useCurrentFrame } from "../contexts/StreamDataContext";
 import { useCompare } from "../contexts/CompareContext";
 import {
   closeStream,
+  diagnosticMessage,
   getStreamInfo,
   indexStream,
   openStream,
@@ -323,7 +324,7 @@ export function useAppFileOperations(
         (e) => e.type === "DiagnosticAdded",
       );
       if (indexDiagnostic) {
-        setOpenError(String(indexDiagnostic.diagnostic));
+        setOpenError(diagnosticMessage(indexDiagnostic));
         return;
       }
 

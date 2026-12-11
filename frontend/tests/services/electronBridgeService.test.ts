@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   closeStream,
+  diagnosticMessage,
   getFrameSyntax,
   getFramesChunk,
   getHexRange,
@@ -110,15 +111,30 @@ describe("electronBridgeService", () => {
         openStream: vi.fn().mockResolvedValue({
           events: [
             {
+              // The sidecar's shape (`command_support.rs` `event_to_json`): an object.
               type: "DiagnosticAdded",
-              diagnostic: "Failed to open file: not found",
+              diagnostic: {
+                id: 3,
+                severity: "Error",
+                message:
+                  "Failed to open file: IO error at /tmp/missing.ivf: No such file or directory (os error 2)",
+                category: "IO",
+                offset_bytes: 0,
+                timestamp_ms: 1,
+                frame_index: null,
+                count: 1,
+                impact_score: 100,
+              },
             },
           ],
         }),
       });
       const result = await openStream("A", "/tmp/missing.ivf");
       expect(result.success).toBe(false);
-      expect(result.error).toContain("Failed to open file");
+      // #745: this was "[object Object]".
+      expect(result.error).toBe(
+        "Failed to open file: IO error at /tmp/missing.ivf: No such file or directory (os error 2)",
+      );
     });
 
     it("forwards the exact stream and path arguments to the bridge", async () => {
@@ -127,6 +143,44 @@ describe("electronBridgeService", () => {
         "B",
         "/some/path.mkv",
       );
+    });
+  });
+
+  describe("diagnosticMessage", () => {
+    const event = (diagnostic: unknown) => ({
+      type: "DiagnosticAdded",
+      diagnostic,
+    });
+    const FALLBACK =
+      "Unknown error (the sidecar reported a diagnostic without a message)";
+
+    it("reads the message of the object the sidecar sends", () => {
+      expect(diagnosticMessage(event({ message: "bad OBU", id: 1 }))).toBe(
+        "bad OBU",
+      );
+      expect(diagnosticMessage(event({ message: "  padded  " }))).toBe(
+        "  padded  ",
+      );
+      expect(diagnosticMessage(event({ message: "한글 ✓" }))).toBe("한글 ✓");
+    });
+
+    it("falls back instead of showing [object Object], an empty text or a non-string", () => {
+      for (const diagnostic of [
+        {},
+        { message: "" },
+        { message: "   " },
+        { message: 42 },
+        { message: null },
+        { message: { text: "nested" } },
+        null,
+        undefined,
+        "a bare string is not the sidecar's shape",
+        7,
+        [],
+      ]) {
+        expect(diagnosticMessage(event(diagnostic))).toBe(FALLBACK);
+      }
+      expect(diagnosticMessage({ type: "DiagnosticAdded" })).toBe(FALLBACK);
     });
   });
 
