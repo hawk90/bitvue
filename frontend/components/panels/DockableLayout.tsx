@@ -61,6 +61,13 @@ export function filmstripBarDefaultSize(windowHeight: number): string {
   return `${Math.round(px)}px`;
 }
 
+/** react-resizable-panels 4 reads a bare number as px and only a unitless or `%` string as a
+ *  percentage, so every percentage size in this file goes through this (#730: `minSize={20}` was a
+ *  20px floor, not 20%). */
+export function pct(value: number): string {
+  return `${value}%`;
+}
+
 /** Narrowest a bottom-row panel can be and still show its content (Bitrate's header and bars,
  *  Diagnostics' filter chips). Below `panels * this` the row switches to one tab at a time (#628). */
 export const BOTTOM_ROW_MIN_PANEL_WIDTH_PX = 190;
@@ -343,7 +350,7 @@ export const DockableLayout = memo(function DockableLayout({
           <>
             <Panel
               defaultSize={filmstripBarDefaultSize(window.innerHeight)}
-              minSize={PANEL_MIN_SIZES.FILMSTRIP_BAR}
+              minSize={pct(PANEL_MIN_SIZES.FILMSTRIP_BAR)}
               collapsible={true}
               id="filmstrip-bar"
               className="filmstrip-bar-panel"
@@ -362,7 +369,7 @@ export const DockableLayout = memo(function DockableLayout({
             (beside the viewer AND the bottom row), so Stream Tree and Syntax Detail get room at
             the default window size (#489); the viewer and the bottom row split the right column. */}
         <Panel
-          minSize={PANEL_MIN_SIZES.BODY}
+          minSize={pct(PANEL_MIN_SIZES.BODY)}
           id="main-area"
           className="main-area-panel"
         >
@@ -371,8 +378,8 @@ export const DockableLayout = memo(function DockableLayout({
             {leftPanels && leftPanels.length > 0 && (
               <>
                 <Panel
-                  defaultSize={defaultLeftSize}
-                  minSize={PANEL_MIN_SIZES.LEFT_SIDEBAR}
+                  defaultSize={pct(defaultLeftSize)}
+                  minSize={pct(PANEL_MIN_SIZES.LEFT_SIDEBAR)}
                   collapsible={true}
                   id="left-sidebar"
                   className="left-sidebar-panel"
@@ -387,16 +394,16 @@ export const DockableLayout = memo(function DockableLayout({
             )}
 
             <Panel
-              defaultSize={PANEL_SIZES.MAIN_CONTENT}
-              minSize={PANEL_MIN_SIZES.MAIN_CONTENT}
+              defaultSize={pct(PANEL_SIZES.MAIN_CONTENT)}
+              minSize={pct(PANEL_MIN_SIZES.MAIN_CONTENT)}
               id="main-column"
               className="main-column-panel"
             >
               <Group orientation="vertical" className="layout-main-column">
                 {/* YUV Viewer / Main View */}
                 <Panel
-                  defaultSize={PANEL_SIZES.YUV_VIEWER}
-                  minSize={PANEL_MIN_SIZES.YUV_VIEWER}
+                  defaultSize={pct(PANEL_SIZES.YUV_VIEWER)}
+                  minSize={pct(PANEL_MIN_SIZES.YUV_VIEWER)}
                   id="yuv-viewer"
                   className="yuv-viewer-panel"
                 >
@@ -408,8 +415,8 @@ export const DockableLayout = memo(function DockableLayout({
                   <>
                     <Separator className="resize-handle-vertical" />
                     <Panel
-                      defaultSize={PANEL_SIZES.BOTTOM_PANEL}
-                      minSize={PANEL_MIN_SIZES.BOTTOM_PANEL}
+                      defaultSize={pct(PANEL_SIZES.BOTTOM_PANEL)}
+                      minSize={pct(PANEL_MIN_SIZES.BOTTOM_PANEL)}
                       collapsible={true}
                       id="bottom-row"
                       className="bottom-row-panel"
@@ -459,8 +466,8 @@ const LeftSidebar = memo(function LeftSidebar({
     <div className="left-sidebar">
       <Group orientation="vertical" className="left-sidebar-split">
         <Panel
-          defaultSize={40}
-          minSize={15}
+          defaultSize="40%"
+          minSize="15%"
           collapsible={true}
           id="left-sidebar-pinned"
           className="left-sidebar-pinned"
@@ -480,8 +487,8 @@ const LeftSidebar = memo(function LeftSidebar({
         </Panel>
         <Separator className="resize-handle-vertical" />
         <Panel
-          defaultSize={60}
-          minSize={20}
+          defaultSize="60%"
+          minSize="20%"
           collapsible={true}
           id="left-sidebar-inspectors"
           className="left-sidebar-inspectors"
@@ -568,8 +575,12 @@ const BottomRowPanelBar = memo(function BottomRowPanelBar({
             <React.Fragment key={panel.id}>
               {index > 0 && <Separator className="resize-handle-horizontal" />}
               <Panel
-                defaultSize={panel.defaultSize || 33}
-                minSize={panel.minSize || 10}
+                defaultSize={
+                  panel.defaultSize === undefined
+                    ? undefined
+                    : pct(panel.defaultSize)
+                }
+                minSize={pct(panel.minSize ?? 10)}
                 collapsible={panel.collapsible}
                 id={`bottom-row-${panel.id}`}
                 className="bottom-row-item"

@@ -594,3 +594,44 @@ describe("DockableLayout bottom row folds into tabs when its own width is too sm
     expect(container.querySelector(".bottom-row-layout")).toBeInTheDocument();
   });
 });
+
+// #730: react-resizable-panels 4 reads a bare number as px, so `minSize={20}` meant 20px, not 20%.
+// Every size the layout hands a Panel must carry its unit. (The library is mocked in tests and
+// passes its props through as attributes.)
+describe("DockableLayout panel size units", () => {
+  it("passes every Panel size as a % or px string, never a bare number", () => {
+    const { container } = render(
+      <DockableLayout
+        pinnedLeftPanel={{
+          id: "stream",
+          title: "Stream",
+          component: MockPanel3,
+        }}
+        leftPanels={[{ id: "panel1", title: "Panel 1", component: MockPanel1 }]}
+        mainView={MockMainView}
+        topPanels={[
+          { id: "filmstrip", title: "Filmstrip", component: MockFilmstripBar },
+        ]}
+        bottomRowPanels={[
+          { id: "a", title: "A", component: MockPanel1 },
+          { id: "b", title: "B", component: MockPanel2, defaultSize: 50 },
+        ]}
+      />,
+    );
+
+    const panels = container.querySelectorAll(
+      '[data-testid="resizable-panel"]',
+    );
+    const sizes = [...panels].flatMap((p) =>
+      ["defaultsize", "minsize"]
+        .map((a) => p.getAttribute(a))
+        .filter((v): v is string => v !== null),
+    );
+    // filmstrip, body, pinned, inspectors, sidebar, main, viewer, bottom row, 2 bottom-row panels
+    expect(panels.length).toBeGreaterThanOrEqual(10);
+    expect(sizes.length).toBeGreaterThanOrEqual(18);
+    for (const v of sizes) expect(v).toMatch(/^\d+(\.\d+)?(%|px)$/);
+    expect(sizes).toContain("20%"); // PANEL_MIN_SIZES.BOTTOM_PANEL, the #617 floor
+    expect(sizes).toContain("50%"); // a bottom-row panel's own defaultSize
+  });
+});
