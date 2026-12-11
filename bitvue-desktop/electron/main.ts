@@ -353,7 +353,7 @@ async function runSelfTestAndExit(win: BrowserWindow): Promise<void> {
         const timeline = await window.bitvue.getTimeline("B");
         await window.bitvue.closeStream("B");
 
-        // Debug YUV (VQ Analyzer "Load Reference YUV") always compares against stream "A" (the
+        // Debug YUV (reference-YUV comparison) always compares against stream "A" (the
         // primary analyzer file) -- reopen the real fixture there (stream "A" was already freed
         // by closeStream("A") above) to prove that path through the real renderer/preload/main
         // path too, not just bitvue-sidecar's own unit tests.

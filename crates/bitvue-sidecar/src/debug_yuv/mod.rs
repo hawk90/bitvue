@@ -1,4 +1,4 @@
-//! Debug YUV (VQ Analyzer "Load Reference YUV") -- raw planar/semi-planar YUV file reading and
+//! Debug YUV (reference-YUV comparison) -- raw planar/semi-planar YUV file reading and
 //! frame-level PSNR/SSIM/diff comparison against stream A's decoded output. Distinct from
 //! `decode_bridge`: that module decodes *compressed* bitstream frames; this reads *uncompressed*
 //! samples straight off disk, no decode -- the "ground truth" reference a user loads via

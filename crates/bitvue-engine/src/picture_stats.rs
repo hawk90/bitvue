@@ -4,8 +4,6 @@
 //! - Picture stats table (aggregated frame statistics)
 //! - Sortable columns
 //! - Copy/export row
-//!
-//! Similar to Elecard StreamEye's "Picture Information" table.
 
 use crate::timeline::{FrameMarker, TimelineFrame};
 use serde::{Deserialize, Serialize};

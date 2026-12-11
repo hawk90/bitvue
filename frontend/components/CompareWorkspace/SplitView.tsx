@@ -1,7 +1,7 @@
 /**
  * Split View - Single-canvas wipe/slider comparison for A/B compare
  *
- * PARITY_CHECKLIST.md CMP-02 ("Split(H/V)") -- StreamEye's Horizontal/Vertical Split. Renders
+ * PARITY_CHECKLIST.md CMP-02 ("Split(H/V)") -- horizontal/vertical split. Renders
  * stream A's decoded frame into one half of a single canvas and stream B's into the other half,
  * split at a draggable divider (0-100%, vertical = left/right, horizontal = top/bottom). This is
  * the "before/after" wipe-slider interaction common to video-QC tools -- distinct from the

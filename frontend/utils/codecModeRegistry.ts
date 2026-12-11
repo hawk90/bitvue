@@ -2,7 +2,7 @@
  * Codec Mode Registry
  *
  * Maps each supported codec to its available analysis modes and F-key assignments.
- * This is the single source of truth for VQ Analyzer parity:
+ * This is the single source of truth for:
  *   - Which modes exist per codec
  *   - Which F-key triggers each mode
  *   - Labels and descriptions shown in UI

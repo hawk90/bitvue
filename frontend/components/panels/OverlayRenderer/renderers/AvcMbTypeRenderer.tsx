@@ -3,7 +3,7 @@
  *
  * Info overlay: colors each 16×16 macroblock by its MB type.
  *
- * Color scheme (VQ Analyzer parity):
+ * Color scheme:
  *   I4x4   → deep blue    rgba(41, 98,255,0.55)
  *   I16x16 → blue         rgba(66,135,245,0.55)
  *   IPCM   → light blue   rgba(100,181,246,0.55)

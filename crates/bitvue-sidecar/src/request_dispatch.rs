@@ -94,8 +94,8 @@ pub fn new_request_semaphore() -> RequestSemaphore {
 
 /// The one currently-loaded debug YUV reference file (if any) -- see `debug_yuv`'s module doc for
 /// why this lives here rather than in `Core`/`StreamState`. Not per-`correlation_id` like
-/// `CancelRegistry`; genuinely one shared slot, same as the real VQ Analyzer "Load Debug YUV"
-/// workflow only ever has one reference loaded at a time.
+/// `CancelRegistry`; genuinely one shared slot: the debug-YUV workflow only ever has one reference
+/// loaded at a time.
 pub type DebugYuvSlot = Arc<Mutex<Option<debug_yuv::Session>>>;
 
 /// Per-stream `Av1Decoder` sessions backing `get_decoded_frame_yuv` (see `decode_session`'s module
