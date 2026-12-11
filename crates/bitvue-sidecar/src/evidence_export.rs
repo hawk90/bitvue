@@ -74,10 +74,12 @@ struct ExportEvidenceBundleParams {
 
 /// Decodes a `data:image/png;base64,<data>` string into raw PNG bytes. Returns `None` (rather
 /// than erroring) on any malformed input -- a screenshot is a nice-to-have bundle artifact, not
-/// something that should fail the whole export over a decode error.
+/// something that should fail the whole export over a decode error. An empty body is no
+/// screenshot either: Electron's `capturePage()` on a minimized window gives an empty image whose
+/// `toPNG()` is empty, and writing that would leave a 0-byte "PNG" in the bundle (#751).
 fn decode_screenshot_data_url(data_url: &str) -> Option<Vec<u8>> {
     let b64 = data_url.strip_prefix("data:image/png;base64,")?;
-    STANDARD.decode(b64).ok()
+    STANDARD.decode(b64).ok().filter(|bytes| !bytes.is_empty())
 }
 
 /// Real, reproducible fingerprint of stream A's currently open file (path + byte length) --
@@ -265,6 +267,37 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    /// An empty data URL body is no screenshot: the export succeeds without `screenshots/` and
+    /// does not list a screenshot file (#751).
+    #[test]
+    fn export_evidence_bundle_with_an_empty_screenshot_body_omits_the_screenshots_dir() {
+        assert_eq!(decode_screenshot_data_url("data:image/png;base64,"), None);
+        assert_eq!(
+            decode_screenshot_data_url("data:image/png;base64,AA=="),
+            Some(vec![0])
+        );
+
+        let temp = tempfile::tempdir().unwrap();
+        let request = Request {
+            id: 5,
+            method: "export_evidence_bundle".to_string(),
+            params: serde_json::json!({
+                "output_dir": temp.path(),
+                "screenshot_data_url": "data:image/png;base64,",
+            }),
+        };
+        let response = export_evidence_bundle_command(&Core::new(), &request);
+        assert!(response.ok, "expected ok response, got {response:?}");
+        let result = response.result.unwrap();
+        let bundle_path = std::path::Path::new(result["bundle_path"].as_str().unwrap());
+        assert!(!bundle_path.join("screenshots").exists());
+        let files = result["files_created"].as_array().unwrap();
+        assert!(
+            files.iter().all(|f| !f.to_string().contains("screenshot")),
+            "{files:?}"
+        );
     }
 
     #[test]
