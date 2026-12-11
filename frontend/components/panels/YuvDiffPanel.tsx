@@ -71,6 +71,7 @@ export const YuvDiffPanel = memo(function YuvDiffPanel({
   } = useYuvDiff();
 
   const [showCropDialog, setShowCropDialog] = useState(false);
+  const [cropError, setCropError] = useState<string | null>(null);
   const [crop, setCrop] = useState<CropValues>({
     left: 0,
     right: 0,
@@ -127,17 +128,28 @@ export const YuvDiffPanel = memo(function YuvDiffPanel({
     [setAmplifyFactor],
   );
 
+  // The crop shown is the one the sidecar holds: a refused crop (#735) keeps the dialog open with
+  // the reason and leaves the crop in effect as it was.
   const handleCropApply = useCallback(
-    (newCrop: CropValues) => {
+    async (newCrop: CropValues) => {
+      try {
+        await setDebugYuvCrop(newCrop);
+      } catch (e: unknown) {
+        setCropError(e instanceof Error ? e.message : String(e));
+        return;
+      }
       setCrop(newCrop);
+      setCropError(null);
       setShowCropDialog(false);
       invalidateStreamMetrics();
-      setDebugYuvCrop(newCrop).catch((e: unknown) =>
-        console.warn("setDebugYuvCrop:", e),
-      );
     },
     [invalidateStreamMetrics],
   );
+
+  const handleCropCancel = useCallback(() => {
+    setCropError(null);
+    setShowCropDialog(false);
+  }, []);
 
   // The lowest-PSNR frame of the whole-stream run: where the stream is furthest from the reference.
   const worstFrame = useMemo(() => {
@@ -344,8 +356,9 @@ export const YuvDiffPanel = memo(function YuvDiffPanel({
       {showCropDialog && (
         <CropDialog
           current={crop}
-          onConfirm={handleCropApply}
-          onCancel={() => setShowCropDialog(false)}
+          onConfirm={(c) => void handleCropApply(c)}
+          onCancel={handleCropCancel}
+          error={cropError}
         />
       )}
     </div>

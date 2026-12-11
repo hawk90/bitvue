@@ -215,14 +215,16 @@ export function YuvDiffProvider({ children }: { children: ReactNode }) {
 
   const findFirstDiff = useCallback(async (): Promise<number | null> => {
     if (!state.isLoaded) return null;
-    setState((s) => ({ ...s, loading: true }));
+    setState((s) => ({ ...s, loading: true, error: null }));
     try {
       const result = await findFirstDiffFrame();
       setState((s) => ({ ...s, loading: false }));
       return result.frame_index ?? null;
     } catch (err) {
-      logger.warn("findFirstDiff:", err);
-      setState((s) => ({ ...s, loading: false }));
+      // Shown, not only logged: a failed scan must not look like "no difference found" (#735).
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.warn("findFirstDiff:", msg);
+      setState((s) => ({ ...s, loading: false, error: msg }));
       return null;
     }
   }, [state.isLoaded]);

@@ -75,7 +75,7 @@ pub fn get_frame(
         return Err(format!("unknown debug YUV display mode: {mode}"));
     }
 
-    let decoded_planes = decoded_to_planes8(&decoded_wire, session.crop);
+    let decoded_planes = decoded_to_planes8(&decoded_wire, session.crop)?;
     let ref_planes = read_reference_frame(session, ref_index)?;
     if decoded_planes.width != ref_planes.width || decoded_planes.height != ref_planes.height {
         return Err(format!(
@@ -151,7 +151,7 @@ pub fn compute_frame_metrics(
         ));
     }
     let decoded_wire = decode_stream_a_frame(core, frame_index)?;
-    let decoded_planes = decoded_to_planes16(&decoded_wire, session.crop);
+    let decoded_planes = decoded_to_planes16(&decoded_wire, session.crop)?;
     let ref_planes = read_reference_frame16(session, ref_index_signed as usize)?;
 
     if decoded_planes.width != ref_planes.width || decoded_planes.height != ref_planes.height {
@@ -319,14 +319,23 @@ fn for_each_decoded_frame(
     Ok(())
 }
 
-/// The reference frame for decoded frame `index` (`index + session.picture_offset`), or `None`
-/// once the reference file has no frame there (negative offset, past the end, unreadable).
-fn reference_for(session: &Session, index: usize) -> Option<Planes16> {
+/// The reference frame for decoded frame `index` (`index + session.picture_offset`) and the
+/// decoded frame, both cropped: `Ok(None)` once the reference file has no frame there (negative
+/// offset or past its end), an error when either cannot be read or cropped. An error is not the
+/// end of the reference: treating it as one would report "no difference" for frames never
+/// compared (#735).
+fn planes_to_compare(
+    session: &Session,
+    index: usize,
+    decoded: &bitvue_decode::DecodedFrame,
+) -> Result<Option<(Planes16, Planes16)>, String> {
     let ref_index_signed = index as i64 + session.picture_offset;
     if ref_index_signed < 0 || ref_index_signed as usize >= session.frame_count {
-        return None;
+        return Ok(None);
     }
-    read_reference_frame16(session, ref_index_signed as usize).ok()
+    let reference = read_reference_frame16(session, ref_index_signed as usize)?;
+    let decoded = decoded_to_planes16(&decode_bridge::to_wire(decoded), session.crop)?;
+    Ok(Some((reference, decoded)))
 }
 
 /// Scans stream A in decode order, comparing each decoded frame's Y plane against the
@@ -342,10 +351,14 @@ pub fn find_first_diff(
     let mut found: Option<usize> = None;
     let mut failure: Option<String> = None;
     for_each_decoded_frame(core, cancel_flag, |index, decoded| {
-        let Some(ref_planes) = reference_for(session, index) else {
-            return true; // out of reference frames -- stop
+        let (ref_planes, decoded_planes) = match planes_to_compare(session, index, decoded) {
+            Ok(Some(pair)) => pair,
+            Ok(None) => return true, // out of reference frames -- stop
+            Err(message) => {
+                failure = Some(message);
+                return true;
+            }
         };
-        let decoded_planes = decoded_to_planes16(&decode_bridge::to_wire(decoded), session.crop);
         // Full-precision compare: a difference only in the low bits of a 10-bit stream is still
         // a mismatch.
         let (ref_planes, decoded_planes) = align_bit_depth(ref_planes, decoded_planes);
@@ -387,10 +400,14 @@ pub fn compute_all_metrics(
     let mut all = Vec::new();
     let mut failure: Option<String> = None;
     for_each_decoded_frame(core, cancel_flag, |index, decoded| {
-        let Some(ref_planes) = reference_for(session, index) else {
-            return true;
+        let (ref_planes, decoded_planes) = match planes_to_compare(session, index, decoded) {
+            Ok(Some(pair)) => pair,
+            Ok(None) => return true, // out of reference frames -- stop
+            Err(message) => {
+                failure = Some(message);
+                return true;
+            }
         };
-        let decoded_planes = decoded_to_planes16(&decode_bridge::to_wire(decoded), session.crop);
         if decoded_planes.width != ref_planes.width || decoded_planes.height != ref_planes.height {
             failure = Some(format!(
                 "decoded frame {index} is {}x{} but reference frame (after crop) is {}x{} -- \
@@ -572,7 +589,7 @@ mod tests {
             },
             bytes,
         };
-        let decoded = decoded_to_planes16(&frame, session.crop);
+        let decoded = decoded_to_planes16(&frame, session.crop).unwrap();
         assert_eq!(decoded.y, reference.y);
         assert_eq!(decoded.u, reference.u);
         let m = metrics_for_planes(0, reference, decoded).unwrap();
@@ -1064,6 +1081,61 @@ mod tests {
         match result {
             Err(FindFirstDiffError::Other(m)) => assert!(m.starts_with("IVF parse error:"), "{m}"),
             other => panic!("expected an IVF parse error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_crop_that_fits_the_reference_but_not_the_decoded_frame_is_an_error_in_every_path() {
+        let core = clip_core(); // 194x72
+        let file = write_i420_fixture(320, 240, &[128, 128]);
+        let mut session = session_for(&file, 320, 240, 0);
+        session.crop = crate::debug_yuv::Crop {
+            left: 0,
+            right: 0,
+            top: 100,
+            bottom: 0,
+        };
+        session.crop.check(320, 240).unwrap(); // the reference keeps 140 rows
+        let want = "crop L0 R0 T100 B0 leaves nothing of a 194x72 plane";
+        for mode in ["diff", "amplified"] {
+            assert_eq!(
+                get_frame(&core, &session, 0, mode, None).err().unwrap(),
+                want
+            );
+        }
+        assert_eq!(
+            compute_frame_metrics(&core, &session, 0).err().unwrap(),
+            want
+        );
+        let flag = AtomicBool::new(false);
+        for err in [
+            find_first_diff(&core, &session, &flag).err().unwrap(),
+            compute_all_metrics(&core, &session, &flag).err().unwrap(),
+        ] {
+            assert!(
+                matches!(&err, FindFirstDiffError::Other(m) if m == want),
+                "{err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reference_frame_that_can_no_longer_be_read_is_an_error_not_the_end_of_the_reference() {
+        let core = clip_core();
+        let frames = clip_frames_i420(&core, 4);
+        let file = reference_file(&frames);
+        let session = session_for(&file, 194, 72, 0); // 4 frames at load time
+                                                      // The file is rewritten shorter while loaded: frame 1 is gone.
+        file.as_file().set_len(frames[0].len() as u64).unwrap();
+        let flag = AtomicBool::new(false);
+        for err in [
+            find_first_diff(&core, &session, &flag).err().unwrap(),
+            compute_all_metrics(&core, &session, &flag).err().unwrap(),
+        ] {
+            assert!(
+                matches!(&err, FindFirstDiffError::Other(m) if m.starts_with("read reference frame 1:")),
+                "{err:?}"
+            );
         }
     }
 }
