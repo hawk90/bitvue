@@ -265,4 +265,240 @@ mod tests {
             "crop L0 R0 T3 B0 starts inside a 420 chroma sample: left must be a multiple of 2 and top of 2"
         );
     }
+
+    fn params(path: &str, width: u32, height: u32, bitdepth: u8, crop: Option<Crop>) -> LoadParams {
+        LoadParams {
+            path: path.to_string(),
+            width,
+            height,
+            format: YuvFormat::I420,
+            bitdepth,
+            picture_offset: 0,
+            crop,
+        }
+    }
+
+    fn file_of(len: usize) -> tempfile::NamedTempFile {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        std::io::Write::write_all(&mut file, &vec![0x5A; len]).unwrap();
+        file
+    }
+
+    /// Each check names its own reason, and they run in a fixed order: size, bit depth, crop, then
+    /// the file. A request that is wrong in several ways gets the first reason, and a bad size or
+    /// bit depth is reported without the file having to exist.
+    #[test]
+    fn load_checks_its_inputs_in_order_before_opening_the_file() {
+        let missing = std::env::temp_dir().join("bitvue-no-such-reference.yuv");
+        let missing = missing.to_str().unwrap();
+        let nothing_left = Some(Crop {
+            left: 4,
+            right: 0,
+            top: 0,
+            bottom: 0,
+        });
+        let odd_left = Some(Crop {
+            left: 1,
+            right: 0,
+            top: 0,
+            bottom: 0,
+        });
+        let cases: [(LoadParams, &str); 9] = [
+            (
+                params(missing, 0, 4, 8, None),
+                "width/height must be non-zero",
+            ),
+            (
+                params(missing, 4, 0, 8, None),
+                "width/height must be non-zero",
+            ),
+            (
+                params(missing, 0, 0, 9, nothing_left),
+                "width/height must be non-zero",
+            ),
+            (params(missing, 4, 4, 9, None), "unsupported bit depth: 9"),
+            (
+                params(missing, 4, 4, 0, nothing_left),
+                "unsupported bit depth: 0",
+            ),
+            (
+                params(missing, 4, 4, 8, nothing_left),
+                "crop L4 R0 T0 B0 leaves nothing of a 4x4 frame",
+            ),
+            (
+                params(missing, 4, 4, 8, odd_left),
+                "crop L1 R0 T0 B0 starts inside a 420 chroma sample",
+            ),
+            (params(missing, 4, 4, 8, None), "cannot open "),
+            (params(missing, 1, 1, 16, None), "cannot open "),
+        ];
+        for (p, want) in cases {
+            let label = format!("{}x{} {}-bit {:?}", p.width, p.height, p.bitdepth, p.crop);
+            let err = load(p).err().unwrap();
+            assert!(err.starts_with(want), "{label}: {err}");
+        }
+        // The open error names the path the user gave, so they can see which file it was.
+        let err = load(params(missing, 4, 4, 8, None)).err().unwrap();
+        assert!(
+            err.starts_with(&format!("cannot open {missing}: ")),
+            "{err}"
+        );
+    }
+
+    /// Every u8 value: only 8, 10, 12 and 16 are taken, and a depth above 8 reads two bytes a
+    /// sample. A 2x2 I420 frame is 6 samples, so a 12-byte file holds two 8-bit frames or one
+    /// 10/12/16-bit frame.
+    #[test]
+    fn load_takes_exactly_four_bit_depths_and_sizes_frames_by_them() {
+        let file = file_of(12);
+        let path = file.path().to_str().unwrap();
+        let mut taken = Vec::new();
+        for bitdepth in 0..=u8::MAX {
+            match load(params(path, 2, 2, bitdepth, None)) {
+                Ok(session) => {
+                    let (size, count) = if bitdepth == 8 { (6, 2) } else { (12, 1) };
+                    assert_eq!((session.frame_size, session.frame_count), (size, count));
+                    assert_eq!(session.bitdepth, bitdepth);
+                    taken.push(bitdepth);
+                }
+                Err(err) => assert_eq!(err, format!("unsupported bit depth: {bitdepth}")),
+            }
+        }
+        assert_eq!(taken, [8, 10, 12, 16]);
+    }
+
+    /// Boundary values around whole frames, for every format and bit depth: a file one byte short
+    /// of a frame is refused with both sizes in the reason, and any tail shorter than a frame is
+    /// not counted. Adding one whole frame adds one to the count and nothing else.
+    #[test]
+    fn load_counts_only_whole_frames() {
+        let formats = [
+            YuvFormat::I420,
+            YuvFormat::Nv12,
+            YuvFormat::Nv21,
+            YuvFormat::I422,
+            YuvFormat::I444,
+        ];
+        for format in formats {
+            for bitdepth in [8u8, 10, 12, 16] {
+                for (width, height) in [(1, 1), (2, 2), (3, 5), (5, 3), (7, 1)] {
+                    let fs = frame_byte_size(width, height, format, bitdepth);
+                    let open = |len: usize| {
+                        let file = file_of(len);
+                        load(LoadParams {
+                            format,
+                            ..params(file.path().to_str().unwrap(), width, height, bitdepth, None)
+                        })
+                    };
+                    let label = format!("{format:?} {bitdepth}-bit {width}x{height}");
+                    for len in [0, 1, fs - 1] {
+                        assert_eq!(
+                            open(len).err().unwrap(),
+                            format!(
+                                "file is smaller than one frame ({len} bytes < {fs} bytes/frame -- check resolution/format/bit depth)"
+                            ),
+                            "{label} len {len}"
+                        );
+                    }
+                    for (len, count) in [
+                        (fs, 1),
+                        (fs + 1, 1),
+                        (2 * fs - 1, 1),
+                        (2 * fs, 2),
+                        (3 * fs - 1, 2),
+                        (3 * fs, 3),
+                    ] {
+                        let session = open(len).unwrap();
+                        assert_eq!(
+                            (session.frame_size, session.frame_count),
+                            (fs, count),
+                            "{label} len {len}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// What the request asked for is what the session holds; no crop means an all-zero crop.
+    #[test]
+    fn load_keeps_the_request_in_the_session() {
+        let file = file_of(48);
+        let path = file.path().to_str().unwrap();
+        let session = load(LoadParams {
+            format: YuvFormat::Nv21,
+            picture_offset: -3,
+            ..params(
+                path,
+                4,
+                2,
+                10,
+                Some(Crop {
+                    left: 2,
+                    right: 1,
+                    top: 0,
+                    bottom: 1,
+                }),
+            )
+        })
+        .unwrap();
+        assert_eq!(session.path, path);
+        assert_eq!((session.width, session.height), (4, 2));
+        assert_eq!(session.format, YuvFormat::Nv21);
+        assert_eq!(session.bitdepth, 10);
+        assert_eq!(session.picture_offset, -3);
+        let c = session.crop;
+        assert_eq!((c.left, c.right, c.top, c.bottom), (2, 1, 0, 1));
+        assert_eq!((session.frame_size, session.frame_count), (24, 2));
+
+        let c = load(params(path, 4, 2, 8, None)).unwrap().crop;
+        assert_eq!((c.left, c.right, c.top, c.bottom), (0, 0, 0, 0));
+    }
+
+    /// The wire shape: formats are lowercase names only, offset and crop may be left out, and a
+    /// value outside its type (negative size, bit depth over 255) fails to parse rather than wrap.
+    #[test]
+    fn load_params_parse_the_wire_shape() {
+        let parse = |v: serde_json::Value| serde_json::from_value::<LoadParams>(v);
+        let base = serde_json::json!({"path": "a.yuv", "width": 4, "height": 2, "bitdepth": 8});
+        for (name, format) in [
+            ("i420", YuvFormat::I420),
+            ("nv12", YuvFormat::Nv12),
+            ("nv21", YuvFormat::Nv21),
+            ("i422", YuvFormat::I422),
+            ("i444", YuvFormat::I444),
+        ] {
+            let mut v = base.clone();
+            v["format"] = name.into();
+            let p = parse(v).unwrap();
+            assert_eq!(p.format, format);
+            assert_eq!(p.picture_offset, 0);
+            assert!(p.crop.is_none());
+        }
+        for bad in ["I420", "yuv420p", "i400", ""] {
+            let mut v = base.clone();
+            v["format"] = bad.into();
+            assert!(parse(v).is_err(), "{bad}");
+        }
+        let mut v = base.clone();
+        v["format"] = "i420".into();
+        v["picture_offset"] = (-7).into();
+        v["crop"] = serde_json::json!({"left": 2, "right": 0, "top": 0, "bottom": 2});
+        let p = parse(v.clone()).unwrap();
+        assert_eq!(p.picture_offset, -7);
+        assert_eq!(p.crop.unwrap().bottom, 2);
+        for (key, bad) in [
+            ("width", serde_json::json!(-1)),
+            ("height", serde_json::json!(4294967296u64)),
+            ("bitdepth", serde_json::json!(264)),
+            ("bitdepth", serde_json::json!(-8)),
+        ] {
+            let mut w = v.clone();
+            w[key] = bad.clone();
+            assert!(parse(w).is_err(), "{key} = {bad}");
+        }
+        let mut w = v.clone();
+        w["crop"] = serde_json::json!({"left": 2});
+        assert!(parse(w).is_err(), "a crop needs all four edges");
+    }
 }
