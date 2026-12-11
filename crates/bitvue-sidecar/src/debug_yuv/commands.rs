@@ -92,10 +92,21 @@ pub fn set_debug_yuv_crop(state: &crate::DebugYuvSlot, request: &Request) -> Res
     };
     let mut guard = state.lock().unwrap();
     match guard.as_mut() {
-        Some(session) => {
-            session.crop = params.crop;
-            Response::success(request.id, serde_json::json!({}))
-        }
+        Some(session) => match params.crop.check(session.width, session.height) {
+            Ok(()) => {
+                session.crop = params.crop;
+                Response::success(request.id, serde_json::json!({}))
+            }
+            // The crop in effect stays as it was.
+            Err(message) => Response::failure(
+                request.id,
+                WireError {
+                    code: WireErrorCode::InvalidRange,
+                    message,
+                    offset: None,
+                },
+            ),
+        },
         None => no_debug_yuv_loaded(request.id),
     }
 }
@@ -429,6 +440,54 @@ mod tests {
             debug_yuv_state.lock().unwrap().as_ref().unwrap().crop.left,
             2
         );
+    }
+
+    #[test]
+    fn set_debug_yuv_crop_that_leaves_nothing_is_rejected_and_the_crop_in_effect_stays() {
+        let file = crate::test_support::write_i420_fixture(8, 8, &[0]);
+        let debug_yuv_state = fresh_debug_yuv_state();
+        let loaded = load_debug_yuv(
+            &debug_yuv_state,
+            &Request {
+                id: 340,
+                method: "load_debug_yuv".to_string(),
+                params: serde_json::json!({
+                    "path": file.path().to_str().unwrap(), "width": 8, "height": 8,
+                    "format": "i420", "bitdepth": 8,
+                }),
+            },
+        );
+        assert_eq!(loaded.result.unwrap()["success"], true);
+        let set = |l: u32, r: u32, t: u32, b: u32| {
+            set_debug_yuv_crop(
+                &debug_yuv_state,
+                &Request {
+                    id: 341,
+                    method: "set_debug_yuv_crop".to_string(),
+                    params: serde_json::json!({
+                        "crop": {"left": l, "right": r, "top": t, "bottom": b}
+                    }),
+                },
+            )
+        };
+        assert!(set(3, 4, 0, 7).ok, "one column and one row left");
+        for (l, r, t, b) in [
+            (4, 4, 0, 0),
+            (0, 0, 8, 0),
+            (0, 0, 2, 6),
+            (u32::MAX, 1, 0, 0),
+        ] {
+            let response = set(l, r, t, b);
+            assert!(!response.ok);
+            let error = response.error.unwrap();
+            assert_eq!(error.code, WireErrorCode::InvalidRange);
+            assert_eq!(
+                error.message,
+                format!("crop L{l} R{r} T{t} B{b} leaves nothing of a 8x8 frame")
+            );
+        }
+        let crop = debug_yuv_state.lock().unwrap().as_ref().unwrap().crop;
+        assert_eq!((crop.left, crop.right, crop.top, crop.bottom), (3, 4, 0, 7));
     }
 
     #[test]

@@ -19,12 +19,15 @@ interface CropDialogProps {
   current: CropValues;
   onConfirm: (crop: CropValues) => void;
   onCancel: () => void;
+  /** Why the last Apply was refused (the crop in effect did not change), or null. */
+  error?: string | null;
 }
 
 export const CropDialog = memo(function CropDialog({
   current,
   onConfirm,
   onCancel,
+  error = null,
 }: CropDialogProps) {
   const [left, setLeft] = useState(current.left);
   const [right, setRight] = useState(current.right);
@@ -99,6 +102,12 @@ export const CropDialog = memo(function CropDialog({
             />
           </div>
         </div>
+
+        {error && (
+          <div className="yuv-diff-error" role="alert">
+            {error}
+          </div>
+        )}
 
         <div className="yuv-diff-dialog-buttons">
           <button

@@ -81,7 +81,10 @@ impl Planes16 {
     }
 }
 
-fn crop_plane<T: Copy + Default>(
+/// Cuts `left`/`right` columns and `top`/`bottom` rows off a `src_w`x`src_h` plane. The crop
+/// must leave at least one sample each way: anything else is an error, not an empty or padded
+/// plane.
+fn crop_plane<T: Copy>(
     src: &[T],
     src_w: usize,
     src_h: usize,
@@ -89,36 +92,30 @@ fn crop_plane<T: Copy + Default>(
     right: usize,
     top: usize,
     bottom: usize,
-) -> (Vec<T>, usize, usize) {
-    let new_w = src_w.saturating_sub(left + right).max(1);
-    let new_h = src_h.saturating_sub(top + bottom).max(1);
+) -> Result<(Vec<T>, usize, usize), String> {
+    let new_w = src_w.checked_sub(left + right).filter(|&w| w > 0);
+    let new_h = src_h.checked_sub(top + bottom).filter(|&h| h > 0);
+    let (Some(new_w), Some(new_h)) = (new_w, new_h) else {
+        return Err(format!(
+            "crop L{left} R{right} T{top} B{bottom} leaves nothing of a {src_w}x{src_h} plane"
+        ));
+    };
     let mut out = Vec::with_capacity(new_w * new_h);
-    for row in 0..new_h {
-        let src_row = row + top;
-        if src_row >= src_h {
-            out.resize(out.len() + new_w, T::default());
-            continue;
-        }
-        let start = src_row * src_w + left;
-        let end = (start + new_w).min(src.len());
-        if start >= src.len() || start >= end {
-            out.resize(out.len() + new_w, T::default());
-            continue;
-        }
-        out.extend_from_slice(&src[start..end]);
-        out.resize((row + 1) * new_w, T::default());
+    for row in top..top + new_h {
+        let start = row * src_w + left;
+        out.extend_from_slice(&src[start..start + new_w]);
     }
-    (out, new_w, new_h)
+    Ok((out, new_w, new_h))
 }
 
-fn apply_crop<T: Copy + Default>(
+fn apply_crop<T: Copy>(
     planes: Planes<T>,
     h_ratio: u32,
     v_ratio: u32,
     crop: Crop,
-) -> Planes<T> {
+) -> Result<Planes<T>, String> {
     if crop.left == 0 && crop.right == 0 && crop.top == 0 && crop.bottom == 0 {
-        return planes;
+        return Ok(planes);
     }
     let (y, yw, yh) = crop_plane(
         &planes.y,
@@ -128,7 +125,7 @@ fn apply_crop<T: Copy + Default>(
         crop.right as usize,
         crop.top as usize,
         crop.bottom as usize,
-    );
+    )?;
     let cl = (crop.left / h_ratio) as usize;
     let cr = (crop.right / h_ratio) as usize;
     let ct = (crop.top / v_ratio) as usize;
@@ -141,7 +138,7 @@ fn apply_crop<T: Copy + Default>(
         cr,
         ct,
         cb,
-    );
+    )?;
     let (v, _, _) = crop_plane(
         &planes.v,
         planes.chroma_width as usize,
@@ -150,8 +147,8 @@ fn apply_crop<T: Copy + Default>(
         cr,
         ct,
         cb,
-    );
-    Planes {
+    )?;
+    Ok(Planes {
         width: yw as u32,
         height: yh as u32,
         chroma_width: cw as u32,
@@ -160,7 +157,7 @@ fn apply_crop<T: Copy + Default>(
         y,
         u,
         v,
-    }
+    })
 }
 
 /// 8-bit view of [`read_reference_frame16`] (low bits dropped for a higher-bit-depth file).
@@ -250,12 +247,12 @@ pub(super) fn read_reference_frame16(session: &Session, index: usize) -> Result<
         u,
         v,
     };
-    Ok(apply_crop(planes, h_ratio, v_ratio, session.crop))
+    apply_crop(planes, h_ratio, v_ratio, session.crop)
 }
 
 /// 8-bit view of [`decoded_to_planes16`].
-pub(super) fn decoded_to_planes8(frame: &DecodedYuvFrame, crop: Crop) -> Planes8 {
-    decoded_to_planes16(frame, crop).to_8bit()
+pub(super) fn decoded_to_planes8(frame: &DecodedYuvFrame, crop: Crop) -> Result<Planes8, String> {
+    decoded_to_planes16(frame, crop).map(|p| p.to_8bit())
 }
 
 /// Converts a `decode_bridge::DecodedYuvFrame` (native bit depth, tightly packed) into the same
@@ -263,7 +260,7 @@ pub(super) fn decoded_to_planes8(frame: &DecodedYuvFrame, crop: Crop) -> Planes8
 /// chroma ratio (from the *decoded* frame's own `chroma_subsampling`, not the reference file's
 /// declared format -- they're expected to match for a meaningful diff, but crop math should use
 /// whichever frame it's actually cropping).
-pub(super) fn decoded_to_planes16(frame: &DecodedYuvFrame, crop: Crop) -> Planes16 {
+pub(super) fn decoded_to_planes16(frame: &DecodedYuvFrame, crop: Crop) -> Result<Planes16, String> {
     let d = &frame.descriptor;
     let bps = bytes_per_sample(d.bit_depth);
     let unpack = |bytes: &[u8]| -> Vec<u16> {
@@ -470,5 +467,100 @@ mod tests {
         assert_eq!(i420_planes.y, nv12_planes.y);
         assert_eq!(i420_planes.u, nv12_planes.u);
         assert_eq!(i420_planes.v, nv12_planes.v);
+    }
+
+    /// A 6x4 I420 frame whose every sample is distinct: Y 0..24, U 100..106, V 200..206.
+    fn numbered_6x4_session() -> (tempfile::NamedTempFile, Session) {
+        let y: Vec<u8> = (0..24).collect();
+        let u: Vec<u8> = (100..106).collect();
+        let v: Vec<u8> = (200..206).collect();
+        let file = crate::test_support::write_i420_frame(6, 4, &y, &u, &v);
+        let session = super::super::load(LoadParams {
+            path: file.path().to_str().unwrap().to_string(),
+            width: 6,
+            height: 4,
+            format: YuvFormat::I420,
+            bitdepth: 8,
+            picture_offset: 0,
+            crop: None,
+        })
+        .unwrap();
+        (file, session)
+    }
+
+    fn crop(left: u32, right: u32, top: u32, bottom: u32) -> Crop {
+        Crop {
+            left,
+            right,
+            top,
+            bottom,
+        }
+    }
+
+    #[test]
+    fn crop_keeps_exactly_the_samples_inside_it() {
+        let (_file, mut session) = numbered_6x4_session();
+        session.crop = crop(1, 2, 1, 0);
+        let p = read_reference_frame(&session, 0).unwrap();
+        assert_eq!((p.width, p.height), (3, 3));
+        assert_eq!(p.y, vec![7, 8, 9, 13, 14, 15, 19, 20, 21]);
+        // Chroma crop is the luma crop halved, rounded down: L0 R1 T0 B0 of the 3x2 planes.
+        assert_eq!((p.chroma_width, p.chroma_height), (2, 2));
+        assert_eq!(p.u, vec![100, 101, 103, 104]);
+        assert_eq!(p.v, vec![200, 201, 203, 204]);
+    }
+
+    #[test]
+    fn a_crop_on_one_side_only_takes_effect() {
+        let (_file, mut session) = numbered_6x4_session();
+        for (c, width, height, first_row) in [
+            (crop(0, 1, 0, 0), 5, 4, vec![0, 1, 2, 3, 4]),
+            (crop(0, 0, 1, 0), 6, 3, vec![6, 7, 8, 9, 10, 11]),
+            (crop(0, 0, 0, 1), 6, 3, vec![0, 1, 2, 3, 4, 5]),
+        ] {
+            session.crop = c;
+            let p = read_reference_frame(&session, 0).unwrap();
+            assert_eq!((p.width, p.height), (width, height), "{c:?}");
+            assert_eq!(&p.y[..width as usize], &first_row[..], "{c:?}");
+            assert_eq!(p.y.len(), (width * height) as usize, "{c:?}");
+        }
+        // The last row of a bottom crop is row 2, not the cropped row 3.
+        assert_eq!(
+            read_reference_frame(&session, 0).unwrap().y[12..],
+            [12, 13, 14, 15, 16, 17]
+        );
+    }
+
+    #[test]
+    fn a_crop_that_leaves_nothing_is_an_error_not_an_empty_or_padded_frame() {
+        let (_file, mut session) = numbered_6x4_session();
+        let frame = planes_to_wire(&read_reference_frame(&session, 0).unwrap(), "420");
+        for (c, want) in [
+            (
+                crop(3, 3, 0, 0),
+                "crop L3 R3 T0 B0 leaves nothing of a 6x4 plane",
+            ),
+            (
+                crop(7, 0, 0, 0),
+                "crop L7 R0 T0 B0 leaves nothing of a 6x4 plane",
+            ),
+            (
+                crop(0, 0, 2, 2),
+                "crop L0 R0 T2 B2 leaves nothing of a 6x4 plane",
+            ),
+            (
+                crop(0, 0, 0, 9),
+                "crop L0 R0 T0 B9 leaves nothing of a 6x4 plane",
+            ),
+        ] {
+            session.crop = c;
+            assert_eq!(read_reference_frame(&session, 0).err().unwrap(), want);
+            assert_eq!(decoded_to_planes16(&frame, c).err().unwrap(), want);
+            assert_eq!(decoded_to_planes8(&frame, c).err().unwrap(), want);
+        }
+        // One column and one row left is still a frame.
+        session.crop = crop(2, 3, 1, 2);
+        let p = read_reference_frame(&session, 0).unwrap();
+        assert_eq!((p.width, p.height, p.y.clone()), (1, 1, vec![8]));
     }
 }
