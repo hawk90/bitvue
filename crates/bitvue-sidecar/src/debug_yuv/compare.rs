@@ -50,6 +50,66 @@ fn decode_stream_a_frame(core: &Core, frame_index: usize) -> Result<DecodedYuvFr
     decode_bridge::get_decoded_frame_yuv(data, frame_index)
 }
 
+/// Where decoded frame `frame_index` meets the reference file: reference frame
+/// `frame_index + session.picture_offset`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReferenceSlot {
+    /// Before the reference file's first frame (a negative offset).
+    BeforeStart,
+    At(usize),
+    /// At or past the reference file's end; holds the index it would be.
+    PastEnd(i128),
+}
+
+/// The sum is taken in i128, which holds every `usize + i64` exactly: `frame_index as i64` wraps
+/// an index above `i64::MAX` to a negative one, and the i64 add itself can overflow (#761).
+fn reference_slot(session: &Session, frame_index: usize) -> ReferenceSlot {
+    let index = frame_index as i128 + i128::from(session.picture_offset);
+    if index < 0 {
+        ReferenceSlot::BeforeStart
+    } else if index < session.frame_count as i128 {
+        ReferenceSlot::At(index as usize)
+    } else {
+        ReferenceSlot::PastEnd(index)
+    }
+}
+
+fn before_start_error(session: &Session, frame_index: usize) -> String {
+    format!(
+        "frame {frame_index} + offset {} is negative -- no reference frame there",
+        session.picture_offset
+    )
+}
+
+impl ReferenceSlot {
+    /// The reference frame index, or the single-frame paths' error for no reference frame there.
+    fn index(self, session: &Session, frame_index: usize) -> Result<usize, String> {
+        match self {
+            ReferenceSlot::At(index) => Ok(index),
+            ReferenceSlot::BeforeStart => Err(before_start_error(session, frame_index)),
+            ReferenceSlot::PastEnd(index) => Err(format!(
+                "reference frame {index} out of range (file has {} frames)",
+                session.frame_count
+            )),
+        }
+    }
+}
+
+/// Amplification factors at or above this one already push a one-code difference from 128 to 0
+/// or 255, so clamping to it leaves every output sample unchanged while keeping `delta * amp`
+/// inside i32 (|delta| <= 255 for 8-bit planes). The wire carries a `u32`, which an `as i32` would
+/// wrap to a negative factor or overflow the multiply (#768).
+const AMPLIFY_SATURATION: u32 = 255;
+
+fn amplify_factor(amplify: Option<u32>) -> i32 {
+    amplify.unwrap_or(1).clamp(1, AMPLIFY_SATURATION) as i32
+}
+
+/// One "amplified" luma sample: the signed difference scaled by `amp`, centered at 128.
+fn amplified_sample(delta: i32, amp: i32) -> u8 {
+    (128 + delta * amp).clamp(0, 255) as u8
+}
+
 /// `frame_index` is the *display* index (stream A's decode order); the reference file is read at
 /// `frame_index + session.picture_offset`.
 pub fn get_frame(
@@ -59,17 +119,15 @@ pub fn get_frame(
     mode: &str,
     amplify: Option<u32>,
 ) -> Result<DecodedYuvFrame, String> {
-    let ref_index_signed = frame_index as i64 + session.picture_offset;
-    if ref_index_signed < 0 {
-        return Err(format!(
-            "frame {frame_index} + offset {} is negative -- no reference frame there",
-            session.picture_offset
-        ));
+    // Before the reference's start is rejected in every mode, before stream A is touched; past
+    // its end only where the reference is read.
+    let slot = reference_slot(session, frame_index);
+    if slot == ReferenceSlot::BeforeStart {
+        return Err(before_start_error(session, frame_index));
     }
-    let ref_index = ref_index_signed as usize;
 
     if mode == "reference" {
-        let planes = read_reference_frame(session, ref_index)?;
+        let planes = read_reference_frame(session, slot.index(session, frame_index)?)?;
         return Ok(planes_to_wire(
             &planes,
             session.format.chroma_subsampling_str(),
@@ -85,7 +143,7 @@ pub fn get_frame(
     }
 
     let decoded_planes = decoded_to_planes8(&decoded_wire, session.crop)?;
-    let ref_planes = read_reference_frame(session, ref_index)?;
+    let ref_planes = read_reference_frame(session, slot.index(session, frame_index)?)?;
     if decoded_planes.width != ref_planes.width || decoded_planes.height != ref_planes.height {
         return Err(format!(
             "decoded frame is {}x{} but reference frame (after crop) is {}x{} -- \
@@ -97,7 +155,7 @@ pub fn get_frame(
     // Luma-only diff visualization (neutral mid-gray chroma) -- a standard debug-diff convention,
     // not an attempt at a full color diff. "diff" shows |decoded - reference|; "amplified" centers
     // the signed difference at 128 so both directions stay visible, scaled by `amplify`.
-    let amp = amplify.unwrap_or(1).max(1) as i32;
+    let amp = amplify_factor(amplify);
     let y: Vec<u8> = decoded_planes
         .y
         .iter()
@@ -105,7 +163,7 @@ pub fn get_frame(
         .map(|(d, r)| {
             let delta = *d as i32 - *r as i32;
             if mode == "amplified" {
-                (128 + delta * amp).clamp(0, 255) as u8
+                amplified_sample(delta, amp)
             } else {
                 delta.unsigned_abs().min(255) as u8
             }
@@ -152,16 +210,13 @@ pub fn compute_frame_metrics(
     session: &Session,
     frame_index: usize,
 ) -> Result<DiffMetrics, String> {
-    let ref_index_signed = frame_index as i64 + session.picture_offset;
-    if ref_index_signed < 0 {
-        return Err(format!(
-            "frame {frame_index} + offset {} is negative -- no reference frame there",
-            session.picture_offset
-        ));
+    let slot = reference_slot(session, frame_index);
+    if slot == ReferenceSlot::BeforeStart {
+        return Err(before_start_error(session, frame_index));
     }
     let decoded_wire = decode_stream_a_frame(core, frame_index)?;
     let decoded_planes = decoded_to_planes16(&decoded_wire, session.crop)?;
-    let ref_planes = read_reference_frame16(session, ref_index_signed as usize)?;
+    let ref_planes = read_reference_frame16(session, slot.index(session, frame_index)?)?;
 
     if decoded_planes.width != ref_planes.width || decoded_planes.height != ref_planes.height {
         return Err(format!(
@@ -290,29 +345,40 @@ fn for_each_decoded_frame(
     Ok(())
 }
 
+/// What the whole-stream scans do with one decoded frame.
+enum Pairing {
+    /// The reference starts later (negative offset): skip this frame, later ones may pair (#760).
+    BeforeReference,
+    /// The reference has run out: stop, no later frame pairs either.
+    PastReference,
+    /// The reference frame and the decoded frame, both cropped.
+    Frames(Planes16, Planes16),
+}
+
 /// The reference frame for decoded frame `index` (`index + session.picture_offset`) and the
-/// decoded frame, both cropped: `Ok(None)` once the reference file has no frame there (negative
-/// offset or past its end), an error when either cannot be read or cropped. An error is not the
-/// end of the reference: treating it as one would report "no difference" for frames never
-/// compared (#735).
+/// decoded frame, or where `index` falls outside the reference file; an error when either frame
+/// cannot be read or cropped. An error is not the end of the reference: treating it as one would
+/// report "no difference" for frames never compared (#735).
 fn planes_to_compare(
     session: &Session,
     index: usize,
     decoded: &bitvue_decode::DecodedFrame,
-) -> Result<Option<(Planes16, Planes16)>, String> {
-    let ref_index_signed = index as i64 + session.picture_offset;
-    if ref_index_signed < 0 || ref_index_signed as usize >= session.frame_count {
-        return Ok(None);
-    }
-    let reference = read_reference_frame16(session, ref_index_signed as usize)?;
+) -> Result<Pairing, String> {
+    let ref_index = match reference_slot(session, index) {
+        ReferenceSlot::At(ref_index) => ref_index,
+        ReferenceSlot::BeforeStart => return Ok(Pairing::BeforeReference),
+        ReferenceSlot::PastEnd(_) => return Ok(Pairing::PastReference),
+    };
+    let reference = read_reference_frame16(session, ref_index)?;
     let decoded = decoded_to_planes16(&decode_bridge::to_wire(decoded), session.crop)?;
-    Ok(Some((reference, decoded)))
+    Ok(Pairing::Frames(reference, decoded))
 }
 
 /// Scans stream A in decode order, comparing each decoded frame's Y plane against the
 /// corresponding reference frame (`decoded_index + picture_offset`), stopping at the first pixel
-/// mismatch. Returns `(first_mismatched_frame_index, frames_actually_compared)` -- comparison
-/// stops early (without an error) once the reference file runs out of frames to compare against.
+/// mismatch. Returns `(first_mismatched_frame_index, frames_actually_compared)` -- decoded frames
+/// before the reference's start (negative offset) are skipped, not compared, and comparison stops
+/// early (without an error) once the reference file runs out of frames to compare against.
 pub fn find_first_diff(
     core: &Core,
     session: &Session,
@@ -323,8 +389,9 @@ pub fn find_first_diff(
     let mut failure: Option<String> = None;
     for_each_decoded_frame(core, cancel_flag, |index, decoded| {
         let (ref_planes, decoded_planes) = match planes_to_compare(session, index, decoded) {
-            Ok(Some(pair)) => pair,
-            Ok(None) => return true, // out of reference frames -- stop
+            Ok(Pairing::Frames(reference, decoded)) => (reference, decoded),
+            Ok(Pairing::BeforeReference) => return false, // reference not started yet -- skip
+            Ok(Pairing::PastReference) => return true,    // out of reference frames -- stop
             Err(message) => {
                 failure = Some(message);
                 return true;
@@ -360,8 +427,9 @@ pub fn find_first_diff(
 }
 
 /// PSNR/SSIM of every decoded frame of stream A against the reference, in one decode pass.
-/// Stops without an error when the reference runs out of frames (the result then holds fewer
-/// entries than the stream has frames). A frame whose size differs from the reference's is an
+/// Decoded frames before the reference's start (negative offset) have no entry, and the scan
+/// stops without an error when the reference runs out of frames (either way the result holds
+/// fewer entries than the stream has frames). A frame whose size differs from the reference's is an
 /// error, same as the single-frame path -- it would otherwise silently produce no number.
 pub fn compute_all_metrics(
     core: &Core,
@@ -372,8 +440,9 @@ pub fn compute_all_metrics(
     let mut failure: Option<String> = None;
     for_each_decoded_frame(core, cancel_flag, |index, decoded| {
         let (ref_planes, decoded_planes) = match planes_to_compare(session, index, decoded) {
-            Ok(Some(pair)) => pair,
-            Ok(None) => return true, // out of reference frames -- stop
+            Ok(Pairing::Frames(reference, decoded)) => (reference, decoded),
+            Ok(Pairing::BeforeReference) => return false, // reference not started yet -- skip
+            Ok(Pairing::PastReference) => return true,    // out of reference frames -- stop
             Err(message) => {
                 failure = Some(message);
                 return true;
@@ -645,6 +714,11 @@ mod tests {
             .err()
             .unwrap();
         assert!(err.contains("frame 0 + offset -1 is negative"), "{err}");
+        // Rejected before stream A is decoded: with no stream open the answer is the same.
+        let err = compute_frame_metrics(&Core::new(), &session, 0)
+            .err()
+            .unwrap();
+        assert!(err.contains("frame 0 + offset -1 is negative"), "{err}");
     }
 
     #[test]
@@ -861,10 +935,11 @@ mod tests {
         let shifted = session_for(&file, 194, 72, 1);
         let result = find_first_diff(&core, &shifted, &AtomicBool::new(false)).unwrap();
         assert_eq!(result, (Some(0), 1));
-        // A negative offset has no reference for decoded frame 0 at all: nothing is compared.
+        // A negative offset has no reference for decoded frame 0: it is skipped, and decoded 1
+        // meets reference 0 (a different frame), so frame 1 is the first mismatch (#760).
         let negative = session_for(&file, 194, 72, -1);
         let result = find_first_diff(&core, &negative, &AtomicBool::new(false)).unwrap();
-        assert_eq!(result, (None, 0));
+        assert_eq!(result, (Some(1), 1));
     }
 
     #[test]
@@ -1498,5 +1573,343 @@ mod tests {
         );
         assert!(all[3].psnr_u < 100.0 && all[3].psnr_y == 100.0);
         assert_eq!(all[0].psnr_avg, 100.0);
+    }
+
+    // ---- #760 / #761 / #768: offsets and amplify at the edges of their integer types ----
+
+    fn three_frame_session(offset: i64) -> (tempfile::NamedTempFile, Session) {
+        let file = write_i420_fixture(4, 4, &[10, 20, 30]);
+        let mut session = session_for(&file, 4, 4, 0);
+        session.picture_offset = offset;
+        (file, session)
+    }
+
+    /// Unsigned-only model of `frame_index + offset` against a 3-frame file: no cast and no
+    /// signed add, so it cannot share the i128 code's mistakes.
+    fn slot_model(frame_index: usize, offset: i64, frame_count: usize) -> ReferenceSlot {
+        let magnitude = offset.unsigned_abs();
+        let index = if offset >= 0 {
+            match (frame_index as u64).checked_add(magnitude) {
+                Some(i) => i,
+                None => return ReferenceSlot::PastEnd(frame_index as i128 + i128::from(magnitude)),
+            }
+        } else {
+            match (frame_index as u64).checked_sub(magnitude) {
+                Some(i) => i,
+                None => return ReferenceSlot::BeforeStart,
+            }
+        };
+        if index < frame_count as u64 {
+            ReferenceSlot::At(index as usize)
+        } else {
+            ReferenceSlot::PastEnd(i128::from(index))
+        }
+    }
+
+    /// Every boundary of the `usize + i64` sum, including the ones the old i64 arithmetic wrapped
+    /// (an index above `i64::MAX` read as negative) or overflowed (#761).
+    #[test]
+    fn the_reference_slot_is_exact_at_every_integer_boundary() {
+        use ReferenceSlot::{At, BeforeStart, PastEnd};
+        let half = 1usize << 63; // i64::MAX + 1: the first index `as i64` turns negative
+        let max = i128::from(u64::MAX);
+        for (frame, offset, want) in [
+            (0, 0, At(0)),
+            (0, 1, At(1)),
+            (0, -1, BeforeStart),
+            (1, -1, At(0)),
+            (2, 0, At(2)),
+            (3, -1, At(2)),
+            (3, 0, PastEnd(3)),
+            (0, 3, PastEnd(3)),
+            (0, 2, At(2)),
+            (0, i64::MIN, BeforeStart),
+            (0, i64::MAX, PastEnd(i64::MAX.into())),
+            (1, i64::MAX, PastEnd(1 << 63)),
+            (usize::MAX, 0, PastEnd(max)),
+            (usize::MAX, 1, PastEnd(max + 1)),
+            (usize::MAX, -1, PastEnd(max - 1)),
+            (usize::MAX, i64::MAX, PastEnd(max + i128::from(i64::MAX))),
+            (usize::MAX, i64::MIN, PastEnd(i64::MAX.into())),
+            (half, i64::MIN, At(0)),
+            (half + 2, i64::MIN, At(2)),
+            (half + 3, i64::MIN, PastEnd(3)),
+            (half - 1, i64::MIN, BeforeStart),
+        ] {
+            let (_file, session) = three_frame_session(offset);
+            assert_eq!(
+                reference_slot(&session, frame),
+                want,
+                "frame {frame} offset {offset}"
+            );
+            assert_eq!(
+                slot_model(frame, offset, 3),
+                want,
+                "model: {frame} {offset}"
+            );
+        }
+    }
+
+    proptest::proptest! {
+        /// Any `usize` index and `i64` offset land where the unsigned model puts them, and moving
+        /// one from the index to the offset changes nothing.
+        #[test]
+        fn the_reference_slot_matches_the_unsigned_model(
+            frame in proptest::prop_oneof![
+                0usize..8,
+                (usize::MAX - 8)..=usize::MAX,
+                ((1usize << 63) - 8)..((1usize << 63) + 8),
+                proptest::prelude::any::<usize>(),
+            ],
+            offset in proptest::prop_oneof![
+                -8i64..8,
+                (i64::MAX - 8)..=i64::MAX,
+                i64::MIN..(i64::MIN + 8),
+                proptest::prelude::any::<i64>(),
+            ],
+        ) {
+            let (_file, session) = three_frame_session(offset);
+            let slot = reference_slot(&session, frame);
+            proptest::prop_assert_eq!(slot, slot_model(frame, offset, 3));
+            if frame < usize::MAX && offset > i64::MIN {
+                let (_f, shifted) = three_frame_session(offset - 1);
+                proptest::prop_assert_eq!(reference_slot(&shifted, frame + 1), slot);
+            }
+        }
+    }
+
+    /// The wire's `frame_index` is a `usize`: one above `i64::MAX` is an out-of-range reference
+    /// frame, not reference frame 0 (offset 1 wrapped to it) and not "negative" (#761).
+    #[test]
+    fn a_huge_display_index_is_out_of_range_not_wrapped() {
+        let (_file, session) = three_frame_session(1);
+        let core = Core::new();
+        assert_eq!(
+            get_frame(&core, &session, usize::MAX, "reference", None)
+                .err()
+                .unwrap(),
+            "reference frame 18446744073709551616 out of range (file has 3 frames)"
+        );
+        let (_file, session) = three_frame_session(0);
+        assert_eq!(
+            get_frame(&core, &session, usize::MAX, "reference", None)
+                .err()
+                .unwrap(),
+            "reference frame 18446744073709551615 out of range (file has 3 frames)"
+        );
+        // An index above i64::MAX with a negative offset can land inside the file.
+        let (_file, session) = three_frame_session(i64::MIN);
+        for (frame, want) in [(1usize << 63, 10u8), ((1 << 63) + 2, 30)] {
+            let got = get_frame(&core, &session, frame, "reference", None).unwrap();
+            assert!(got.bytes[..16].iter().all(|&b| b == want), "frame {frame}");
+        }
+        assert_eq!(
+            get_frame(&core, &session, (1 << 63) - 1, "reference", None)
+                .err()
+                .unwrap(),
+            "frame 9223372036854775807 + offset -9223372036854775808 is negative -- no reference \
+             frame there"
+        );
+    }
+
+    /// `set_debug_yuv_offset` stores any i64: the extreme offsets are errors in every
+    /// single-frame path, not an overflow panic (#761).
+    #[test]
+    fn extreme_offsets_are_errors_in_every_single_frame_path() {
+        let core = clip_core();
+        let frames = clip_frames_i420(&core, 2);
+        let file = reference_file(&frames);
+        let past = session_for(&file, 194, 72, i64::MAX);
+        let want = "reference frame 9223372036854775808 out of range (file has 2 frames)";
+        for mode in ["reference", "diff", "amplified"] {
+            assert_eq!(get_frame(&core, &past, 1, mode, None).err().unwrap(), want);
+        }
+        assert_eq!(compute_frame_metrics(&core, &past, 1).err().unwrap(), want);
+        // "decoded" does not read the reference at all.
+        assert_eq!(
+            get_frame(&core, &past, 1, "decoded", None).unwrap().bytes,
+            frames[1]
+        );
+        let before = session_for(&file, 194, 72, i64::MIN);
+        let want = "frame 1 + offset -9223372036854775808 is negative -- no reference frame there";
+        assert_eq!(
+            get_frame(&core, &before, 1, "diff", None).err().unwrap(),
+            want
+        );
+        assert_eq!(
+            compute_frame_metrics(&core, &before, 1).err().unwrap(),
+            want
+        );
+        // The whole-stream scans compare nothing at either extreme, and finish.
+        let flag = AtomicBool::new(false);
+        for session in [&past, &before] {
+            assert_eq!(find_first_diff(&core, session, &flag).unwrap(), (None, 0));
+            assert!(compute_all_metrics(&core, session, &flag)
+                .unwrap()
+                .is_empty());
+        }
+    }
+
+    /// Whole-stream scans against a reference that starts `-offset` frames into stream A: the
+    /// frames before it are skipped and the rest are compared (#760). Every offset from "nothing
+    /// pairs" on one side to "nothing pairs" on the other, against a model computed from the
+    /// decoded and reference bytes directly.
+    #[test]
+    fn whole_stream_scans_skip_frames_before_the_reference_and_stop_at_its_end() {
+        let core = clip_core();
+        let frames = clip_frames_i420(&core, CLIP_FRAMES);
+        let file = reference_file(&frames);
+        let y_len = 194 * 72;
+        let flag = AtomicBool::new(false);
+        let n = CLIP_FRAMES as i64;
+        for offset in -(n + 1)..=(n + 1) {
+            let session = session_for(&file, 194, 72, offset);
+            let paired: Vec<(usize, usize)> = (0..CLIP_FRAMES)
+                .filter_map(|i| {
+                    let r = i as i64 + offset;
+                    (0..n).contains(&r).then_some((i, r as usize))
+                })
+                .collect();
+            let differs = |&(i, r): &(usize, usize)| frames[i][..y_len] != frames[r][..y_len];
+            let want_first = paired.iter().position(differs);
+            let want = match want_first {
+                Some(k) => (Some(paired[k].0), k + 1),
+                None => (None, paired.len()),
+            };
+            assert_eq!(
+                find_first_diff(&core, &session, &flag).unwrap(),
+                want,
+                "offset {offset}"
+            );
+            let all = compute_all_metrics(&core, &session, &flag).unwrap();
+            let got: Vec<(usize, bool)> = all
+                .iter()
+                .map(|m| (m.frame_index, m.has_mismatch))
+                .collect();
+            let want: Vec<(usize, bool)> = paired.iter().map(|p| (p.0, differs(p))).collect();
+            assert_eq!(got, want, "offset {offset}");
+        }
+    }
+
+    /// A reference missing stream A's first frames, paired back with a negative offset, is
+    /// compared from the frame it starts at -- identical frames, then a mismatch found at its
+    /// decode index; the whole-stream metrics match the single-frame ones (#760).
+    #[test]
+    fn a_late_reference_with_a_negative_offset_is_compared_from_where_it_starts() {
+        let core = clip_core();
+        let frames = clip_frames_i420(&core, CLIP_FRAMES);
+        let flag = AtomicBool::new(false);
+        // Reference = decoded frames 1..5: offset -1 pairs decoded 1..5 with all of it.
+        let late = reference_file(&frames[1..5]);
+        let session = session_for(&late, 194, 72, -1);
+        assert_eq!(find_first_diff(&core, &session, &flag).unwrap(), (None, 4));
+        let all = compute_all_metrics(&core, &session, &flag).unwrap();
+        assert_eq!(
+            all.iter().map(|m| m.frame_index).collect::<Vec<_>>(),
+            [1, 2, 3, 4]
+        );
+        for m in &all {
+            let single = compute_frame_metrics(&core, &session, m.frame_index).unwrap();
+            assert_eq!(
+                (m.psnr_avg, m.ssim_y, m.max_diff_y, m.has_mismatch),
+                (single.psnr_avg, single.ssim_y, single.max_diff_y, false)
+            );
+            assert_eq!(m.psnr_avg, 100.0);
+        }
+        // A corrupted reference frame 2 is decoded frame 3.
+        let mut corrupted = frames[1..5].to_vec();
+        corrupted[2][0] ^= 0x10;
+        let file = reference_file(&corrupted);
+        let session = session_for(&file, 194, 72, -1);
+        assert_eq!(
+            find_first_diff(&core, &session, &flag).unwrap(),
+            (Some(3), 3)
+        );
+        // Only the last decoded frame pairs: offset -(CLIP_FRAMES - 1) with a one-frame reference.
+        let last = reference_file(&frames[CLIP_FRAMES - 1..]);
+        let session = session_for(&last, 194, 72, -(CLIP_FRAMES as i64 - 1));
+        assert_eq!(find_first_diff(&core, &session, &flag).unwrap(), (None, 1));
+        let all = compute_all_metrics(&core, &session, &flag).unwrap();
+        assert_eq!(
+            all.iter().map(|m| m.frame_index).collect::<Vec<_>>(),
+            [CLIP_FRAMES - 1]
+        );
+    }
+
+    /// Model of one amplified sample, in i64 with the amplify value as given (no clamp, no wrap).
+    fn amplified_model(delta: i32, amplify: Option<u32>) -> u8 {
+        let amp = i64::from(amplify.unwrap_or(1).max(1));
+        (128 + i64::from(delta) * amp).clamp(0, 255) as u8
+    }
+
+    /// The equivalence classes of `amplify` -- absent/0 (factor 1), 1..255 (linear), 255 and up
+    /// (saturated) -- at their edges and at the ends of `u32`, where the old `as i32` turned the
+    /// factor negative or overflowed the multiply (#768).
+    #[test]
+    fn amplify_factors_at_every_boundary_match_the_exact_model() {
+        for amplify in [
+            None,
+            Some(0),
+            Some(1),
+            Some(2),
+            Some(127),
+            Some(128),
+            Some(254),
+            Some(255),
+            Some(256),
+            Some(1 << 28),
+            Some(i32::MAX as u32),
+            Some(1 << 31),
+            Some(u32::MAX - 1),
+            Some(u32::MAX),
+        ] {
+            for delta in -255..=255 {
+                assert_eq!(
+                    amplified_sample(delta, amplify_factor(amplify)),
+                    amplified_model(delta, amplify),
+                    "delta {delta} amplify {amplify:?}"
+                );
+            }
+        }
+        assert_eq!(amplify_factor(Some(u32::MAX)), 255);
+        assert_eq!(amplify_factor(Some(0)), 1);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn any_amplify_matches_the_exact_model(
+            delta in -255i32..=255,
+            amplify in proptest::option::of(proptest::prelude::any::<u32>()),
+        ) {
+            proptest::prop_assert_eq!(
+                amplified_sample(delta, amplify_factor(amplify)),
+                amplified_model(delta, amplify)
+            );
+        }
+    }
+
+    /// Through `get_frame` on a real clip: a factor that the old code wrapped (`u32::MAX` -> -1,
+    /// direction flipped) or overflowed (2^31, 2^28 with a negative delta) gives the same picture
+    /// as the exact model, i.e. the same as amplify 255.
+    #[test]
+    fn huge_amplify_values_keep_the_direction_of_every_difference() {
+        let core = clip_core();
+        let decoded = clip_frames_i420(&core, 1).remove(0);
+        let y_len = 194 * 72;
+        let file = write_i420_fixture(194, 72, &[100]);
+        let session = session_for(&file, 194, 72, 0);
+        let saturated = get_frame(&core, &session, 0, "amplified", Some(255)).unwrap();
+        for amplify in [256, 1 << 28, 1 << 31, u32::MAX] {
+            let frame = get_frame(&core, &session, 0, "amplified", Some(amplify)).unwrap();
+            let want: Vec<u8> = decoded[..y_len]
+                .iter()
+                .map(|&d| amplified_model(i32::from(d) - 100, Some(amplify)))
+                .collect();
+            assert_eq!(&frame.bytes[..y_len], &want[..], "amplify {amplify}");
+            assert_eq!(frame.bytes, saturated.bytes, "amplify {amplify}");
+        }
+        // The clip has samples above and below 100, so both saturation ends are exercised.
+        assert!(saturated.bytes[..y_len].contains(&0));
+        assert!(saturated.bytes[..y_len].contains(&255));
     }
 }
