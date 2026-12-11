@@ -247,4 +247,678 @@ mod tests {
         assert!(!response.ok);
         assert_eq!(response.error.unwrap().code, WireErrorCode::NotFound);
     }
+
+    // ---- #572: fixtures, oracles and helpers ------------------------------------------------
+
+    const FILMGRAIN: &[u8] = include_bytes!("../../../test_data/av1_aomenc_filmgrain.ivf");
+    const FILMGRAIN_CFL: &[u8] = include_bytes!("../../../test_data/av1_aomenc_filmgrain_cfl.ivf");
+    const FILMGRAIN_LUMA: &[u8] =
+        include_bytes!("../../../test_data/av1_aomenc_filmgrain_luma.ivf");
+    const SUPERRES: &[u8] = include_bytes!("../../../test_data/av1_aomenc_superres.ivf");
+    const SUPERRES12: &[u8] = include_bytes!("../../../test_data/av1_aomenc_superres12.ivf");
+    const SUPERRES_RANDOM: &[u8] =
+        include_bytes!("../../../test_data/av1_aomenc_superres_random.ivf");
+    const GLOBALMOTION: &[u8] = include_bytes!("../../../test_data/av1_aomenc_globalmotion.ivf");
+    const PALETTE_114X136: &[u8] =
+        include_bytes!("../../../test_data/av1_aomenc_114x136_palette.ivf");
+    const LOSSLESS_TILED: &[u8] =
+        include_bytes!("../../../test_data/av1_aomenc_lossless_tiled.ivf");
+    const W194X72: &[u8] = include_bytes!("../../../test_data/av1_aomenc_194x72.ivf");
+    const AOMENC: &[u8] = include_bytes!("../../../test_data/av1_aomenc_testsrc2.ivf");
+    const RAV1E: &[u8] = include_bytes!("../../../test_data/av1_rav1e_testsrc2.ivf");
+    const SVTAV1: &[u8] = include_bytes!("../../../test_data/av1_svtav1_testsrc2.ivf");
+    const VP9_IVF: &[u8] = include_bytes!("../../../test_data/vp9_test.ivf");
+    const H264_ANNEX_B: &[u8] = include_bytes!("../../../test_data/avc_test.h264");
+
+    const AV1_FIXTURES: [(&str, &[u8]); 14] = [
+        ("av1_test", AV1_IVF_FIXTURE),
+        ("filmgrain", FILMGRAIN),
+        ("filmgrain_cfl", FILMGRAIN_CFL),
+        ("filmgrain_luma", FILMGRAIN_LUMA),
+        ("superres", SUPERRES),
+        ("superres12", SUPERRES12),
+        ("superres_random", SUPERRES_RANDOM),
+        ("globalmotion", GLOBALMOTION),
+        ("palette_114x136", PALETTE_114X136),
+        ("lossless_tiled", LOSSLESS_TILED),
+        ("194x72", W194X72),
+        ("aomenc", AOMENC),
+        ("rav1e", RAV1E),
+        ("svtav1", SVTAV1),
+    ];
+
+    fn packets(data: &[u8]) -> Vec<bitvue_av1_codec::ivf::IvfFrame> {
+        bitvue_av1_codec::ivf::parse_ivf_frames(data).unwrap().1
+    }
+
+    /// Number of Frame/FrameHeader OBUs per IVF packet.
+    fn headers_per_packet(data: &[u8]) -> Vec<usize> {
+        packets(data)
+            .iter()
+            .map(|p| bitvue_av1_codec::frame_header_full::find_frame_header_payloads(&p.data).len())
+            .collect()
+    }
+
+    /// The packets the differential tests compare: every packet up to (not including) the first
+    /// one that carries several frame headers. Past that point the command's output is the
+    /// subject of a reported bug candidate (it reads only the first header of each packet), so
+    /// the tests neither pin the current output there nor fail on it.
+    fn single_header_prefix(data: &[u8]) -> usize {
+        let counts = headers_per_packet(data);
+        counts.iter().position(|&n| n != 1).unwrap_or(counts.len())
+    }
+
+    /// Independent oracle: the header of the shown (last) frame of packet `index`, with the
+    /// reference state threaded through every frame header of every earlier packet -- the
+    /// `deblocking` module's recipe, built from the parser crate directly.
+    fn shown_frame_header(
+        data: &[u8],
+        index: usize,
+    ) -> bitvue_av1_codec::frame_header::FrameHeader {
+        use bitvue_av1_codec::frame_header_full::{
+            find_frame_header_payloads, thread_ref_state_before,
+        };
+        let frames = packets(data);
+        let (_, seq) = bitvue_av1_codec::overlay_extraction::find_sequence_header(&frames).unwrap();
+        let mut state = thread_ref_state_before(&frames, &seq, index).unwrap();
+        find_frame_header_payloads(&frames[index].data)
+            .iter()
+            .map(|p| parse_frame_header_full(p, &seq, &mut state).unwrap())
+            .last()
+            .unwrap()
+    }
+
+    /// Field by field against the parsed `FrameHeader` (not through the `extract_*` functions
+    /// or this module's converters).
+    fn assert_matches_header(
+        name: &str,
+        v: &Value,
+        h: &bitvue_av1_codec::frame_header::FrameHeader,
+    ) {
+        let cdef = &v["cdef"];
+        if h.cdef_damping.enabled {
+            assert_eq!(cdef["width"], h.width, "{name}");
+            assert_eq!(cdef["height"], h.height, "{name}");
+            assert_eq!(cdef["block_size"], 8, "{name}");
+            assert_eq!(cdef["damping"], h.cdef_damping.damping, "{name}");
+            assert_eq!(
+                cdef["y_primary_strength"], h.cdef_y_primary_strength,
+                "{name}"
+            );
+            assert_eq!(
+                cdef["y_secondary_strength"], h.cdef_y_secondary_strength,
+                "{name}"
+            );
+            let blocks = (h.width.div_ceil(8) * h.height.div_ceil(8)) as usize;
+            assert_eq!(cdef["blocks"].as_array().unwrap().len(), blocks, "{name}");
+        } else {
+            assert!(cdef.is_null(), "{name}: {cdef}");
+        }
+        let lr = &v["loop_restoration"];
+        let lr_info = &h.loop_restoration;
+        if lr_info.enabled && lr_info.unit_size > 0 {
+            assert_eq!(lr["width"], h.width, "{name}");
+            assert_eq!(lr["height"], h.height, "{name}");
+            assert_eq!(lr["unit_size"], lr_info.unit_size, "{name}");
+            assert_eq!(lr["y_type"], lr_info.y_type as u8, "{name}");
+            let units = h.width.div_ceil(lr_info.unit_size) * h.height.div_ceil(lr_info.unit_size);
+            assert_eq!(
+                lr["units"].as_array().unwrap().len(),
+                units as usize,
+                "{name}"
+            );
+        } else {
+            assert!(lr.is_null(), "{name}: {lr}");
+        }
+        let fg = &v["film_grain"];
+        if h.film_grain.enabled {
+            assert_eq!(fg["enabled"], true, "{name}");
+            assert_eq!(fg["seed"], h.film_grain.seed, "{name}");
+            assert_eq!(fg["scaling_shift"], h.film_grain.scaling_shift, "{name}");
+            assert_eq!(fg["ar_coeff_lag"], h.film_grain.ar_coeff_lag, "{name}");
+            assert_eq!(
+                fg["chroma_scaling_from_luma"], h.film_grain.chroma_scaling_from_luma,
+                "{name}"
+            );
+            assert_eq!(fg["overlap"], h.film_grain.overlap, "{name}");
+        } else {
+            assert!(fg.is_null(), "{name}: {fg}");
+        }
+        let sr = &v["super_resolution"];
+        if h.super_resolution.enabled {
+            assert_eq!(sr["enabled"], true, "{name}");
+            assert_eq!(
+                sr["scale_denominator"], h.super_resolution.scale_denominator,
+                "{name}"
+            );
+            assert_eq!(sr["upscaled_width"], h.upscaled_width, "{name}");
+            assert_eq!(sr["upscaled_height"], h.upscaled_height, "{name}");
+        } else {
+            assert!(sr.is_null(), "{name}: {sr}");
+        }
+    }
+
+    fn features(data: &[u8], index: usize) -> Value {
+        get_av1_features(data, index).unwrap_or_else(|e| panic!("frame {index}: {e}"))
+    }
+
+    fn request(id: u32, params: Value) -> Request {
+        Request {
+            id,
+            method: "get_av1_features".to_string(),
+            params,
+        }
+    }
+
+    // ---- differential ----------------------------------------------------------------------
+
+    /// Differential vs the parser crate: on every packet of the single-header prefix of every
+    /// AV1 fixture (all packets of `globalmotion`, `lossless_tiled`, `palette_114x136`; frame 0
+    /// of the rest), each of the four sections equals the shown frame header's own fields.
+    #[test]
+    fn differential_every_section_matches_the_parsed_frame_header() {
+        let mut compared = 0;
+        for (name, data) in AV1_FIXTURES {
+            let prefix = single_header_prefix(data);
+            assert!(prefix >= 1, "{name}: frame 0 carries one header");
+            for index in 0..prefix {
+                let v = features(data, index);
+                assert_eq!(v["frame_index"], index, "{name}");
+                assert_matches_header(
+                    &format!("{name} #{index}"),
+                    &v,
+                    &shown_frame_header(data, index),
+                );
+                compared += 1;
+            }
+        }
+        // globalmotion 30 + lossless_tiled 3 + palette 2 + frame 0 of the other 11.
+        assert_eq!(compared, 30 + 3 + 2 + 11);
+    }
+
+    /// Differential vs the parser crate over a long run of inter frames: every packet of
+    /// `globalmotion` (30 packets, one frame each, ROTZOOM global motion on frames 4, 8, ...)
+    /// so a desync anywhere in the sequential ref-state scan would show up as a mismatch.
+    #[test]
+    fn differential_globalmotion_has_one_header_per_packet_and_inter_frames_match() {
+        assert!(headers_per_packet(GLOBALMOTION).iter().all(|&n| n == 1));
+        let v = features(GLOBALMOTION, 29);
+        assert_matches_header(
+            "globalmotion #29",
+            &v,
+            &shown_frame_header(GLOBALMOTION, 29),
+        );
+        assert!(!v["cdef"].is_null() && !v["loop_restoration"].is_null());
+    }
+
+    // ---- oracle from the encoder settings (test_data/README.md) ------------------------------
+
+    /// Oracle: aomenc `--superres-denominator=9` / `=12` on 352x288 `testsrc2`; the coded width is
+    /// the spec's `(UpscaledWidth * 8 + SuperresDenom / 2) / SuperresDenom` (5.9.8): 313 and 235.
+    #[test]
+    fn oracle_superres_denominators_and_widths_follow_the_encoder_settings() {
+        for (data, denom, coded) in [(SUPERRES, 9, 313), (SUPERRES12, 12, 235)] {
+            let v = features(data, 0);
+            let sr = &v["super_resolution"];
+            assert_eq!(sr["enabled"], true);
+            assert_eq!(sr["scale_denominator"], denom);
+            assert_eq!(sr["upscaled_width"], 352);
+            assert_eq!(sr["upscaled_height"], 288);
+            assert_eq!(v["cdef"]["width"], coded);
+            assert_eq!(v["cdef"]["height"], 288);
+            assert_eq!(v["loop_restoration"]["width"], coded);
+        }
+    }
+
+    /// Oracle: aomenc `--film-grain-test=5/15/6`. Test vector 15 is the only one with
+    /// `chroma_scaling_from_luma`; every grain clip has grain on its key frame, and a clip
+    /// encoded without grain has `film_grain = null`.
+    #[test]
+    fn oracle_film_grain_follows_the_encoder_test_vectors() {
+        for (data, cfl) in [
+            (FILMGRAIN, false),
+            (FILMGRAIN_CFL, true),
+            (FILMGRAIN_LUMA, false),
+        ] {
+            let fg = &features(data, 0)["film_grain"];
+            assert_eq!(fg["enabled"], true);
+            assert_eq!(fg["chroma_scaling_from_luma"], cfl);
+            // scaling_shift is coded as `grain_scaling_minus_8` (2 bits): 8..=11.
+            assert!((8..=11).contains(&fg["scaling_shift"].as_u64().unwrap()));
+            assert!(fg["ar_coeff_lag"].as_u64().unwrap() <= 3);
+            assert!(fg["seed"].as_u64().unwrap() <= u64::from(u16::MAX));
+        }
+        for data in [AV1_IVF_FIXTURE, AOMENC, SUPERRES, GLOBALMOTION] {
+            assert!(features(data, 0)["film_grain"].is_null());
+        }
+    }
+
+    /// Oracle: `palette_114x136` was encoded with `--enable-cdef=0 --enable-restoration=0`, and
+    /// no non-superres clip signals superres -- every section is null, not an empty object.
+    #[test]
+    fn oracle_tools_disabled_at_the_encoder_are_null() {
+        for index in 0..2 {
+            let v = features(PALETTE_114X136, index);
+            for key in ["cdef", "loop_restoration", "film_grain", "super_resolution"] {
+                assert!(v[key].is_null(), "#{index} {key}: {}", v[key]);
+            }
+        }
+        for data in [AV1_IVF_FIXTURE, FILMGRAIN, GLOBALMOTION, W194X72] {
+            assert!(features(data, 0)["super_resolution"].is_null());
+        }
+    }
+
+    // ---- metamorphic ---------------------------------------------------------------------
+
+    /// Metamorphic: the spec's superres width relation holds on every clip that signals superres,
+    /// including `superres_random` (denominator chosen by the encoder).
+    #[test]
+    fn metamorphic_coded_width_follows_the_superres_relation() {
+        for data in [SUPERRES, SUPERRES12, SUPERRES_RANDOM] {
+            let v = features(data, 0);
+            let sr = &v["super_resolution"];
+            let denom = sr["scale_denominator"].as_u64().unwrap();
+            assert!(
+                (9..=16).contains(&denom),
+                "SUPERRES_DENOM_MIN 9, 3 coded bits"
+            );
+            let upscaled = sr["upscaled_width"].as_u64().unwrap();
+            assert_eq!(
+                v["cdef"]["width"].as_u64().unwrap(),
+                (upscaled * 8 + denom / 2) / denom
+            );
+        }
+    }
+
+    /// Metamorphic + boundary: the CDEF blocks tile the frame exactly in 8x8 steps, row-major,
+    /// with the frame-level strength and direction 0 -- on 194x72 (width not a multiple of 8,
+    /// so the last column starts at 192), 320x240 and 352x288 (`globalmotion`, the clip whose
+    /// `y_primary_strength` is not 0, so a block strength stuck at 0 is caught).
+    #[test]
+    fn metamorphic_cdef_blocks_tile_the_frame_row_major() {
+        assert_ne!(features(GLOBALMOTION, 0)["cdef"]["y_primary_strength"], 0);
+        for data in [W194X72, AV1_IVF_FIXTURE, GLOBALMOTION] {
+            let cdef = features(data, 0)["cdef"].clone();
+            let (w, h) = (
+                cdef["width"].as_u64().unwrap(),
+                cdef["height"].as_u64().unwrap(),
+            );
+            let (cols, rows) = (w.div_ceil(8), h.div_ceil(8));
+            let blocks = cdef["blocks"].as_array().unwrap();
+            assert_eq!(blocks.len() as u64, cols * rows);
+            for (i, b) in blocks.iter().enumerate() {
+                let i = i as u64;
+                assert_eq!(b["x"], (i % cols) * 8);
+                assert_eq!(b["y"], (i / cols) * 8);
+                assert_eq!(b["size"], 8);
+                assert_eq!(b["direction"], 0);
+                assert_eq!(b["strength"], cdef["y_primary_strength"]);
+                assert_eq!(b.as_object().unwrap().len(), 5);
+            }
+            assert_eq!(blocks.last().unwrap()["x"], (cols - 1) * 8);
+        }
+        assert_eq!(
+            features(W194X72, 0)["cdef"]["blocks"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()["x"],
+            192
+        );
+    }
+
+    /// Metamorphic: the restoration units tile the frame in `unit_size` steps and each carries
+    /// the frame's luma type; rav1e's key frame uses SWITCHABLE (3) at 64, the film-grain clip
+    /// SGRPROJ (2) at 128, superres SWITCHABLE on a 313-wide coded frame.
+    #[test]
+    fn metamorphic_restoration_units_tile_the_frame_with_the_luma_type() {
+        for (data, y_type, unit) in [(RAV1E, 3, 64), (FILMGRAIN, 2, 128), (SUPERRES, 3, 128)] {
+            let lr = features(data, 0)["loop_restoration"].clone();
+            assert_eq!(lr["y_type"], y_type);
+            assert_eq!(lr["unit_size"], unit);
+            let (w, h) = (
+                lr["width"].as_u64().unwrap(),
+                lr["height"].as_u64().unwrap(),
+            );
+            let cols = w.div_ceil(unit);
+            let units = lr["units"].as_array().unwrap();
+            assert_eq!(units.len() as u64, cols * h.div_ceil(unit));
+            for (i, u) in units.iter().enumerate() {
+                let i = i as u64;
+                assert_eq!(u["x"], (i % cols) * unit);
+                assert_eq!(u["y"], (i / cols) * unit);
+                assert_eq!(u["size"], unit);
+                assert_eq!(u["restoration_type"], y_type);
+            }
+        }
+    }
+
+    /// Metamorphic: cutting the stream after packet `k` (rebuilt IVF of the first `k` packets)
+    /// leaves every frame before `k` unchanged -- the scan reads nothing past `frame_index` --
+    /// and moves the out-of-range boundary to `k`.
+    #[test]
+    fn metamorphic_a_stream_prefix_gives_the_same_frames() {
+        let all = packets(AV1_IVF_FIXTURE);
+        let k = 12;
+        let chunks: Vec<&[u8]> = all[..k].iter().map(|p| &p.data[..]).collect();
+        let prefix = crate::test_support::ivf_of_chunks(&chunks);
+        for index in 0..k {
+            assert_eq!(
+                features(&prefix, index),
+                features(AV1_IVF_FIXTURE, index),
+                "#{index}"
+            );
+        }
+        assert!(get_av1_features(&prefix, k)
+            .unwrap_err()
+            .contains("stream has 12 frames"));
+    }
+
+    /// Metamorphic: a junk packet appended after the last frame does not change any earlier
+    /// frame (it is only parsed when it is the target or before it).
+    #[test]
+    fn metamorphic_a_trailing_undecodable_packet_only_breaks_itself() {
+        let all = packets(LOSSLESS_TILED);
+        let mut chunks: Vec<&[u8]> = all.iter().map(|p| &p.data[..]).collect();
+        chunks.push(&[0x12, 0x00]);
+        let stream = crate::test_support::ivf_of_chunks(&chunks);
+        for index in 0..all.len() {
+            assert_eq!(features(&stream, index), features(LOSSLESS_TILED, index));
+        }
+        assert_eq!(
+            get_av1_features(&stream, all.len()).unwrap_err(),
+            "frame has no Frame/FrameHeader OBU"
+        );
+    }
+
+    // ---- boundary values -----------------------------------------------------------------
+
+    /// Boundary: last index Ok, `len` and `usize::MAX` rejected with the frame count (the range
+    /// check runs before `take(frame_index + 1)`, which would overflow at `usize::MAX`).
+    #[test]
+    fn boundary_index_len_and_usize_max_are_out_of_range() {
+        let len = packets(LOSSLESS_TILED).len();
+        assert_eq!(len, 3);
+        assert_eq!(features(LOSSLESS_TILED, len - 1)["frame_index"], len - 1);
+        for index in [len, len + 1, usize::MAX] {
+            assert_eq!(
+                get_av1_features(LOSSLESS_TILED, index).unwrap_err(),
+                format!("frame_index {index} out of range (stream has 3 frames)")
+            );
+        }
+    }
+
+    /// Boundary: an IVF with a valid file header and no packets has no frame 0.
+    #[test]
+    fn boundary_an_ivf_with_no_packets_has_no_frame_zero() {
+        let empty = crate::test_support::ivf_of_chunks(&[]);
+        assert_eq!(
+            get_av1_features(&empty, 0).unwrap_err(),
+            "frame_index 0 out of range (stream has 0 frames)"
+        );
+    }
+
+    // ---- error injection -----------------------------------------------------------------
+
+    /// Error injection: bytes that are not an IVF file (empty, a cut file header, an H.264
+    /// Annex B stream) fail as an IVF parse error, before the range check.
+    #[test]
+    fn error_injection_non_ivf_bytes_are_an_ivf_parse_error() {
+        for (what, data) in [
+            ("empty", &[][..]),
+            ("16-byte header", &AV1_IVF_FIXTURE[..16]),
+            ("h264", H264_ANNEX_B),
+        ] {
+            let err = get_av1_features(data, 0).unwrap_err();
+            assert!(err.starts_with("IVF parse error: "), "{what}: {err}");
+        }
+    }
+
+    /// Error injection (wrong codec): a VP9 IVF parses as IVF but has no AV1 sequence header.
+    #[test]
+    fn error_injection_vp9_ivf_has_no_sequence_header() {
+        assert_eq!(
+            get_av1_features(VP9_IVF, 0).unwrap_err(),
+            "no sequence header found in the first few frames"
+        );
+        // Still range-checked first.
+        assert!(get_av1_features(VP9_IVF, usize::MAX)
+            .unwrap_err()
+            .contains("out of range"));
+    }
+
+    /// Error injection: a packet with no frame header (temporal delimiter only) fails its own
+    /// index and every later one (the scan passes through it), while earlier frames stay Ok.
+    #[test]
+    fn error_injection_a_packet_without_a_frame_header_breaks_the_scan_from_there() {
+        let all = packets(GLOBALMOTION);
+        let stream =
+            crate::test_support::ivf_of_chunks(&[&all[0].data, &[0x12, 0x00], &all[1].data]);
+        assert_eq!(features(&stream, 0), features(GLOBALMOTION, 0));
+        for index in [1, 2] {
+            assert_eq!(
+                get_av1_features(&stream, index).unwrap_err(),
+                "frame has no Frame/FrameHeader OBU"
+            );
+        }
+    }
+
+    /// Error injection: a sequence header followed by a one-byte frame header (a key frame cut
+    /// after its first bits) is a parse error from the header parser, not a panic.
+    #[test]
+    fn error_injection_a_truncated_frame_header_is_a_parse_error() {
+        let all = packets(GLOBALMOTION);
+        let (seq_obu, _) =
+            bitvue_av1_codec::overlay_extraction::find_sequence_header(&all).unwrap();
+        let mut packet = vec![0x12, 0x00];
+        packet.extend_from_slice(&seq_obu);
+        packet.extend_from_slice(&[0x1A, 0x01, 0x00]); // FrameHeader OBU, 1-byte payload
+        let stream = crate::test_support::ivf_of_chunks(&[&packet]);
+        let err = get_av1_features(&stream, 0).unwrap_err();
+        assert!(!err.is_empty());
+        for other in [
+            "IVF parse error",
+            "out of range",
+            "no sequence header",
+            "no Frame/FrameHeader",
+        ] {
+            assert!(!err.contains(other), "{err}");
+        }
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+
+        /// Property (equivalence partitioning over the index): Ok exactly for `index < len`,
+        /// echoing the index; otherwise the out-of-range message.
+        #[test]
+        fn proptest_index_is_accepted_exactly_below_the_frame_count(index in 0usize..8) {
+            let result = get_av1_features(LOSSLESS_TILED, index);
+            proptest::prop_assert_eq!(result.is_ok(), index < 3);
+            match result {
+                Ok(v) => proptest::prop_assert_eq!(&v["frame_index"], &json!(index)),
+                Err(e) => proptest::prop_assert!(e.contains("out of range"), "{}", e),
+            }
+        }
+
+        /// Property (error injection): any truncation or single-byte corruption of a real clip
+        /// returns Ok or Err, never panics; an Ok answer keeps the CDEF grid consistent with
+        /// its own width and height.
+        #[test]
+        fn proptest_truncated_or_corrupted_clips_never_panic(
+            cut in 0usize..=PALETTE_114X136.len(),
+            at in 32usize..PALETTE_114X136.len(),
+            xor in 1u8..=255,
+            index in 0usize..2,
+        ) {
+            let truncated = &PALETTE_114X136[..cut];
+            let _ = get_av1_features(truncated, index);
+            let mut corrupted = W194X72.to_vec();
+            let at = at % corrupted.len();
+            corrupted[at] ^= xor;
+            if let Ok(v) = get_av1_features(&corrupted, index) {
+                let cdef = &v["cdef"];
+                if !cdef.is_null() {
+                    let w = cdef["width"].as_u64().unwrap();
+                    let h = cdef["height"].as_u64().unwrap();
+                    proptest::prop_assert_eq!(
+                        cdef["blocks"].as_array().unwrap().len() as u64,
+                        w.div_ceil(8) * h.div_ceil(8)
+                    );
+                }
+            }
+        }
+    }
+
+    // ---- contract with the frontend wire types -------------------------------------------
+
+    const FRAME_ANALYSIS_TS: &str =
+        include_str!("../../../frontend/services/bridge/frameAnalysis.ts");
+
+    /// `field: type` pairs of `export interface <name> { ... }` in a TS source.
+    fn ts_fields(name: &str) -> Vec<(String, String)> {
+        let start = FRAME_ANALYSIS_TS
+            .find(&format!("export interface {name} {{"))
+            .unwrap_or_else(|| panic!("{name} not in frameAnalysis.ts"));
+        let body = &FRAME_ANALYSIS_TS[start..];
+        let body = &body[body.find('{').unwrap() + 1..body.find("\n}").unwrap()];
+        body.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with("/") && !l.starts_with('*'))
+            .map(|l| {
+                let (field, ty) = l.trim_end_matches(';').split_once(": ").unwrap();
+                (field.to_string(), ty.to_string())
+            })
+            .collect()
+    }
+
+    /// Checks `value` against a TS type written in `frameAnalysis.ts`.
+    fn conforms(value: &Value, ty: &str, path: &str) {
+        if let Some(inner) = ty.strip_suffix(" | null") {
+            if !value.is_null() {
+                conforms(value, inner, path);
+            }
+            return;
+        }
+        if let Some(elem) = ty.strip_suffix("[]") {
+            let items = value
+                .as_array()
+                .unwrap_or_else(|| panic!("{path}: not an array"));
+            for (i, item) in items.iter().enumerate() {
+                conforms(item, elem, &format!("{path}[{i}]"));
+            }
+            return;
+        }
+        match ty {
+            "number" => assert!(value.is_u64(), "{path}: {value} is not a number"),
+            "boolean" => assert!(value.is_boolean(), "{path}: {value} is not a boolean"),
+            interface => {
+                let object = value
+                    .as_object()
+                    .unwrap_or_else(|| panic!("{path}: not an object"));
+                let fields = ts_fields(interface);
+                let mut ts_keys: Vec<&str> = fields.iter().map(|(f, _)| f.as_str()).collect();
+                let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
+                ts_keys.sort_unstable();
+                keys.sort_unstable();
+                assert_eq!(keys, ts_keys, "{path}: fields differ from {interface}");
+                for (field, ty) in &fields {
+                    conforms(&object[field.as_str()], ty, &format!("{path}.{field}"));
+                }
+            }
+        }
+    }
+
+    /// Contract: the result has exactly the fields of `Av1FeaturesWireResult` and its nested
+    /// `*Wire` interfaces, with the declared JSON types -- on a frame with CDEF + LR + grain,
+    /// one with CDEF + LR + superres, and one where every section is null.
+    #[test]
+    fn contract_result_matches_av1_features_wire_result() {
+        let samples = [
+            features(FILMGRAIN, 0),
+            features(SUPERRES, 0),
+            features(PALETTE_114X136, 0),
+        ];
+        assert!(!samples[0]["film_grain"].is_null() && !samples[1]["super_resolution"].is_null());
+        for (i, v) in samples.iter().enumerate() {
+            conforms(v, "Av1FeaturesWireResult", &format!("sample{i}"));
+        }
+        // The non-null sections of the first two samples cover every *Wire interface.
+        for section in ["cdef", "loop_restoration", "film_grain"] {
+            assert!(!samples[0][section].is_null(), "{section}");
+        }
+    }
+
+    // ---- command -------------------------------------------------------------------------
+
+    /// Differential: the command's result is exactly `get_av1_features` on the open stream's
+    /// bytes, with the request id echoed.
+    #[test]
+    fn command_result_equals_the_direct_call() {
+        let core = Core::new();
+        crate::test_support::open_fixture_bytes(&core, "A", SUPERRES);
+        let response = crate::dispatch(&core, &request(77, json!({"frame_index": 0})));
+        assert_eq!(response.id, 77);
+        assert_eq!(response.result.unwrap(), features(SUPERRES, 0));
+    }
+
+    /// Equivalence partitioning of bad params: missing, negative, string -> InvalidData.
+    #[test]
+    fn command_bad_params_are_invalid_data() {
+        let core = Core::new();
+        open_real_fixture(&core, "A");
+        for params in [
+            json!({}),
+            json!({"frame_index": -1}),
+            json!({"frame_index": "0"}),
+        ] {
+            let response = crate::dispatch(&core, &request(5, params.clone()));
+            assert!(!response.ok, "{params}");
+            assert_eq!(
+                response.error.unwrap().code,
+                WireErrorCode::InvalidData,
+                "{params}"
+            );
+        }
+    }
+
+    /// Boundary + error injection through the wire: out-of-range (len, u64::MAX) and a VP9
+    /// stream are FrameNotFound carrying the function's message, no offset.
+    #[test]
+    fn command_failures_are_frame_not_found_with_the_message() {
+        let core = Core::new();
+        open_real_fixture(&core, "A");
+        let len = packets(AV1_IVF_FIXTURE).len();
+        for index in [len as u64, u64::MAX] {
+            let response = crate::dispatch(&core, &request(9, json!({"frame_index": index})));
+            assert!(!response.ok);
+            assert_eq!(response.id, 9);
+            let error = response.error.unwrap();
+            assert_eq!(error.code, WireErrorCode::FrameNotFound);
+            assert_eq!(
+                error.message,
+                format!("frame_index {index} out of range (stream has {len} frames)")
+            );
+            assert_eq!(error.offset, None);
+        }
+        let vp9 = Core::new();
+        crate::test_support::open_fixture_bytes(&vp9, "A", VP9_IVF);
+        let error = crate::dispatch(&vp9, &request(10, json!({"frame_index": 0})))
+            .error
+            .unwrap();
+        assert_eq!(error.code, WireErrorCode::FrameNotFound);
+        assert_eq!(
+            error.message,
+            "no sequence header found in the first few frames"
+        );
+    }
+
+    /// The command reads stream A only: B open, A closed is NotFound.
+    #[test]
+    fn command_reads_stream_a_only() {
+        let core = Core::new();
+        open_real_fixture(&core, "B");
+        let response = crate::dispatch(&core, &request(11, json!({"frame_index": 0})));
+        assert_eq!(response.error.unwrap().code, WireErrorCode::NotFound);
+    }
 }
