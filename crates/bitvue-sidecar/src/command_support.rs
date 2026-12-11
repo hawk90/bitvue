@@ -625,4 +625,643 @@ mod tests {
         let range = json["bit_range"].as_object().unwrap();
         assert_eq!(range.keys().collect::<Vec<_>>(), ["end_bit", "start_bit"]);
     }
+
+    // ---- Equivalence classes of `Event`, the frontend's event contract, and lossless fields ----
+
+    /// One event of every variant (with `stream` wherever the variant carries one).
+    fn one_of_each(stream: StreamId) -> Vec<Event> {
+        use bitvue_engine::event::{Category, ModelKind, Severity};
+        vec![
+            Event::ModelUpdated {
+                kind: ModelKind::Units,
+                stream,
+            },
+            Event::SelectionUpdated {
+                stream,
+                syntax_node: Some("obu[0]".into()),
+                bit_range: Some(bitvue_engine::BitRange {
+                    start_bit: 8,
+                    end_bit: 16,
+                }),
+            },
+            Event::FrameDecoded {
+                stream,
+                frame_index: 1,
+            },
+            Event::WorkerProgress {
+                job_id: 1,
+                progress: 0.25,
+            },
+            Event::WorkerFinished { job_id: 1 },
+            Event::WorkerError {
+                job_id: 1,
+                error: "e".into(),
+            },
+            diagnostic(Severity::Warn, Category::Decode, Some(1)),
+            Event::DiagnosticsCleared { stream },
+            Event::ExportFinished {
+                path: "/o/a.json".into(),
+            },
+            Event::ExportFailed { error: "e".into() },
+        ]
+    }
+
+    /// The variant name `Debug` prints first -- an oracle independent of `event_to_json`.
+    fn variant_name(event: &Event) -> String {
+        format!("{event:?}")
+            .split([' ', '{', '('])
+            .next()
+            .unwrap()
+            .to_string()
+    }
+
+    fn keys(json: &serde_json::Value) -> Vec<&str> {
+        json.as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// Equivalence partitioning over the ten `Event` variants: each one is an object tagged with
+    /// its own variant name (oracle: `Debug`), the tags are pairwise distinct, and each class has
+    /// exactly its own key set -- no field of one variant leaks into another, and no variant drops
+    /// `type`.
+    #[test]
+    fn every_variant_is_tagged_with_its_own_name_and_key_set() {
+        let want: [&[&str]; 10] = [
+            &["kind", "stream", "type"],
+            &["bit_range", "stream", "syntax_node", "type"],
+            &["frame_index", "stream", "type"],
+            &["job_id", "progress", "type"],
+            &["job_id", "type"],
+            &["error", "job_id", "type"],
+            &["diagnostic", "type"],
+            &["stream", "type"],
+            &["path", "type"],
+            &["error", "type"],
+        ];
+        let events = one_of_each(StreamId::A);
+        assert_eq!(events.len(), want.len());
+        let mut tags = std::collections::BTreeSet::new();
+        for (event, want) in events.iter().zip(want) {
+            let json = event_to_json(event);
+            assert_eq!(json["type"], variant_name(event), "{event:?}");
+            assert_eq!(keys(&json), want, "{event:?}");
+            tags.insert(json["type"].as_str().unwrap().to_string());
+        }
+        assert_eq!(tags.len(), 10);
+    }
+
+    /// Equivalence partitioning over `ModelKind`: every kind is written by its own name, all
+    /// distinct, and the stream is written beside it.
+    #[test]
+    fn model_updated_writes_every_kind_by_name() {
+        use bitvue_engine::event::ModelKind;
+        let kinds = [
+            (ModelKind::Container, "Container"),
+            (ModelKind::Units, "Units"),
+            (ModelKind::Syntax, "Syntax"),
+            (ModelKind::Timeline, "Timeline"),
+            (ModelKind::Stats, "Stats"),
+            (ModelKind::Metrics, "Metrics"),
+        ];
+        for (kind, name) in kinds {
+            for (stream, s) in [(StreamId::A, "A"), (StreamId::B, "B")] {
+                let json = event_to_json(&Event::ModelUpdated { kind, stream });
+                assert_eq!(
+                    json,
+                    serde_json::json!({"type": "ModelUpdated", "kind": name, "stream": s})
+                );
+            }
+        }
+    }
+
+    /// The string literals of a one-line TypeScript union alias (`export type X = "a" | "b";`).
+    fn ts_union(source: &str, name: &str) -> Vec<String> {
+        let line = source
+            .lines()
+            .find(|line| line.starts_with(&format!("export type {name} = ")))
+            .unwrap_or_else(|| panic!("{name} not in the frontend source"));
+        line.split_once('=')
+            .unwrap()
+            .1
+            .split('|')
+            .map(|t| t.trim().trim_end_matches(';').trim_matches('"').to_string())
+            .collect()
+    }
+
+    /// Contract with `BridgeEvent` and `StreamId` in `frontend/services/bridge/core.ts`: every
+    /// event, from either stream, has a string `type`, and its `stream` -- where the variant has
+    /// one -- is one of the frontend's `StreamId` literals (oracle for the value: `StreamId`'s
+    /// serde derive). Variants without a stream do not send one.
+    #[test]
+    fn every_event_meets_the_frontends_bridge_event() {
+        let core_ts = include_str!("../../../frontend/services/bridge/core.ts");
+        let bridge_event = ts_interface(core_ts, "BridgeEvent");
+        let declared: Vec<&str> = bridge_event
+            .keys()
+            .map(String::as_str)
+            .filter(|k| !k.starts_with('['))
+            .collect();
+        assert_eq!(declared, ["stream", "type"]);
+        let stream_ids = ts_union(core_ts, "StreamId");
+        assert_eq!(stream_ids, ["A", "B"]);
+        for stream in [StreamId::A, StreamId::B] {
+            for event in one_of_each(stream) {
+                let json = event_to_json(&event);
+                assert!(json["type"].is_string(), "{json}");
+                let has_stream = !matches!(
+                    event,
+                    Event::WorkerProgress { .. }
+                        | Event::WorkerFinished { .. }
+                        | Event::WorkerError { .. }
+                        | Event::DiagnosticAdded { .. }
+                        | Event::ExportFinished { .. }
+                        | Event::ExportFailed { .. }
+                );
+                assert_eq!(json.get("stream").is_some(), has_stream, "{json}");
+                if has_stream {
+                    assert_eq!(json["stream"], serde_json::to_value(stream).unwrap());
+                    assert!(stream_ids.iter().any(|s| json["stream"] == s.as_str()));
+                }
+            }
+        }
+    }
+
+    /// Metamorphic relation: moving an event from stream A to stream B changes its JSON in the
+    /// `stream` field only; the stream-less variants do not change at all.
+    #[test]
+    fn switching_the_stream_changes_only_the_stream_field() {
+        for (a, b) in one_of_each(StreamId::A)
+            .iter()
+            .zip(one_of_each(StreamId::B).iter())
+        {
+            let (mut a, mut b) = (event_to_json(a), event_to_json(b));
+            if let Some(stream) = a.get("stream") {
+                assert_eq!((stream, &b["stream"]), (&"A".into(), &"B".into()));
+                a.as_object_mut().unwrap().remove("stream");
+                b.as_object_mut().unwrap().remove("stream");
+            }
+            assert_eq!(a, b);
+        }
+    }
+
+    /// Boundary values of the numeric fields: 0 and each type's maximum come through exactly
+    /// (JSON numbers carry a full `u64`/`usize` in serde_json), and the diagnostic's `u8` score
+    /// and `u32` count keep their extremes. The timestamp differs from the offset in the first
+    /// row so the two fields cannot be swapped unnoticed.
+    #[test]
+    fn numeric_fields_keep_their_extremes() {
+        use bitvue_engine::event::{Category, Diagnostic, Severity};
+        for n in [0u64, 1, u64::MAX] {
+            let json = event_to_json(&Event::WorkerFinished { job_id: n });
+            assert_eq!(json["job_id"].as_u64(), Some(n));
+            let json = event_to_json(&Event::WorkerError {
+                job_id: n,
+                error: String::new(),
+            });
+            assert_eq!(
+                (json["job_id"].as_u64(), &json["error"]),
+                (Some(n), &"".into())
+            );
+        }
+        for n in [0usize, usize::MAX] {
+            let json = event_to_json(&Event::FrameDecoded {
+                stream: StreamId::A,
+                frame_index: n,
+            });
+            assert_eq!(json["frame_index"].as_u64(), Some(n as u64));
+        }
+        for (id, offset, ts, frame, count, score) in [
+            (0, 0, 1, Some(0), 0, 0),
+            (
+                u64::MAX,
+                u64::MAX,
+                u64::MAX,
+                Some(usize::MAX),
+                u32::MAX,
+                u8::MAX,
+            ),
+        ] {
+            let json = event_to_json(&Event::DiagnosticAdded {
+                diagnostic: Diagnostic {
+                    id,
+                    severity: Severity::Fatal,
+                    stream_id: StreamId::A,
+                    message: String::new(),
+                    category: Category::Metric,
+                    offset_bytes: offset,
+                    timestamp_ms: ts,
+                    frame_index: frame,
+                    count,
+                    impact_score: score,
+                },
+            });
+            let d = &json["diagnostic"];
+            assert_eq!(d["id"].as_u64(), Some(id));
+            assert_eq!(d["offset_bytes"].as_u64(), Some(offset));
+            assert_eq!(d["timestamp_ms"].as_u64(), Some(ts));
+            assert_eq!(d["frame_index"].as_u64(), frame.map(|f| f as u64));
+            assert_eq!(d["count"].as_u64(), Some(u64::from(count)));
+            assert_eq!(d["impact_score"].as_u64(), Some(u64::from(score)));
+            assert_eq!(d["message"], "");
+        }
+        // An empty range and a one-bit range at the top of the address space.
+        for (start_bit, end_bit) in [(0, 0), (u64::MAX - 1, u64::MAX), (5, 5)] {
+            let json = event_to_json(&Event::SelectionUpdated {
+                stream: StreamId::B,
+                syntax_node: Some(String::new()),
+                bit_range: Some(bitvue_engine::BitRange { start_bit, end_bit }),
+            });
+            assert_eq!(json["bit_range"]["start_bit"].as_u64(), Some(start_bit));
+            assert_eq!(json["bit_range"]["end_bit"].as_u64(), Some(end_bit));
+            assert_eq!(json["syntax_node"], "");
+        }
+        // A node without a range and a range without a node are independent of each other.
+        let json = event_to_json(&Event::SelectionUpdated {
+            stream: StreamId::B,
+            syntax_node: Some("n".into()),
+            bit_range: None,
+        });
+        assert_eq!(
+            (&json["syntax_node"], &json["bit_range"]),
+            (&"n".into(), &serde_json::Value::Null)
+        );
+        let json = event_to_json(&Event::SelectionUpdated {
+            stream: StreamId::B,
+            syntax_node: None,
+            bit_range: Some(bitvue_engine::BitRange::new(1, 9)),
+        });
+        assert_eq!(json["syntax_node"], serde_json::Value::Null);
+        assert_eq!(
+            json["bit_range"],
+            serde_json::json!({"start_bit": 1, "end_bit": 9})
+        );
+    }
+
+    /// Boundary values of `progress`: 0, 1, the smallest positive normal and subnormal, the
+    /// largest `f32`, and a negative zero survive the trip through JSON text bit for bit
+    /// (read back as `f32`). JSON has no NaN or infinity, so those are written as `null` and the
+    /// text still parses.
+    #[test]
+    fn worker_progress_survives_json_text_at_its_boundaries() {
+        let text = |progress: f32| {
+            let json = event_to_json(&Event::WorkerProgress {
+                job_id: 2,
+                progress,
+            });
+            serde_json::from_slice::<serde_json::Value>(&serde_json::to_vec(&json).unwrap())
+                .unwrap()
+        };
+        for p in [
+            0.0f32,
+            -0.0,
+            1.0,
+            0.1,
+            f32::MIN_POSITIVE,
+            f32::from_bits(1),
+            f32::MAX,
+            f32::MIN,
+        ] {
+            let back = text(p);
+            assert_eq!(back["job_id"], 2);
+            let read = back["progress"].as_f64().unwrap() as f32;
+            assert_eq!(read.to_bits(), p.to_bits(), "{p:?} came back as {read:?}");
+        }
+        for p in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(text(p)["progress"], serde_json::Value::Null, "{p:?}");
+        }
+    }
+
+    /// Differential against `Path::display`: an export path is written as its display text,
+    /// relative, empty and non-ASCII paths included.
+    #[test]
+    fn export_finished_writes_the_paths_display_text() {
+        for path in [
+            "",
+            "a.json",
+            "./out/../a b.json",
+            "/결과/보고서.json",
+            "C:\\x\\y.json",
+        ] {
+            let path = std::path::PathBuf::from(path);
+            let json = event_to_json(&Event::ExportFinished { path: path.clone() });
+            assert_eq!(json["path"], path.display().to_string());
+            assert_eq!(json["path"], path.to_str().unwrap());
+        }
+    }
+
+    /// Error injection: a path that is not UTF-8 (possible on Unix) still yields a JSON string
+    /// that serializes and parses back, keeping the parts around the invalid byte.
+    #[cfg(unix)]
+    #[test]
+    fn export_finished_with_a_non_utf8_path_still_writes_valid_json() {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/\xffbad.json"));
+        let json = event_to_json(&Event::ExportFinished { path });
+        let back: serde_json::Value =
+            serde_json::from_slice(&serde_json::to_vec(&json).unwrap()).unwrap();
+        let text = back["path"].as_str().unwrap();
+        assert!(
+            text.starts_with("/tmp/") && text.ends_with("bad.json"),
+            "{text}"
+        );
+    }
+
+    fn arb_stream() -> impl proptest::strategy::Strategy<Value = StreamId> {
+        proptest::prop_oneof![
+            proptest::strategy::Just(StreamId::A),
+            proptest::strategy::Just(StreamId::B)
+        ]
+    }
+
+    fn arb_event() -> impl proptest::strategy::Strategy<Value = Event> {
+        use bitvue_engine::event::{Category, Diagnostic, ModelKind, Severity};
+        use proptest::prelude::*;
+        let kind = prop_oneof![
+            Just(ModelKind::Container),
+            Just(ModelKind::Units),
+            Just(ModelKind::Syntax),
+            Just(ModelKind::Timeline),
+            Just(ModelKind::Stats),
+            Just(ModelKind::Metrics),
+        ];
+        let severity = prop_oneof![
+            Just(Severity::Info),
+            Just(Severity::Warn),
+            Just(Severity::Error),
+            Just(Severity::Fatal),
+        ];
+        let category = prop_oneof![
+            Just(Category::Container),
+            Just(Category::Bitstream),
+            Just(Category::Decode),
+            Just(Category::Metric),
+            Just(Category::IO),
+            Just(Category::Worker),
+        ];
+        let diagnostic = (
+            (
+                any::<u64>(),
+                severity,
+                arb_stream(),
+                any::<String>(),
+                category,
+            ),
+            (
+                any::<u64>(),
+                any::<u64>(),
+                any::<Option<usize>>(),
+                any::<u32>(),
+                any::<u8>(),
+            ),
+        )
+            .prop_map(
+                |(
+                    (id, severity, stream_id, message, category),
+                    (offset_bytes, timestamp_ms, frame_index, count, impact_score),
+                )| Event::DiagnosticAdded {
+                    diagnostic: Diagnostic {
+                        id,
+                        severity,
+                        stream_id,
+                        message,
+                        category,
+                        offset_bytes,
+                        timestamp_ms,
+                        frame_index,
+                        count,
+                        impact_score,
+                    },
+                },
+            );
+        prop_oneof![
+            (kind, arb_stream()).prop_map(|(kind, stream)| Event::ModelUpdated { kind, stream }),
+            (
+                arb_stream(),
+                any::<Option<String>>(),
+                any::<Option<(u64, u64)>>()
+            )
+                .prop_map(|(stream, syntax_node, range)| Event::SelectionUpdated {
+                    stream,
+                    syntax_node,
+                    bit_range: range.map(|(s, e)| bitvue_engine::BitRange::new(s, e)),
+                }),
+            (arb_stream(), any::<usize>()).prop_map(|(stream, frame_index)| {
+                Event::FrameDecoded {
+                    stream,
+                    frame_index,
+                }
+            }),
+            (
+                any::<u64>(),
+                proptest::num::f32::NORMAL
+                    | proptest::num::f32::SUBNORMAL
+                    | proptest::num::f32::ZERO
+                    | proptest::num::f32::POSITIVE
+                    | proptest::num::f32::NEGATIVE
+            )
+                .prop_map(|(job_id, progress)| Event::WorkerProgress { job_id, progress }),
+            any::<u64>().prop_map(|job_id| Event::WorkerFinished { job_id }),
+            (any::<u64>(), any::<String>())
+                .prop_map(|(job_id, error)| Event::WorkerError { job_id, error }),
+            diagnostic,
+            arb_stream().prop_map(|stream| Event::DiagnosticsCleared { stream }),
+            any::<String>().prop_map(|p| Event::ExportFinished { path: p.into() }),
+            any::<String>().prop_map(|error| Event::ExportFailed { error }),
+        ]
+    }
+
+    proptest::proptest! {
+        /// Property + round trip: for any event (finite progress), the JSON is tagged with the
+        /// `Debug` variant name, serializes to text that parses back to the same value (progress:
+        /// the same `f32`), and every
+        /// field read back equals the event's own field -- strings of any Unicode, integers up to
+        /// their type's maximum, and `stream`/`bit_range` equal to their serde derive (the
+        /// differential oracle for the two types that have one).
+        #[test]
+        fn any_event_round_trips_through_json_text(event in arb_event()) {
+            let json = event_to_json(&event);
+            proptest::prop_assert_eq!(&json["type"], &serde_json::Value::from(variant_name(&event)));
+            let back: serde_json::Value =
+                serde_json::from_slice(&serde_json::to_vec(&json).unwrap()).unwrap();
+            // serde_json's default parser is not correctly rounded for every `f64`, so the
+            // progress number is compared below as the `f32` it started as.
+            if !matches!(event, Event::WorkerProgress { .. }) {
+                proptest::prop_assert_eq!(&back, &json);
+            }
+            match &event {
+                Event::ModelUpdated { kind, stream } => {
+                    proptest::prop_assert_eq!(&back["kind"], &serde_json::Value::from(format!("{kind:?}")));
+                    proptest::prop_assert_eq!(&back["stream"], &serde_json::to_value(stream).unwrap());
+                }
+                Event::SelectionUpdated { stream, syntax_node, bit_range } => {
+                    proptest::prop_assert_eq!(&back["stream"], &serde_json::to_value(stream).unwrap());
+                    proptest::prop_assert_eq!(&back["syntax_node"], &serde_json::to_value(syntax_node).unwrap());
+                    proptest::prop_assert_eq!(&back["bit_range"], &serde_json::to_value(bit_range).unwrap());
+                }
+                Event::FrameDecoded { stream, frame_index } => {
+                    proptest::prop_assert_eq!(&back["stream"], &serde_json::to_value(stream).unwrap());
+                    proptest::prop_assert_eq!(back["frame_index"].as_u64(), Some(*frame_index as u64));
+                }
+                Event::WorkerProgress { job_id, progress } => {
+                    proptest::prop_assert_eq!(back["job_id"].as_u64(), Some(*job_id));
+                    let read = back["progress"].as_f64().unwrap() as f32;
+                    proptest::prop_assert_eq!(read.to_bits(), progress.to_bits());
+                }
+                Event::WorkerFinished { job_id } => {
+                    proptest::prop_assert_eq!(back["job_id"].as_u64(), Some(*job_id));
+                }
+                Event::WorkerError { job_id, error } => {
+                    proptest::prop_assert_eq!(back["job_id"].as_u64(), Some(*job_id));
+                    proptest::prop_assert_eq!(back["error"].as_str(), Some(error.as_str()));
+                }
+                Event::DiagnosticAdded { diagnostic: d } => {
+                    let j = &back["diagnostic"];
+                    proptest::prop_assert_eq!(j["id"].as_u64(), Some(d.id));
+                    proptest::prop_assert_eq!(&j["severity"], &serde_json::Value::from(format!("{:?}", d.severity)));
+                    proptest::prop_assert_eq!(j["message"].as_str(), Some(d.message.as_str()));
+                    proptest::prop_assert_eq!(&j["category"], &serde_json::Value::from(format!("{:?}", d.category)));
+                    proptest::prop_assert_eq!(j["offset_bytes"].as_u64(), Some(d.offset_bytes));
+                    proptest::prop_assert_eq!(j["timestamp_ms"].as_u64(), Some(d.timestamp_ms));
+                    proptest::prop_assert_eq!(j["frame_index"].as_u64(), d.frame_index.map(|f| f as u64));
+                    proptest::prop_assert_eq!(j["frame_index"].is_null(), d.frame_index.is_none());
+                    proptest::prop_assert_eq!(j["count"].as_u64(), Some(u64::from(d.count)));
+                    proptest::prop_assert_eq!(j["impact_score"].as_u64(), Some(u64::from(d.impact_score)));
+                }
+                Event::DiagnosticsCleared { stream } => {
+                    proptest::prop_assert_eq!(&back["stream"], &serde_json::to_value(stream).unwrap());
+                }
+                Event::ExportFinished { path } => {
+                    proptest::prop_assert_eq!(back["path"].as_str(), path.to_str());
+                }
+                Event::ExportFailed { error } => {
+                    proptest::prop_assert_eq!(back["error"].as_str(), Some(error.as_str()));
+                }
+            }
+        }
+
+        /// Property: only the exact texts "A" and "B" are streams; every other string is refused
+        /// under the request's id with the text quoted verbatim.
+        #[test]
+        fn parse_stream_id_refuses_every_other_string(id in proptest::prelude::any::<u32>(), s in "\\PC{0,8}") {
+            match parse_stream_id(id, &s) {
+                Ok(stream) => proptest::prop_assert_eq!(serde_json::to_value(stream).unwrap(), serde_json::Value::from(s)),
+                Err(response) => {
+                    proptest::prop_assert!(s != "A" && s != "B");
+                    let (rid, code, message) = failure_of(response);
+                    proptest::prop_assert_eq!((rid, code), (id, WireErrorCode::InvalidData));
+                    proptest::prop_assert_eq!(message, format!("unknown stream id: {s} (expected \"A\" or \"B\")"));
+                }
+            }
+        }
+
+        /// Property: a `String` panic payload of any text comes back unchanged.
+        #[test]
+        fn panic_payload_message_returns_any_string_payload(text in proptest::prelude::any::<String>()) {
+            let owned: Box<dyn std::any::Any + Send> = Box::new(text.clone());
+            proptest::prop_assert_eq!(panic_payload_message(owned.as_ref()), text.clone());
+            let leaked: &'static str = Box::leak(text.clone().into_boxed_str());
+            let borrowed: Box<dyn std::any::Any + Send> = Box::new(leaked);
+            proptest::prop_assert_eq!(panic_payload_message(borrowed.as_ref()), text);
+        }
+    }
+
+    /// Contract with `WireResponse`/`WireError` in `bitvue-desktop/src/protocol.ts`: a failure
+    /// built here serializes to keys the desktop reads -- `id`, `ok: false`, `error` with exactly
+    /// `code` and `message` (no `offset` key, no `result` key) -- for `&str` and `String`
+    /// messages, an empty message and the id boundaries.
+    #[test]
+    fn wire_failure_json_matches_the_desktops_wire_response() {
+        let protocol_ts = include_str!("../../../bitvue-desktop/src/protocol.ts");
+        let response_fields = ts_interface(protocol_ts, "WireResponse");
+        let error_fields = ts_interface(protocol_ts, "WireError");
+        assert_eq!(
+            response_fields.keys().collect::<Vec<_>>(),
+            ["error", "id", "ok", "result"]
+        );
+        assert_eq!(
+            error_fields.keys().collect::<Vec<_>>(),
+            ["code", "message", "offset"]
+        );
+        for (id, response) in [
+            (0, wire_failure(0, WireErrorCode::NotFound, "")),
+            (
+                u32::MAX,
+                wire_failure(u32::MAX, WireErrorCode::Io, String::from("x \"y\"\n")),
+            ),
+        ] {
+            let json = serde_json::to_value(&response).unwrap();
+            assert_eq!(keys(&json), ["error", "id", "ok"]);
+            assert!(keys(&json).iter().all(|k| response_fields.contains_key(*k)));
+            assert_eq!(
+                (json["id"].as_u64(), &json["ok"]),
+                (Some(u64::from(id)), &false.into())
+            );
+            assert_eq!(keys(&json["error"]), ["code", "message"]);
+            assert!(json["error"]["code"].is_string() && json["error"]["message"].is_string());
+            // The frame bytes carry the same object, compact.
+            let frames = single_control_frame(response.clone());
+            assert_eq!(frames[0].1, serde_json::to_vec(&response).unwrap());
+            let parsed: serde_json::Value = serde_json::from_slice(&frames[0].1).unwrap();
+            assert_eq!(parsed, json);
+        }
+        let (_, code, message) = failure_of(wire_failure(
+            1,
+            WireErrorCode::Io,
+            String::from("x \"y\"\n"),
+        ));
+        assert_eq!((code, message.as_str()), (WireErrorCode::Io, "x \"y\"\n"));
+    }
+
+    /// Boundary values for `read_all`: a one-byte file and files just under, at and over a
+    /// (tiny) cache segment come back whole and byte for byte; the segment size does not cut the
+    /// read short.
+    #[test]
+    fn read_all_returns_the_whole_file_around_segment_boundaries() {
+        use std::io::Write;
+        for len in [1usize, 3, 4, 5, 9] {
+            let bytes: Vec<u8> = (0..len).map(|i| (i * 37 + 1) as u8).collect();
+            let mut file = tempfile::NamedTempFile::new().unwrap();
+            file.write_all(&bytes).unwrap();
+            let cache = ByteCache::new(file.path(), 4, 8).unwrap();
+            assert_eq!(read_all(&cache, 1).unwrap(), bytes.as_slice(), "len {len}");
+        }
+    }
+
+    /// State transitions of `stream_byte_cache`: B alone open leaves A not found; closing a
+    /// stream makes it not found again, yet a cache handed out before the close keeps reading the
+    /// same bytes (it owns them); reopening hands out the new bytes. The request id is echoed at
+    /// its maximum.
+    #[test]
+    fn stream_byte_cache_follows_open_and_close() {
+        let core = Core::new();
+        let first = crate::test_support::ivf_of_chunks(&[b"first"]);
+        crate::test_support::open_fixture_bytes(&core, "B", &first);
+        let (id, code, _) = failure_of(
+            stream_byte_cache(&core, StreamId::A, u32::MAX)
+                .err()
+                .unwrap(),
+        );
+        assert_eq!((id, code), (u32::MAX, WireErrorCode::NotFound));
+        let held = stream_byte_cache(&core, StreamId::B, 1).unwrap();
+
+        core.handle_command(bitvue_engine::Command::CloseFile {
+            stream: StreamId::B,
+        });
+        let (_, code, message) =
+            failure_of(stream_byte_cache(&core, StreamId::B, 2).err().unwrap());
+        assert_eq!(
+            (code, message.as_str()),
+            (WireErrorCode::NotFound, "stream not open")
+        );
+        assert_eq!(read_all(&held, 1).unwrap(), first.as_slice());
+
+        let second = crate::test_support::ivf_of_chunks(&[b"second", b"!"]);
+        crate::test_support::open_fixture_bytes(&core, "B", &second);
+        let cache = stream_byte_cache(&core, StreamId::B, 3).unwrap();
+        assert_eq!(read_all(&cache, 3).unwrap(), second.as_slice());
+        assert!(!Arc::ptr_eq(&cache, &held));
+    }
 }
