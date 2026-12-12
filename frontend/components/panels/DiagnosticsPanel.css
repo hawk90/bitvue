@@ -15,40 +15,28 @@
   align-items: center;
   justify-content: space-between;
 
-  /* the filters drop below the title when the panel is narrow, instead of being clipped */
+  /* the filter buttons wrap when the panel is narrow, instead of being clipped */
   flex-wrap: wrap;
   gap: 4px 8px;
-  padding: 8px 12px;
+  padding: 8px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-panel-secondary);
   flex-shrink: 0;
 }
 
-.diagnostics-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-primary);
-}
-
-.diagnostics-title .codicon {
-  font-size: 14px;
-  color: var(--warning-fg);
-}
-
-/* Filters */
+/* Filters: all four buttons fit the 1280x800 default width (172px panel, #716); narrower, they
+   wrap. */
 .diagnostics-filters {
   display: flex;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 2px;
 }
 
 .diagnostics-filter {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 8px;
+  padding: 4px 5px;
   font-size: 11px;
   font-weight: 500;
   background: transparent;

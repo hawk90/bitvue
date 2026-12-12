@@ -4,6 +4,10 @@
  * Bottom panel displaying detailed frame information
  */
 
+.details-panel {
+  container-type: inline-size;
+}
+
 .details-grid {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -15,11 +19,23 @@
   color: var(--text-secondary);
   font-weight: 500;
   text-align: right;
-  padding-right: 8px;
+  white-space: nowrap;
 }
 
 .details-value {
   color: var(--text-primary);
   font-family: "SF Mono", "Monaco", "Inconsolata", "Fira Code", monospace;
   font-size: 11px;
+  white-space: nowrap;
+}
+
+/* A long list may still wrap, between numbers. */
+.details-panel .details-refs {
+  white-space: normal;
+}
+
+@container (max-width: 300px) {
+  .details-panel .details-refs {
+    grid-column: 1 / -1;
+  }
 }

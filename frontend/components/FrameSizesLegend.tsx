@@ -17,12 +17,15 @@ import type { SizeMetrics } from "./Filmstrip/views/FrameSizesView";
 interface FrameSizesLegendProps {
   sizeMetrics: SizeMetrics;
   onToggleMetric: (metric: keyof SizeMetrics) => void;
-  /** The filmstrip content element the chart itself renders inside. Used to default this
-   * draggable panel just *below* the chart instead of a `window.innerWidth`-relative guess --
-   * the old default (top-right of the whole viewport) landed squarely on top of the chart's own
-   * right-edge QP axis labels on first open, every time, regardless of window size. */
+  /** The element that opened the panel (Filmstrip's `Series` header button). The draggable
+   * panel starts just below it, right-aligned to it, instead of a `window.innerWidth`-relative
+   * guess. It is opened on request only: open by default below the chart it covered the player
+   * toolbar's overlay and zoom buttons (#712). */
   anchorRef?: RefObject<HTMLElement | null>;
 }
+
+/** `.frame-sizes-legend.floating` min-width (FrameSizesView.css). */
+const LEGEND_WIDTH = 160;
 
 interface Position {
   x: number;
@@ -92,8 +95,8 @@ export const FrameSizesLegend = memo(function FrameSizesLegend({
       const rect = anchorRef?.current?.getBoundingClientRect();
       if (!rect) return;
       setPosition({
-        x: Math.max(8, rect.right - 220),
-        y: rect.bottom + 8,
+        x: Math.max(8, rect.right - LEGEND_WIDTH),
+        y: rect.bottom + 4,
       });
     }, 0);
     return () => clearTimeout(timer);

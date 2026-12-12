@@ -581,11 +581,3 @@
   font-family: "SF Mono", "Monaco", "Cascadia Code", "Consolas", monospace;
   padding: 2px 0;
 }
-
-/* File path truncation — scoped to InfoPanel to avoid leaking into other panels */
-.info-panel .info-value:first-child {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 400px;
-}

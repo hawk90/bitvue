@@ -47,7 +47,11 @@ describe("BitrateGraphPanel with provided frames", () => {
     );
 
     expect(container.querySelectorAll(".bitrate-bar")).toHaveLength(3);
-    expect(screen.getByText("Bitrate Graph")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Frame Size" }),
+    ).toBeInTheDocument();
+    // the dock tab is the title; the panel does not repeat it (#717)
+    expect(screen.queryByText("Bitrate Graph")).toBeNull();
     expect(getFramesChunk).not.toHaveBeenCalled();
   });
 

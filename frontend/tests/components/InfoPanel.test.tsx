@@ -228,3 +228,34 @@ const mockFrame = {
   pts: 1,
   temporal_id: 0,
 };
+
+describe("InfoPanel file path on one line (#716)", () => {
+  const LONG =
+    "/Users/someone/Workspaces/project/.claude/worktrees/agent-x/test_data/av1_aomenc_testsrc2.ivf";
+
+  it("is one cut-at-the-start value with the full path in its tooltip", () => {
+    const { container } = render(
+      <InfoPanel
+        filePath={LONG}
+        frameCount={12}
+        currentFrameIndex={0}
+        currentFrame={null}
+      />,
+    );
+    const path = container.querySelector(".info-path")!;
+    expect(path).toHaveAttribute("title", LONG);
+    // the inner run keeps reading order inside the rtl (ellipsis-at-start) box
+    const inner = path.querySelector("span")!;
+    expect(inner).toHaveAttribute("dir", "ltr");
+    expect(inner.textContent).toBe(LONG);
+  });
+
+  it("no file: N/A and no empty tooltip", () => {
+    const { container } = render(
+      <InfoPanel frameCount={0} currentFrameIndex={0} currentFrame={null} />,
+    );
+    const path = container.querySelector(".info-path")!;
+    expect(path.textContent).toBe("N/A");
+    expect(path).not.toHaveAttribute("title");
+  });
+});

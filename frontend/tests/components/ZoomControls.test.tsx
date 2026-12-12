@@ -22,6 +22,20 @@ describe("ZoomControls", () => {
     expect(buttons.length).toBe(3);
   });
 
+  it("is the toolbar's end group, so it stays right-aligned when the toolbar wraps (#708)", () => {
+    const { container } = render(
+      <ZoomControls
+        zoom={1}
+        onZoomIn={vi.fn()}
+        onZoomOut={vi.fn()}
+        onResetZoom={vi.fn()}
+      />,
+    );
+    expect(container.firstElementChild?.classList).toContain(
+      "yuv-toolbar-group--end",
+    );
+  });
+
   it("should display zoom level", () => {
     render(
       <ZoomControls

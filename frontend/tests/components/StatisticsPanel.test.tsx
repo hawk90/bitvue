@@ -71,10 +71,12 @@ vi.spyOn(FrameDataContext, "useFrameData").mockReturnValue({
 });
 
 describe("StatisticsPanel", () => {
-  it("should render statistics panel header", () => {
-    render(<StatisticsPanel />);
+  it("has no title repeating the dock tab (#717)", () => {
+    const { container } = render(<StatisticsPanel />);
 
-    expect(screen.getByText("Statistics")).toBeInTheDocument();
+    expect(screen.queryByText("Statistics")).toBeNull();
+    expect(container.querySelector(".panel-header")).toBeNull();
+    expect(screen.getByText("Frame Types")).toBeInTheDocument();
   });
 
   it("should display frame count statistics", () => {
@@ -103,7 +105,7 @@ describe("StatisticsPanel", () => {
 
     rerender(<StatisticsPanel />);
 
-    expect(screen.getByText("Statistics")).toBeInTheDocument();
+    expect(screen.getByText("Frame Types")).toBeInTheDocument();
   });
 
   it("should format byte sizes correctly", () => {
@@ -150,7 +152,7 @@ describe("StatisticsPanel with empty frames", () => {
     render(<StatisticsPanel />);
 
     // Should still render panel with zero values
-    expect(screen.getByText("Statistics")).toBeInTheDocument();
+    expect(screen.getByText("Frame Types")).toBeInTheDocument();
     // Multiple zeros, so just check we have at least one
     expect(screen.getAllByText("0").length).toBeGreaterThan(0);
   });

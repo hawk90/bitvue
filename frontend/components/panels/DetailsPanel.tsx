@@ -48,7 +48,7 @@ export const DetailsPanel = memo(function DetailsPanel({
   frame,
 }: DetailsPanelProps) {
   return (
-    <div className="bottom-panel-content">
+    <div className="bottom-panel-content details-panel">
       <div className="details-grid">
         <span className="details-label">Temporal Layer:</span>
         <span className="details-value">{frame?.temporal_id ?? "A"}</span>
@@ -60,7 +60,8 @@ export const DetailsPanel = memo(function DetailsPanel({
         <span className="details-value">{frame?.coding_order ?? "N/A"}</span>
 
         <span className="details-label">References:</span>
-        <span className="details-value">
+        {/* A list of up to 7 numbers: below its label when the panel is narrow (#716) */}
+        <span className="details-value details-refs">
           {frame?.ref_frames?.length ? frame.ref_frames.join(", ") : "None"}
         </span>
       </div>

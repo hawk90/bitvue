@@ -172,13 +172,8 @@ export const DiagnosticsPanel = memo(function DiagnosticsPanel({
 
   return (
     <div className="diagnostics-panel">
-      {/* Header with filter */}
+      {/* Filter row. No title: the dock tab already says DIAGNOSTICS (#717). */}
       <div className="diagnostics-header">
-        <div className="diagnostics-title">
-          <i className="codicon codicon-warning" />
-          <span>Diagnostics</span>
-        </div>
-
         <div className="diagnostics-filters">
           <button
             className={`diagnostics-filter ${filterSeverity === "all" ? "active" : ""}`}

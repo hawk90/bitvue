@@ -183,3 +183,22 @@ describe("DetailsPanel edge cases", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("DetailsPanel references (#716)", () => {
+  it("are one list value that can move under its label", () => {
+    const { container } = render(
+      <DetailsPanel
+        frame={{
+          temporal_id: 0,
+          display_order: 3,
+          coding_order: 3,
+          ref_frames: [1, 1, 0, 0, 1, 0, 1],
+        }}
+      />,
+    );
+    const refs = container.querySelectorAll(".details-refs");
+    expect(refs).toHaveLength(1);
+    expect(refs[0].textContent).toBe("1, 1, 0, 0, 1, 0, 1");
+    expect(container.firstElementChild).toHaveClass("details-panel");
+  });
+});
