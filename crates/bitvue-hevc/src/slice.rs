@@ -475,8 +475,6 @@ pub fn parse_slice_header(
     if pps.tiles_enabled_flag || pps.entropy_coding_sync_enabled_flag {
         // SECURITY: Limit entry point offsets to prevent DoS via memory exhaustion
         const MAX_ENTRY_POINT_OFFSETS: u32 = 1000; // Reasonable limit
-        const MAX_OFFSET_BITS: u8 = 32; // Maximum bits for offset values
-
         header.num_entry_point_offsets = reader.read_ue()?;
 
         if header.num_entry_point_offsets > MAX_ENTRY_POINT_OFFSETS {
@@ -487,15 +485,16 @@ pub fn parse_slice_header(
         }
 
         if header.num_entry_point_offsets > 0 {
+            // offset_len_minus1: 0..=31 (7.4.7.1). Checked on the u32 before the `+ 1`, which
+            // used to be cut to u8 (255 became 0) and could overflow.
             let offset_len_minus1 = reader.read_ue()?;
-            let offset_bits = (offset_len_minus1 + 1) as u8;
-
-            if offset_bits > MAX_OFFSET_BITS {
+            if offset_len_minus1 > 31 {
                 return Err(HevcError::InvalidData(format!(
-                    "Entry point offset bits {} exceeds maximum {}",
-                    offset_bits, MAX_OFFSET_BITS
+                    "offset_len_minus1 {} exceeds maximum 31",
+                    offset_len_minus1
                 )));
             }
+            let offset_bits = offset_len_minus1 as u8 + 1;
 
             for _ in 0..header.num_entry_point_offsets {
                 header
