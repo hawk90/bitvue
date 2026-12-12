@@ -20,6 +20,7 @@
 
 // Re-export all test modules
 pub mod alignment;
+pub mod bitreader_props;
 pub mod block_metrics;
 pub mod byte_cache;
 pub mod bytecache_test;
@@ -75,6 +76,7 @@ pub mod hud_format_text;
 pub mod index_dev_hud;
 pub mod index_dev_hud_window;
 pub mod index_extractor;
+pub mod index_extractor_errors;
 pub mod index_extractor_evidence;
 pub mod index_session;
 pub mod index_session_evidence;
