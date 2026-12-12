@@ -302,16 +302,25 @@ impl FfmpegDecoder {
         let width = yuv.width();
         let height = yuv.height();
 
-        // Extract Y plane
-        let y_plane = yuv.data(0).to_vec();
+        // The converter's rows are padded (linesize > width): copy each plane row by row into
+        // a packed `plane_dims` plane, as the 4:2:0 path does. `data(n).to_vec()` kept the
+        // padding, so every row after the first was read from the wrong place (#844).
+        let (luma, chroma) = {
+            let (w, h) = (width as usize, height as usize);
+            (
+                (w, h),
+                crate::decoder::ChromaFormat::Yuv420.plane_dims(w, h),
+            )
+        };
+        let packed = |plane: usize, (w, h): (usize, usize)| -> Result<Vec<u8>> {
+            let config = plane_utils::PlaneConfig::new(w, h, yuv.stride(plane), 8)?;
+            plane_utils::extract_plane(yuv.data(plane), config)
+        };
+        let y_plane = packed(0, luma)?;
         let y_stride = yuv.stride(0);
-
-        // Extract U plane
-        let u_plane = yuv.data(1).to_vec();
+        let u_plane = packed(1, chroma)?;
         let u_stride = yuv.stride(1);
-
-        // Extract V plane
-        let v_plane = yuv.data(2).to_vec();
+        let v_plane = packed(2, chroma)?;
         let v_stride = yuv.stride(2);
 
         // Detect frame type

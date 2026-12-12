@@ -69,6 +69,7 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `hevc_x265_cra_rasl_64x32.hevc` | x265 4.3, 64x32, 9 frames of `testsrc2`, `--open-gop --keyint 6`: a CRA (POC 6) mid-stream followed by RASL pictures POC 5 and 4; POC runs on through the CRA (#856; CLI `decode/extract.rs`) | commands below |
 | `hevc_x265_radl_64x32.hevc` | x265 4.3, 64x32, 7 frames of `testsrc2`, `--radl 2`: the second IDR (`IDR_W_RADL`) is followed by two RADL pictures with POC -1 and -2, the only clip with a negative POC (#840; CLI `decode/extract.rs`, `decode_golden.rs`) | commands below |
 | `av1_aomenc_33x1_420.ivf`, `_422.ivf`, `_444.ivf` and the same three for `1x17` and `1x1` | aomenc 3.15.3, one frame of `testsrc2` scaled to one pixel tall, wide or both, per chroma layout (profile 0, 2, 1): chroma plane sizes that coincide with another layout's (33x1 4:2:0 is 4:2:2's size, 1x17 4:2:2 is 4:4:4's), so the label must be dav1d's `pixel_layout` (#842; `bitvue-decode/tests/odd_dimensions_test.rs`) | commands below |
+| `avc_x264_34x18_422.h264`, `avc_x264_33x17_444.h264`, `avc_x264_34x18_420_10bit.h264` | FFmpeg 9.1 libx264 (x264 0.165), 3 frames of `testsrc2` scaled down, 4:2:2, odd-sized 4:4:4 and 10-bit 4:2:0: pictures the FFmpeg decoder converts to 4:2:0 8-bit, whose rows are padded (#844; `bitvue-decode/tests/ffmpeg_test.rs`) | commands below |
 | `av1_test.ivf` | AV1, 320x240, 25 fps, 250 frames | command not recorded |
 | `avc_test.h264`, `hevc_test.hevc`, `vp9_test.ivf` | 320x240 | x264 / x265 / libvpx; content and command not recorded |
 
@@ -258,6 +259,17 @@ enc() { # <WxH> <pix_fmt> <profile> <suffix>
     --end-usage=q --cq-level=30 --ivf -o "av1_aomenc_$1_$4.ivf" src.y4m
 }
 for s in 33x1 1x17 1x1; do enc $s yuv420p 0 420; enc $s yuv422p 2 422; enc $s yuv444p 1 444; done
+```
+
+`avc_x264_*.h264` (FFmpeg 9.1, libx264 0.165; #844; the 8-bit luma digests in `ffmpeg_test.rs` are of
+`ffmpeg -i <clip> -f rawvideo -pix_fmt <yuv422p|yuv444p>`):
+
+```bash
+enc() { # <WxH> <pix_fmt> <output>
+  ffmpeg -y -f lavfi -i "testsrc2=s=64x32:r=30:d=0.1,scale=${1/x/:}" -pix_fmt "$2" -c:v libx264 -f h264 "$3"
+}
+enc 34x18 yuv422p avc_x264_34x18_422.h264; enc 33x17 yuv444p avc_x264_33x17_444.h264
+enc 34x18 yuv420p10le avc_x264_34x18_420_10bit.h264
 ```
 
 The dav1d digests in `oracle_test.rs` come from a dav1d build whose `ctx_norm` in `src/msac.c` prints
