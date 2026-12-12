@@ -82,9 +82,9 @@ pub fn run(file_path: PathBuf, output: PathBuf, format: &str) -> Result<()> {
 }
 
 fn collect_ivf_frames(data: &[u8]) -> Result<Vec<ExportFrame>> {
-    let (_header, frames, _) = super::read_ivf_packets(data, "IVF")?;
+    let (header, frames, _) = super::read_ivf_packets(data, "IVF")?;
 
-    let mut offset: u64 = 32; // file header
+    let mut offset = u64::from(header.header_size); // file header (32 in practice)
     let mut records = Vec::with_capacity(frames.len());
 
     for (idx, frame) in frames.iter().enumerate() {
@@ -146,7 +146,8 @@ fn collect_mkv_frames(data: &[u8]) -> Result<Vec<ExportFrame>> {
     let mut records = Vec::with_capacity(info.sample_count);
 
     for (idx, sample) in info.samples.iter().enumerate() {
-        let key_frame = key_frame_set.contains(&(idx as u32));
+        // key_frames are 1-based, as in the MP4 path (0-based lookup marked the frame before)
+        let key_frame = key_frame_set.contains(&((idx as u32) + 1));
         let frame_type = resolve_mkv_frame_type(sample, codec, key_frame);
         let pts = info.timestamps.get(idx).copied().flatten();
 
@@ -339,6 +340,51 @@ mod tests {
     fn annex_b_frame_after_back_to_back_start_codes_is_not_lost() {
         let data = [0, 0, 1, 0, 0, 1, 0x65, 0x88];
         assert_eq!(frames(&data), vec![("I".to_string(), 5, 3)]);
+    }
+
+    /// Oracle: `ffprobe -select_streams v -show_entries packet=pts,flags,size -of csv` on
+    /// `sample_vp9.mkv`: one key frame, the first (6975 bytes at pts 0); then 3029 at 33. The
+    /// 1-based key frame numbers used to be looked up 0-based, marking frame 0 as a delta frame
+    /// and frame 1 (the second) as the key frame.
+    #[test]
+    fn mkv_key_frame_is_the_frame_ffprobe_flags() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../test_data/sample_vp9.mkv"
+        );
+        let records = collect_mkv_frames(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(records.len(), 60);
+        let keys: Vec<usize> = records
+            .iter()
+            .filter(|r| r.key_frame)
+            .map(|r| r.index)
+            .collect();
+        assert_eq!(keys, [0]);
+        let first: Vec<(usize, Option<u64>)> =
+            records[..2].iter().map(|r| (r.size, r.pts)).collect();
+        assert_eq!(first, [(6975, Some(0)), (3029, Some(33))]);
+    }
+
+    /// The first packet starts after the IVF header's header_size (here 40), not at 32.
+    #[test]
+    fn ivf_offsets_start_after_the_declared_header_size() {
+        let mut ivf = b"DKIF".to_vec();
+        ivf.extend(0u16.to_le_bytes());
+        ivf.extend(40u16.to_le_bytes());
+        ivf.extend(b"AV01");
+        ivf.extend([0; 20]);
+        ivf.extend([0xEE; 8]); // header bytes past the 32 the format names
+        for payload in [&[0x12, 0x00][..], &[0x12, 0x00, 0x00]] {
+            ivf.extend((payload.len() as u32).to_le_bytes());
+            ivf.extend(0u64.to_le_bytes());
+            ivf.extend(payload);
+        }
+        let offsets: Vec<u64> = collect_ivf_frames(&ivf)
+            .unwrap()
+            .iter()
+            .map(|r| r.offset)
+            .collect();
+        assert_eq!(offsets, [40 + 12, 40 + 12 + 2 + 12]);
     }
 
     #[test]

@@ -85,11 +85,11 @@ pub fn run(file_path: PathBuf, limit: usize, format: &str) -> Result<()> {
 }
 
 fn collect_ivf_frames(data: &[u8], limit: usize) -> Result<Vec<FrameRecord>> {
-    let (_header, frames, _) = super::read_ivf_packets(data, "IVF")?;
+    let (header, frames, _) = super::read_ivf_packets(data, "IVF")?;
 
-    // IVF frame header is 12 bytes (4 size + 8 timestamp), plus the 32-byte file header.
-    // We re-derive the byte offset from a running count.
-    let mut offset: u64 = 32; // skip file header
+    // IVF frame header is 12 bytes (4 size + 8 timestamp), after the file header (its
+    // header_size, 32 in practice). We re-derive the byte offset from a running count.
+    let mut offset = u64::from(header.header_size); // skip file header
     let mut records = Vec::with_capacity(frames.len().min(limit));
 
     for (idx, frame) in frames.iter().enumerate() {
