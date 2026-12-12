@@ -76,11 +76,14 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `hevc_x265_sps_rps_interpred_64x64.hevc` | `hevc_x265_sps_rps_64x64.hevc` with SPS sets 1..=6 rewritten as inter RPS predictions (`inter_ref_pic_set_prediction_flag` 1, deltaRps +1, +1, -5, +1, +1, -3, some `use_delta_flag` 0) by `scripts/hevc_sps_inter_rps.py`. FFmpeg decodes both clips to the same MD5 `ed2e72ea3ef05b6402487e1f79cde365` (#851; `x265_clip_oracle_test.rs`) | commands below |
 | `hevc_x265_hrd_vui_64x64.hevc` | x265 4.3, 64x64, 3 frames of `testsrc2`, `--hrd` with VBV, `--temporal-layers 2` and every VUI part x265 writes (SAR, overscan, full range, BT.709, chroma location, default display window), then FFmpeg `hevc_metadata` for vui_poc_proportional_to_timing_flag: hrd_parameters() with NAL HRD for two sub-layers (#924; `x265_clip_oracle_test.rs`) | commands below |
 | `hevc_x265_sps_ext_64x64.hevc` | `hevc_x265_hrd_vui_64x64.hevc` with every SPS tail rewritten by `scripts/hevc_sps_vui_tail.py`: bitstream_restriction(), sps_range_extension(), sps_multilayer_extension(), sps_scc_extension() with palette predictor initializers, sps_extension_4bits 0b1010 and extension data. Header-syntax oracle only: the range / SCC flags change how the slice data would decode (#924; `x265_clip_oracle_test.rs`) | commands below |
+| `hevc_x265_vps_hrd_64x64.hevc` | `hevc_x265_hrd_vui_64x64.hevc` with the VPS tail rewritten by `scripts/hevc_vps_hrd.py`: 4 layer sets, timing info and 4 hrd_parameters() (sub-picture NAL + VCL HRD with 2 CPBs, NAL only with 32 CPBs, neither, cprms_present_flag 0), then vps_extension_flag. Header-syntax oracle against FFmpeg `trace_headers` (#932; `bitvue-hevc` `vps_hrd_test.rs`) | commands below |
+| `hevc_synthetic_scc_headers.hevc` | Not encoded: VPS, SPS, PPS and three slice NAL units (I, P, B) written bit by bit by `bitvue-hevc` `scc_slice_header_test.rs` (64x64 4:4:4, SCC profile): sps_scc_extension() with sps_curr_pic_ref_enabled_flag and motion_vector_resolution_control_idc 2, pps_scc_extension() with ACT offsets and palette predictor initializers after a pps_range_extension(), slice headers with use_integer_mv_flag, slice_act_*_qp_offset at the PpsActQpOffset + offset limits, list_entry_l0 with the current picture in NumPicTotalCurr. 4 bytes of filler as slice data: header-syntax oracle against FFmpeg `trace_headers` only (#933) | commands below |
 | `hevc_x265_skip_wpp_sao_64x64.hevc` | 8 identical frames, CTU 16, 2 slices, WPP, SAO, P/B. Every P/B CTU is skip (x265 CSV 100 % skip); slice data offsets checked against FFmpeg trace_headers (#923; `ctu_scan_test.rs`) | commands below |
 | `hevc_x265_skip_corner_lossless_64x64.hevc` | Static picture with a 6x6 box moving only inside the last 16x16 CTU, lossless (cu_transquant_bypass), no WPP. CTUs 0..14 of each P frame are skip by construction (#923; `ctu_scan_test.rs`) | commands below |
 | `av1_aomenc_33x1_420.ivf`, `_422.ivf`, `_444.ivf` and the same three for `1x17` and `1x1` | aomenc 3.15.3, one frame of `testsrc2` scaled to one pixel tall, wide or both, per chroma layout (profile 0, 2, 1): chroma plane sizes that coincide with another layout's (33x1 4:2:0 is 4:2:2's size, 1x17 4:2:2 is 4:4:4's), so the label must be dav1d's `pixel_layout` (#842; `bitvue-decode/tests/odd_dimensions_test.rs`) | commands below |
 | `avc_x264_34x18_422.h264`, `avc_x264_33x17_444.h264`, `avc_x264_34x18_420_10bit.h264` | FFmpeg 9.1 libx264 (x264 0.165), 3 frames of `testsrc2` scaled down, 4:2:2, odd-sized 4:4:4 and 10-bit 4:2:0: pictures the FFmpeg decoder converts to 4:2:0 8-bit, whose rows are padded (#844; `bitvue-decode/tests/ffmpeg_test.rs`) | commands below |
 | `avc_x264_mmco5_poc0_64x32.h264`, `avc_x264_mmco5_poc2_64x32.h264` | FFmpeg 9.1 libx264 (x264 0.165), 64x32 `testsrc2`, CAVLC, two slices per picture; `scripts/avc_insert_mmco5.py` adds memory_management_control_operation 5 to P pictures (type 0: picture 10 of I P B B ..., 30 frames; type 2: pictures 3 and 9 of 15 P-only frames) and renumbers frame_num / pic_order_cnt_lsb after them. POC oracle only: later slices still reference pictures the mmco 5 removed (#860; `bitvue-avc` `poc_test.rs`) | commands below |
+| `avc_x264_slices4_mbaff_64x128.h264` | FFmpeg 9.1 libx264 (x264 0.165), 12 frames of `testsrc2` 64x128, 4 slices per picture, MBAFF (`interlaced`, `tff`, delta_pic_order_cnt_bottom -1), 3 B frames with B pyramid: pictures that share frame_num, frame POC oracle from FFmpeg `-debug pict` (#931; `bitvue-avc` `frames_poc_test.rs`) | commands below |
 | `vp9_libvpx_4160x16_tiles.ivf` | FFmpeg 9.1 libvpx-vp9 (libvpx 1.17.0), 4160x16, 2 frames of `testsrc2`, `-tile-columns 6`: `Sb64Cols` 65 gives `minLog2TileCols` 1 and `maxLog2TileCols` 4, so `tile_cols_log2` 4 is three increment bits and no terminating 0 (#848; `bitvue-vp9` `header_oracle_test.rs`) | commands below |
 | `vp9_libvpx_576x32_resize.ivf` | libvpx 1.17.0 through `scripts/vp9_resize_enc.c`, 6 frames of `testsrc2`, no hidden frames: 3 at 576x32 (`tile_cols_log2` 1), then `vpx_codec_enc_config_set` to 288x16, which the 4th frame (inter) codes with `found_ref` 0 0 0 and the 5th and 6th take from slot 0 (`found_ref[0]` 1) (#849; `bitvue-vp9` `header_oracle_test.rs`) | commands below |
 | `jpegxs_svt_64x32_422_10bit.jxs` | SVT-JPEG-XS 0.11 (`ee54e70`), 2 codestreams of `testsrc2`, 64x32 4:2:2 10-bit, 3 bpp: Ppih 0x4A44, Nlx 5, Nly 2, Hsl 4, Lcod 768 (#853; `bitvue-jpegxs` `codestream_test.rs`) | commands below |
@@ -349,6 +352,25 @@ ffmpeg -y -i hrd0.hevc -c copy -bsf:v "hevc_metadata=tick_rate=30000/1000:num_ti
 python3 scripts/hevc_sps_vui_tail.py hevc_x265_hrd_vui_64x64.hevc hevc_x265_sps_ext_64x64.hevc 500
 ```
 
+`hevc_x265_vps_hrd_64x64.hevc` (#932). SHA-256 `dee4abcabce67ba6d402bdc558e13189b05d28297324c37105b7481c1ff29144`.
+193 is the bit position of vps_num_layer_sets_minus1 in `ffmpeg -bsf:v trace_headers`. FFmpeg 9.1 infers the
+common information of a cprms_present_flag 0 HRD as absent instead of taking the previous HRD's (7.4.3.1); the
+clip's HRD 3 follows one with neither NAL nor VCL HRD so both readings agree.
+
+```bash
+python3 scripts/hevc_vps_hrd.py hevc_x265_hrd_vui_64x64.hevc hevc_x265_vps_hrd_64x64.hevc 193
+```
+
+`hevc_synthetic_scc_headers.hevc` (#933). SHA-256 `4fcbcf881f0b13053e592e53f0bf8237d05bb3015beef2266598278f7601bbf4`.
+x265 4.3 has no SCC encoder, so the stream comes from the test's own bit writer; the test asserts the file equals
+what the builder writes. Expected values are `ffmpeg -i hevc_synthetic_scc_headers.hevc -c copy -bsf:v trace_headers
+-f null -` output.
+
+```bash
+BITVUE_WRITE_SCC_HEADERS=$PWD/test_data/hevc_synthetic_scc_headers.hevc \
+  cargo test -p bitvue-hevc --test scc_slice_header_test synthetic_scc_stream_matches_ffmpeg
+```
+
 `hevc_x265_skip_wpp_sao_64x64.hevc`, `hevc_x265_skip_corner_lossless_64x64.hevc` (FFmpeg 9.1, x265 4.3; #923). SHA-256:
 `skip_wpp_sao` `bc6b06f2176605402d65b6d5c7f23f986d541156ed3a58d009a70bedbb992303`, `skip_corner_lossless`
 `17e1331f8f0a64f1546581f0ed44e4772c0d56b1db908bc94b129282a6997722`.
@@ -403,6 +425,16 @@ x264enc 1 bframes=2:b-pyramid=none src_t0.h264
 python3 scripts/avc_insert_mmco5.py src_t0.h264 avc_x264_mmco5_poc0_64x32.h264 10
 x264enc 0.5 bframes=0 src_t2.h264
 python3 scripts/avc_insert_mmco5.py src_t2.h264 avc_x264_mmco5_poc2_64x32.h264 3 9
+```
+
+`avc_x264_slices4_mbaff_64x128.h264` (FFmpeg 9.1, libx264 0.165; #931). SHA-256
+`7f5f9f32b6000bccebc497888bf3808e3ca6a8ab538667f893574c90468457fa`. Expected frame POCs are FFmpeg
+`-debug pict -threads 1` slice "poc:" values (top/bottom, less FFmpeg's 65536 offset), the smaller of the two.
+
+```bash
+ffmpeg -y -f lavfi -i "testsrc2=s=64x128:r=30:d=0.4" -pix_fmt yuv420p -c:v libx264 \
+  -x264-params "slices=4:bframes=3:b-pyramid=normal:keyint=100:scenecut=0:interlaced=1:tff=1" \
+  -f h264 avc_x264_slices4_mbaff_64x128.h264
 ```
 
 `vp9_libvpx_*.ivf` (FFmpeg 9.1, libvpx 1.17.0). Expected header fields in `header_oracle_test.rs` are

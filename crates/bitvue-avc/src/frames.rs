@@ -2,9 +2,9 @@
 //!
 //! Functions for extracting individual frames from H.264 bitstreams
 
-use crate::nal::{parse_nal_header, NalUnitType};
-use crate::parse_avc;
+use crate::nal::NalUnitType;
 use crate::slice::{SliceHeader, SliceType};
+use crate::{parse_avc, ParsedSlice};
 use bitvue_engine::BitvueError;
 use serde::{Deserialize, Serialize};
 
@@ -231,6 +231,11 @@ impl AvcFrameType {
 ///
 /// This function parses the byte stream and groups NAL units into frames.
 /// Each frame consists of one or more NAL units (slice, slice data partitions, etc.)
+///
+/// A frame takes the slice header, type and POC of its first slice that has a parsed header
+/// ([`crate::ParsedSlice::poc`], H.264 8.2.1). A slice starts a new frame when IdrPicFlag or
+/// frame_num changes or it starts at macroblock 0; an access unit delimiter ends the frame.
+/// Redundant slices (redundant_pic_cnt > 0) stay in the frame of their primary picture.
 pub fn extract_annex_b_frames(data: &[u8]) -> Result<Vec<AvcFrame>, BitvueError> {
     // First, parse the full stream to get slice information
     let stream = parse_avc(data).map_err(|e| BitvueError::Parse {
@@ -246,207 +251,105 @@ pub fn extract_annex_b_frames(data: &[u8]) -> Result<Vec<AvcFrame>, BitvueError>
         .map(|sps| (sps.pic_width(), sps.pic_height()))
         .unwrap_or((0, 0));
 
-    // NAL units as (start code .. end of unit) byte ranges
-    let units = bitvue_engine::annex_b::find_nal_ranges(data);
-
-    if units.is_empty() {
-        return Ok(Vec::new());
+    // The parsed slice of each NAL unit (ParsedSlice::nal_index indexes stream.nal_units)
+    let mut slice_of_unit: Vec<Option<&ParsedSlice>> = vec![None; stream.nal_units.len()];
+    for slice in &stream.slices {
+        slice_of_unit[slice.nal_index] = Some(slice);
     }
 
     let mut frames = Vec::new();
-    let mut current_frame_nals: Vec<(usize, usize)> = Vec::new();
-    let mut current_frame_index = 0;
-    let _current_poc: Option<i32> = None;
-    let mut current_frame_num: Option<u32> = None;
-    let mut current_is_idr = false;
-    let mut current_is_ref = false;
-    let mut current_frame_type = AvcFrameType::Unknown;
-    let mut current_slice_header: Option<SliceHeader> = None;
+    let mut current: Option<PendingFrame> = None;
 
-    for unit in units {
-        let (nal_start, nal_data_start, nal_end) = (unit.start_code, unit.start, unit.end);
-
-        // Parse NAL header from first byte of NAL data
-        let nal_header = match parse_nal_header(data[nal_data_start]) {
-            Ok(header) => header,
-            Err(_) => continue,
-        };
-
+    for (unit_index, nal) in stream.nal_units.iter().enumerate() {
+        // From the start code to the end of the unit
+        let (nal_start, nal_end) = (nal.offset, nal.offset + nal.size);
+        let nal_header = &nal.header;
         let nal_type = nal_header.nal_unit_type;
 
-        // Check if this is a VCL NAL (Video Coding Layer)
         if nal_type.is_vcl() {
-            // This is a slice NAL
             let is_idr = nal_type == NalUnitType::IdrSlice;
-            let is_ref = nal_header.nal_ref_idc != 0;
+            let slice = slice_of_unit[unit_index];
 
-            // Check if this starts a new frame
-            let new_frame = if current_frame_nals.is_empty() || is_idr != current_is_idr {
-                true // First NAL or IDR boundary
-            } else if let Some(slice) = &current_slice_header {
-                // Try to parse the current slice header
-                if let Ok(new_slice) = crate::slice::parse_slice_header(
-                    &data[nal_data_start + 1..nal_end],
-                    &stream.sps_map,
-                    &stream.pps_map,
-                    nal_type,
-                    nal_header.nal_ref_idc,
-                ) {
-                    // New frame if frame_num changes or first_mb_in_slice == 0
-                    new_slice.frame_num != slice.frame_num || new_slice.first_mb_in_slice == 0
-                } else {
-                    false
-                }
-            } else {
-                false
+            let new_frame = match (&current, slice) {
+                (None, _) => true,
+                (Some(frame), _) if frame.is_idr != is_idr => true,
+                (Some(frame), Some(s)) => match &frame.first_slice {
+                    Some(first) => {
+                        s.header.redundant_pic_cnt == 0
+                            && (s.header.frame_num != first.header.frame_num
+                                || s.header.first_mb_in_slice == 0)
+                    }
+                    None => false,
+                },
+                (Some(_), None) => false,
             };
 
-            if new_frame && !current_frame_nals.is_empty() {
-                // Finalize previous frame
-                // OPTIMIZATION: Use take() to move the Option instead of cloning
-                let slice_header = current_slice_header.take();
-                if let Some(frame) = build_frame_from_nals(
-                    current_frame_index,
-                    &current_frame_nals,
-                    data,
-                    0,
-                    current_frame_num.unwrap_or(0),
-                    current_is_idr,
-                    current_is_ref,
-                    current_frame_type,
-                    slice_header,
-                    stream_width,
-                    stream_height,
-                ) {
-                    frames.push(frame);
-                }
-                current_frame_index += 1;
-                current_frame_nals.clear();
-            }
-
-            // Update frame state
-            current_is_idr = is_idr;
-            current_is_ref = is_ref;
-
-            // Try to parse slice header for frame type
-            if let Ok(slice) = crate::slice::parse_slice_header(
-                &data[nal_data_start + 1..nal_end],
-                &stream.sps_map,
-                &stream.pps_map,
-                nal_type,
-                nal_header.nal_ref_idc,
-            ) {
-                if current_frame_nals.is_empty() {
-                    current_frame_num = Some(slice.frame_num);
-                    // OPTIMIZATION: Move the slice instead of cloning since we own it
-                    current_slice_header = Some(slice);
-                } else {
-                    // Determine frame type from slice type without storing the header
-                    current_frame_type = AvcFrameType::from_slice_type(slice.slice_type);
+            if new_frame {
+                if let Some(frame) = current.take() {
+                    frames.push(frame.finish(frames.len(), data, stream_width, stream_height));
                 }
             }
-
-            current_frame_nals.push((nal_start, nal_end));
-        } else if !current_frame_nals.is_empty() {
-            // Non-VCL NAL after some VCL NALs
-            if nal_type == NalUnitType::Aud {
-                // AUD definitely ends the current frame
-                // OPTIMIZATION: Use take() to move the Option instead of cloning
-                let slice_header = current_slice_header.take();
-                if let Some(frame) = build_frame_from_nals(
-                    current_frame_index,
-                    &current_frame_nals,
-                    data,
-                    0,
-                    current_frame_num.unwrap_or(0),
-                    current_is_idr,
-                    current_is_ref,
-                    current_frame_type,
-                    slice_header,
-                    stream_width,
-                    stream_height,
-                ) {
-                    frames.push(frame);
-                }
-                current_frame_index += 1;
-                current_frame_nals.clear();
+            let frame = current.get_or_insert_with(|| PendingFrame {
+                nals: Vec::new(),
+                is_idr,
+                is_ref: nal_header.nal_ref_idc != 0,
+                first_slice: None,
+            });
+            if frame.first_slice.is_none() {
+                frame.first_slice = slice;
+            }
+            frame.nals.push((nal_start, nal_end));
+        } else if nal_type == NalUnitType::Aud {
+            // An access unit delimiter ends the current frame
+            if let Some(frame) = current.take() {
+                frames.push(frame.finish(frames.len(), data, stream_width, stream_height));
             }
         }
     }
 
-    // Don't forget the last frame
-    if !current_frame_nals.is_empty() {
-        // Find POC from parsed slices
-        let poc = stream
-            .slices
-            .get(current_frame_index)
-            .map(|s| s.poc)
-            .unwrap_or(0);
-
-        // OPTIMIZATION: Use take() to move the Option instead of cloning
-        let slice_header = current_slice_header.take();
-        if let Some(frame) = build_frame_from_nals(
-            current_frame_index,
-            &current_frame_nals,
-            data,
-            poc,
-            current_frame_num.unwrap_or(0),
-            current_is_idr,
-            current_is_ref,
-            current_frame_type,
-            slice_header,
-            stream_width,
-            stream_height,
-        ) {
-            frames.push(frame);
-        }
+    if let Some(frame) = current.take() {
+        frames.push(frame.finish(frames.len(), data, stream_width, stream_height));
     }
 
     Ok(frames)
 }
 
-/// Build a frame from collected NAL unit positions
-#[allow(clippy::too_many_arguments)]
-fn build_frame_from_nals(
-    frame_index: usize,
-    nal_positions: &[(usize, usize)],
-    data: &[u8],
-    poc: i32,
-    frame_num: u32,
+/// The VCL NAL units of the frame being collected, and its first parsed slice.
+struct PendingFrame<'a> {
+    nals: Vec<(usize, usize)>,
     is_idr: bool,
+    /// nal_ref_idc != 0 on the frame's first VCL NAL unit.
     is_ref: bool,
-    frame_type: AvcFrameType,
-    slice_header: Option<SliceHeader>,
-    width: u32,
-    height: u32,
-) -> Option<AvcFrame> {
-    if nal_positions.is_empty() {
-        return None;
+    first_slice: Option<&'a ParsedSlice>,
+}
+
+impl PendingFrame<'_> {
+    fn finish(self, frame_index: usize, data: &[u8], width: u32, height: u32) -> AvcFrame {
+        let offset = self.nals[0].0;
+        let mut size = 0;
+        let mut nal_data = Vec::new();
+        for &(start, end) in &self.nals {
+            size += end - start;
+            nal_data.extend_from_slice(&data[start..end]);
+        }
+        let first = self.first_slice;
+        AvcFrame {
+            frame_index,
+            frame_type: first.map_or(AvcFrameType::Unknown, |s| {
+                AvcFrameType::from_slice_type(s.header.slice_type)
+            }),
+            nal_data,
+            offset,
+            size,
+            poc: first.map_or(0, |s| s.poc),
+            frame_num: first.map_or(0, |s| s.header.frame_num),
+            is_idr: self.is_idr,
+            is_ref: self.is_ref,
+            slice_header: first.map(|s| s.header.clone()),
+            width,
+            height,
+        }
     }
-
-    let offset = nal_positions[0].0;
-    let mut size = 0;
-    let mut nal_data = Vec::new();
-
-    for (start, end) in nal_positions {
-        size += end - start;
-        nal_data.extend_from_slice(&data[*start..*end]);
-    }
-
-    Some(AvcFrame {
-        frame_index,
-        frame_type,
-        nal_data,
-        offset,
-        size,
-        poc,
-        frame_num,
-        is_idr,
-        is_ref,
-        slice_header,
-        width,
-        height,
-    })
 }
 
 /// Extract a single frame by index from Annex B byte stream

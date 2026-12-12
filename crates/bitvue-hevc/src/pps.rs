@@ -96,6 +96,33 @@ pub struct Pps {
     /// cu_chroma_qp_offset_enabled_flag.
     #[serde(default)]
     pub chroma_qp_offset_list_enabled_flag: bool,
+    /// pps_scc_extension() (7.3.2.3.5). None when absent, or when a pps_multilayer_extension()
+    /// or pps_3d_extension() comes before it (neither is parsed, so it cannot be found).
+    #[serde(default)]
+    pub scc: Option<PpsSccExtension>,
+}
+
+/// pps_scc_extension() (7.3.2.3.5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct PpsSccExtension {
+    pub pps_curr_pic_ref_enabled_flag: bool,
+    pub residual_adaptive_colour_transform_enabled_flag: bool,
+    /// Slice headers carry slice_act_y/cb/cr_qp_offset.
+    pub pps_slice_act_qp_offsets_present_flag: bool,
+    /// PpsActQpOffsetY + 5: -7..=17.
+    pub pps_act_y_qp_offset_plus5: i32,
+    /// PpsActQpOffsetCb + 5: -7..=17.
+    pub pps_act_cb_qp_offset_plus5: i32,
+    /// PpsActQpOffsetCr + 3: -9..=15.
+    pub pps_act_cr_qp_offset_plus3: i32,
+    pub pps_palette_predictor_initializers_present_flag: bool,
+    pub pps_num_palette_predictor_initializers: u32,
+    pub monochrome_palette_flag: bool,
+    pub luma_bit_depth_entry_minus8: u8,
+    pub chroma_bit_depth_entry_minus8: u8,
+    /// pps_palette_predictor_initializer[comp][i]: 1 component when monochrome_palette_flag,
+    /// else 3.
+    pub pps_palette_predictor_initializers: Vec<Vec<u32>>,
 }
 
 /// Tile configuration from PPS.
@@ -174,6 +201,7 @@ impl Default for Pps {
             pps_3d_extension_flag: false,
             pps_scc_extension_flag: false,
             chroma_qp_offset_list_enabled_flag: false,
+            scc: None,
         }
     }
 }
@@ -370,9 +398,88 @@ pub fn parse_pps(data: &[u8]) -> Result<Pps> {
         if pps.pps_range_extension_flag {
             parse_pps_range_extension(&mut reader, &mut pps)?;
         }
+        if pps.pps_scc_extension_flag
+            && !pps.pps_multilayer_extension_flag
+            && !pps.pps_3d_extension_flag
+        {
+            pps.scc = Some(parse_pps_scc_extension(&mut reader)?);
+        }
     }
 
     Ok(pps)
+}
+
+/// PaletteMaxPredictorSize is at most 128 (7.4.3.2.3), so pps_num_palette_predictor_initializers
+/// (0..=PaletteMaxPredictorSize of the SPS, unknown here) is too.
+const MAX_PPS_PALETTE_PREDICTOR_INITIALIZERS: u32 = 128;
+
+fn read_se_in(reader: &mut BitReader, name: &str, min: i32, max: i32) -> Result<i32> {
+    let v = reader.read_se()?;
+    if v < min || v > max {
+        return Err(HevcError::InvalidData(format!(
+            "{} {} outside {}..={}",
+            name, v, min, max
+        )));
+    }
+    Ok(v)
+}
+
+fn read_ue_at_most(reader: &mut BitReader, name: &str, max: u32) -> Result<u32> {
+    let v = reader.read_ue()?;
+    if v > max {
+        return Err(HevcError::InvalidData(format!(
+            "{} {} exceeds maximum {}",
+            name, v, max
+        )));
+    }
+    Ok(v)
+}
+
+/// pps_scc_extension() (7.3.2.3.5), ranges from 7.4.3.3.3.
+fn parse_pps_scc_extension(reader: &mut BitReader) -> Result<PpsSccExtension> {
+    let mut e = PpsSccExtension {
+        pps_curr_pic_ref_enabled_flag: reader.read_bit()?,
+        residual_adaptive_colour_transform_enabled_flag: reader.read_bit()?,
+        ..PpsSccExtension::default()
+    };
+    if e.residual_adaptive_colour_transform_enabled_flag {
+        e.pps_slice_act_qp_offsets_present_flag = reader.read_bit()?;
+        // PpsActQpOffsetY / Cb / Cr: -12..=12
+        e.pps_act_y_qp_offset_plus5 = read_se_in(reader, "pps_act_y_qp_offset_plus5", -7, 17)?;
+        e.pps_act_cb_qp_offset_plus5 = read_se_in(reader, "pps_act_cb_qp_offset_plus5", -7, 17)?;
+        e.pps_act_cr_qp_offset_plus3 = read_se_in(reader, "pps_act_cr_qp_offset_plus3", -9, 15)?;
+    }
+    e.pps_palette_predictor_initializers_present_flag = reader.read_bit()?;
+    if e.pps_palette_predictor_initializers_present_flag {
+        e.pps_num_palette_predictor_initializers = read_ue_at_most(
+            reader,
+            "pps_num_palette_predictor_initializers",
+            MAX_PPS_PALETTE_PREDICTOR_INITIALIZERS,
+        )?;
+        if e.pps_num_palette_predictor_initializers > 0 {
+            e.monochrome_palette_flag = reader.read_bit()?;
+            // equal to bit_depth_luma_minus8 / bit_depth_chroma_minus8: 0..=8
+            e.luma_bit_depth_entry_minus8 =
+                read_ue_at_most(reader, "luma_bit_depth_entry_minus8", 8)? as u8;
+            if !e.monochrome_palette_flag {
+                e.chroma_bit_depth_entry_minus8 =
+                    read_ue_at_most(reader, "chroma_bit_depth_entry_minus8", 8)? as u8;
+            }
+            let comps = if e.monochrome_palette_flag { 1 } else { 3 };
+            for comp in 0..comps {
+                let bits = 8 + if comp == 0 {
+                    e.luma_bit_depth_entry_minus8
+                } else {
+                    e.chroma_bit_depth_entry_minus8
+                };
+                let values = (0..e.pps_num_palette_predictor_initializers)
+                    .map(|_| reader.read_bits(bits))
+                    .collect::<Result<Vec<_>>>()?;
+                e.pps_palette_predictor_initializers.push(values);
+            }
+        }
+    }
+    Ok(e)
 }
 
 /// pps_range_extension() (7.3.2.3.2), up to the fields a slice header depends on.

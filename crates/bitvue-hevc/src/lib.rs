@@ -55,7 +55,7 @@ pub use overlay_extraction::{
     extract_mv_grid, extract_partition_grid, extract_prediction_mode_grid, extract_qp_grid,
     CodingTreeUnit, CodingUnit, IntraMode, MotionVector, PartMode, PredMode,
 };
-pub use pps::{parse_pps, Pps};
+pub use pps::{parse_pps, Pps, PpsSccExtension};
 pub use scaling_list::ScalingListData;
 use serde::{Deserialize, Serialize};
 pub use slice::{SliceHeader, SliceType};
