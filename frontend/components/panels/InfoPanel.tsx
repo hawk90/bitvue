@@ -30,7 +30,10 @@ export const InfoPanel = memo(function InfoPanel({
     <div className="bottom-panel-content info-panel">
       <div className="info-grid">
         <span className="info-label">File:</span>
-        <span className="info-value">{filePath || "N/A"}</span>
+        {/* One line, cut at the start so the file name stays visible; full path on hover (#716) */}
+        <span className="info-value info-path" title={filePath || undefined}>
+          <span dir="ltr">{filePath || "N/A"}</span>
+        </span>
 
         <span className="info-label">Frames:</span>
         <span className="info-value">{frameCount}</span>

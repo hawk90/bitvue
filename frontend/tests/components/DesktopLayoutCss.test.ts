@@ -86,3 +86,57 @@ describe("Syntax Detail tab row in a narrow sidebar (#709)", () => {
     expect(css(CSS)).not.toMatch(/\.syntax-tabs--compact[^{]*\.active[^)]/);
   });
 });
+
+/** Rules inside the first `@container (max-width: Npx)` block of a file. */
+function containerBlock(path: string): { maxWidth: number; body: string } {
+  const text = css(path);
+  const m = /@container \(max-width: (\d+)px\) \{([\s\S]*?)\n\}/.exec(text);
+  if (!m) throw new Error(`no @container block in ${path}`);
+  return { maxWidth: Number(m[1]), body: m[2] };
+}
+
+describe("bottom panels at the default window (#716)", () => {
+  const INFO = "components/panels/InfoPanel.css";
+  const DETAILS = "components/panels/DetailsPanel.css";
+  const DIAG = "components/panels/DiagnosticsPanel.css";
+
+  it("INFO: the path is one line, ellipsis at the start, never wider than its column", () => {
+    expect(rule(INFO, ".info-panel .info-grid")["grid-template-columns"]).toBe(
+      "max-content minmax(0, 1fr)",
+    );
+    const path = rule(INFO, ".info-panel .info-path");
+    expect(path).toMatchObject({
+      overflow: "hidden",
+      "white-space": "nowrap",
+      "text-overflow": "ellipsis",
+      direction: "rtl",
+    });
+    expect(rule(INFO, ".info-panel .info-label")["white-space"]).toBe("nowrap");
+  });
+
+  it("INFO and DETAILS: long values take the full width in a narrow panel (190px at 1280)", () => {
+    expect(rule(INFO, ".info-panel")["container-type"]).toBe("inline-size");
+    expect(rule(DETAILS, ".details-panel")["container-type"]).toBe(
+      "inline-size",
+    );
+    for (const [path, cls] of [
+      [INFO, ".info-path"],
+      [DETAILS, ".details-refs"],
+    ]) {
+      const block = containerBlock(path);
+      expect(block.maxWidth).toBeGreaterThanOrEqual(190);
+      expect(block.body).toContain(cls);
+      expect(block.body).toMatch(/grid-column: 1 \/ -1/);
+    }
+  });
+
+  it("the dead `.info-value:first-child` truncation rule (it never matched) is gone", () => {
+    expect(css("components/panels/DockableLayout.css")).not.toContain(
+      ".info-value:first-child",
+    );
+  });
+
+  it("DIAGNOSTICS: the filter buttons wrap instead of running past the edge", () => {
+    expect(rule(DIAG, ".diagnostics-filters")["flex-wrap"]).toBe("wrap");
+  });
+});

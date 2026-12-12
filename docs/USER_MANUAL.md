@@ -175,11 +175,11 @@ Below it a drop-down switches the lower panel between four views:
 
 | Panel | Content | Expected value (sample clip, frame 3) |
 |---|---|---|
-| `INFO` | File path, total frames, current frame, type | `Frames: 12`, `Current Frame: 3`, `Frame: P` |
-| `DETAILS` | `Temporal Layer`, `Display Order`, `Coding Order`, `References` | `0`, `3`, `3`, `0, 0, 0, 0, 0, 0, 1` |
+| `INFO` | File path, total frames, current frame, type, size | `Frames: 12`, `Current Frame: 3`, `Frame Type: P`. The path is one line; when it does not fit, its start is cut (`…1_aomenc_testsrc2.ivf`) and the full path is in the tooltip. In a narrow panel (1280x800: about 190 px) the path sits on its own line under `File:` (#716) |
+| `DETAILS` | `Temporal Layer`, `Display Order`, `Coding Order`, `References` | `0`, `3`, `3`, and the seven references (`1, 1, 0, 0, 1, 0, 1` with the current sidecar, matching the filmstrip arrows `REF2,REF3,REF5` to frame 0 and `REF0,REF1,REF4,REF6` to frame 1). In a narrow panel the list sits on one line under `References:` (#716) |
 | `STATS` | Count of each frame type (`Frame Types`), `Total`, `Keyframes`, `Avg Size` | Sample clip: 1 I frame and 11 P frames, `Total: 12`, `Keyframes: 1` (the application currently shows `I: 4`, see [Known issues](#known-issues)) |
 | `BITRATE` | Size of every frame as a bar, along a time axis (see below) | Sample clip: 12 bars, the first two (3.7 KB, 6.0 KB) clearly taller than the rest |
-| `DIAGNOSTICS` | Errors, warnings and notes found in the stream (`All`, errors, warnings, info) | No problems: all `0` and a check mark |
+| `DIAGNOSTICS` | Errors, warnings and notes found in the stream (`All`, errors, warnings, info) | No problems: all `0` and a check mark. The four filter buttons fit the 1280x800 panel; a narrower panel wraps them (#716) |
 
 The tab is each panel's only title: the panels start with their content (`STATS` with `Frame Types`, `BITRATE` with its `Frame Size` / `Smoothed` / `QP` buttons, `DIAGNOSTICS` with its filter buttons), like `INFO` and `DETAILS` (#717). When the bottom row is narrower than 950 px (five panels of at least 190 px), it shows one panel at a time with a tab strip (900x600 window, #628).
 

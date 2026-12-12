@@ -10,9 +10,14 @@
   overflow: auto;
 }
 
+/* Rows that need the panel's full width move under their label when the panel is narrow (#716). */
+.info-panel {
+  container-type: inline-size;
+}
+
 .info-panel .info-grid {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: max-content minmax(0, 1fr);
   gap: 6px 12px;
   font-size: 12px;
 }
@@ -21,11 +26,28 @@
   color: var(--text-secondary);
   font-weight: 500;
   text-align: right;
-  padding-right: 8px;
+  white-space: nowrap;
 }
 
 .info-panel .info-value {
   color: var(--text-primary);
   font-family: "SF Mono", "Monaco", "Inconsolata", "Fira Code", monospace;
   font-size: 11px;
+  white-space: nowrap;
+}
+
+/* `direction: rtl` puts the ellipsis at the start; the inner dir="ltr" span keeps the path itself
+   in reading order. */
+.info-panel .info-path {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+}
+
+@container (max-width: 300px) {
+  .info-panel .info-path {
+    grid-column: 1 / -1;
+  }
 }
