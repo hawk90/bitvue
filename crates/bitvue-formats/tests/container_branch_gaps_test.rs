@@ -88,7 +88,7 @@ fn mkv_segment_running_past_the_end_of_the_file_keeps_its_blocks() {
 
     let info = mkv::parse_mkv(&data).unwrap();
     assert_eq!(info.samples, vec![b"one".to_vec(), b"two".to_vec()]);
-    assert_eq!(info.timestamps, vec![10, 15]);
+    assert_eq!(info.timestamps, vec![Some(10), Some(15)]);
     assert_eq!(mkv::extract_av1_samples(&data).unwrap().len(), 2);
 }
 

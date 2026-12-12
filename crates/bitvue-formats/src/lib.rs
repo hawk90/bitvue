@@ -17,14 +17,25 @@
 //!
 //! # Supported Codecs
 //!
-//! ## Phase 12A (Current)
-//! - **AV1**: Fully supported in MP4, MKV, TS
-//! - **H.264/AVC**: Sample extraction from MP4 (avc1/avc3) and MKV (V_MPEG4/ISO/AVC)
-//! - **H.265/HEVC**: Sample extraction from MP4 (hev1/hvc1) and MKV (V_MPEGH/ISO/HEVC)
+//! - **AV1**: MP4 (av01), MKV (V_AV1), TS (stream type 0x06 with an `AV01` registration, or none)
+//! - **H.264/AVC**: MP4 (avc1/avc3), MKV (V_MPEG4/ISO/AVC), TS (stream type 0x1B)
+//! - **H.265/HEVC**: MP4 (hev1/hvc1), MKV (V_MPEGH/ISO/HEVC), TS (stream type 0x24)
 //!
-//! ## Phase 12B/C (Planned)
-//! - **H.264/AVC**: Full TS parsing with PMT stream type detection
-//! - **H.265/HEVC**: Full TS parsing with PMT stream type detection
+//! # Track selection
+//!
+//! One rule for every container (#892): the video track is the **first video track in file
+//! order**, whatever its codec, and every codec extractor reads that track only. An extractor
+//! whose codec is not that track's fails ("Not an ... file") or returns nothing (TS); it never
+//! searches for another track of its codec.
+//!
+//! | container | first video track |
+//! |---|---|
+//! | MP4 | first `trak` whose `hdlr` is `vide`; else the first without `hdlr`; else the first `trak` |
+//! | MKV | first `TrackEntry` with `TrackType` 1 and a `TrackNumber`, across all `Tracks` elements |
+//! | TS | first program of the PAT; in its PMT, the first elementary stream of a video type |
+//!
+//! Default / enabled / forced flags (`tkhd` flags, `FlagDefault`, `FlagEnabled`) are not
+//! consulted. Each track holds at most [`MAX_SAMPLES_PER_TRACK`] samples.
 //!
 //! # Examples
 //!

@@ -478,14 +478,38 @@ with a second print at the end of `film_grain_params()` in `src/obu.c`: every fi
 
 ## Container clips (#892)
 
-Self-encoded with FFmpeg 9.1 (libx264 0.165, libx265, SVT-AV1 4.3.0), `testsrc2`. Expected values in
+Self-encoded with FFmpeg 9.1 (libx264 0.165, libx265, SVT-AV1 4.3.0), `testsrc2` / `color` / `sine`. Expected values in
 `crates/bitvue-formats/tests/container_formats_test.rs` are ffprobe 9.1's
-`ffprobe -show_packets -show_entries packet=stream_index,pts,size,flags -of csv <clip>`.
+`ffprobe -show_packets -show_entries packet=stream_index,pts,size,flags -of csv <clip>` (MKV PTS are
+in ms, TimestampScale 1 000 000).
 
 | file | what |
 |---|---|
 | `ts_h264_hevc_two_programs.ts` | 18.6 KB, two programs: program 1 = MP2 audio (PID 0x100) then H.264 (0x101), program 2 = HEVC (0x102); 4 video frames each. Program 2's PMT is always the last PSI packet (track selection: the first program's first video stream) |
 | `av1_svtav1_64x64.ts` | 4.7 KB, 4 AV1 temporal units in TS as FFmpeg writes them (stream type 0x06, no descriptor) |
+| `mkv_h264_laced.mkv` | 10.7 KB: PCM audio (track 1), H.264 32x32 (track 2, 12 frames, noise from frame 5 so frames 5+ are 465-883 bytes), H.264 16x16 gray (track 3). Track 2's SimpleBlocks relaced by `scripts/relace_mkv.py`: frame 0 alone, 1-3 fixed-size, 4-5 EBML, 6 alone, 7-8 Xiph, 9-11 EBML. Key frames (0, 6) are never in a lace with delta frames |
+| `mkv_h264_laced_no_default_duration.mkv` | the same without track 2's DefaultDuration: the PTS of laced frames after the first are unset |
+| `mkv_h264_laced_30000_1001.mkv` | 1.2 KB, H.264 16x16 gray at 30000/1001 fps, frames 1-14 in one Xiph lace (lace timestamps from a non-integer frame duration) |
+
+```bash
+# mkv_h264_laced.mkv                       sha256 2dab2a746722dbb3ddc93b3e4bb4c6db933b5bed37d93709f58243db5410f301
+# mkv_h264_laced_no_default_duration.mkv  sha256 6b109ae4aa11d3c52772f3cbd8ab9fa650530a19f3e3b1bb53e8ca1c756f95bd
+ffmpeg -f lavfi -i "sine=frequency=440:sample_rate=8000" \
+  -f lavfi -i "testsrc2=s=32x32:r=25,noise=alls=40:allf=t:enable='gte(n\,5)'" \
+  -f lavfi -i "color=c=gray:s=16x16:r=25" -map 0:a -map 1:v -map 2:v -t 0.48 -c:a pcm_u8 \
+  -c:v libx264 -preset ultrafast -g 6 -bf 0 -pix_fmt yuv420p src.mkv
+python3 scripts/relace_mkv.py src.mkv mkv_h264_laced.mkv 2 n1,f3,e2,n1,x2,e3
+python3 scripts/relace_mkv.py src.mkv mkv_h264_laced_no_default_duration.mkv 2 n1,f3,e2,n1,x2,e3 \
+  --no-default-duration
+
+# mkv_h264_laced_30000_1001.mkv  sha256 f0d3bd936fc30f563c1a5c72bdfcee8ffddece0c7394d7484e28aefc3ffe6441
+ffmpeg -f lavfi -i "color=c=gray:s=16x16:r=30000/1001" -t 0.5 -c:v libx264 -preset ultrafast -g 100 \
+  -bf 0 g.mkv
+python3 scripts/relace_mkv.py g.mkv mkv_h264_laced_30000_1001.mkv 1 n1,x14
+```
+
+The relaced files carry the same frame bytes as their source (`ffmpeg -i <f> -map 0:v:0 -c copy -f framemd5 -`
+agrees).
 
 ```bash
 # ts_h264_hevc_two_programs.ts  sha256 2307e0e41c72a793c4aef2d4742a0e4b7805770868b9a613305f3b05da7a4429

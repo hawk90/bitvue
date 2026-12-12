@@ -7,15 +7,25 @@
 //! - Matroska specification: <https://www.matroska.org/technical/elements.html>
 //! - EBML specification: <https://github.com/ietf-wg-cellar/ebml-specification>
 
+use crate::push_sample;
 use bitvue_engine::BitvueError;
 use std::io::{Cursor, Read, Seek, SeekFrom};
+
+/// Default `TimestampScale`: 1 ms ticks.
+const DEFAULT_TIMESTAMP_SCALE: u64 = 1_000_000;
+
+/// The track's name in the error past [`crate::MAX_SAMPLES_PER_TRACK`].
+const MKV_VIDEO: &str = "MKV video track";
 
 /// EBML Element IDs (in hex)
 mod element_id {
     pub const EBML: u32 = 0x1A45DFA3;
     pub const SEGMENT: u32 = 0x18538067;
-    #[allow(dead_code)]
     pub const INFO: u32 = 0x1549A966;
+    pub const TIMESTAMP_SCALE: u32 = 0x2AD7B1;
+    pub const DEFAULT_DURATION: u32 = 0x23E383;
+    pub const BLOCK_DURATION: u32 = 0x9B;
+    pub const REFERENCE_BLOCK: u32 = 0xFB;
     pub const TRACKS: u32 = 0x1654AE6B;
     pub const TRACK_ENTRY: u32 = 0xAE;
     pub const TRACK_NUMBER: u32 = 0xD7;
@@ -205,20 +215,46 @@ fn read_uint(cursor: &mut Cursor<&[u8]>, size: usize) -> Result<u64, BitvueError
 }
 
 /// MKV container information
-#[derive(Debug, Clone, Default)]
+///
+/// The video track is the first `TrackEntry` of type video (1) with a track number, in file
+/// order (the crate's track-selection rule); later Tracks elements and video tracks do not
+/// replace it (the last one used to win, and a Tracks element after a Cluster switched tracks
+/// mid-file, #892).
+#[derive(Debug, Clone)]
 pub struct MkvInfo {
     /// Codec ID (e.g. "V_AV1")
     pub codec_id: Option<String>,
     /// Track number for video track
     pub video_track_number: Option<u64>,
-    /// Total number of blocks/samples
+    /// `DefaultDuration` of the video track, in nanoseconds
+    pub default_duration: Option<u64>,
+    /// `TimestampScale` of the Segment: nanoseconds per timestamp tick (1 000 000 by default)
+    pub timestamp_scale: u64,
+    /// Number of samples: one per frame, a laced block counting one per frame in its lace
     pub sample_count: usize,
     /// Sample data
     pub samples: Vec<Vec<u8>>,
-    /// Timestamps (in nanoseconds)
-    pub timestamps: Vec<u64>,
-    /// Key frame indices (frames with keyframe flag set)
+    /// Timestamp of each sample in Segment ticks (`timestamp_scale` ns each). `None` for a frame
+    /// after the first of a lace whose block has no duration (neither `BlockDuration` nor the
+    /// track's `DefaultDuration`), as ffprobe leaves its PTS unset.
+    pub timestamps: Vec<Option<u64>>,
+    /// Key frame indices, 1-based (SimpleBlock key flag, or a BlockGroup without ReferenceBlock)
     pub key_frames: Vec<u32>,
+}
+
+impl Default for MkvInfo {
+    fn default() -> Self {
+        Self {
+            codec_id: None,
+            video_track_number: None,
+            default_duration: None,
+            timestamp_scale: DEFAULT_TIMESTAMP_SCALE,
+            sample_count: 0,
+            samples: Vec::new(),
+            timestamps: Vec::new(),
+            key_frames: Vec::new(),
+        }
+    }
 }
 
 /// Parse MKV file and extract AV1 samples
@@ -377,6 +413,10 @@ pub fn parse_mkv(data: &[u8]) -> Result<MkvInfo, BitvueError> {
                 let element_end = cursor.position() + size;
                 parse_tracks(&mut cursor, element_end, &mut info)?;
             }
+            (element_id::INFO, Some(size)) => {
+                let element_end = cursor.position() + size;
+                parse_info(&mut cursor, element_end, &mut info)?;
+            }
             (element_id::CLUSTER, Some(size)) => {
                 let element_end = cursor.position() + size;
                 parse_cluster(&mut cursor, element_end, false, &mut info)?;
@@ -390,6 +430,27 @@ pub fn parse_mkv(data: &[u8]) -> Result<MkvInfo, BitvueError> {
     }
 
     Ok(info)
+}
+
+/// Parse the Segment Info element: only `TimestampScale` is read (0 is invalid and ignored).
+fn parse_info(
+    cursor: &mut Cursor<&[u8]>,
+    info_end: u64,
+    info: &mut MkvInfo,
+) -> Result<(), BitvueError> {
+    while cursor.position() < info_end {
+        let id = read_element_id(cursor)?;
+        let size = read_element_size(cursor)?;
+        let element_end = cursor.position() + size;
+        if id == element_id::TIMESTAMP_SCALE {
+            let scale = read_uint(cursor, size as usize)?;
+            if scale > 0 {
+                info.timestamp_scale = scale;
+            }
+        }
+        cursor.seek(SeekFrom::Start(element_end))?;
+    }
+    Ok(())
 }
 
 /// Parse Tracks element
@@ -431,6 +492,7 @@ fn parse_track_entry(
     let mut track_number = None;
     let mut track_type = None;
     let mut codec_id = None;
+    let mut default_duration = None;
 
     const MAX_ELEMENTS_PER_LEVEL: usize = 10_000;
     let mut element_count = 0;
@@ -456,16 +518,20 @@ fn parse_track_entry(
             element_id::CODEC_ID => {
                 codec_id = Some(read_string(cursor, size as usize)?);
             }
+            element_id::DEFAULT_DURATION => {
+                default_duration = Some(read_uint(cursor, size as usize)?);
+            }
             _ => {
                 cursor.seek(SeekFrom::Start(element_end))?;
             }
         }
     }
 
-    // Track type 1 = video
-    if track_type == Some(1) {
+    // Track type 1 = video; the first one with a number is the video track.
+    if track_type == Some(1) && track_number.is_some() && info.video_track_number.is_none() {
         info.video_track_number = track_number;
         info.codec_id = codec_id;
+        info.default_duration = default_duration.filter(|&d| d > 0);
     }
 
     Ok(())
@@ -519,11 +585,41 @@ fn parse_cluster(
     Ok(())
 }
 
-/// Parse SimpleBlock element
+/// Parse SimpleBlock element: its key flag (bit 7 of the flags) says whether it is a key frame.
 fn parse_simple_block(
     cursor: &mut Cursor<&[u8]>,
     size: usize,
     cluster_timecode: u64,
+    info: &mut MkvInfo,
+) -> Result<(), BitvueError> {
+    parse_block(cursor, size, cluster_timecode, BlockKind::Simple, info)
+}
+
+/// What says whether a block is a key frame, and how long it lasts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BlockKind {
+    /// A SimpleBlock: the key flag in its flags byte.
+    Simple,
+    /// A Block in a BlockGroup: a key frame when the group has no ReferenceBlock; the group's
+    /// BlockDuration, in ticks, if it has one.
+    Grouped {
+        key_frame: bool,
+        duration: Option<u64>,
+    },
+}
+
+/// Lacing modes of the flags byte, bits 1-2 (RFC 9559 10.3); 0b11 is EBML lacing.
+const LACING_XIPH: u8 = 0b01;
+const LACING_FIXED: u8 = 0b10;
+
+/// Parse a Block or SimpleBlock of `size` bytes: one sample per frame, a laced block giving one
+/// per frame of its lace (Xiph, EBML or fixed-size lacing; it used to be one sample holding the
+/// lace header and every frame, #892). Blocks of other tracks are skipped.
+fn parse_block(
+    cursor: &mut Cursor<&[u8]>,
+    size: usize,
+    cluster_timecode: u64,
+    kind: BlockKind,
     info: &mut MkvInfo,
 ) -> Result<(), BitvueError> {
     let start_pos = cursor.position();
@@ -550,46 +646,156 @@ fn parse_simple_block(
         .read_exact(&mut flags)
         .map_err(|_| BitvueError::UnexpectedEof(cursor.position()))?;
 
-    // Check if this is a key frame (bit 7 set)
-    let is_keyframe = (flags[0] & 0x80) != 0;
+    let (is_keyframe, block_duration) = match kind {
+        BlockKind::Simple => ((flags[0] & 0x80) != 0, None),
+        BlockKind::Grouped {
+            key_frame,
+            duration,
+        } => (key_frame, duration),
+    };
 
-    // Calculate frame data size
+    // Calculate the size of what follows the header (lace header and frames)
     let header_size = cursor.position() - start_pos;
-    let frame_size = (size as u64).checked_sub(header_size).ok_or_else(|| {
+    let data_size = (size as u64).checked_sub(header_size).ok_or_else(|| {
         BitvueError::InvalidData(format!(
             "MKV block declares {size} bytes, less than its {header_size}-byte header"
         ))
     })?;
     // Do not allocate what the file cannot hold: `size` can be up to 2^28 - 1 (#269)
     let remaining = (cursor.get_ref().len() as u64).saturating_sub(cursor.position());
-    if frame_size > remaining {
+    if data_size > remaining {
         return Err(BitvueError::UnexpectedEof(cursor.position()));
     }
 
-    // Read frame data
-    let mut frame_data = vec![0u8; frame_size as usize];
-    cursor
-        .read_exact(&mut frame_data)
-        .map_err(|_| BitvueError::UnexpectedEof(cursor.position()))?;
+    let frame_sizes = lace_frame_sizes(cursor, (flags[0] >> 1) & 0b11, data_size)?;
 
     // Absolute timestamp: the cluster timecode is unsigned, the block's is a signed offset. Saturate
     // (a block before 0 is 0) instead of going through `i64`, which overflowed and wrapped timecodes
     // of 2^63 and up (#887).
     let timestamp = cluster_timecode.saturating_add_signed(relative_timecode);
+    // The frames of a lace share the block's duration (ffmpeg's matroskadec): frame i starts
+    // `duration * i / laces` ticks after the block; without a duration only the first frame has
+    // a timestamp. The duration is the BlockDuration, else the track's DefaultDuration times the
+    // frame count.
+    let laces = frame_sizes.len() as u128;
+    let duration = block_duration.filter(|&d| d > 0).map_or_else(
+        || {
+            info.default_duration.map_or(0, |ns| {
+                ns as u128 * laces / u128::from(info.timestamp_scale)
+            })
+        },
+        u128::from,
+    );
 
-    // Store frame number (1-indexed) as key frame if keyframe flag is set
-    if is_keyframe {
-        info.key_frames.push(info.sample_count as u32 + 1);
+    for (i, frame_size) in frame_sizes.into_iter().enumerate() {
+        let mut frame_data = vec![0u8; frame_size as usize];
+        cursor
+            .read_exact(&mut frame_data)
+            .map_err(|_| BitvueError::UnexpectedEof(cursor.position()))?;
+        let frame_timestamp = if i == 0 {
+            Some(timestamp)
+        } else if duration > 0 {
+            let offset = duration * i as u128 / laces;
+            Some(timestamp.saturating_add(u64::try_from(offset).unwrap_or(u64::MAX)))
+        } else {
+            None
+        };
+
+        push_sample(&mut info.samples, frame_data, MKV_VIDEO)?;
+        // Store frame number (1-indexed) as key frame if keyframe flag is set
+        if is_keyframe {
+            info.key_frames.push(info.sample_count as u32 + 1);
+        }
+        info.timestamps.push(frame_timestamp);
+        info.sample_count += 1;
     }
-
-    info.samples.push(frame_data);
-    info.timestamps.push(timestamp);
-    info.sample_count += 1;
 
     Ok(())
 }
 
-/// Parse BlockGroup element
+/// Reads the lace header of a block whose lace header and frames take `data_size` bytes, and
+/// returns the size of each frame (one frame without lacing). The frame sizes add up to what
+/// the lace header leaves of `data_size`; a lace header that does not fit, or sizes that do not
+/// add up, are an error.
+fn lace_frame_sizes(
+    cursor: &mut Cursor<&[u8]>,
+    lacing: u8,
+    data_size: u64,
+) -> Result<Vec<u64>, BitvueError> {
+    if lacing == 0 {
+        return Ok(vec![data_size]);
+    }
+    let data_start = cursor.position();
+    let mut count = [0u8; 1];
+    cursor
+        .read_exact(&mut count)
+        .map_err(|_| BitvueError::UnexpectedEof(cursor.position()))?;
+    let frames = usize::from(count[0]) + 1;
+
+    let mut sizes = Vec::with_capacity(frames);
+    match lacing {
+        LACING_FIXED => {
+            let left = data_size.checked_sub(1).ok_or_else(lace_overrun)?;
+            if left % frames as u64 != 0 {
+                return Err(BitvueError::InvalidData(format!(
+                    "MKV fixed-size lace of {frames} frames over {left} bytes"
+                )));
+            }
+            sizes.resize(frames, left / frames as u64);
+            return Ok(sizes);
+        }
+        LACING_XIPH => {
+            for _ in 1..frames {
+                let mut size = 0u64;
+                loop {
+                    let mut byte = [0u8; 1];
+                    cursor
+                        .read_exact(&mut byte)
+                        .map_err(|_| BitvueError::UnexpectedEof(cursor.position()))?;
+                    size += u64::from(byte[0]);
+                    if byte[0] != 255 {
+                        break;
+                    }
+                }
+                sizes.push(size);
+            }
+        }
+        _ => {
+            // EBML: the first size as a VINT, each next one as a signed difference from the
+            // one before (the VINT value minus 2^(7n-1) - 1 for an n-byte VINT). The first size
+            // is read even for a lace of one frame, whose size is still what is left, as
+            // ffmpeg's matroskadec does.
+            let first = read_vint(cursor)?;
+            if frames > 1 {
+                sizes.push(first);
+            }
+            for _ in 2..frames {
+                let (raw, length) = read_vint_with_len(cursor, 8)?;
+                let bias = (1i128 << (7 * length - 1)) - 1;
+                let previous = *sizes.last().expect("the first size was pushed") as i128;
+                let size = previous + (i128::from(raw) - bias);
+                sizes.push(u64::try_from(size).map_err(|_| {
+                    BitvueError::InvalidData(format!("MKV EBML lace frame size {size}"))
+                })?);
+            }
+        }
+    }
+    let header = cursor.position() - data_start;
+    let listed = sizes
+        .iter()
+        .try_fold(header, |sum, &s| sum.checked_add(s))
+        .filter(|&sum| sum <= data_size)
+        .ok_or_else(lace_overrun)?;
+    sizes.push(data_size - listed);
+    Ok(sizes)
+}
+
+fn lace_overrun() -> BitvueError {
+    BitvueError::InvalidData("MKV lace frame sizes run past the block".to_string())
+}
+
+/// Parse BlockGroup element: its Block, with the key-frame state and duration the group gives
+/// it (children may come in any order, so the Block is read after the rest).
 fn parse_block_group(
     cursor: &mut Cursor<&[u8]>,
     group_end: u64,
@@ -598,6 +804,9 @@ fn parse_block_group(
 ) -> Result<(), BitvueError> {
     const MAX_ELEMENTS_PER_LEVEL: usize = 10_000;
     let mut element_count = 0;
+    let mut block = None;
+    let mut has_reference = false;
+    let mut duration = None;
 
     while cursor.position() < group_end {
         if element_count >= MAX_ELEMENTS_PER_LEVEL {
@@ -608,12 +817,25 @@ fn parse_block_group(
         element_count += 1;
         let id = read_element_id(cursor)?;
         let size = read_element_size(cursor)?;
+        let element_end = cursor.position() + size;
 
-        if id == element_id::BLOCK {
-            parse_simple_block(cursor, size as usize, cluster_timecode, info)?;
-        } else {
-            cursor.seek(SeekFrom::Current(size as i64))?;
+        match id {
+            element_id::BLOCK if block.is_none() => block = Some((cursor.position(), size)),
+            element_id::REFERENCE_BLOCK => has_reference = true,
+            element_id::BLOCK_DURATION => duration = Some(read_uint(cursor, size as usize)?),
+            _ => {}
         }
+        cursor.seek(SeekFrom::Start(element_end))?;
+    }
+
+    if let Some((at, size)) = block {
+        cursor.seek(SeekFrom::Start(at))?;
+        let kind = BlockKind::Grouped {
+            key_frame: !has_reference,
+            duration,
+        };
+        parse_block(cursor, size as usize, cluster_timecode, kind, info)?;
+        cursor.seek(SeekFrom::Start(group_end))?;
     }
 
     Ok(())
@@ -933,7 +1155,7 @@ mod element_tests {
         assert_eq!(c.position(), b1.len() as u64);
         parse_simple_block(&mut c, b2.len(), 1000, &mut info).unwrap();
         assert_eq!(info.samples, vec![vec![1, 2, 3], vec![4]]);
-        assert_eq!(info.timestamps, vec![1010, 996]);
+        assert_eq!(info.timestamps, vec![Some(1010), Some(996)]);
         assert_eq!(info.key_frames, vec![1]); // 1-based index of the key frame
         assert_eq!(info.sample_count, 2);
     }
@@ -946,8 +1168,8 @@ mod element_tests {
             parse_simple_block(&mut cur(&b), b.len(), 0, &mut info).unwrap();
         }
         assert_eq!(info.key_frames, vec![1, 4]);
-        // any other flag bit (invisible, lacing, discardable) is not a key frame
-        let b = block(1, 0, 0x7F, &[9]);
+        // any other flag bit (reserved, invisible, discardable) is not a key frame
+        let b = block(1, 0, 0x79, &[9]);
         parse_simple_block(&mut cur(&b), b.len(), 0, &mut info).unwrap();
         assert_eq!(info.key_frames, vec![1, 4]);
     }
@@ -978,7 +1200,7 @@ mod element_tests {
         let mut b = vec![0x41, 0x2C]; // 2-byte vint = 300
         b.extend([0, 5, 0x80, 0xAA]);
         parse_simple_block(&mut cur(&b), b.len(), 100, &mut info).unwrap();
-        assert_eq!(info.timestamps, vec![105]);
+        assert_eq!(info.timestamps, vec![Some(105)]);
         assert_eq!(info.samples, vec![vec![0xAA]]);
     }
 
@@ -1017,7 +1239,7 @@ mod element_tests {
         let mut info = video_info();
         let b = block(1, -4, 0x00, &[1]);
         parse_simple_block(&mut cur(&b), b.len(), 0, &mut info).unwrap();
-        assert_eq!(info.timestamps, vec![0]);
+        assert_eq!(info.timestamps, vec![Some(0)]);
     }
 
     #[test]
@@ -1173,7 +1395,7 @@ mod element_tests {
         );
         let i = parse_mkv(&f).unwrap();
         assert_eq!(i.samples, vec![vec![1], vec![2], vec![3], vec![4]]);
-        assert_eq!(i.timestamps, vec![10, 11, 20, 30]);
+        assert_eq!(i.timestamps, vec![Some(10), Some(11), Some(20), Some(30)]);
         assert_eq!(i.key_frames, vec![1]); // 1-based, like the other tests
     }
 
@@ -1228,8 +1450,9 @@ mod element_tests {
         assert_eq!(i.codec_id.as_deref(), Some("V_AV1"));
         assert_eq!(i.video_track_number, Some(1));
         assert_eq!(i.samples, vec![vec![1, 1], vec![2], vec![3, 3, 3]]);
-        assert_eq!(i.timestamps, vec![100, 133, 205]);
-        assert_eq!(i.key_frames, vec![1]);
+        assert_eq!(i.timestamps, vec![Some(100), Some(133), Some(205)]);
+        // the BlockGroup has no ReferenceBlock: a key frame (it used to be never one)
+        assert_eq!(i.key_frames, vec![1, 3]);
         assert_eq!(i.sample_count, 3);
         assert_eq!(extract_av1_samples(&f).unwrap().len(), 3);
         assert!(extract_avc_samples(&f)
@@ -1324,5 +1547,302 @@ mod element_tests {
         // truncated mid-element
         let ok = mkv_file("V_AV1", &[cluster(0, &[simple(1, 0, 0x80, &[1, 2, 3])])]);
         assert!(parse_mkv(&ok[..ok.len() - 2]).is_err());
+    }
+
+    // ---- lacing, BlockGroup and track selection (#892) ----
+
+    /// A block of track 1 (relative timecode 0) whose flags byte carries `lacing` (bits 1-2) and
+    /// the key bit, then `rest` (lace header and frames).
+    fn laced_block(flags: u8, rest: &[u8]) -> Vec<u8> {
+        block(1, 0, flags, rest)
+    }
+
+    fn parse_laced(flags: u8, rest: &[u8]) -> Result<MkvInfo, BitvueError> {
+        let b = laced_block(flags, rest);
+        let mut info = video_info();
+        parse_simple_block(&mut cur(&b), b.len(), 100, &mut info)?;
+        Ok(info)
+    }
+
+    #[test]
+    fn xiph_lace_sizes_are_255_runs_and_the_last_frame_is_the_rest() {
+        // 3 frames: 255 (255, 0), 300 (255, 45), and the rest (2)
+        let mut rest = vec![2, 255, 0, 255, 45];
+        rest.extend(vec![1u8; 255]);
+        rest.extend(vec![2u8; 300]);
+        rest.extend([3, 3]);
+        let info = parse_laced(0x82, &rest).unwrap();
+        let sizes: Vec<usize> = info.samples.iter().map(Vec::len).collect();
+        assert_eq!(sizes, [255, 300, 2]);
+        assert_eq!(info.samples[2], [3, 3]);
+        // every frame of a key SimpleBlock is a key frame (RFC 9559: the Block holds only them)
+        assert_eq!(info.key_frames, [1, 2, 3]);
+        // no duration: only the first frame has a timestamp
+        assert_eq!(info.timestamps, [Some(100), None, None]);
+        assert_eq!(info.sample_count, 3);
+    }
+
+    #[test]
+    fn ebml_lace_sizes_are_a_vint_then_signed_differences() {
+        // 4 frames: 5; +130 (2-byte diff: 130 + 8191) -> 135; -3 (1-byte: -3 + 63) -> 132; rest
+        let d2 = 130u16 + 8191;
+        let mut rest = vec![3, 0x85, 0x40 | (d2 >> 8) as u8, d2 as u8, 0x80 | 60];
+        for (n, len) in [(1u8, 5usize), (2, 135), (3, 132), (4, 7)] {
+            rest.extend(vec![n; len]);
+        }
+        let info = parse_laced(0x06, &rest).unwrap();
+        let sizes: Vec<usize> = info.samples.iter().map(Vec::len).collect();
+        assert_eq!(sizes, [5, 135, 132, 7]);
+        assert!(info.key_frames.is_empty());
+    }
+
+    #[test]
+    fn fixed_size_lace_splits_the_rest_evenly() {
+        let info = parse_laced(0x04, &[2, 1, 1, 2, 2, 3, 3]).unwrap();
+        assert_eq!(info.samples, [vec![1, 1], vec![2, 2], vec![3, 3]]);
+        // 7 bytes for 3 frames does not split
+        invalid(
+            parse_laced(0x04, &[2, 1, 1, 2, 2, 3, 3, 4]),
+            "fixed-size lace",
+        );
+        // frames of 0 bytes are frames
+        let info = parse_laced(0x04, &[1]).unwrap();
+        assert_eq!(info.samples, [Vec::<u8>::new(), Vec::new()]);
+    }
+
+    #[test]
+    fn a_lace_of_one_frame_is_that_frame() {
+        assert_eq!(parse_laced(0x02, &[0, 7, 7]).unwrap().samples, [vec![7, 7]]);
+        assert_eq!(parse_laced(0x04, &[0, 7, 7]).unwrap().samples, [vec![7, 7]]);
+        // EBML: the first size is still written; the one frame is what is left
+        let info = parse_laced(0x06, &[0, 0x81, 7, 7]).unwrap();
+        assert_eq!(info.samples, [vec![7, 7]]);
+    }
+
+    #[test]
+    fn lace_sizes_that_do_not_fit_the_block_are_errors() {
+        // Xiph sizes past the block
+        invalid(parse_laced(0x02, &[1, 9, 1, 2]), "run past the block");
+        // EBML first size past the block
+        invalid(parse_laced(0x06, &[1, 0x89, 1, 2]), "run past the block");
+        // EBML difference below zero
+        invalid(
+            parse_laced(0x06, &[2, 0x82, 0x80 | 50, 1, 2]),
+            "EBML lace frame size -",
+        );
+        // the listed sizes exactly fill the block: the last frame is empty, not an error
+        let info = parse_laced(0x02, &[1, 2, 5, 5]).unwrap();
+        assert_eq!(info.samples, [vec![5, 5], vec![]]);
+        // lace header cut short: no count byte, a Xiph run without its end, no EBML size
+        for (flags, rest) in [
+            (0x02, &[][..]),
+            (0x04, &[]),
+            (0x06, &[]),
+            (0x02, &[1, 255]),
+            (0x06, &[1]),
+        ] {
+            assert!(parse_laced(flags, rest).is_err(), "{flags:#x} {rest:?}");
+        }
+    }
+
+    #[test]
+    fn lace_timestamps_share_the_block_duration() {
+        // 3 frames, BlockDuration 10 ticks: 0, 3, 6 after the block (floor(10 * i / 3))
+        let b = laced_block(0x04, &[2, 1, 2, 3]);
+        let mut info = video_info();
+        let kind = BlockKind::Grouped {
+            key_frame: false,
+            duration: Some(10),
+        };
+        parse_block(&mut cur(&b), b.len(), 50, kind, &mut info).unwrap();
+        assert_eq!(info.timestamps, [Some(50), Some(53), Some(56)]);
+        assert!(info.key_frames.is_empty());
+
+        // DefaultDuration 40 ms per frame, 1 ms ticks: 40 ticks apart
+        let mut info = MkvInfo {
+            default_duration: Some(40_000_000),
+            ..video_info()
+        };
+        parse_simple_block(&mut cur(&b), b.len(), 0, &mut info).unwrap();
+        assert_eq!(info.timestamps, [Some(0), Some(40), Some(80)]);
+        // the same with 10 ms ticks (TimestampScale 10 000 000): 4 ticks apart
+        let mut info = MkvInfo {
+            default_duration: Some(40_000_000),
+            timestamp_scale: 10_000_000,
+            ..video_info()
+        };
+        parse_simple_block(&mut cur(&b), b.len(), 0, &mut info).unwrap();
+        assert_eq!(info.timestamps, [Some(0), Some(4), Some(8)]);
+        // BlockDuration 0 is no duration: the DefaultDuration is used
+        let mut info = MkvInfo {
+            default_duration: Some(40_000_000),
+            ..video_info()
+        };
+        let kind = BlockKind::Grouped {
+            key_frame: true,
+            duration: Some(0),
+        };
+        parse_block(&mut cur(&b), b.len(), 0, kind, &mut info).unwrap();
+        assert_eq!(info.timestamps, [Some(0), Some(40), Some(80)]);
+        assert_eq!(info.key_frames, [1, 2, 3]);
+        // a duration past u64 after scaling saturates instead of wrapping
+        let mut info = MkvInfo {
+            default_duration: Some(u64::MAX),
+            timestamp_scale: 1,
+            ..video_info()
+        };
+        parse_simple_block(&mut cur(&b), b.len(), u64::MAX - 1, &mut info).unwrap();
+        assert_eq!(
+            info.timestamps,
+            [Some(u64::MAX - 1), Some(u64::MAX), Some(u64::MAX)]
+        );
+    }
+
+    fn group_of(children: &[Vec<u8>]) -> Vec<u8> {
+        el(&[0xA0], &children.concat())
+    }
+
+    fn group_block(frame: &[u8]) -> Vec<u8> {
+        el(&[0xA1], &block(1, 0, 0x00, frame))
+    }
+
+    #[test]
+    fn block_group_key_frame_is_the_absence_of_a_reference_block() {
+        let reference = el(&[0xFB], &[0xFF]); // ReferenceBlock -1
+        let f = mkv_file(
+            "V_AV1",
+            &[cluster(
+                0,
+                &[
+                    group_of(&[group_block(&[1])]),
+                    group_of(&[group_block(&[2]), reference.clone()]),
+                    // children in any order: ReferenceBlock and BlockDuration before the Block
+                    group_of(&[reference, el(&[0x9B], &[30]), group_block(&[3])]),
+                    // a BlockGroup without a Block gives nothing
+                    group_of(&[el(&[0x9B], &[5])]),
+                    group_of(&[group_block(&[4])]),
+                ],
+            )],
+        );
+        let i = parse_mkv(&f).unwrap();
+        assert_eq!(i.samples, [vec![1], vec![2], vec![3], vec![4]]);
+        assert_eq!(i.key_frames, [1, 4]);
+    }
+
+    #[test]
+    fn block_group_reads_its_first_block_and_skips_the_rest() {
+        let f = mkv_file(
+            "V_AV1",
+            &[cluster(
+                0,
+                &[
+                    group_of(&[group_block(&[1]), group_block(&[9])]),
+                    simple(1, 1, 0x80, &[2]),
+                ],
+            )],
+        );
+        assert_eq!(parse_mkv(&f).unwrap().samples, [vec![1], vec![2]]);
+    }
+
+    /// A Segment with `tracks_elements` (each a Tracks payload) before one Cluster holding a
+    /// block of tracks 1, 2 and 3 (frames [1], [2], [3]).
+    fn file_with_tracks(tracks_elements: &[Vec<u8>]) -> Vec<u8> {
+        let mut f = el(&[0x1A, 0x45, 0xDF, 0xA3], &el(&[0x42, 0x82], b"matroska"));
+        let mut seg = Vec::new();
+        for t in tracks_elements {
+            seg.extend(el(&[0x16, 0x54, 0xAE, 0x6B], t));
+        }
+        seg.extend(cluster(
+            0,
+            &[
+                simple(1, 0, 0x80, &[1]),
+                simple(2, 0, 0x80, &[2]),
+                simple(3, 0, 0x80, &[3]),
+            ],
+        ));
+        f.extend(el(&[0x18, 0x53, 0x80, 0x67], &seg));
+        f
+    }
+
+    /// The crate's track rule: the first video TrackEntry with a number, in file order.
+    #[test]
+    fn the_first_video_track_is_the_video_track() {
+        let two_video = [track(2, 1, "V_MPEG4/ISO/AVC"), track(3, 1, "V_AV1")].concat();
+        let i = parse_mkv(&file_with_tracks(&[two_video])).unwrap();
+        assert_eq!(
+            (i.video_track_number, i.codec_id.as_deref()),
+            (Some(2), Some("V_MPEG4/ISO/AVC"))
+        );
+        assert_eq!(i.samples, [vec![2]]);
+
+        // audio first, then a video entry without a TrackNumber (skipped), then video 3
+        let mut no_number = uint_el(&[0x83], 1);
+        no_number.extend(el(&[0x86], b"V_VP9"));
+        let tracks = [
+            track(1, 2, "A_OPUS"),
+            el(&[0xAE], &no_number),
+            track(3, 1, "V_AV1"),
+        ]
+        .concat();
+        let i = parse_mkv(&file_with_tracks(&[tracks])).unwrap();
+        assert_eq!(
+            (i.video_track_number, i.codec_id.as_deref()),
+            (Some(3), Some("V_AV1"))
+        );
+
+        // a second Tracks element does not replace the video track found in the first
+        let i = parse_mkv(&file_with_tracks(&[
+            track(1, 1, "V_AV1"),
+            track(2, 1, "V_VP9"),
+        ]))
+        .unwrap();
+        assert_eq!(
+            (i.video_track_number, i.codec_id.as_deref()),
+            (Some(1), Some("V_AV1"))
+        );
+        assert_eq!(i.samples, [vec![1]]);
+    }
+
+    #[test]
+    fn track_default_duration_and_segment_timestamp_scale_are_read() {
+        let mut entry = uint_el(&[0xD7], 1);
+        entry.extend(uint_el(&[0x83], 1));
+        entry.extend(el(&[0x86], b"V_AV1"));
+        entry.extend(el(&[0x23, 0xE3, 0x83], &40_000_000u32.to_be_bytes()));
+        let tracks = el(&[0xAE], &entry);
+        let mut f = el(&[0x1A, 0x45, 0xDF, 0xA3], &el(&[0x42, 0x82], b"matroska"));
+        let info = el(
+            &[0x15, 0x49, 0xA9, 0x66],
+            &[
+                el(&[0x2A, 0xD7, 0xB1], &[0x98, 0x96, 0x80]),
+                el(&[0x44, 0x89], &[0; 4]),
+            ]
+            .concat(),
+        );
+        let laced = el(&[0xA3], &laced_block(0x84, &[1, 5, 6]));
+        let seg = [
+            info,
+            el(&[0x16, 0x54, 0xAE, 0x6B], &tracks),
+            cluster(3, &[laced]),
+        ]
+        .concat();
+        f.extend(el(&[0x18, 0x53, 0x80, 0x67], &seg));
+        let i = parse_mkv(&f).unwrap();
+        assert_eq!(
+            (i.default_duration, i.timestamp_scale),
+            (Some(40_000_000), 10_000_000)
+        );
+        assert_eq!(i.timestamps, [Some(3), Some(7)]);
+
+        // TimestampScale 0 is invalid: the default (1 ms) stays; DefaultDuration 0 is none
+        let g = f.clone();
+        let at = g.windows(3).position(|w| w == [0x2A, 0xD7, 0xB1]).unwrap() + 4;
+        let at_dd = g.windows(3).position(|w| w == [0x23, 0xE3, 0x83]).unwrap() + 4;
+        let mut g = g;
+        g[at..at + 3].fill(0);
+        g[at_dd..at_dd + 4].fill(0);
+        let i = parse_mkv(&g).unwrap();
+        assert_eq!((i.default_duration, i.timestamp_scale), (None, 1_000_000));
+        assert_eq!(i.timestamps, [Some(3), None]);
     }
 }

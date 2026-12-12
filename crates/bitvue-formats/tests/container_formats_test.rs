@@ -333,4 +333,115 @@ fn av1_ts_cut_at_every_byte_keeps_the_whole_samples_before_the_cut() {
     assert_eq!(previous, whole.sample_count);
 }
 
+/// ffprobe 9.1 on the laced MKVs, first video stream (`-select_streams 1 -show_entries
+/// packet=pts,size,flags -of csv=p=0`): PTS (ms), size, key flag. Laces (`relace_mkv.py` groups
+/// `n1,f3,e2,n1,x2,e3`): frame 0 alone, 1-3 fixed-size, 4-5 EBML, 6 alone, 7-8 Xiph (501 = 255
+/// run + 246), 9-11 EBML (+24 difference).
+const LACED_FFPROBE: [(Option<u64>, usize, bool); 12] = [
+    (Some(0), 1225, true),
+    (Some(40), 9, false),
+    (Some(80), 9, false),
+    (Some(120), 9, false),
+    (Some(160), 8, false),
+    (Some(200), 534, false),
+    (Some(240), 883, true),
+    (Some(280), 501, false),
+    (Some(320), 465, false),
+    (Some(360), 504, false),
+    (Some(400), 528, false),
+    (Some(440), 506, false),
+];
+
+fn mkv_packets(info: &bitvue_formats::mkv::MkvInfo) -> Vec<(Option<u64>, usize, bool)> {
+    (0..info.sample_count)
+        .map(|i| {
+            let key = info.key_frames.contains(&(i as u32 + 1));
+            (info.timestamps[i], info.samples[i].len(), key)
+        })
+        .collect()
+}
+
+/// Oracle: ffprobe on `mkv_h264_laced.mkv` (audio track 1, H.264 tracks 2 and 3; track 2's
+/// blocks laced every way the spec has). One sample per laced frame with ffprobe's PTS, size and
+/// key flag; the video track is track 2, the first video track. A laced block used to be one
+/// sample holding the lace header and all its frames (#892).
+#[test]
+fn laced_mkv_gives_ffprobes_packets() {
+    let info = bitvue_formats::mkv::parse_mkv(&clip("mkv_h264_laced.mkv")).unwrap();
+    assert_eq!(info.video_track_number, Some(2));
+    assert_eq!(info.codec_id.as_deref(), Some("V_MPEG4/ISO/AVC"));
+    assert_eq!(info.default_duration, Some(40_000_000));
+    assert_eq!(info.timestamp_scale, 1_000_000);
+    assert_eq!(mkv_packets(&info), LACED_FFPROBE);
+    // the frames are H.264 access units of 4-byte length-prefixed NAL units that fill them
+    for (i, s) in info.samples.iter().enumerate() {
+        let mut at = 0;
+        while at < s.len() {
+            let n = u32::from_be_bytes(s[at..at + 4].try_into().unwrap()) as usize;
+            at += 4 + n;
+        }
+        assert_eq!(at, s.len(), "sample {i}");
+    }
+}
+
+/// Oracle: the same clip without the track's DefaultDuration. ffprobe leaves the PTS of every
+/// laced frame after the first unset; so do we (`None`, not a made-up value).
+#[test]
+fn laced_mkv_without_a_default_duration_gives_ffprobes_unset_pts() {
+    let info =
+        bitvue_formats::mkv::parse_mkv(&clip("mkv_h264_laced_no_default_duration.mkv")).unwrap();
+    assert_eq!(info.default_duration, None);
+    let unset = [2, 3, 5, 8, 10, 11];
+    let expected: Vec<_> = LACED_FFPROBE
+        .iter()
+        .enumerate()
+        .map(|(i, &(pts, size, key))| (pts.filter(|_| !unset.contains(&i)), size, key))
+        .collect();
+    assert_eq!(mkv_packets(&info), expected);
+    // the frames are the same bytes as with the DefaultDuration
+    let with = bitvue_formats::mkv::parse_mkv(&clip("mkv_h264_laced.mkv")).unwrap();
+    assert_eq!(info.samples, with.samples);
+}
+
+/// Oracle: ffprobe on `mkv_h264_laced_30000_1001.mkv` (30000/1001 fps, DefaultDuration
+/// 33366667 ns; frames 1-14 in one Xiph lace). The lace's frames start `D * i / 14` ms after it,
+/// D = 14 frame durations in whole ms (467): steps of 33 and 34, not 33 every time.
+#[test]
+fn laced_mkv_at_30000_1001_gives_ffprobes_pts() {
+    let info = bitvue_formats::mkv::parse_mkv(&clip("mkv_h264_laced_30000_1001.mkv")).unwrap();
+    let pts: Vec<u64> = info.timestamps.iter().map(|t| t.unwrap()).collect();
+    assert_eq!(
+        pts,
+        [0, 33, 66, 99, 133, 166, 199, 233, 266, 299, 333, 366, 399, 433, 466]
+    );
+    let sizes: Vec<usize> = info.samples.iter().map(Vec::len).collect();
+    assert_eq!(sizes, [611].into_iter().chain([9; 14]).collect::<Vec<_>>());
+    assert_eq!(info.key_frames, [1]);
+}
+
+/// Error injection on the laced MKV: cut at every byte, then every byte flipped in turn. No
+/// panic; a cut file that parses gives a prefix of the whole file's samples and timestamps.
+#[test]
+fn laced_mkv_cut_or_corrupted_at_every_byte_never_panics() {
+    let data = clip("mkv_h264_laced.mkv");
+    let whole = bitvue_formats::mkv::parse_mkv(&data).unwrap();
+    for len in 0..data.len() {
+        if let Ok(part) = bitvue_formats::mkv::parse_mkv(&data[..len]) {
+            let n = part.sample_count;
+            assert_eq!(part.samples[..], whole.samples[..n], "len {len}");
+            assert_eq!(part.timestamps[..], whole.timestamps[..n], "len {len}");
+        }
+    }
+    let mut corrupt = data.clone();
+    for at in 0..data.len() {
+        corrupt[at] ^= 0xFF;
+        if let Ok(info) = bitvue_formats::mkv::parse_mkv(&corrupt) {
+            let bytes: usize = info.samples.iter().map(Vec::len).sum();
+            assert!(bytes <= data.len(), "byte {at}");
+            assert_eq!(info.samples.len(), info.timestamps.len());
+        }
+        corrupt[at] = data[at];
+    }
+}
+
 bitvue_test_alloc::install!();

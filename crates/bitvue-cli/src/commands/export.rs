@@ -148,7 +148,7 @@ fn collect_mkv_frames(data: &[u8]) -> Result<Vec<ExportFrame>> {
     for (idx, sample) in info.samples.iter().enumerate() {
         let key_frame = key_frame_set.contains(&(idx as u32));
         let frame_type = resolve_mkv_frame_type(sample, codec, key_frame);
-        let pts = info.timestamps.get(idx).copied();
+        let pts = info.timestamps.get(idx).copied().flatten();
 
         records.push(ExportFrame {
             index: idx,

@@ -51,7 +51,11 @@ fn mkv_block_timestamps_saturate_instead_of_overflowing() {
     ] {
         let data = mkv_cluster_with_timecode(cluster, &[(rel, b"f")]);
         let info = mkv::parse_mkv(&data).unwrap();
-        assert_eq!(info.timestamps, [expected], "cluster {cluster} + {rel}");
+        assert_eq!(
+            info.timestamps,
+            [Some(expected)],
+            "cluster {cluster} + {rel}"
+        );
     }
 }
 
