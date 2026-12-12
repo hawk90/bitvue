@@ -256,34 +256,14 @@
   }
 }
 
-/* Selection highlight - white outer glow */
+/* Selection highlight - solid ring, no blur (#946) */
 .filmstrip-frame.selected .frame-thumbnail-wrapper {
-  box-shadow:
-    0 0 0 3px #fff,
-    0 0 8px rgb(255 255 255 / 40%);
+  box-shadow: 0 0 0 3px #fff;
 }
 
-/* Referenced frame highlight - subtle glow */
+/* Referenced frame highlight - solid ring in the reference colour, no glow or animation (#946) */
 .filmstrip-frame.is-referenced .frame-thumbnail-wrapper {
-  box-shadow:
-    0 0 0 2px rgb(255 165 0 / 60%),
-    0 0 12px rgb(255 165 0 / 40%);
-  animation: referencedPulse 2s ease-in-out infinite;
-}
-
-@keyframes referencedPulse {
-  0%,
-  100% {
-    box-shadow:
-      0 0 0 2px rgb(255 165 0 / 60%),
-      0 0 12px rgb(255 165 0 / 40%);
-  }
-
-  50% {
-    box-shadow:
-      0 0 0 2px rgb(255 165 0 / 80%),
-      0 0 16px rgb(255 165 0 / 60%);
-  }
+  box-shadow: 0 0 0 2px rgb(255 165 0);
 }
 
 /* NAL type label inside thumbnail (bottom overlay) */
@@ -432,8 +412,6 @@
   min-height: 14px;
   padding: 2px 4px;
   border-radius: 3px;
-  box-shadow: 0 0 8px rgb(255 165 0 / 60%);
-  animation: pulse 1.5s ease-in-out infinite;
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -454,17 +432,6 @@
   padding: 1px 2px;
   background: rgb(0 0 0 / 30%);
   border-radius: 2px;
-}
-
-@keyframes pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 8px rgb(255 165 0 / 60%);
-  }
-
-  50% {
-    box-shadow: 0 0 16px rgb(255 165 0 / 90%);
-  }
 }
 
 /* ═════════════════════════════════════════════════════════════════════════
