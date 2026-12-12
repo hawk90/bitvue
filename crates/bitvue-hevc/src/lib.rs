@@ -88,6 +88,11 @@ pub struct ParsedSlice {
     pub header: SliceHeader,
     /// POC (Picture Order Count).
     pub poc: i32,
+    /// NoRaslOutputFlag of the slice's picture (H.265 8.1.3): set for an IRAP picture that is an
+    /// IDR, a BLA, the first picture in the bitstream or the first after an end of sequence NAL
+    /// unit. Such a picture sets PicOrderCntMsb to 0, so POC restarts at it.
+    #[serde(default)]
+    pub no_rasl_output_flag: bool,
 }
 
 impl HevcStream {
@@ -204,7 +209,7 @@ pub fn parse_hevc(data: &[u8]) -> Result<HevcStream> {
 
     // POC derivation state (8.3.1) and the POC of the current picture, for its later segments.
     let mut poc_state = poc::PocState::default();
-    let mut picture_poc: Option<i32> = None;
+    let mut picture_poc: Option<(i32, bool)> = None;
     // The last independent slice segment header, for the dependent segments after it.
     let mut last_independent: Option<SliceHeader> = None;
 
@@ -251,19 +256,20 @@ pub fn parse_hevc(data: &[u8]) -> Result<HevcStream> {
                         .get(&header.slice_pic_parameter_set_id)
                         .and_then(|pps| sps_map.get(&pps.pps_seq_parameter_set_id))
                         .map(|sps| sps.max_poc_lsb() as i32);
-                    let poc = match (picture_poc, max_poc_lsb) {
-                        (Some(poc), _) if !header.first_slice_segment_in_pic_flag => poc,
+                    let (poc, no_rasl_output_flag) = match (picture_poc, max_poc_lsb) {
+                        (Some(picture), _) if !header.first_slice_segment_in_pic_flag => picture,
                         (_, Some(max)) => {
                             poc_state.picture(&nal.header, header.slice_pic_order_cnt_lsb, max)
                         }
-                        (_, None) => 0,
+                        (_, None) => (0, false),
                     };
-                    picture_poc = Some(poc);
+                    picture_poc = Some((poc, no_rasl_output_flag));
 
                     slices.push(ParsedSlice {
                         nal_index,
                         header,
                         poc,
+                        no_rasl_output_flag,
                     });
                 }
             }

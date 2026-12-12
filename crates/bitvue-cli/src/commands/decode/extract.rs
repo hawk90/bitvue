@@ -16,9 +16,9 @@ pub(super) struct FrameRecord {
     /// negative for a leading picture shown before its IDR (#840), and IVF's 64-bit pts is a
     /// signed field to libaom (`aom_codec_pts_t`) and FFmpeg.
     pub(super) pts: Option<i64>,
-    /// Which POC period the record is in: POC restarts at every IDR (and HEVC BLA, AVC
-    /// `memory_management_control_operation` 5), so display order is (period, POC), not POC
-    /// alone (#856). 0 for codecs without POC.
+    /// Which POC period the record is in: POC restarts at every IDR (and at an HEVC picture with
+    /// NoRaslOutputFlag 1, an AVC `memory_management_control_operation` 5), so display order is
+    /// (period, POC), not POC alone (#856, #925). 0 for codecs without POC.
     pub(super) poc_period: u32,
     pub(super) offset: u64,
     pub(super) key_frame: bool,
@@ -150,16 +150,17 @@ fn extract_hevc_frames(
 
         let nal = &stream.nal_units[slice.nal_index];
         let nal_type = nal.header.nal_unit_type;
-        // IDR and BLA pictures set PicOrderCntMsb to 0 (H.265 8.3.1); the picture's first slice
-        // segment opens the period, so its other segments stay in it.
-        if slice.header.first_slice_segment_in_pic_flag && (nal_type.is_idr() || nal_type.is_bla())
-        {
+        // A picture with NoRaslOutputFlag 1 (IDR, BLA, and a CRA that is the first picture or
+        // follows an end of sequence NAL unit, H.265 8.1.3) sets PicOrderCntMsb to 0 (8.3.1);
+        // the picture's first slice segment opens the period, so its other segments stay in it.
+        if slice.header.first_slice_segment_in_pic_flag && slice.no_rasl_output_flag {
             period += 1;
         }
         let key_frame = nal_type.is_idr();
         let frame_type = if key_frame {
             "IDR".to_string()
-        } else if nal_type.is_irap() {
+        } else if nal_type.is_cra() {
+            // BLA and reserved IRAP types fall through to their own names.
             "CRA".to_string()
         } else {
             format!("{:?}", nal_type)
@@ -695,6 +696,89 @@ mod tests {
         data[cra + 3] = 16 << 1;
         let (records, _) = extract_frames(Codec::Hevc, &data, 100, false).unwrap();
         assert_eq!(periods(&records), [1, 1, 1, 1, 2, 2, 2, 2, 2]);
+        // A BLA is listed by its own NAL type, not as a CRA.
+        assert_eq!(records[4].frame_type, "BlaWLp");
+    }
+
+    /// `hevc_x265_cra_poc100_64x32.hevc` (CRA at POC 100, lsb 36, MaxPicOrderCntLsb 64) with
+    /// `insert` spliced in before the CRA's start code.
+    fn cra_poc100_with(insert: &[u8]) -> Vec<u8> {
+        let data = clip("hevc_x265_cra_poc100_64x32.hevc");
+        let cra = data
+            .windows(4)
+            .position(|w| w == [0, 0, 1, 21 << 1])
+            .unwrap();
+        let mut out = data[..cra].to_vec();
+        out.extend_from_slice(insert);
+        out.extend_from_slice(&data[cra..]);
+        out
+    }
+
+    const EOS: [u8; 5] = [0, 0, 1, 36 << 1, 1];
+
+    /// A CRA after an end of sequence NAL unit has NoRaslOutputFlag 1 (H.265 8.1.3), so its POC
+    /// restarts at its lsb 36 and it opens a period: display order is the first 100 pictures,
+    /// then 36..=39, not 36 interleaved with the first period's 36 (#925).
+    #[test]
+    fn hevc_a_cra_after_end_of_sequence_opens_a_period() {
+        for eos in [&EOS[..], &[EOS, EOS].concat()] {
+            let (records, _) =
+                extract_frames(Codec::Hevc, &cra_poc100_with(eos), 200, false).unwrap();
+            assert_eq!(records.len(), 104);
+            let mut want = vec![1; 100];
+            want.extend([2; 4]);
+            assert_eq!(periods(&records), want);
+            assert_eq!(records[100].frame_type, "CRA");
+            assert!(!records[100].key_frame);
+            let mut order: Vec<_> = (0..100).map(|p| (1, Some(p))).collect();
+            order.extend((36..=39).map(|p| (2, Some(p))));
+            assert_eq!(display_order(records), order);
+        }
+    }
+
+    /// Without the EOS the same CRA continues the POC (100..=103) and stays in the IDR's period.
+    #[test]
+    fn hevc_a_mid_stream_cra_stays_in_its_period() {
+        let (records, _) = extract_frames(Codec::Hevc, &cra_poc100_with(&[]), 200, false).unwrap();
+        assert_eq!(periods(&records), [1; 104]);
+        assert_eq!(
+            pts(&records[100..]),
+            [Some(100), Some(103), Some(102), Some(101)]
+        );
+    }
+
+    /// The stream cut to its parameter sets and the CRA onward: the CRA is the first picture in
+    /// the bitstream (NoRaslOutputFlag 1), so it opens period 1 just as a first IDR does.
+    #[test]
+    fn hevc_a_first_picture_cra_opens_a_period() {
+        let data = clip("hevc_x265_cra_poc100_64x32.hevc");
+        let idr = data
+            .windows(4)
+            .position(|w| w == [0, 0, 1, 20 << 1])
+            .unwrap();
+        let cra = data
+            .windows(4)
+            .position(|w| w == [0, 0, 1, 21 << 1])
+            .unwrap();
+        let mut cut = data[..idr].to_vec();
+        cut.extend_from_slice(&data[cra..]);
+        let (records, _) = extract_frames(Codec::Hevc, &cut, 100, false).unwrap();
+        assert_eq!(periods(&records), [1; 4]);
+        assert_eq!(pts(&records), [Some(36), Some(39), Some(38), Some(37)]);
+        // Truncated inside the CRA's slice data: the header still parses, the period still opens.
+        let (records, _) = extract_frames(Codec::Hevc, &cut[..idr + 40], 100, false).unwrap();
+        assert_eq!(periods(&records), [1]);
+    }
+
+    /// `--frames` stops at the limit: the period count only covers the records kept.
+    #[test]
+    fn hevc_frame_limit_stops_before_the_period_after_eos() {
+        let data = cra_poc100_with(&EOS);
+        for (limit, last) in [(100, 1), (101, 2), (0, 0)] {
+            let (records, _) = extract_frames(Codec::Hevc, &data, limit, false).unwrap();
+            assert_eq!(records.len(), limit);
+            assert_eq!(records.last().map_or(0, |r| r.poc_period), last);
+        }
     }
 
     /// A second slice segment of an IDR picture stays in the period its first segment opened:

@@ -21,8 +21,13 @@ impl PocState {
         self.after_end_of_sequence = true;
     }
 
-    /// PicOrderCntVal of a picture, from its first slice segment.
-    pub(crate) fn picture(&mut self, nal: &NalUnitHeader, poc_lsb: u32, max_poc_lsb: i32) -> i32 {
+    /// PicOrderCntVal of a picture and its NoRaslOutputFlag, from its first slice segment.
+    pub(crate) fn picture(
+        &mut self,
+        nal: &NalUnitHeader,
+        poc_lsb: u32,
+        max_poc_lsb: i32,
+    ) -> (i32, bool) {
         let nal_type = nal.nal_unit_type;
         // NoRaslOutputFlag (8.1.3): IDR, BLA, the first picture in the bitstream, the first
         // picture after an end of sequence NAL unit. HandleCraAsBlaFlag (external) is 0.
@@ -57,7 +62,7 @@ impl PocState {
         {
             self.prev_tid0 = Some((msb, lsb));
         }
-        msb + lsb
+        (msb + lsb, no_rasl_output)
     }
 }
 
