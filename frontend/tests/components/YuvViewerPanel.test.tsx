@@ -222,8 +222,8 @@ describe("YuvViewerPanel basic rendering", () => {
   it("should display current frame index in status bar", async () => {
     await renderPanel(<YuvViewerPanel {...mockProps} />);
 
-    // mockProps.currentFrameIndex = 1, StatusBar shows 1-based (currentFrameIndex + 1 = 2)
-    expect(screen.getByText(/Frame 2/)).toBeInTheDocument();
+    // mockProps.currentFrameIndex = 1, StatusBar shows it 0-based (#706)
+    expect(screen.getByText(/^Frame 1 \//)).toBeInTheDocument();
   });
 
   it("should display total frames", async () => {
@@ -1197,8 +1197,8 @@ describe("YuvViewerPanel loading states", () => {
     await renderPanel(<YuvViewerPanel {...mockProps} />);
 
     // Component renders - checking for frame number display
-    // mockProps.currentFrameIndex = 1 → StatusBar shows "Frame 2" (1-based)
-    expect(screen.getByText(/Frame 2/)).toBeInTheDocument();
+    // mockProps.currentFrameIndex = 1 → StatusBar shows "Frame 1 / ..." (0-based)
+    expect(screen.getByText(/^Frame 1 \//)).toBeInTheDocument();
   });
 });
 

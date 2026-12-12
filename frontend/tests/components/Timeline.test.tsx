@@ -86,8 +86,8 @@ describe("Timeline basic rendering", () => {
   it("should display current frame and total frames", () => {
     render(<Timeline {...defaultProps} />);
 
-    // TimelineHeader displays "{currentFrame + 1} / {totalFrames}" with spaces
-    expect(screen.getByText(/1 \/ 5/)).toBeInTheDocument();
+    // TimelineHeader displays the 0-based "{currentFrame} / {totalFrames}" (#706)
+    expect(screen.getByText("0 / 5")).toBeInTheDocument();
   });
 
   it("should render timeline thumbnails", () => {
@@ -125,17 +125,17 @@ describe("Timeline empty state", () => {
   it("should show 0/0 in header for empty frames", () => {
     render(<Timeline frames={[]} />);
 
-    // TimelineHeader displays "{currentFrame + 1} / {totalFrames}" with spaces
-    // When no frames, currentFrame is 0, so header shows "1 / 0"
-    expect(screen.getByText(/1 \/ 0/)).toBeInTheDocument();
+    // TimelineHeader displays the 0-based "{currentFrame} / {totalFrames}" (#706)
+    // When no frames, currentFrame is 0, so header shows "0 / 0"
+    expect(screen.getByText("0 / 0")).toBeInTheDocument();
   });
 
   it("should handle single frame", () => {
     const singleFrame = [mockFrames[0]];
     render(<Timeline frames={singleFrame} />);
 
-    // TimelineHeader displays "{currentFrame + 1} / {totalFrames}" with spaces
-    expect(screen.getByText(/1 \/ 1/)).toBeInTheDocument();
+    // TimelineHeader displays the 0-based "{currentFrame} / {totalFrames}" (#706)
+    expect(screen.getByText("0 / 1")).toBeInTheDocument();
     expect(document.querySelectorAll(".timeline-thumb").length).toBe(1);
   });
 });
@@ -525,8 +525,8 @@ describe("Timeline selection context integration", () => {
 
     render(<Timeline {...defaultProps} />);
 
-    // Should sync with selection context - frame index 2 means header shows 3/5
-    expect(screen.getByText(/3 \/ 5/)).toBeInTheDocument();
+    // Should sync with selection context - frame index 2 means header shows 2 / 5
+    expect(screen.getByText("2 / 5")).toBeInTheDocument();
   });
 
   it("should not sync during drag", () => {
@@ -855,16 +855,16 @@ describe("Timeline edge cases", () => {
 
     render(<Timeline frames={largeFrames} />);
 
-    // TimelineHeader displays "{currentFrame + 1} / {totalFrames}" with spaces
-    expect(screen.getByText(/1 \/ 10000/)).toBeInTheDocument();
+    // TimelineHeader displays the 0-based "{currentFrame} / {totalFrames}" (#706)
+    expect(screen.getByText("0 / 10000")).toBeInTheDocument();
   });
 
   it("should handle single frame", () => {
     const singleFrame = [mockFrames[0]];
     render(<Timeline frames={singleFrame} />);
 
-    // TimelineHeader displays "{currentFrame + 1} / {totalFrames}" with spaces
-    expect(screen.getByText(/1 \/ 1/)).toBeInTheDocument();
+    // TimelineHeader displays the 0-based "{currentFrame} / {totalFrames}" (#706)
+    expect(screen.getByText("0 / 1")).toBeInTheDocument();
     expect(document.querySelectorAll(".timeline-thumb").length).toBe(1);
   });
 
@@ -876,8 +876,8 @@ describe("Timeline edge cases", () => {
 
     render(<Timeline frames={minimalFrames} />);
 
-    // TimelineHeader displays "{currentFrame + 1} / {totalFrames}" with spaces
-    expect(screen.getByText(/1 \/ 2/)).toBeInTheDocument();
+    // TimelineHeader displays the 0-based "{currentFrame} / {totalFrames}" (#706)
+    expect(screen.getByText("0 / 2")).toBeInTheDocument();
   });
 
   it("should handle special characters in frame types", () => {
@@ -935,8 +935,8 @@ describe("Timeline with external selection changes", () => {
 
     render(<Timeline {...defaultProps} />);
 
-    // frameIndex 3 means header shows 4/5
-    expect(screen.getByText(/4 \/ 5/)).toBeInTheDocument();
+    // frameIndex 3 means header shows 3 / 5
+    expect(screen.getByText("3 / 5")).toBeInTheDocument();
   });
 
   it("should sync with selection context on mount", () => {
@@ -948,8 +948,8 @@ describe("Timeline with external selection changes", () => {
 
     render(<Timeline {...defaultProps} />);
 
-    // frameIndex 2 means header shows 3/5
-    expect(screen.getByText(/3 \/ 5/)).toBeInTheDocument();
+    // frameIndex 2 means header shows 2 / 5
+    expect(screen.getByText("2 / 5")).toBeInTheDocument();
   });
 });
 
@@ -1122,8 +1122,8 @@ describe("Timeline thumbnail props", () => {
   it("should pass correct total frames to header", () => {
     render(<Timeline {...defaultProps} />);
 
-    // TimelineHeader displays "{currentFrame + 1} / {totalFrames}" with spaces
-    expect(screen.getByText(/1 \/ 5/)).toBeInTheDocument();
+    // TimelineHeader displays the 0-based "{currentFrame} / {totalFrames}" (#706)
+    expect(screen.getByText("0 / 5")).toBeInTheDocument();
   });
 });
 

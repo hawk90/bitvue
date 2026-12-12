@@ -78,7 +78,10 @@ describe("InfoPanel", () => {
       />,
     );
 
-    expect(screen.getByText("6")).toBeInTheDocument();
+    // 0-based, the same number the filmstrip and Syntax Detail show (#706)
+    expect(
+      screen.getByText("Current Frame:").nextElementSibling,
+    ).toHaveTextContent(/^5$/);
   });
 
   it("should display frame type", () => {

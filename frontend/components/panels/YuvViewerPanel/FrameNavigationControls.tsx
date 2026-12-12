@@ -5,6 +5,11 @@
  */
 
 import { memo } from "react";
+import {
+  formatFramePosition,
+  lastFrameNumber,
+  parseFrameNumber,
+} from "../../../utils/frameNumber";
 
 interface FrameNavigationControlsProps {
   currentFrameIndex: number;
@@ -50,18 +55,18 @@ export const FrameNavigationControls = memo(function FrameNavigationControls({
       <div className="yuv-toolbar-group">
         <input
           type="number"
-          min={1}
-          max={totalFrames}
-          value={currentFrameIndex + 1}
+          min={0}
+          max={lastFrameNumber(totalFrames)}
+          value={currentFrameIndex}
           onChange={(e) => {
-            const val = parseInt(e.target.value);
-            if (!isNaN(val) && val >= 1 && val <= totalFrames) {
-              onFrameChange(val - 1);
+            const index = parseFrameNumber(e.target.value, totalFrames);
+            if (index !== null) {
+              onFrameChange(index);
             }
           }}
           className="yuv-frame-input"
-          aria-label={`Frame number, 1 to ${totalFrames}`}
-          title={`Frame ${currentFrameIndex + 1} of ${totalFrames}`}
+          aria-label={`Frame number, 0 to ${lastFrameNumber(totalFrames)}`}
+          title={`Frame ${formatFramePosition(currentFrameIndex, totalFrames)}`}
         />
         <span className="yuv-frame-divider">/</span>
         <span className="yuv-frame-total">{totalFrames}</span>

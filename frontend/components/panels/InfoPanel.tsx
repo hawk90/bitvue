@@ -6,6 +6,7 @@
 
 import { memo } from "react";
 import type { FrameInfo } from "../../types/video";
+import { formatFrameNumber } from "../../utils/frameNumber";
 import "./InfoPanel.css";
 
 interface InfoPanelProps {
@@ -35,7 +36,9 @@ export const InfoPanel = memo(function InfoPanel({
         <span className="info-value">{frameCount}</span>
 
         <span className="info-label">Current Frame:</span>
-        <span className="info-value">{currentFrameIndex + 1}</span>
+        <span className="info-value">
+          {formatFrameNumber(currentFrameIndex)}
+        </span>
 
         <span className="info-label">Frame Type:</span>
         <span className="info-value">

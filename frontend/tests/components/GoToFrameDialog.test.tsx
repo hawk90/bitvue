@@ -9,7 +9,7 @@ import { GoToFrameDialog } from "@/components/GoToFrameDialog";
 const defaultProps = {
   isOpen: true,
   onClose: vi.fn(),
-  currentIndex: 4, // 0-based → shows "5" in input
+  currentIndex: 4, // shows "4": frame numbers are 0-based everywhere (#706)
   totalFrames: 100,
   onGoTo: vi.fn(),
 };
@@ -27,13 +27,15 @@ describe("GoToFrameDialog", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("shows 1-based frame number in input", () => {
+  it("shows the current frame index in the input (0-based)", () => {
     render(<GoToFrameDialog {...defaultProps} currentIndex={0} />);
     const input = screen.getByRole("spinbutton") as HTMLInputElement;
-    expect(input.value).toBe("1");
+    expect(input.value).toBe("0");
+    expect(input).toHaveAttribute("min", "0");
+    expect(input).toHaveAttribute("max", "99");
   });
 
-  it("converts to 0-based when calling onGoTo", () => {
+  it("passes the typed number through to onGoTo unchanged", () => {
     const onGoTo = vi.fn();
     render(<GoToFrameDialog {...defaultProps} onGoTo={onGoTo} />);
 
@@ -41,7 +43,7 @@ describe("GoToFrameDialog", () => {
     fireEvent.change(input, { target: { value: "10" } });
     fireEvent.click(screen.getByText("Go"));
 
-    expect(onGoTo).toHaveBeenCalledWith(9); // 10 - 1 = 9 (0-based)
+    expect(onGoTo).toHaveBeenCalledWith(10);
   });
 
   it("shows error for out-of-range frame number", () => {
@@ -52,18 +54,40 @@ describe("GoToFrameDialog", () => {
     fireEvent.click(screen.getByText("Go"));
 
     expect(screen.getByRole("alert")).toBeInTheDocument();
-    expect(screen.getByRole("alert").textContent).toContain("50");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Enter a number between 0 and 49",
+    );
   });
 
-  it("shows error for frame number 0", () => {
-    render(<GoToFrameDialog {...defaultProps} />);
-
+  it("goes to frame 0 and to the last frame", () => {
+    const onGoTo = vi.fn();
+    render(<GoToFrameDialog {...defaultProps} onGoTo={onGoTo} />);
     const input = screen.getByRole("spinbutton");
+
     fireEvent.change(input, { target: { value: "0" } });
     fireEvent.click(screen.getByText("Go"));
+    expect(onGoTo).toHaveBeenLastCalledWith(0);
 
-    expect(screen.getByRole("alert")).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: "99" } });
+    fireEvent.click(screen.getByText("Go"));
+    expect(onGoTo).toHaveBeenLastCalledWith(99);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
+
+  it.each(["100", "-1", "", "2.5"])(
+    "shows an error and does not navigate for %j",
+    (value) => {
+      const onGoTo = vi.fn();
+      render(<GoToFrameDialog {...defaultProps} onGoTo={onGoTo} />);
+
+      const input = screen.getByRole("spinbutton");
+      fireEvent.change(input, { target: { value } });
+      fireEvent.click(screen.getByText("Go"));
+
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+      expect(onGoTo).not.toHaveBeenCalled();
+    },
+  );
 
   it("calls onClose when Cancel is clicked", () => {
     const onClose = vi.fn();
@@ -87,11 +111,11 @@ describe("GoToFrameDialog", () => {
     fireEvent.change(input, { target: { value: "3" } });
     fireEvent.keyDown(input, { key: "Enter" });
 
-    expect(onGoTo).toHaveBeenCalledWith(2); // 3 - 1 = 2
+    expect(onGoTo).toHaveBeenCalledWith(3);
   });
 
   it("shows max frame number in label", () => {
     render(<GoToFrameDialog {...defaultProps} totalFrames={200} />);
-    expect(screen.getByText(/1–200/)).toBeInTheDocument();
+    expect(screen.getByText(/0–199/)).toBeInTheDocument();
   });
 });

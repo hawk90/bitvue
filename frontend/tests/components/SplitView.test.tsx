@@ -187,3 +187,19 @@ describe("SplitView decoded-frame fetches", () => {
     errSpy.mockRestore();
   });
 });
+
+describe("SplitView stream labels (#706)", () => {
+  it("shows each stream's 0-based frame index over its frame count", async () => {
+    h.getDecodedFrameYuv.mockResolvedValue({ tag: "x" });
+    const { container } = setup(
+      <SplitView {...props} currentFrameA={0} currentFrameB={2} />,
+    );
+    await act(async () => {});
+    expect(container.querySelector(".split-view-label-a")?.textContent).toBe(
+      "A: 0 / 3",
+    );
+    expect(container.querySelector(".split-view-label-b")?.textContent).toBe(
+      "B: 2 / 3",
+    );
+  });
+});

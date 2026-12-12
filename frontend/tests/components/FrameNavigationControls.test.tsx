@@ -64,12 +64,16 @@ describe("FrameNavigationControls", () => {
     expect(input).toBeInTheDocument();
   });
 
-  it("should display current frame in input (1-based)", () => {
+  it("should display the current frame index as-is (0-based, #706)", () => {
     render(<FrameNavigationControls {...defaultProps} />);
 
-    // currentFrameIndex=5 displays as 6 (1-based)
+    // currentFrameIndex=5 is shown as 5, the number the filmstrip and Syntax Detail show
     const input = screen.getByRole("spinbutton");
-    expect(input).toHaveValue(6);
+    expect(input).toHaveValue(5);
+    expect(input).toHaveAttribute("min", "0");
+    expect(input).toHaveAttribute("max", "99");
+    expect(input).toHaveAttribute("title", "Frame 5 / 100");
+    expect(input).toHaveAttribute("aria-label", "Frame number, 0 to 99");
   });
 
   it("should call onFirstFrame when first button clicked", () => {
@@ -130,10 +134,10 @@ describe("FrameNavigationControls", () => {
     );
 
     const input = screen.getByRole("spinbutton");
-    // User types "10" (1-based), component converts to 0-based index 9
+    // The typed number is the frame index itself
     fireEvent.change(input, { target: { value: "10" } });
 
-    expect(handleChange).toHaveBeenCalledWith(9);
+    expect(handleChange).toHaveBeenCalledWith(10);
   });
 
   it("should use React.memo for performance", () => {
@@ -146,15 +150,14 @@ describe("FrameNavigationControls", () => {
 });
 
 describe("FrameNavigationControls edge cases", () => {
-  it("should handle first frame (displays as 1)", () => {
+  it("should handle first frame (displays as 0)", () => {
     render(<FrameNavigationControls {...defaultProps} currentFrameIndex={0} />);
 
-    // Index 0 → displayed as 1
     const input = screen.getByRole("spinbutton");
-    expect(input).toHaveValue(1);
+    expect(input).toHaveValue(0);
   });
 
-  it("should handle last frame (displays as totalFrames)", () => {
+  it("should handle last frame (displays as totalFrames - 1)", () => {
     render(
       <FrameNavigationControls
         {...defaultProps}
@@ -163,9 +166,8 @@ describe("FrameNavigationControls edge cases", () => {
       />,
     );
 
-    // Index 99 → displayed as 100
     const input = screen.getByRole("spinbutton");
-    expect(input).toHaveValue(100);
+    expect(input).toHaveValue(99);
   });
 
   it("should handle single frame", () => {
@@ -177,8 +179,9 @@ describe("FrameNavigationControls edge cases", () => {
       />,
     );
 
-    // Index 0 → displayed as 1
-    expect(screen.getByRole("spinbutton")).toHaveValue(1);
+    const input = screen.getByRole("spinbutton");
+    expect(input).toHaveValue(0);
+    expect(input).toHaveAttribute("max", "0");
   });
 
   it("should handle large frame numbers", () => {
@@ -190,8 +193,7 @@ describe("FrameNavigationControls edge cases", () => {
       />,
     );
 
-    // Index 9999 → displayed as 10000
-    expect(screen.getByRole("spinbutton")).toHaveValue(10000);
+    expect(screen.getByRole("spinbutton")).toHaveValue(9999);
   });
 
   it("should validate input range", () => {
@@ -211,6 +213,30 @@ describe("FrameNavigationControls edge cases", () => {
 
     // Should NOT call handler since validation happens in the component
     expect(handleChange).not.toHaveBeenCalled();
+  });
+
+  it("accepts frame 0 and the last frame, rejects totalFrames and negatives", () => {
+    const handleChange = vi.fn();
+    render(
+      <FrameNavigationControls
+        {...defaultProps}
+        totalFrames={100}
+        onFrameChange={handleChange}
+      />,
+    );
+    const input = screen.getByRole("spinbutton");
+
+    fireEvent.change(input, { target: { value: "0" } });
+    expect(handleChange).toHaveBeenLastCalledWith(0);
+    fireEvent.change(input, { target: { value: "99" } });
+    expect(handleChange).toHaveBeenLastCalledWith(99);
+    expect(handleChange).toHaveBeenCalledTimes(2);
+
+    // 100 was the old 1-based last frame; it is now one past the end
+    fireEvent.change(input, { target: { value: "100" } });
+    fireEvent.change(input, { target: { value: "-1" } });
+    fireEvent.change(input, { target: { value: "" } });
+    expect(handleChange).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -23,6 +23,7 @@ import {
   bridgeYuvToFrame,
 } from "../../services/electronBridgeService";
 import { useBridgeQuery } from "../../hooks/useBridgeQuery";
+import { formatFramePosition } from "../../utils/frameNumber";
 import "./SplitView.css";
 
 export type SplitOrientation = "vertical" | "horizontal";
@@ -233,10 +234,10 @@ function SplitView({
     <div className={`split-view split-view--${orientation}`}>
       <div className="split-view-labels">
         <span className="split-view-label split-view-label-a">
-          A: {currentFrameA + 1} / {framesA.length}
+          A: {formatFramePosition(currentFrameA, framesA.length)}
         </span>
         <span className="split-view-label split-view-label-b">
-          B: {currentFrameB + 1} / {framesB.length}
+          B: {formatFramePosition(currentFrameB, framesB.length)}
         </span>
       </div>
       <div className="split-view-canvas-wrap">

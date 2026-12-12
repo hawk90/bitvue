@@ -13,6 +13,7 @@ import {
   bridgeYuvToFrame,
 } from "../../services/electronBridgeService";
 import { useBridgeQuery } from "../../hooks/useBridgeQuery";
+import { formatFramePosition } from "../../utils/frameNumber";
 import "./StreamPlayer.css";
 
 interface StreamPlayerProps {
@@ -107,7 +108,7 @@ function StreamPlayer({
         {currentFrameData && (
           <div className="frame-overlay">
             <span className="frame-number">
-              {streamLabel}: {currentFrame + 1} / {frames.length}
+              {streamLabel}: {formatFramePosition(currentFrame, frames.length)}
             </span>
             {currentFrameData.frame_type && (
               <span

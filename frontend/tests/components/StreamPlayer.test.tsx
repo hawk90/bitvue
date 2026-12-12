@@ -140,3 +140,17 @@ describe("StreamPlayer decoded-frame fetch", () => {
     errSpy.mockRestore();
   });
 });
+
+describe("StreamPlayer frame label (#706)", () => {
+  it.each([
+    [0, "A", "A: 0 / 3"],
+    [2, "B", "B: 2 / 3"],
+  ] as const)(
+    "frame %i of stream %s reads %j (0-based, same as the filmstrip)",
+    async (currentFrame, label, text) => {
+      const { container } = render(ui(currentFrame, label));
+      await act(async () => {});
+      expect(container.querySelector(".frame-number")?.textContent).toBe(text);
+    },
+  );
+});

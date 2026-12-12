@@ -23,8 +23,8 @@ With the sample clip, a healthy screen looks like this:
 | Where | Expected |
 |---|---|
 | Filmstrip title | `FILMSTRIP (12 FRAMES)` |
-| Top right of the timeline | `1 / 12` |
-| `INFO` panel | `Frames: 12`, `Current Frame: 1`, the file path |
+| Top right of the timeline | `0 / 12` |
+| `INFO` panel | `Frames: 12`, `Current Frame: 0`, the file path |
 | Status bar at the bottom | the file path and `12 frames` |
 
 ## 2. Window layout
@@ -49,7 +49,7 @@ With the sample clip, a healthy screen looks like this:
 |---|---|
 | `TIMELINE` | One cell per frame. The current frame is highlighted and `current / total` is shown at the top right. Red is an I (key) frame, green is a P frame |
 | `FILMSTRIP` | A row of frame thumbnails. The current frame has a white border. The drop-down at the top right changes the view ([chapter 4](#4-filmstrip-views)) |
-| Toolbar | Frame navigation buttons, frame number box (`n / total`), play, speed (`1x`), codec badge (`AV1`), `Mode`, `Overlay`, full screen, zoom |
+| Toolbar | Frame navigation buttons, frame number box (`n / total`; frame numbers start at 0, see [chapter 3](#3-moving-between-frames)), play, speed (`1x`), codec badge (`AV1`), `Mode`, `Overlay`, full screen, zoom |
 | Player | The picture for the selected `Mode`. The bottom line shows `Frame n / total`, `Zoom`, the mode name and `Paused` |
 | Left side | `Stream Tree` (the frame list as a tree) and `Syntax Detail` (the syntax of one frame) |
 | Four bottom panels | `INFO`, `DETAILS`, `STATS`, `DIAGNOSTICS` |
@@ -60,7 +60,7 @@ With the sample clip, a healthy screen looks like this:
 |---|---|
 | Keyboard `Left` / `Right` | Previous / next frame |
 | Navigation buttons in the toolbar | First, previous, next, last frame |
-| Frame number box | Type a frame number |
+| Frame number box | Type a frame number. Every panel numbers frames from 0, so the last frame of a 12-frame stream is 11 and reads `11 / 12`. The number in the box, the timeline (`6 / 12`), the status line (`Frame 6 / 12`), `INFO` `Current Frame`, the filmstrip header (`Frame 6`), the thumbnail label and `D:`/`C:` badges, Syntax Detail `Frame:`, the Stream Tree (`Frame #6`) and `Go to Frame` (Ctrl+G, `0` to `11`) are the same number for the same frame (#706) |
 | Click a thumbnail | Goes to that frame (the player, `INFO`, `DETAILS` and the reference arrows all update) |
 | Play button and speed (`1x`) | Present in the toolbar (playback itself is listed in [Features not yet verified](#10-features-not-yet-verified)) |
 
@@ -174,7 +174,7 @@ Below it a drop-down switches the lower panel between four views:
 
 | Panel | Content | Expected value (sample clip, frame 3) |
 |---|---|---|
-| `INFO` | File path, total frames, current frame, type | `Frames: 12`, `Current Frame: 4`, `Frame: P` |
+| `INFO` | File path, total frames, current frame, type | `Frames: 12`, `Current Frame: 3`, `Frame: P` |
 | `DETAILS` | `Temporal Layer`, `Display Order`, `Coding Order`, `References` | `0`, `3`, `3`, `0, 0, 0, 0, 0, 0, 1` |
 | `STATS` | Count of each frame type (`Frame Types`), `Total`, `Keyframes`, `Avg Size` | Sample clip: 1 I frame and 11 P frames, `Total: 12`, `Keyframes: 1` (the application currently shows `I: 4`, see [Known issues](#known-issues)) |
 | `BITRATE` | Size of every frame as a bar, along a time axis (see below) | Sample clip: 12 bars, the first two (3.7 KB, 6.0 KB) clearly taller than the rest |
@@ -196,7 +196,7 @@ Open a second stream with `File` > `Open dependent bitstream...`. The window cha
 | Part | Content |
 |---|---|
 | Toolbar | `unlink` / `Sync` (follow the other stream), `Offset` with `-`, `+` and `Reset`, a match badge (`PtsExact High`), the layout switch `Side-by-Side` / `Split`, the `Show Diff` checkbox, `Temperature`, `Find First Diff`, `Export Diff Bundle` |
-| Stream panels | `Stream A` and `Stream B`, each with its size and frame count (`320x240 • 12 frames`), its own navigation buttons and frame box, and a badge with the frame number, type and size (`A: 1 / 12`, `I`, `3.7 KB`) |
+| Stream panels | `Stream A` and `Stream B`, each with its size and frame count (`320x240 • 12 frames`), its own navigation buttons and frame box, and a badge with the frame number, type and size (`A: 0 / 12`, `I`, `3.7 KB`; 0-based like every other panel) |
 | Diff panel | `Temperature Map (real diff heatmap)` with `min`/`max` and a `Low` to `High` scale. Identical streams give `min: 0.0  max: 0.0` |
 | Bottom line | `Gap: 0 frames`, `Offset: 0` and a confidence badge (`High`); an `EXACT` badge when the two streams match exactly |
 
