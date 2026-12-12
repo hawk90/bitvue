@@ -4,6 +4,12 @@
 //! decoded: a parse that failed (or stopped part-way) still produced a grid, padded with invented
 //! "scaffold" cells, and nothing told the caller which cells were real. [`Provenance`] says what
 //! a frame's data is, and [`DecodeOutcome`] is the evidence it is derived from.
+//!
+//! The evidence is the bitstream's own: whether the decode got through every superblock and
+//! whether each tile ends as spec 8.2.4 requires. Nothing here compares the decode with a
+//! reference decoder, so [`Provenance::Verified`] is "spec-conformant end of tile", not "decoded
+//! like dav1d" (#871). The symbol-for-symbol dav1d comparisons are tests
+//! (`cu_parser/oracle_test.rs`), not something the app runs.
 
 use super::cu_parser::parse_coding_units_checked;
 use super::parser::ParsedFrame;
@@ -16,14 +22,17 @@ pub struct DecodeOutcome {
     /// Superblocks decoded before the first error (decoding stops there: after an error the
     /// decoder's position is meaningless, so later superblocks would only be noise).
     pub superblocks_decoded: u32,
-    /// Whether the data ends where the decoded symbols say it should
-    /// ([`crate::symbol::ArithmeticDecoder::padding_is_conformant`]), judged wherever decoding
-    /// stopped. Only means something together with a complete decode.
+    /// Whether every tile's data ends where its decoded symbols say it should
+    /// ([`crate::symbol::ArithmeticDecoder::padding_is_conformant`], the spec 8.2.4 padding and
+    /// trailing-bit rule), judged wherever decoding stopped. Only means something together with a
+    /// complete decode.
     pub padding_conformant: bool,
 }
 
 impl DecodeOutcome {
-    /// Every superblock decoded and the tile ends exactly where it should.
+    /// Every superblock decoded and every tile ends where spec 8.2.4 says it must. That is all
+    /// the spec offers to check a decode against without a reference decoder; see
+    /// [`Provenance::Verified`] for what it does not catch.
     pub fn is_verified(&self) -> bool {
         self.superblocks_total > 0
             && self.superblocks_decoded == self.superblocks_total
@@ -34,12 +43,25 @@ impl DecodeOutcome {
 /// What a frame's analysis data is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Provenance {
-    /// Decoded, and the tile's padding is where the decoded symbols put it. A desynchronised
-    /// decode almost never ends up there, so this is strong evidence the syntax was read
-    /// correctly -- not proof that every derived value (an MV, say) is right.
+    /// Every superblock decoded, and every tile ends where spec 8.2.4 says it must: after the
+    /// last symbol, a single `1` bit at the position the decoded symbols put it, then only `0`
+    /// bits. That is what this guarantees, and all it guarantees. It is not a comparison with a
+    /// reference decoder, and it cannot catch every desync:
+    ///
+    /// - A decode that reads one wrong symbol usually reads different bits from there on, so it
+    ///   ends in the wrong place and is caught; the more symbols follow the fault, the surer.
+    /// - On a small tile (a few bytes, tens of symbols: the all-skip inter frames of a static
+    ///   clip) it often is not. A symbol read with the wrong alphabet or CDF that decodes to the
+    ///   same value with the same renormalisation consumes the same bits, and the tile still ends
+    ///   in the right place. The #866 bug (`motion_mode` read where dav1d reads `use_obmc`) did
+    ///   exactly that on 2-3 byte tiles and stayed `Verified`
+    ///   (`cu_parser::oracle_test::verified_does_not_see_the_866_desync`).
+    /// - A wrong value that does not change which bits are read (a mis-ordered MV candidate, say)
+    ///   is never caught, whatever the tile size, and neither is a fault in the last few symbols.
     Verified,
-    /// Decoded, but the decode stopped early or the tile does not end where it should: the data
-    /// is probably wrong somewhere, and nothing says where.
+    /// Decoded, but the decode stopped early or a tile does not end where spec 8.2.4 says it must.
+    /// Unlike [`Provenance::Verified`] this is definite: the decode went wrong somewhere (or the
+    /// stream is damaged), and nothing says where.
     Unverified,
     /// Nothing was decoded (no tile data, or the tile could not be parsed at all). Whatever
     /// grid exists for such a frame is invented, not an approximation of the frame.

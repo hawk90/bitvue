@@ -47,7 +47,10 @@ mod interp_filter;
 mod intra;
 mod intrabc;
 mod is_inter;
+#[cfg(not(test))]
 mod motion_mode;
+#[cfg(test)]
+pub(crate) mod motion_mode;
 mod palette;
 mod ref_frames;
 mod residual;

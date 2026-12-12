@@ -363,6 +363,10 @@ describe("StatusBar analysis notice", () => {
     const notice = screen.getByRole("status");
     expect(notice).toHaveTextContent("Analysis unverified");
     expect(notice.getAttribute("title")).toMatch(/incomplete or wrong/);
+    // #871: the check behind it is the spec's end-of-tile rule, not a reference decoder.
+    expect(notice.getAttribute("title")).toMatch(
+      /where the AV1 spec says it must/,
+    );
   });
 
   it("says there is no analysis data for a scaffold frame", () => {

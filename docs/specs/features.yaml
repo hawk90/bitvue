@@ -1,7 +1,7 @@
 # Bitvue feature/requirement registry — single source of truth for feature status & parity.
 # Edit items in place; never renumber ids. See docs/specs/README.md.
 schema: 1
-updated: '2026-11-28'
+updated: '2026-12-12'
 sources:
   - docs/DEVELOPMENT_PHASES.md
   - docs/VQA_PARITY_SPEC_V3.md
@@ -647,9 +647,15 @@ items:
       - crates/bitvue-av1-codec/src/tile/coding_unit.rs
       - crates/bitvue-av1-codec/src/overlay_extraction/cu_parser.rs::real_fixture_every_frame_parses_coding_units_without_panicking_or_erroring
       - crates/bitvue-av1-codec/src/overlay_extraction/cu_parser.rs::real_fixture_compound_drl_wiring_parses_cleanly
+      - crates/bitvue-av1-codec/src/overlay_extraction/cu_parser/oracle_test.rs::the_tool_fixture_clips_decode_symbol_for_symbol_like_dav1d
+      - crates/bitvue-av1-codec/src/overlay_extraction/cu_parser/oracle_test.rs::verified_does_not_see_the_866_desync
+      - crates/bitvue-av1-codec/tests/tool_fixtures.rs::frames
     source:
       - DEVELOPMENT_PHASES.md §Phase 4 엔트로피 디코더 재작성 log (2026-08-11..19)
-    notes: Summarises the dated rewrite log; history moves to docs/history/development-log.md.
+    notes: 'Summarises the dated rewrite log; history moves to docs/history/development-log.md. | Correctness evidence is the
+      dav1d symbol-trace tests (oracle_test.rs), not Provenance::Verified: that is the spec 8.2.4 end-of-tile check and
+      passes small-tile desyncs (#866 on 2-3 byte tiles stays Verified, #871). tool_fixtures judges on the sidecar
+      StreamAnalyzer path since #871.'
   - id: CODEC-027
     title: AV1 temporal MV candidates in production parse path
     area: codec
@@ -2489,10 +2495,14 @@ items:
       - crates/bitvue-sidecar/src/request_dispatch.rs:299
       - frontend/services/bridge/frameAnalysis.ts::getFrameAnalysis
       - frontend/components/panels/YuvViewerPanel/index.tsx:285
+      - crates/bitvue-av1-codec/src/overlay_extraction/provenance.rs::Verified
+      - frontend/components/panels/YuvViewerPanel/StatusBar.tsx::ANALYSIS_NOTICES
     source:
       - DEVELOPMENT_PHASES.md §get_frame_analysis 구현
     notes: 'Item is AV1-scoped: get_frame_analysis returns qp/mv/partition/prediction/transform/energy grids and YuvViewerPanel
-      merges them into frames for the overlays. QP grid has no AV1 visual mode (OVL-002); non-AV1 grids tracked in OVL-018/INFRA-408.'
+      merges them into frames for the overlays. QP grid has no AV1 visual mode (OVL-002); non-AV1 grids tracked in OVL-018/INFRA-408.
+      | provenance verified = every superblock decoded + spec 8.2.4 tile padding, not a reference-decoder match (#871);
+      unverified/scaffold get a status-bar notice, verified none. Reference-decoder grade tracked in #917.'
   - id: OVL-043
     title: AV1 coding-tool features view (get_av1_features — CDEF/LR/film grain/superres)
     area: overlay

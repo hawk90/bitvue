@@ -2,18 +2,27 @@
 //! skip mode, palette and the `allow_intrabc` frame flag. Generated for this repo from synthetic
 //! sources (commands in `test_data/README.md`).
 //!
-//! The strongest check here is `Provenance::Verified`: every superblock of the tile decoded and the
-//! tile ends exactly where the decoded symbols put it, which a desynchronised symbol decoder
-//! essentially never does. The listed frames are verified, so the tool's syntax elements are read in
-//! step with the encoder's. Frames not listed are not checked (inter frames in general are not
-//! verified yet); the per-clip digests only pin that nothing changes silently.
+//! Frames are analysed the way the sidecar analyses them ([`StreamAnalyzer`]: decode order, each
+//! tile starting from its primary reference frame's saved CDFs, temporal MV candidates from the
+//! frames before it), so `Provenance` here is what the app shows for the same frame (#871).
+//!
+//! `Provenance::Verified` only says every superblock decoded and every tile ends where spec 8.2.4
+//! says it must (padding/trailing bits). It is not a comparison with a reference decoder: a decode
+//! that went wrong can still end there, and on these clips' 2-3 byte inter tiles it does -- with
+//! the #866 bug put back, every frame listed below stays `Verified`
+//! (`oracle_test::verified_does_not_see_the_866_desync`). What pins the syntax to the encoder's is
+//! the symbol-for-symbol dav1d comparison of every frame of every clip here
+//! (`oracle_test::the_tool_fixture_clips_decode_symbol_for_symbol_like_dav1d` and
+//! `the_lossless_tiled_and_skip_mode_palette_clips_decode_symbol_for_symbol_like_dav1d`); these
+//! tests pin what each tool produced and the per-clip digests pin that nothing changes silently.
 //!
 //! To re-record the digests after an intended parsing change, run with `GOLDEN_PRINT=1`.
 
-use bitvue_av1_codec::frame_header_full::RefFrameState;
+use std::sync::Arc;
+
 use bitvue_av1_codec::obu::{ObuIterator, ObuType};
 use bitvue_av1_codec::overlay_extraction::{
-    frame_provenance, parse_all_coding_units, ParsedFrame, Provenance,
+    frame_provenance, ParsedFrame, Provenance, StreamAnalyzer,
 };
 use bitvue_av1_codec::parse_ivf_frames;
 use bitvue_av1_codec::tile::CodingUnit;
@@ -30,35 +39,24 @@ const LOSSLESS_TESTSRC2: &[u8] =
 const DECODER_MODEL: &[u8] = include_bytes!("../../../test_data/av1_aomenc_decoder_model.ivf");
 
 struct Frame {
-    parsed: ParsedFrame,
+    parsed: Arc<ParsedFrame>,
     units: Vec<CodingUnit>,
     provenance: Provenance,
 }
 
-/// Every frame of an IVF clip, parsed with the reference state threaded from the frames before it.
+/// Every frame (IVF packet) of a clip, from [`StreamAnalyzer`] like the sidecar. Each one must
+/// carry its stream-state decode: without it, `frame_provenance` would fall back to decoding the
+/// tile on its own (default CDFs, no temporal MVs), which is not what the app shows.
 fn frames(ivf: &[u8]) -> Vec<Frame> {
-    let (_header, packets) = parse_ivf_frames(ivf).unwrap();
-    let seq = packets
-        .iter()
-        .find_map(|p| {
-            let mut obus = ObuIterator::new(&p.data);
-            while let Some(Ok(found)) = obus.next_obu_with_offset() {
-                if found.obu.header.obu_type == ObuType::SequenceHeader {
-                    return Some(p.data[found.offset..found.offset + found.consumed].to_vec());
-                }
-            }
-            None
-        })
-        .expect("the clip has a sequence header");
-    let mut state = RefFrameState::new();
-    packets
-        .iter()
-        .map(|p| {
-            let data = [seq.as_slice(), p.data.as_slice()].concat();
-            let parsed = ParsedFrame::parse_with_ref_state(&data, &mut state).unwrap();
-            let units = parse_all_coding_units(&parsed)
-                .map(|u| u.to_vec())
-                .unwrap_or_default();
+    let mut analyzer = StreamAnalyzer::new(ivf).unwrap();
+    (0..analyzer.frame_count())
+        .map(|i| {
+            let parsed = analyzer.analyze(i).unwrap();
+            let decoded = parsed
+                .decoded
+                .as_ref()
+                .unwrap_or_else(|| panic!("packet {i} was not decoded with the stream's state"));
+            let units = decoded.units.to_vec();
             let provenance = frame_provenance(&parsed);
             Frame {
                 parsed,
@@ -106,15 +104,11 @@ fn verified(frames: &[Frame]) -> Vec<usize> {
 /// aomenc `--aq-mode=1`: segmentation on every frame; the key frame has blocks in segments other
 /// than 0 (read through `segment_id` with its predicted-id context) and 63 palette blocks.
 #[test]
-fn segmentation_and_palette_are_decoded_in_step_on_the_verified_frames() {
+fn segmentation_and_palette_are_decoded_in_step() {
     let f = frames(SEGMENTATION_PALETTE);
     assert_eq!(f.len(), 8);
     assert!(f.iter().all(|f| f.parsed.segmentation.enabled));
-    assert_eq!(
-        verified(&f),
-        vec![0, 1],
-        "key frame and the first inter frame"
-    );
+    assert_eq!(verified(&f), (0..8).collect::<Vec<_>>());
 
     let key_units = &f[0].units;
     let in_segments = key_units.iter().filter(|u| u.segment_id != 0).count();
@@ -128,16 +122,16 @@ fn segmentation_and_palette_are_decoded_in_step_on_the_verified_frames() {
         f[1].units.iter().filter(|u| u.palette.y_size > 0).count(),
         4
     );
-    check_digest("segmentation_palette", &f, 5348272398597928467);
+    check_digest("segmentation_palette", &f, 14977460581453901096);
 }
 
-/// aomenc `--tune-content=screen` on a tiled pattern: palette blocks on the key frame, and a
-/// verified inter frame (frame 4) with `skip_mode_present` whose four blocks use skip mode.
+/// aomenc `--tune-content=screen` on a tiled pattern: palette blocks on the key frame, and an
+/// inter frame (frame 4) with `skip_mode_present` whose four blocks use skip mode.
 #[test]
-fn skip_mode_is_decoded_in_step_on_a_verified_inter_frame() {
+fn skip_mode_is_decoded_in_step() {
     let f = frames(SKIPMODE_PALETTE);
     assert_eq!(f.len(), 8);
-    assert_eq!(verified(&f), vec![0, 1, 4]);
+    assert_eq!(verified(&f), (0..8).collect::<Vec<_>>());
     assert_eq!(
         f[0].units.iter().filter(|u| u.palette.y_size > 0).count(),
         8
@@ -157,32 +151,33 @@ fn skip_mode_is_decoded_in_step_on_a_verified_inter_frame() {
             .collect::<Vec<_>>(),
         vec![4]
     );
-    // #866: frames 1-3 and 5-7 read `use_obmc` (integer MVs) where they read `motion_mode`.
-    check_digest("skipmode_palette", &f, 13253745462505197382);
+    // #866: frames 1-3 and 5-7 read `use_obmc` (integer MVs) where they used to read
+    // `motion_mode`. Those frames were `Verified` before the fix too: only the dav1d comparison
+    // in `oracle_test` tells the two apart.
+    check_digest("skipmode_palette", &f, 12202500026739096157);
 }
 
 /// SVT-AV1 `--scm 1 --enable-intrabc 1`: the key frame sets `allow_intrabc` (so `use_intrabc` is
-/// read for every block and the loop filters, cdef and loop restoration are off) and is verified.
-/// No block of this clip uses intra block copy; `INTRABC_GLYPHS` below has the ones that do.
+/// read for every block and the loop filters, cdef and loop restoration are off). No block of this
+/// clip uses intra block copy; `INTRABC_GLYPHS` below has the ones that do.
 #[test]
 fn a_frame_that_allows_intrabc_is_decoded_in_step() {
     let f = frames(INTRABC_ALLOWED);
     assert_eq!(f.len(), 3);
     assert!(f[0].parsed.allow_intrabc);
     assert!(f[1..].iter().all(|f| !f.parsed.allow_intrabc));
-    assert_eq!(verified(&f), vec![0]);
+    assert_eq!(verified(&f), vec![0, 1, 2]);
     assert!(f[0].units.iter().all(|u| !u.use_intrabc));
     assert_eq!(
         f[0].units.iter().filter(|u| u.palette.y_size > 0).count(),
         5
     );
-    check_digest("intrabc_allowed", &f, 15559747495860676135);
+    check_digest("intrabc_allowed", &f, 17855103598123854935);
 }
 
 /// aomenc `--tune-content=screen` on a synthetic text page (a handful of 8x8 glyphs repeated on a flat
 /// background): both key frames pick intra block copy for most blocks (231 of 243). Each block's
-/// displacement vector is read through the intrabc reference stack and clipped to the decoded area,
-/// and the frames are verified, so those reads are in step with the encoder's.
+/// displacement vector is read through the intrabc reference stack and clipped to the decoded area.
 #[test]
 fn blocks_that_copy_from_the_decoded_area_are_read_in_step() {
     let f = frames(INTRABC_GLYPHS);
@@ -217,7 +212,7 @@ fn blocks_that_copy_from_the_decoded_area_are_read_in_step() {
 /// to be read as one large transform block per 64x64 luma chunk instead of 4x4 blocks, which
 /// desynchronised the tile decode of every such frame (#388: key frames stopped after 0 to 3 of 4
 /// superblocks). Every frame of both clips, inter frames included, decodes completely and ends
-/// where its symbols say it does.
+/// where its symbols say it does. (`lossless_tiled`'s inter frames did so with #866 in place too.)
 #[test]
 fn lossless_frames_are_decoded_in_step() {
     for (name, ivf, golden) in [
@@ -280,7 +275,7 @@ bitvue_test_alloc::install!();
 const DELTA_LF: &[u8] = include_bytes!("../../../test_data/av1_aomenc_delta_lf.ivf");
 
 /// aomenc `--deltaq-mode=1 --delta-lf-mode=1` (#591): the key frame signals `delta_lf_present` with
-/// `delta_lf_res = 1` and is `Verified`, so the `delta_lf` symbols are read in step. Blocks carry
+/// `delta_lf_res = 1`. Blocks carry
 /// the accumulated `DeltaLF` (each step is shifted left by `res = 1`, so every value is even),
 /// `delta_lf_multi` is off (aomenc never sets it) so only component 0 is used, and frames that do
 /// not signal `delta_lf_present` keep zeros.
@@ -288,7 +283,7 @@ const DELTA_LF: &[u8] = include_bytes!("../../../test_data/av1_aomenc_delta_lf.i
 fn delta_lf_values_are_kept_per_block() {
     let f = frames(DELTA_LF);
     assert_eq!(f.len(), 6);
-    assert_eq!(verified(&f).first(), Some(&0));
+    assert_eq!(verified(&f), (0..6).collect::<Vec<_>>());
 
     let key = &f[0];
     assert!(key.parsed.delta_lf_present);
