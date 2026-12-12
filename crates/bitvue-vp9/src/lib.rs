@@ -35,8 +35,9 @@ pub use bitreader::BitReader;
 pub use bool_decoder::{Vp9BoolDecoder, BIASED_SEG_TREE_PROBS, DEFAULT_SEG_TREE_PROBS};
 pub use error::{Result, Vp9Error};
 pub use frame_header::{
-    parse_frame_header, ColorSpace, FrameHeader, FrameType, InterpolationFilter, LoopFilter,
-    Quantization, RefFrame, SegmentFeature, Segmentation,
+    parse_frame_header, parse_frame_header_with_state, ColorSpace, FrameHeader, FrameType,
+    InterpolationFilter, LoopFilter, Quantization, RefFrame, SegmentFeature, Segmentation,
+    Vp9HeaderState,
 };
 pub use frames::{
     extract_frame_at_index, extract_vp9_frames, vp9_frame_to_unit_node, vp9_frames_to_unit_nodes,
@@ -117,8 +118,16 @@ impl Vp9Stream {
     }
 }
 
-/// Parse VP9 bitstream (single frame or superframe).
+/// Parse VP9 bitstream (single frame or superframe) without stream state.
+///
+/// Frames of a superframe see each other's reference updates; sizes from earlier packets are
+/// unknown (see [`parse_frame_header`]). Use [`parse_vp9_with_state`] for a stream.
 pub fn parse_vp9(data: &[u8]) -> Result<Vp9Stream> {
+    parse_vp9_with_state(data, &mut Vp9HeaderState::default())
+}
+
+/// Parse one packet (single frame or superframe), reading and updating `state` in frame order.
+pub fn parse_vp9_with_state(data: &[u8], state: &mut Vp9HeaderState) -> Result<Vp9Stream> {
     // Parse superframe index
     let superframe_index = parse_superframe_index(data)?;
 
@@ -130,7 +139,7 @@ pub fn parse_vp9(data: &[u8]) -> Result<Vp9Stream> {
     let mut frame_payloads: Vec<Vec<u8>> = Vec::with_capacity(frame_data.len());
 
     for (i, frame_bytes) in frame_data.iter().enumerate() {
-        match frame_header::parse_frame_header(frame_bytes) {
+        match frame_header::parse_frame_header_with_state(frame_bytes, state) {
             Ok(header) => {
                 frame_payloads.push(frame_bytes.to_vec());
                 frames.push(header);
