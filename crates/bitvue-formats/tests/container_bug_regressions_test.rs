@@ -285,4 +285,43 @@ fn track_choice_is_unchanged_by_holding_one_track() {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// #889: no limit on the input length
+// ---------------------------------------------------------------------------------------------
+
+/// The caller already holds the whole file and the samples come back as slices of it, so its
+/// length is not an allocation to refuse. A 60 MiB file with its `moov` at the end (not
+/// "faststart"), its one sample at the end of a large `mdat`: parsed and extracted, as is an
+/// all-zero input one byte over the old 50 MiB limit.
+#[test]
+fn mp4_larger_than_50_mib_is_parsed() {
+    let filler = 60 << 20;
+    let sample = b"\x12\x00\x0a\x0b\x00\x00\x00\x24";
+    let ftyp = bx(b"ftyp", b"isom\0\0\0\0isomav01");
+    let mut file = ftyp.clone();
+    file.extend_from_slice(&((8 + filler + sample.len()) as u32).to_be_bytes());
+    file.extend_from_slice(b"mdat");
+    file.resize(file.len() + filler, 0);
+    let offset = file.len() as u32;
+    file.extend_from_slice(sample);
+    file.extend_from_slice(&movie_with_stbl(&[
+        stsd(b"av01"),
+        stsz(&[sample.len() as u32]),
+        stco(&[offset]),
+        stsc(&[(1, 1)]),
+    ]));
+    assert!(file.len() > 60 << 20);
+
+    let info = mp4::parse_mp4(&file).unwrap();
+    assert_eq!(info.sample_offsets, [offset as u64]);
+    let samples = mp4::extract_av1_samples(&file).unwrap();
+    assert_eq!(samples.len(), 1);
+    assert_eq!(samples[0].as_ref(), sample);
+    drop(samples);
+    drop(file);
+
+    let zeros = vec![0u8; (50 << 20) + 1];
+    assert_eq!(mp4::parse_mp4(&zeros).unwrap().sample_count, 0);
+}
+
 bitvue_test_alloc::install!();

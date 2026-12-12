@@ -7,7 +7,6 @@
 //! - ISO/IEC 14496-12 (ISO Base Media File Format)
 //! - AV1 Codec ISO Media File Format Binding
 
-use crate::resource_budget::ResourceBudget;
 use bitvue_engine::BitvueError;
 use std::borrow::Cow;
 use std::io::{Cursor, Read, Seek, SeekFrom};
@@ -335,14 +334,8 @@ pub fn parse_mp4(data: &[u8]) -> Result<Mp4Info, BitvueError> {
         return Err(BitvueError::InvalidData("Empty MP4 data".to_string()));
     }
 
-    // Check data size against resource budget
-    let budget = ResourceBudget::new();
-    if let Err(e) = budget.check_allocation(data.len() as u64) {
-        return Err(BitvueError::InvalidData(format!(
-            "MP4 file too large: {}",
-            e
-        )));
-    }
+    // No limit on `data.len()`: the caller already holds the file, and samples come back as slices
+    // of it. What parsing allocates is bounded per sample table instead (#888, #889).
 
     let mut cursor = Cursor::new(data);
     let mut info = Mp4Info::default();

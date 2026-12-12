@@ -135,19 +135,6 @@ fn mkv_unknown_size_below_segment_level_is_rejected() {
 // mp4.rs
 // ---------------------------------------------------------------------------------------------
 
-/// `mp4.rs` `budget.check_allocation` failing: a file one byte over the single-allocation limit.
-/// Exactly at the limit is accepted (one size-0 box running to the end of the file).
-#[test]
-fn mp4_file_over_the_single_allocation_limit_is_rejected() {
-    let limit = ResourceBudget::max_single_allocation() as usize;
-    let mut data = vec![0u8; limit + 1];
-    let err = mp4::parse_mp4(&data).unwrap_err();
-    assert!(err.to_string().contains("MP4 file too large"), "{err}");
-    data.pop();
-    let info = mp4::parse_mp4(&data).expect("at the limit");
-    assert_eq!(info.sample_count, 0);
-}
-
 /// `mp4.rs` `tkhd` version 1: creation/modification times are 64-bit, so `track_ID` sits 8 bytes
 /// later than in version 0.
 #[test]
