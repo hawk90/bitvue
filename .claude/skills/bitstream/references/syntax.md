@@ -221,8 +221,9 @@ The sidecar exposes these trees through `get_frame_syntax`; the CLI exposes them
 ## JPEG XS (ISO 21122) and VC-3/DNxHD
 
 - JPEG XS (`bitvue_jpegxs`):
-  - `scan_markers` finds the marker segments in `marker::markers`: `SOC` 0xFF10, `EOC` 0xFF11, `CAP`, `PIH`
-    0xFF51, `CDT`, `WGT`, `SLH`, `NLT`, `CWD`, and others.
-  - Other functions: `parse_pih`, `extract_jpegxs_frames`.
+  - `scan_markers` walks the header segments in `marker::markers` (ISO/IEC 21122-1): `SOC` 0xFF10, `EOC`
+    0xFF11, `PIH` 0xFF12, `CDT` 0xFF13, `WGT` 0xFF14, `COM` 0xFF15, `NLT` 0xFF16, `CWD` 0xFF17, `CTS` 0xFF18,
+    `CRG` 0xFF19, `SLH` 0xFF20, `CAP` 0xFF50. Slice data after the first SLH is skipped by PIH Lcod.
+  - Other functions: `parse_pih` (Wf/Hf are 16-bit), `parse_cdt`, `precinct_geometry`, `extract_jpegxs_frames`.
 - VC-3/DNxHD (`bitvue_vc3`): `scan_segments`, `parse_frame_header(data, offset)` (keyed on `DNXHD_MAGIC`,
   returns `CompId`), and `extract_vc3_frames`.

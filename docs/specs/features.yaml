@@ -381,10 +381,14 @@ items:
     acceptance:
       - JPEG XS markers, picture header, precinct structure parsed
       - Frames listed via CLI and desktop
-      - SOC/SLH/SLI/SLD/EOC markers scanned; bitvue decode lists JPEG XS frames
+      - ISO/IEC 21122-1 marker codes (SOC 0xFF10 .. SLH 0xFF20, CAP 0xFF50) and PIH/CDT layout; header segments
+        walked in order, slice data skipped by Lcod; bitvue decode lists JPEG XS frames
     evidence:
       - crates/bitvue-jpegxs/src/marker.rs::scan_markers
       - crates/bitvue-jpegxs/src/frames.rs::extract_jpegxs_frames
+      - 'crates/bitvue-jpegxs/tests/codestream_test.rs: SVT-JPEG-XS clips (4:2:2 10-bit, RGB with RCT) match SvtJpegxsDecApp
+        and ffprobe (#853; marker codes and PIH layout from FFmpeg jpegxs.h/jpegxs_parser.c and SVT-JPEG-XS ParseHeader.c,
+        the ISO text was not consulted)'
       - crates/bitvue-cli/src/commands/decode.rs::extract_jpegxs_frames
     competitors:
       vqa: 'yes'

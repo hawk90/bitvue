@@ -73,6 +73,8 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `avc_x264_34x18_422.h264`, `avc_x264_33x17_444.h264`, `avc_x264_34x18_420_10bit.h264` | FFmpeg 9.1 libx264 (x264 0.165), 3 frames of `testsrc2` scaled down, 4:2:2, odd-sized 4:4:4 and 10-bit 4:2:0: pictures the FFmpeg decoder converts to 4:2:0 8-bit, whose rows are padded (#844; `bitvue-decode/tests/ffmpeg_test.rs`) | commands below |
 | `vp9_libvpx_4160x16_tiles.ivf` | FFmpeg 9.1 libvpx-vp9 (libvpx 1.17.0), 4160x16, 2 frames of `testsrc2`, `-tile-columns 6`: `Sb64Cols` 65 gives `minLog2TileCols` 1 and `maxLog2TileCols` 4, so `tile_cols_log2` 4 is three increment bits and no terminating 0 (#848; `bitvue-vp9` `header_oracle_test.rs`) | commands below |
 | `vp9_libvpx_576x32_resize.ivf` | libvpx 1.17.0 through `scripts/vp9_resize_enc.c`, 6 frames of `testsrc2`, no hidden frames: 3 at 576x32 (`tile_cols_log2` 1), then `vpx_codec_enc_config_set` to 288x16, which the 4th frame (inter) codes with `found_ref` 0 0 0 and the 5th and 6th take from slot 0 (`found_ref[0]` 1) (#849; `bitvue-vp9` `header_oracle_test.rs`) | commands below |
+| `jpegxs_svt_64x32_422_10bit.jxs` | SVT-JPEG-XS 0.11 (`ee54e70`), 2 codestreams of `testsrc2`, 64x32 4:2:2 10-bit, 3 bpp: Ppih 0x4A44, Nlx 5, Nly 2, Hsl 4, Lcod 768 (#853; `bitvue-jpegxs` `codestream_test.rs`) | commands below |
+| `jpegxs_svt_70x38_rgb_rct.jxs` | SVT-JPEG-XS 0.11, 1 codestream of `testsrc2`, 70x38 RGB 8-bit, 4 bpp, `--color-transform 1` (Cpih 1, RCT), Nlx 3, Nly 1, odd size (#853) | commands below |
 | `av1_test.ivf` | AV1, 320x240, 25 fps, 250 frames | command not recorded |
 | `avc_test.h264`, `hevc_test.hevc`, `vp9_test.ivf` | 320x240 | x264 / x265 / libvpx; content and command not recorded |
 
@@ -305,6 +307,24 @@ cc -O2 -o vp9_resize_enc ../scripts/vp9_resize_enc.c $(pkg-config --cflags --lib
 ffmpeg -f lavfi -i "testsrc2=size=576x32:rate=30" -frames:v 3 -pix_fmt yuv420p a.yuv
 ffmpeg -f lavfi -i "testsrc2=size=288x16:rate=30" -frames:v 3 -pix_fmt yuv420p b.yuv
 ./vp9_resize_enc 576 32 a.yuv 3 288 16 b.yuv 3 vp9_libvpx_576x32_resize.ivf 1   # last arg: VP9E_SET_TILE_COLUMNS
+```
+
+`jpegxs_svt_*.jxs` (FFmpeg 9.1, SVT-JPEG-XS built from github.com/OpenVisualCloud/SVT-JPEG-XS `ee54e70`,
+`cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build`). Expected values in `codestream_test.rs`
+are `SvtJpegxsDecApp -i <clip> -o /dev/null -v 3` and `ffprobe -show_entries stream=width,height:packet=pos,size`.
+
+```bash
+# jpegxs_svt_64x32_422_10bit.jxs  sha256 d857e48eb9bca86eef5be67645869b1c973f5627b41999f2118586439c6a4768
+ffmpeg -f lavfi -i "testsrc2=size=64x32:rate=30" -frames:v 2 -pix_fmt yuv422p10le -f rawvideo a.yuv
+SvtJpegxsEncApp -i a.yuv -w 64 -h 32 --colour-format yuv422 --input-depth 10 --bpp 3 -n 2 \
+  -b jpegxs_svt_64x32_422_10bit.jxs
+
+# jpegxs_svt_70x38_rgb_rct.jxs  sha256 375c471bce0d4aa34e9ff9fceaaf858101ac302520f8c3081548b801d8d5ab02
+# FFmpeg gbrp planes are G, B, R; --colour-format rgb wants R, G, B.
+ffmpeg -f lavfi -i "testsrc2=size=70x38:rate=30" -frames:v 1 -pix_fmt gbrp -f rawvideo g.rgb
+python3 -c "d=open('g.rgb','rb').read(); n=70*38; open('c.rgb','wb').write(d[2*n:]+d[:2*n])"
+SvtJpegxsEncApp -i c.rgb -w 70 -h 38 --colour-format rgb --input-depth 8 --bpp 4 -n 1 --color-transform 1 \
+  --decomp_v 1 --decomp_h 3 --slice-height 8 -b jpegxs_svt_70x38_rgb_rct.jxs
 ```
 
 The dav1d digests in `oracle_test.rs` come from a dav1d build whose `ctx_norm` in `src/msac.c` prints
