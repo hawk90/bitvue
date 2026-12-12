@@ -693,20 +693,18 @@ mod tests {
         assert_eq!(response.error.unwrap().code, WireErrorCode::NotFound);
     }
 
+    /// Identical A/B streams: the scan checks every aligned pair -- the key frame, the inter
+    /// frames after it and the last frame the decoder drains at end of stream -- and finds none
+    /// that differs. A prefix of the fixture, not all 250 frames: every pair is decoded from the
+    /// start of the stream, so the scan costs O(n^2) decodes (#827).
     #[test]
     fn find_first_diff_frame_ab_identical_streams_finds_no_diff() {
+        const FRAMES: usize = 10;
         let core = Core::new();
-        open_and_index_real_fixture_as_both_streams(&core);
         let compare_state = fresh_compare_state();
-        create_compare_workspace(
-            &core,
-            &compare_state,
-            &Request {
-                id: 540,
-                method: "create_compare_workspace".to_string(),
-                params: serde_json::json!({}),
-            },
-        );
+        let stream = first_frames(FRAMES);
+        let summary = workspace_of(&core, &compare_state, &stream, &stream);
+        assert_eq!(summary["total_frames"], FRAMES);
 
         let response = find_first_diff_frame(
             &core,
@@ -724,7 +722,7 @@ mod tests {
             result["frame_index"].is_null(),
             "identical A/B streams must report no diff frame: {result:?}"
         );
-        assert_eq!(result["total_checked"], 250);
+        assert_eq!(result["total_checked"], FRAMES);
     }
 
     #[test]

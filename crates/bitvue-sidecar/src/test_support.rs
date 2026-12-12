@@ -117,6 +117,13 @@ pub(crate) fn ivf_of_chunks(chunks: &[&[u8]]) -> Vec<u8> {
     out
 }
 
+/// The fixture's first `n` packets as an IVF of their own, pts 0..n.
+pub(crate) fn fixture_first_packets(n: usize) -> Vec<u8> {
+    let (_hdr, frames) = bitvue_av1_codec::ivf::parse_ivf_frames(AV1_IVF_FIXTURE).unwrap();
+    let chunks: Vec<&[u8]> = frames[..n].iter().map(|f| f.data.as_slice()).collect();
+    ivf_of_chunks(&chunks)
+}
+
 /// A temporal delimiter and a `show_existing_frame` header showing reference slot 0.
 pub(crate) const SHOW_EXISTING_SLOT_0: &[u8] = &[0x12, 0x00, 0x1A, 0x01, 0x80];
 
