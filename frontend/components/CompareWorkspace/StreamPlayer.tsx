@@ -4,7 +4,7 @@
  * Displays a single video stream with frame navigation.
  */
 
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import {
   type FrameInfo,
   AlignmentQuality,
@@ -19,7 +19,10 @@ import {
 import { useBridgeQuery } from "../../hooks/useBridgeQuery";
 import { formatFramePosition } from "../../utils/frameNumber";
 import { isOffAlignment } from "../../utils/comparePair";
+import { useFitZoom } from "../../hooks/useFitZoom";
 import "./StreamPlayer.css";
+
+const NO_PAN = { x: 0, y: 0 };
 
 interface StreamPlayerProps {
   frames: FrameInfo[];
@@ -69,6 +72,20 @@ function StreamPlayer({
 
   const noop = useCallback(() => {}, []);
 
+  // Each compare player fits its picture to its own area, like the main player's default (#952):
+  // at a fixed 100% a third (diff) column at 900x600 left each player narrower than the picture
+  // and cut both sides (#969). The compare view has no zoom controls, so it always fits. The size
+  // fallback matches VideoCanvas's logical canvas size.
+  const canvasContainerRef = useRef<HTMLDivElement>(null);
+  const [zoom, setZoom] = useState(1);
+  useFitZoom({
+    containerRef: canvasContainerRef,
+    frameWidth: yuvFrame?.width ?? 640,
+    frameHeight: yuvFrame?.height ?? 360,
+    active: currentFrameData !== null,
+    onFit: setZoom,
+  });
+
   return (
     <div className={`stream-player stream-${streamLabel.toLowerCase()}`}>
       {/* Frame display */}
@@ -79,13 +96,14 @@ function StreamPlayer({
             currentFrameIndex={currentFrame}
             currentFrame={currentFrameData}
             currentMode="overview"
-            zoom={1}
-            pan={{ x: 0, y: 0 }}
+            zoom={zoom}
+            pan={NO_PAN}
             onWheel={noop}
             onMouseDown={noop}
             onMouseMove={noop}
             onMouseUp={noop}
             isDragging={false}
+            containerRef={canvasContainerRef}
             yuvData={yuvFrame ?? undefined}
           />
         ) : (

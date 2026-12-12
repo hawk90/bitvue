@@ -73,6 +73,33 @@ describe("player toolbar never pushes controls off-screen (#708)", () => {
   });
 });
 
+describe("A/B compare at the minimum window (#969)", () => {
+  const WS = "components/CompareWorkspace/CompareWorkspace.css";
+  const CTRL = "components/CompareWorkspace/CompareControls.css";
+  const SP = "components/CompareWorkspace/StreamPlayer.css";
+
+  it("the toolbar and each of its groups wrap instead of running off-screen", () => {
+    for (const [path, sel] of [
+      [WS, ".compare-header"],
+      [WS, ".compare-actions"],
+      [CTRL, ".compare-controls"],
+      [SP, ".stream-player .player-controls"],
+    ]) {
+      const r = rule(path, sel);
+      expect(r["flex-wrap"], sel).toBe("wrap");
+      expect(r.overflow ?? "visible", sel).toBe("visible");
+    }
+    expect(rule(WS, ".compare-actions > button")["white-space"]).toBe("nowrap");
+  });
+
+  it("the canvas box fills the player area, so the fit zoom measures the whole area", () => {
+    const vp = rule(SP, ".stream-player .player-viewport");
+    expect(vp["align-items"]).toBe("stretch");
+    expect(vp["min-height"]).toBe("0");
+    expect(vp.overflow).toBe("hidden");
+  });
+});
+
 describe("Syntax Detail tab row in a narrow sidebar (#709)", () => {
   const CSS = "components/panels/SyntaxDetailPanel.css";
 

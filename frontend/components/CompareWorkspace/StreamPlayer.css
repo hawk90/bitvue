@@ -9,18 +9,21 @@
   background: var(--bg-primary);
 }
 
-/* Viewport */
-.player-viewport {
+/* Viewport. The canvas box fills it (stretch, not center) so the fit zoom measures the whole
+   player area, not a box the picture's own height (#969). */
+.stream-player .player-viewport {
   position: relative;
   flex: 1;
+  min-height: 0;
   display: flex;
-  align-items: center;
+  align-items: stretch;
   justify-content: center;
   background: var(--bg-tertiary);
   overflow: hidden;
 }
 
-.player-placeholder {
+.stream-player .player-placeholder {
+  flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -90,9 +93,12 @@
   font-family: monospace;
 }
 
-/* Controls */
-.player-controls {
+/* Controls. The navigation groups wrap in a narrow player instead of running past its left
+   edge (#969, three columns at 900x600). */
+.stream-player .player-controls {
   display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
   align-items: center;
   justify-content: center;
   padding: 8px;

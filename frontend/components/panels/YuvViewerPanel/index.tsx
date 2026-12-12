@@ -35,7 +35,7 @@ import { createLogger } from "../../../utils/logger";
 import { useCanvasInteraction } from "../../../hooks/useCanvasInteraction";
 import { useAv1Features } from "../../../hooks/useAv1Features";
 import { ZOOM, TIMING } from "../../../constants/ui";
-import { computeFitZoom } from "../../../utils/fitZoom";
+import { useFitZoom } from "../../../hooks/useFitZoom";
 import { MENU_EVENTS } from "../../../../bitvue-desktop/electron/menuEvents";
 import { VideoCanvas } from "./VideoCanvas";
 import type { SpatialBlockRect } from "../../../utils/spatialBlockHitTest";
@@ -133,19 +133,25 @@ export const YuvViewerPanel = memo(function YuvViewerPanel({
   const logicalWidth = decodedFrame?.width ?? frameImage?.width ?? 640;
   const logicalHeight = decodedFrame?.height ?? frameImage?.height ?? 360;
 
-  const applyFit = useCallback(() => {
-    const container = canvasContainerRef.current;
-    if (!container) return;
-    const fitZoom = computeFitZoom(
-      { width: container.clientWidth, height: container.clientHeight },
-      { width: logicalWidth, height: logicalHeight },
-      ZOOM.MIN,
-      ZOOM.MAX,
-    );
-    if (fitZoom === null) return;
-    setZoom(fitZoom);
-    setPan({ x: 0, y: 0 });
-  }, [logicalWidth, logicalHeight, setZoom, setPan]);
+  const fitTo = useCallback(
+    (fitZoom: number) => {
+      setZoom(fitZoom);
+      setPan({ x: 0, y: 0 });
+    },
+    [setZoom, setPan],
+  );
+
+  // Fit mode: refit whenever the canvas area or the frame size changes. `currentMode` is the
+  // remount key because the analysis views (F5 etc.) unmount VideoCanvas and with it the
+  // container this observes; coming back mounts a new one.
+  const applyFit = useFitZoom({
+    containerRef: canvasContainerRef,
+    frameWidth: logicalWidth,
+    frameHeight: logicalHeight,
+    active: fitMode,
+    onFit: fitTo,
+    remountKey: currentMode,
+  });
 
   const zoomToFit = useCallback(() => {
     setFitMode(true);
@@ -187,19 +193,6 @@ export const YuvViewerPanel = memo(function YuvViewerPanel({
     },
     [canvasHandlers],
   );
-
-  // Fit mode: refit whenever the canvas area or the frame size changes. `currentMode` is a
-  // dependency because the analysis views (F5 etc.) unmount VideoCanvas and with it the
-  // container this observes; coming back mounts a new one.
-  useEffect(() => {
-    if (!fitMode) return;
-    applyFit();
-    const container = canvasContainerRef.current;
-    if (!container || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => applyFit());
-    observer.observe(container);
-    return () => observer.disconnect();
-  }, [fitMode, applyFit, currentMode]);
 
   // Playback state
   const [isPlaying, setIsPlaying] = useState(false);
