@@ -4,15 +4,20 @@ use super::TileContext;
 use crate::tile::context::tables::DAV1D_SKIP_CTX;
 
 impl TileContext {
-    /// `MiCols` in chroma 4x4 units (spec 8.3.2: `(MiCols + subX) >> subX`; 4:2:0 is the only
-    /// subsampling this tile decode handles).
+    /// The chroma planes' subsampling (`subsampling_x`, `subsampling_y`): the chroma context
+    /// arrays are indexed in chroma 4x4 units and clipped to the chroma frame extent.
+    pub fn set_chroma_subsampling(&mut self, subsampling_x: bool, subsampling_y: bool) {
+        self.chroma_ss = (u32::from(subsampling_x), u32::from(subsampling_y));
+    }
+
+    /// `MiCols` in chroma 4x4 units (spec 8.3.2: `(MiCols + subX) >> subX`).
     fn chroma_cols(&self) -> u32 {
-        self.mi_cols.saturating_add(1) >> 1
+        self.mi_cols.saturating_add(self.chroma_ss.0) >> self.chroma_ss.0
     }
 
     /// `MiRows` in chroma 4x4 units.
     fn chroma_rows(&self) -> u32 {
-        self.mi_rows.saturating_add(1) >> 1
+        self.mi_rows.saturating_add(self.chroma_ss.1) >> self.chroma_ss.1
     }
 
     /// `txb_skip` (all_zero) context index for one transform block at absolute 4x4 position

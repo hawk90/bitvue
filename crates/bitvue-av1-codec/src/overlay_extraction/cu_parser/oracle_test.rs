@@ -1385,3 +1385,196 @@ fn the_luma_only_film_grain_clip_has_the_film_grain_parameters_dav1d_reads() {
         ),
     );
 }
+
+/// The coding blocks of every frame of `ivf` in decode order (one entry per Frame OBU), each as
+/// `(x, y, width, height)` in luma samples, through the same stateful decode as
+/// [`decode_traces`].
+fn decode_leaves(ivf: &[u8]) -> Vec<Vec<(u32, u32, u32, u32)>> {
+    let (_hdr, frames) = crate::ivf::parse_ivf_frames(ivf).unwrap();
+    let seq_bytes = find_seq_header_bytes(&frames).expect("stream has a sequence header");
+    let seq = crate::parse_sequence_header(
+        &crate::obu::ObuIterator::new(&seq_bytes)
+            .next_obu_with_offset()
+            .unwrap()
+            .unwrap()
+            .obu
+            .payload,
+    )
+    .unwrap();
+    let mut state = crate::overlay_extraction::StreamDecodeState::new();
+    let mut leaves = Vec::new();
+    for chunk in &frames {
+        let units = crate::overlay_extraction::stream_state::frame_units(
+            &chunk.data,
+            seq.reduced_still_picture_header,
+        );
+        for unit in &units {
+            let obu_data = [seq_bytes.as_slice(), unit.as_slice()].concat();
+            let parsed = state.decode_next(&obu_data, &seq).unwrap();
+            let decoded = parsed.decoded.as_ref().expect("the frame has tile data");
+            leaves.push(
+                decoded
+                    .units
+                    .iter()
+                    .map(|cu| (cu.x, cu.y, cu.width, cu.height))
+                    .collect(),
+            );
+        }
+    }
+    leaves
+}
+
+/// `test_data/av1_aomenc_33x17_422.ivf` and `_444.ivf` (#864): the block tree of every frame is
+/// dav1d's. The oracle is the count and FNV-1a 64 of the `"{x} {y} {w} {h}\n"` lines of the
+/// blocks dav1d 1.5.5 decodes (`decode_b`, `--threads 1`), in decode order; the three layouts of
+/// the 33x17 clip happen to code the same tree. The parser read no chroma coefficients for a
+/// 4:2:2 or 4:4:4 block, so after the first coded block every later symbol was read from the
+/// wrong place: the key frame's second 16x16 came out unsplit (4:2:2) or split into 16x4s
+/// (4:4:4) where dav1d has four 8x8s.
+#[test]
+fn the_422_and_444_33x17_clips_have_dav1d_s_block_tree() {
+    const ORACLE: [(usize, u64); 3] = [
+        (13, 0x3d32_39f4_375f_fb0e),
+        (4, 0xa384_e91c_afb3_ed2d),
+        (1, 0xc9e5_e0ce_6406_eade),
+    ];
+    let clips: [(&str, &[u8]); 3] = [
+        (
+            "420",
+            include_bytes!("../../../../../test_data/av1_aomenc_33x17_420.ivf"),
+        ),
+        (
+            "422",
+            include_bytes!("../../../../../test_data/av1_aomenc_33x17_422.ivf"),
+        ),
+        (
+            "444",
+            include_bytes!("../../../../../test_data/av1_aomenc_33x17_444.ivf"),
+        ),
+    ];
+    for (name, clip) in clips {
+        let leaves = decode_leaves(clip);
+        assert_eq!(leaves.len(), ORACLE.len(), "{name}: frames");
+        for (frame, (blocks, &(count, digest))) in leaves.iter().zip(&ORACLE).enumerate() {
+            let mut hash = 0xcbf2_9ce4_8422_2325u64;
+            for (x, y, w, h) in blocks {
+                for byte in format!("{x} {y} {w} {h}\n").bytes() {
+                    hash ^= u64::from(byte);
+                    hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                }
+            }
+            assert_eq!(blocks.len(), count, "{name} frame {frame}: blocks");
+            assert_eq!(hash, digest, "{name} frame {frame}: block tree");
+        }
+    }
+}
+
+/// The 33x17 clips in 4:2:2 and 4:4:4 (#864) decode symbol for symbol like dav1d. A 4:2:2 8x8
+/// block has a 4x8 chroma block and transform, a 4:4:4 one an 8x8: the U and V coefficients come
+/// right after the luma ones, and were not read at all.
+#[test]
+fn the_422_and_444_33x17_clips_decode_symbol_for_symbol_like_dav1d() {
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_33x17_422.ivf"),
+        &[
+            (4_434, 0xedd0_966f_341f_c10d),
+            (42, 0xa270_205f_2564_5fc7),
+            (8, 0x4624_3bd0_45fb_e297),
+        ],
+    );
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_33x17_444.ivf"),
+        &[
+            (5_324, 0xc15c_dc89_8d9e_60ed),
+            (42, 0xa270_205f_2564_5fc7),
+            (8, 0x4624_3bd0_45fb_e297),
+        ],
+    );
+}
+
+/// `test_data/av1_aomenc_72x40_{422,444}_palette.ivf` (#864): one screen-content key frame each,
+/// with luma and (4:2:2) chroma palettes and CfL. The chroma palette index map of a 4:2:2 block is
+/// half the block's width and its full height; of a 4:4:4 block, the block's size.
+#[test]
+fn the_422_and_444_palette_clips_decode_symbol_for_symbol_like_dav1d() {
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_72x40_422_palette.ivf"),
+        &[(4_961, 0x4d46_ee1f_6f00_f810)],
+    );
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_72x40_444_palette.ivf"),
+        &[(5_313, 0x50c5_ac02_045d_28de)],
+    );
+}
+
+/// `test_data/av1_aomenc_98x50_{422,444}.ivf` (#864): 8 frames each, inter frames included, so
+/// chroma transforms that take the co-located luma type (found at `x << ss_x`, `y << ss_y`) and
+/// skipped blocks that clear the chroma contexts over their `(w4 + ss_x) >> ss_x` footprint. 98 is
+/// not a multiple of 8, so the 4:4:4 chroma contexts are clipped to `MiCols`, not `MiCols / 2`.
+#[test]
+fn the_422_and_444_inter_clips_decode_symbol_for_symbol_like_dav1d() {
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_98x50_422.ivf"),
+        &[
+            (8_420, 0xa5cb_5c8d_1916_7240),
+            (1_245, 0x43df_748d_8dbc_f45f),
+            (880, 0x9341_3c14_e6dc_c44c),
+            (530, 0x98b2_455a_382c_7a6f),
+            (447, 0xee3f_1191_5053_e71a),
+            (481, 0xb9b9_5899_f320_e88f),
+            (494, 0x9496_978b_7963_1e33),
+            (622, 0x6d04_707c_cdeb_2fda),
+        ],
+    );
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_98x50_444.ivf"),
+        &[
+            (8_100, 0xffef_b024_2222_6d61),
+            (1_291, 0xa9f6_5a6a_e007_93ec),
+            (707, 0xd641_58fb_ed72_1cee),
+            (532, 0x1fd9_9732_c319_3f4c),
+            (364, 0x9a2f_e41c_d60e_a448),
+            (507, 0xb9b4_9bf3_1118_5612),
+            (428, 0xbadc_2248_0fd8_3399),
+            (445, 0xdd89_bb2d_3391_5aef),
+        ],
+    );
+}
+
+/// `test_data/av1_aomenc_128x128_{422,444}_sb128.ivf` (#864): 128x128 superblocks with 128x128
+/// and 128x64 coded blocks, read one 64x64 chunk at a time. A chunk covers `64 >> ss` chroma
+/// samples per axis: two 32x32 chroma transforms across and down in 4:4:4, one across and two
+/// down in 4:2:2.
+#[test]
+fn the_422_and_444_128x128_superblock_clips_decode_symbol_for_symbol_like_dav1d() {
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_128x128_422_sb128.ivf"),
+        &[
+            (8_749, 0xcd06_91dd_9428_6c67),
+            (9, 0x4242_d315_1254_e457),
+            (8, 0xad5d_b1e1_6844_79c5),
+        ],
+    );
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_128x128_444_sb128.ivf"),
+        &[
+            (9_601, 0x35f7_6d09_e796_19e5),
+            (9, 0x4242_d315_1254_e457),
+            (8, 0xad5d_b1e1_6844_79c5),
+        ],
+    );
+}
+
+/// `test_data/av1_aomenc_24x24_{422,444}_lossless.ivf` (#864): lossless, so every chroma block is
+/// cut into 4x4 transforms (4:2:2: a 4x8 chroma block is two; 4:4:4: as many as luma).
+#[test]
+fn the_422_and_444_lossless_clips_decode_symbol_for_symbol_like_dav1d() {
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_24x24_422_lossless.ivf"),
+        &[(6_033, 0x211e_36f7_9289_2258), (9, 0x744c_d559_8891_07a9)],
+    );
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_24x24_444_lossless.ivf"),
+        &[(8_289, 0xafce_7bbf_243c_5464), (9, 0x744c_d559_8891_07a9)],
+    );
+}
