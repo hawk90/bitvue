@@ -3,12 +3,19 @@
 
 use super::*;
 
-/// Everything after `show_existing_frame = 1`: the slot to show, and a header that is a shown key
-/// frame with every other field at its default. `reader` is positioned right after the flag.
+/// Everything after `show_existing_frame = 1`: the slot to show, and a header with the shown
+/// frame's type, order hint and film grain and every other field at its default. `reader` is
+/// positioned right after the flag.
+///
+/// `frame_type = RefFrameType[frame_to_show_map_idx]` (spec 5.9.2); a slot no parsed frame has
+/// refreshed gives [`FrameType::Unknown`] (a conforming stream never shows one). Showing a key
+/// frame refreshes every slot with it (`refresh_frame_flags = allFrames`, spec 5.9.2 and the
+/// reference frame update process of 7.20/7.21), which `ref_state` gets here, so every consumer
+/// threading it sees the refresh. `refresh_frame_flags` itself stays `None`, as before.
 pub(super) fn parse_show_existing_frame(
     reader: &mut BitReader,
     seq: &SequenceHeader,
-    ref_state: &RefFrameState,
+    ref_state: &mut RefFrameState,
 ) -> Result<FrameHeader> {
     let frame_to_show_map_idx = reader.read_bits(3)?;
     let frame_presentation_time = read_temporal_point_info(reader, seq)?;
@@ -19,13 +26,15 @@ pub(super) fn parse_show_existing_frame(
             + 3;
         reader.read_bits_u64(id_len)?;
     }
-    // Real AV1 also refreshes RefOrderHint for a KEY-frame show_existing_frame using the
-    // shown slot's own already-tracked order hint (RefOrderHint[idx] stays what it was) --
-    // no new hint is introduced, so ref_state needs no update here. The shown frame's
-    // OrderHint (spec 7.4) IS that same already-tracked slot value, though.
-    let order_hint = ref_state.ref_order_hint[frame_to_show_map_idx as usize];
+    let slot = frame_to_show_map_idx as usize;
+    let frame_type = ref_state.frame_type[slot].unwrap_or(FrameType::Unknown);
+    if frame_type == FrameType::Key {
+        ref_state.copy_slot_to_all(slot);
+    }
+    // The shown frame's OrderHint (spec 7.21's load process) is the slot's.
+    let order_hint = ref_state.ref_order_hint[slot];
     Ok(FrameHeader {
-        frame_type: FrameType::Key,
+        frame_type,
         show_frame: true,
         show_existing_frame: true,
         frame_to_show_map_idx: Some(frame_to_show_map_idx as u8),
@@ -83,7 +92,11 @@ pub(super) fn parse_show_existing_frame(
         cdef_uv_secondary_strength: 0,
         loop_restoration: LoopRestorationInfo::default(),
         // `load_grain_params(frame_to_show_map_idx)`.
-        film_grain: ref_state.film_grain[frame_to_show_map_idx as usize].clone(),
+        film_grain: ref_state.film_grain[slot].clone(),
         super_resolution: SuperResolutionInfo::default(),
     })
 }
+
+#[cfg(test)]
+#[path = "show_existing_test.rs"]
+mod show_existing_test;

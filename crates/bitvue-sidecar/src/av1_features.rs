@@ -16,14 +16,7 @@ use bitvue_av1_codec::advanced_features::{
     extract_super_resolution_data, CdefBlock, CdefData, FilmGrainData, LoopRestorationData,
     RestorationUnit, SuperResolutionData,
 };
-use bitvue_av1_codec::frame_header::FrameHeader;
-use bitvue_av1_codec::frame_header_full::{
-    find_frame_header_payloads, parse_frame_header_full, RefFrameState,
-};
-use bitvue_av1_codec::sequence::SequenceHeader;
-use bitvue_engine::FrameType;
 use serde_json::{json, Value};
-use std::rc::Rc;
 
 /// Fixed AV1 CDEF operating block size -- always 8x8 per spec, not a per-stream/per-frame value,
 /// so `extract_cdef_data` doesn't return it on `CdefData`; injected here at the wire boundary
@@ -46,7 +39,9 @@ pub fn get_av1_features(data: &[u8], frame_index: usize) -> Result<Value, String
         .map(|(_, seq)| seq)
         .ok_or_else(|| "no sequence header found in the first few frames".to_string())?;
 
-    let header = displayed_header(&frames, &seq, frame_index)?;
+    // The frame the packet displays (its last header, or for a `show_existing_frame` the frame in
+    // the slot it shows: #773, #830).
+    let header = crate::av1_displayed::displayed_header(&frames, &seq, frame_index)?;
 
     let cdef = extract_cdef_data(&header);
     let loop_restoration = extract_loop_restoration_data(&header);
@@ -60,75 +55,6 @@ pub fn get_av1_features(data: &[u8], frame_index: usize) -> Result<Value, String
         "film_grain": film_grain.as_ref().map(film_grain_to_json),
         "super_resolution": super_resolution.as_ref().map(super_resolution_to_json),
     }))
-}
-
-/// The header whose values the packet `frame_index` displays, read with the state every earlier
-/// frame header left, the earlier frames of the same packet included (#773).
-///
-/// A packet (temporal unit) can carry a hidden frame before the one it shows (spec 7.5: one shown
-/// frame per temporal unit), so it stands for its last header. When that header is a
-/// `show_existing_frame`, the packet shows the frame held in reference slot
-/// `frame_to_show_map_idx` (spec 7.21), so the values are that frame's header (#830).
-/// Showing a key frame again also refreshes every slot with it (spec 7.21, `refresh_frame_flags =
-/// allFrames`), in the slot headers and in the parser's reference state alike.
-fn displayed_header(
-    frames: &[bitvue_av1_codec::ivf::IvfFrame],
-    seq: &SequenceHeader,
-    frame_index: usize,
-) -> Result<FrameHeader, String> {
-    let mut ref_state = RefFrameState::new();
-    let mut slots: [Option<Rc<FrameHeader>>; 8] = Default::default();
-    let mut displayed = None;
-    for (index, frame) in frames.iter().enumerate().take(frame_index + 1) {
-        let payloads = find_frame_header_payloads(&frame.data);
-        if payloads.is_empty() {
-            // The same messages as the shared `thread_ref_state_before` scan this replaces.
-            return Err(if index == frame_index {
-                "frame has no Frame/FrameHeader OBU".to_string()
-            } else {
-                "Invalid data: frame has no Frame/FrameHeader OBU".to_string()
-            });
-        }
-        for payload in payloads {
-            let header = parse_frame_header_full(&payload, seq, &mut ref_state)
-                .map_err(|e| e.to_string())?;
-            displayed = Some(if header.show_existing_frame {
-                show_existing(&header, &mut slots, &mut ref_state)
-            } else {
-                let header = Rc::new(header);
-                let refresh = header.refresh_frame_flags.unwrap_or(0);
-                for (i, slot) in slots.iter_mut().enumerate() {
-                    if refresh >> i & 1 == 1 {
-                        *slot = Some(Rc::clone(&header));
-                    }
-                }
-                Ok(header)
-            });
-        }
-    }
-    let displayed = displayed.expect("the target packet has a header")?;
-    Ok(Rc::try_unwrap(displayed).unwrap_or_else(|shared| (*shared).clone()))
-}
-
-/// The frame a `show_existing_frame` header shows: slot `frame_to_show_map_idx`'s header, or an
-/// error when no earlier frame filled the slot (only reported when this is the packet asked for).
-/// Its film grain is the slot's, which is what `load_grain_params(frame_to_show_map_idx)` gives
-/// (the parser's own reading of the header, kept equal by refreshing both together). Showing a key
-/// frame refreshes every slot with it.
-fn show_existing(
-    header: &FrameHeader,
-    slots: &mut [Option<Rc<FrameHeader>>; 8],
-    ref_state: &mut RefFrameState,
-) -> Result<Rc<FrameHeader>, String> {
-    let slot = usize::from(header.frame_to_show_map_idx.unwrap_or(0) & 7);
-    let held = slots[slot].clone().ok_or_else(|| {
-        format!("show_existing_frame shows reference slot {slot}, which no earlier frame filled")
-    })?;
-    if held.frame_type == FrameType::Key {
-        *slots = std::array::from_fn(|_| Some(Rc::clone(&held)));
-        ref_state.copy_slot_to_all(slot);
-    }
-    Ok(held)
 }
 
 fn cdef_block_to_json(b: &CdefBlock) -> Value {
@@ -227,7 +153,11 @@ pub fn get_av1_features_command(
 mod tests {
     use super::*;
     use crate::test_support::open_real_fixture;
+    use bitvue_av1_codec::frame_header_full::{
+        find_frame_header_payloads, parse_frame_header_full,
+    };
     use bitvue_engine::Core;
+    use bitvue_engine::FrameType;
     use bitvue_protocol::{Request, WireErrorCode};
 
     const AV1_IVF_FIXTURE: &[u8] = include_bytes!("../../../test_data/av1_test.ivf");
@@ -619,13 +549,6 @@ mod tests {
         }
     }
 
-    /// `show_existing_frame` header packet for `slot` (0..=7): a temporal delimiter and a
-    /// FrameHeader OBU whose one payload byte is the flag and `frame_to_show_map_idx` (valid for a
-    /// sequence header with no decoder model and no frame ids).
-    fn show_existing_packet(slot: u8) -> [u8; 5] {
-        [0x12, 0x00, 0x1A, 0x01, 0x80 | slot << 4]
-    }
-
     fn without_index(mut v: Value) -> Value {
         v.as_object_mut().unwrap().remove("frame_index");
         v
@@ -720,7 +643,7 @@ mod tests {
             assert!(!key[section].is_null(), "{section}");
         }
         for slot in [0, 7] {
-            let se = show_existing_packet(slot);
+            let se = crate::test_support::show_existing_packet(slot);
             let stream = crate::test_support::ivf_of_chunks(&[&all[0].data, &se]);
             assert_eq!(features(&stream, 0), features(FILMGRAIN, 0));
             let v = features(&stream, 1);
@@ -755,7 +678,10 @@ mod tests {
         let kept = (!refresh).trailing_zeros() as u8;
         let key = without_index(features(FILMGRAIN, 0));
 
-        let (se_written, se_kept) = (show_existing_packet(written), show_existing_packet(kept));
+        let (se_written, se_kept) = (
+            crate::test_support::show_existing_packet(written),
+            crate::test_support::show_existing_packet(kept),
+        );
         // Without the key frame shown again, the written slot holds a frame of packet 1, with
         // other values and another grain seed.
         let plain = crate::test_support::ivf_of_chunks(&[&all[0].data, &all[1].data, &se_written]);
@@ -778,7 +704,7 @@ mod tests {
     #[test]
     fn error_injection_showing_an_empty_slot_fails_only_that_packet() {
         let all = packets(FILMGRAIN);
-        let se = show_existing_packet(3);
+        let se = crate::test_support::show_existing_packet(3);
         let stream = crate::test_support::ivf_of_chunks(&[&se, &all[0].data, &se]);
         assert_eq!(
             get_av1_features(&stream, 0).unwrap_err(),

@@ -9,12 +9,10 @@
 //! wire carries `filter_size` (4, 8 or 16 samples) and `level` instead.
 //!
 //! Same sequential-scan requirement as `av1_features`: `parse_frame_header_full` needs the
-//! reference state of every earlier frame, so this reuses the same `RefFrameState`-threading
-//! pattern to reach the target frame's real `FrameHeader`.
+//! reference state of every earlier frame, so the loop-filter parameters come from the header
+//! `av1_displayed` finds for the packet -- for a `show_existing_frame`, the shown frame's, the
+//! frame `analysis_session::analyzed_frame` decodes for the packet (#942).
 
-use bitvue_av1_codec::frame_header_full::{
-    find_frame_header_payloads, parse_frame_header_full, thread_ref_state_before,
-};
 use bitvue_av1_codec::overlay_extraction::{
     extract_deblocking_data_from_parsed, DeblockingData, DeblockingEdge,
 };
@@ -33,19 +31,10 @@ pub fn get_deblocking_analysis(data: &[u8], frame_index: usize) -> Result<Value,
         .map(|(_, seq)| seq)
         .ok_or_else(|| "no sequence header found in the first few frames".to_string())?;
 
-    // The frame the analysis describes is the last one of the packet; its loop filter parameters
-    // come from its own header, parsed with the state left by the frames before it (the earlier
-    // frames of the same packet included).
-    let mut header_ref_state =
-        thread_ref_state_before(&frames, &seq, frame_index).map_err(|e| e.to_string())?;
-    let mut header = None;
-    for payload in find_frame_header_payloads(&frames[frame_index].data) {
-        header = Some(
-            parse_frame_header_full(&payload, &seq, &mut header_ref_state)
-                .map_err(|e| e.to_string())?,
-        );
-    }
-    let header = header.ok_or_else(|| "frame has no Frame/FrameHeader OBU".to_string())?;
+    // The frame the analysis describes is the one the packet displays (its last header, or for a
+    // `show_existing_frame` the frame in the slot it shows); its loop filter parameters come from
+    // that frame's own header.
+    let header = crate::av1_displayed::displayed_header(&frames, &seq, frame_index)?;
 
     let parsed =
         crate::analysis_session::analyzed_frame(data, frame_index).map_err(|e| e.to_string())?;
@@ -280,5 +269,66 @@ mod tests {
             .unwrap()["provenance"],
             "unverified"
         );
+    }
+
+    const FILMGRAIN: &[u8] = include_bytes!("../../../test_data/av1_aomenc_filmgrain.ivf");
+
+    fn without_index(mut v: Value) -> Value {
+        v.as_object_mut().unwrap().remove("frame_index");
+        v
+    }
+
+    /// Regression (#942): a `show_existing_frame` packet answers with the frame it shows, not
+    /// with the parser's placeholder header (0 x 0, level 0, no edge). `filmgrain` packets 2 and 4
+    /// show hidden frames of packet 1 and packet 6 one of packet 5; FFmpeg's header reader
+    /// (`trace_headers`, slots replayed per spec 7.20/7.21) gives their `loop_filter_level`.
+    #[test]
+    fn regression_a_show_existing_frame_packet_answers_with_the_frame_it_shows() {
+        for (index, level) in [(2, [2, 2, 7, 16]), (4, [2, 2, 7, 8]), (6, [6, 6, 7, 10])] {
+            let v = get_deblocking_analysis(FILMGRAIN, index).unwrap();
+            assert_eq!(v["frame_index"], index);
+            assert_eq!(
+                (v["width"].as_u64(), v["height"].as_u64()),
+                (Some(352), Some(288))
+            );
+            assert_eq!(v["params"]["level"], json!(level), "#{index}");
+            assert!(
+                v["stats"]["edge_segments"].as_u64().unwrap() > 0,
+                "#{index}"
+            );
+            assert!(
+                v["stats"]["filtered_segments"].as_u64().unwrap() > 0,
+                "#{index}"
+            );
+        }
+    }
+
+    /// Boundary: a `show_existing_frame` of slot 0 or 7 after the key frame (which wrote every
+    /// slot) is the key frame again: the same answer, edges and parameters, under its own index.
+    #[test]
+    fn a_show_existing_frame_of_slot_0_or_7_answers_like_the_key_frame() {
+        let (_hdr, frames) = bitvue_av1_codec::ivf::parse_ivf_frames(FILMGRAIN).unwrap();
+        let key = without_index(get_deblocking_analysis(FILMGRAIN, 0).unwrap());
+        for slot in [0, 7] {
+            let se = crate::test_support::show_existing_packet(slot);
+            let stream = crate::test_support::ivf_of_chunks(&[&frames[0].data, &se]);
+            let v = get_deblocking_analysis(&stream, 1).unwrap();
+            assert_eq!(v["frame_index"], 1);
+            assert_eq!(without_index(v), key, "slot {slot}");
+        }
+    }
+
+    /// Error injection: a `show_existing_frame` of a slot no frame wrote is an error, not an
+    /// answer of zeros.
+    #[test]
+    fn error_injection_a_show_existing_frame_of_an_empty_slot_is_an_error() {
+        let (_hdr, frames) = bitvue_av1_codec::ivf::parse_ivf_frames(FILMGRAIN).unwrap();
+        let se = crate::test_support::show_existing_packet(5);
+        let stream = crate::test_support::ivf_of_chunks(&[&se, &frames[0].data]);
+        assert_eq!(
+            get_deblocking_analysis(&stream, 0).unwrap_err(),
+            "show_existing_frame shows reference slot 5, which no earlier frame filled"
+        );
+        assert!(get_deblocking_analysis(&stream, 1).is_ok());
     }
 }

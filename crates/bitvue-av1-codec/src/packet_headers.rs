@@ -297,13 +297,15 @@ mod tests {
     }
 
     #[test]
-    fn a_repeated_key_frame_does_not_end_a_lost_state() {
-        // packet 2 is a `show_existing_frame`; its header reads as a shown key frame, but it
-        // refreshes nothing this parser tracks, so it must not count as the restart.
+    fn a_repeated_frame_does_not_end_a_lost_state() {
+        // packet 2 is a `show_existing_frame` of an inter frame (its header has the shown frame's
+        // type, #943); read after the state is lost it shows a slot nothing filled since, and a
+        // repeat is never the restart: only a shown key frame coded in the packet is.
         let clip = packets("av1_aomenc_testsrc2.ivf");
         let mut reader = PacketHeaders::new();
         let repeated = read_through(&mut reader, 3);
-        assert!(repeated[0].show_existing_frame && is_key(&repeated[0]));
+        assert!(repeated[0].show_existing_frame);
+        assert_eq!(repeated[0].frame_type, FrameType::Inter);
         reader.lose();
         assert!(reader.read(&clip[2]).is_none());
         assert!(reader.read(&clip[3]).is_none(), "still lost");

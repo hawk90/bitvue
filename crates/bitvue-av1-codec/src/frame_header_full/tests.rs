@@ -662,6 +662,10 @@ fn header_summary(clip: &[u8]) -> HeaderSummary {
 /// Once more when `FrameHeader` gained `render_width` and `render_height` (#857): with
 /// `, render_width: W, render_height: H` cut out the old numbers came out again, and every header
 /// had them equal to its upscaled size (0 for `show_existing_frame`; no clip codes a render size).
+/// Once more when a `show_existing_frame` header took the type of the frame it shows instead of
+/// always `Key` (#943): with each such header's `frame_type: Inter` (all 13 of them) written back
+/// as `frame_type: Key` the old digests came out again, and the key-frame counts dropped by those
+/// headers.
 #[test]
 fn every_frame_header_of_every_clip_is_unchanged() {
     const CLIPS: [(&str, &[u8], HeaderSummary); 6] = [
@@ -673,7 +677,7 @@ fn every_frame_header_of_every_clip_is_unchanged() {
         (
             "aomenc_testsrc2",
             include_bytes!("../../../../test_data/av1_aomenc_testsrc2.ivf"),
-            (16, 4, 3, 17411938432829093558),
+            (16, 1, 3, 2359060105325866239),
         ),
         (
             "aomenc_tilegroups",
@@ -688,12 +692,12 @@ fn every_frame_header_of_every_clip_is_unchanged() {
         (
             "rav1e_testsrc2",
             include_bytes!("../../../../test_data/av1_rav1e_testsrc2.ivf"),
-            (17, 6, 5, 17044195681709419022),
+            (17, 1, 5, 12133514258429613131),
         ),
         (
             "svtav1_testsrc2",
             include_bytes!("../../../../test_data/av1_svtav1_testsrc2.ivf"),
-            (17, 6, 5, 6482026000191424912),
+            (17, 1, 5, 14690209636543617387),
         ),
     ];
     let mismatches: Vec<String> = CLIPS
@@ -1894,11 +1898,14 @@ fn a_refreshed_slot_remembers_its_upscaled_size_and_show_existing_copies_it() {
     refresh_ref_slots(
         &mut state,
         0b0000_0110,
-        5,
-        &Default::default(),
-        &gm,
-        (352, 288),
-        &Default::default(),
+        &SavedFrame {
+            frame_type: FrameType::Inter,
+            order_hint: 5,
+            segmentation: &Default::default(),
+            gm_params: &gm,
+            size: (352, 288),
+            film_grain: &Default::default(),
+        },
     );
     assert_eq!(state.size[..4], [(0, 0), (352, 288), (352, 288), (0, 0)]);
     state.copy_slot_to_all(2);
@@ -1917,11 +1924,14 @@ fn a_refreshed_slot_remembers_its_film_grain_and_show_existing_loads_and_copies_
     refresh_ref_slots(
         &mut state,
         0b0000_0100,
-        5,
-        &Default::default(),
-        &[GM_IDENTITY_PARAMS; 8],
-        (352, 288),
-        &grain,
+        &SavedFrame {
+            frame_type: FrameType::Inter,
+            order_hint: 5,
+            segmentation: &Default::default(),
+            gm_params: &[GM_IDENTITY_PARAMS; 8],
+            size: (352, 288),
+            film_grain: &grain,
+        },
     );
     assert_eq!(state.film_grain[2], grain);
     assert_eq!(state.film_grain[1], FilmGrainInfo::default());
