@@ -7,15 +7,18 @@ mod common;
 use bitvue_formats::mp4;
 use common::*;
 
-/// What one track may hold: 100 000 samples, each with a size, duration, DTS, PTS, composition
+/// The per-track sample limit.
+const N: u32 = bitvue_formats::MAX_SAMPLES_PER_TRACK as u32;
+
+/// What one track may hold: `N` samples, each with a size, duration, DTS, PTS, composition
 /// offset and file offset, at most 8 bytes apiece, plus `Vec` growth slack (x2).
-const BOUND: usize = 100_000 * (4 + 4 + 8 + 8 + 4 + 8) * 2;
+const BOUND: usize = N as usize * (4 + 4 + 8 + 8 + 4 + 8) * 2;
 
 #[test]
 fn parse_mp4_holds_at_most_one_track_of_tables() {
-    let fixed_stsz = full(b"stsz", 0, &be32(&[1, 100_000]));
-    let stts = full(b"stts", 0, &be32(&[1, 100_000, 1]));
-    let ctts = full(b"ctts", 0, &be32(&[1, 100_000, 1]));
+    let fixed_stsz = full(b"stsz", 0, &be32(&[1, N]));
+    let stts = full(b"stts", 0, &be32(&[1, N, 1]));
+    let ctts = full(b"ctts", 0, &be32(&[1, N, 1]));
     let mut stbl_children = vec![stsd(b"av01"), stts, ctts, fixed_stsz.clone()];
     stbl_children.extend(std::iter::repeat_n(fixed_stsz, 50));
     let mut minf = bx(b"stbl", &stbl_children.concat());
@@ -41,9 +44,9 @@ fn parse_mp4_holds_at_most_one_track_of_tables() {
         b"stbl",
         &[
             stsd(b"av01"),
-            full(b"stts", 0, &be32(&[1, 100_000, 1])),
-            full(b"ctts", 0, &be32(&[1, 100_000, 1])),
-            full(b"stsz", 0, &be32(&[1, 100_000])),
+            full(b"stts", 0, &be32(&[1, N, 1])),
+            full(b"ctts", 0, &be32(&[1, N, 1])),
+            full(b"stsz", 0, &be32(&[1, N])),
         ]
         .concat(),
     );
@@ -55,7 +58,7 @@ fn parse_mp4_holds_at_most_one_track_of_tables() {
     let before = TEST_ALLOC.live_bytes();
     let info = mp4::parse_mp4(&file).unwrap();
     let held = TEST_ALLOC.live_bytes().saturating_sub(before);
-    assert_eq!(info.sample_count, 100_000);
+    assert_eq!(info.sample_count, N as usize);
     assert!(held <= BOUND, "{held} bytes held");
 }
 

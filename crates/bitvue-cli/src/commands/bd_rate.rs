@@ -7,7 +7,7 @@
 //! CMP-05's history). The actual BD-rate math lives in `bitvue_metrics::bd_rate`.
 
 use anyhow::{Context, Result};
-use bitvue_av1_codec::parse_ivf_frames;
+use bitvue_av1_codec::parse_ivf_packets;
 use bitvue_metrics::bd_rate::{calculate_bd_rate, RdCurve, RdPoint};
 use std::path::{Path, PathBuf};
 
@@ -105,8 +105,12 @@ fn build_curve(
 /// pre-migration Tauri implementation's fallback.
 fn bitrate_kbps_of(file: &Path) -> Result<f64> {
     let data = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
-    let (header, frames) = parse_ivf_frames(&data)
+    let packets = parse_ivf_packets(&data)
         .map_err(|e| anyhow::anyhow!("parsing IVF frames for {}: {e}", file.display()))?;
+    if let Some(cut) = &packets.truncation {
+        eprintln!("Warning: {}: {cut}", file.display());
+    }
+    let (header, frames) = (packets.header, packets.frames);
 
     // NOTE: `IvfHeader::framerate_den`/`framerate_num` are named backwards from their actual
     // on-disk meaning -- verified empirically against a known-25fps real (ffmpeg-generated)

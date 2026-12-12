@@ -4,7 +4,7 @@
 //! Expected values come from the AV1 spec's syntax tables (5.3, 5.5) written out independently
 //! here, not from the parser under test.
 
-use bitvue_av1_codec::ivf::IVF_MAX_FRAME_SIZE;
+use bitvue_av1_codec::ivf::{parse_ivf_packets, IvfTruncation, IVF_MAX_FRAME_SIZE};
 use bitvue_av1_codec::leb128::MAX_LEB128_BYTES;
 use bitvue_av1_codec::sequence::{ChromaSamplePosition, ColorPrimaries};
 use bitvue_av1_codec::{
@@ -258,12 +258,18 @@ fn ivf_frame_size_limits() {
         d.extend(7u64.to_le_bytes());
         d
     };
-    // Over the cap (and the u32 maximum) is an error, not an allocation.
+    // Over the cap (and the u32 maximum) ends the list, reported, not an allocation (#928).
     for size in [IVF_MAX_FRAME_SIZE as u32 + 1, u32::MAX] {
-        assert!(matches!(
-            parse_ivf_frames(&frame_header(size)),
-            Err(BitvueError::InvalidData(_))
-        ));
+        let p = parse_ivf_packets(&frame_header(size)).unwrap();
+        assert!(p.frames.is_empty());
+        assert_eq!(
+            p.truncation,
+            Some(IvfTruncation::OversizedFrame {
+                index: 0,
+                offset: 32,
+                declared: size
+            })
+        );
     }
     // At the cap the frame is only cut short: the list ends there.
     let (_, frames) = parse_ivf_frames(&frame_header(IVF_MAX_FRAME_SIZE as u32)).unwrap();

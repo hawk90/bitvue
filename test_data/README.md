@@ -48,8 +48,8 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `av1_aomenc_filmgrain_cfl.ivf` | same source, film grain test vector 15: `chroma_scaling_from_luma` (`oracle_test.rs`) | commands below |
 | `av1_aomenc_filmgrain_luma.ivf` | same source, film grain test vector 6: 14 luma points, no chroma points (`oracle_test.rs`) | commands below |
 | `av1_fuzz_oversized_frame.ivf` | 5.6 KB, one key frame declaring 65536x65536 (no real picture data): minimized from a `stream_analysis` fuzz input that was itself a mutation of the clips above. Regression for the stateful decode allocating per declared frame size (`stream_state_test.rs`) | produced by the fuzzer: `cargo +nightly fuzz tmin -s none stream_analysis <artifact>` |
-| `av1_fuzz_dav1d_pending_data.ivf` | 15 KB IVF of corrupt frames, minimized from an `av1_decode` fuzz input that was itself a mutation of the clips above. Regression for `Av1Decoder::send_data_owned` sending while dav1d still held unconsumed input, which panics inside the `dav1d` crate (`crates/bitvue-decode/tests/fuzz_regression_test.rs`) | produced by the fuzzer: `cargo +nightly fuzz tmin -s none av1_decode <artifact>` |
-| `av1_fuzz_dav1d_oversized_picture.ivf` | 5.6 KB, one frame declaring 65536x65536 (the same shape as `av1_fuzz_oversized_frame.ivf`, found independently by the `av1_decode` target). Regression for dav1d allocating the picture of a declared size, over 10 GB, when `Av1Decoder` gave it no frame size limit (`crates/bitvue-decode/tests/fuzz_regression_test.rs`) | produced by the fuzzer: `cargo +nightly fuzz run -s none av1_decode` (oom artifact, not minimized) |
+| `av1_fuzz_dav1d_pending_data.ivf` | 15 KB IVF of corrupt frames, minimized from an `av1_decode` fuzz input that was itself a mutation of the clips above. Regression for `Av1Decoder::send_data_owned` sending while dav1d still held unconsumed input, which panics inside the `dav1d` crate (`crates/bitvue-decode/tests/fuzz_regression_test.rs`). Its 10th packet size is garbage (129639883, past the 100 MB packet limit): the IVF reader keeps the 9 packets before it and reports the cut (#928; `bitvue-av1-codec` `ivf.rs`) | produced by the fuzzer: `cargo +nightly fuzz tmin -s none av1_decode <artifact>` |
+| `av1_fuzz_dav1d_oversized_picture.ivf` | 5.6 KB, one frame declaring 65536x65536 (the same shape as `av1_fuzz_oversized_frame.ivf`, found independently by the `av1_decode` target). Regression for dav1d allocating the picture of a declared size, over 10 GB, when `Av1Decoder` gave it no frame size limit (`crates/bitvue-decode/tests/fuzz_regression_test.rs`). Its 2nd packet size is garbage (3829068607): the IVF reader keeps packet 0 and reports the cut (#928; `bitvue-av1-codec` `ivf.rs`) | produced by the fuzzer: `cargo +nightly fuzz run -s none av1_decode` (oom artifact, not minimized) |
 | `av1_fuzz_dav1d_frame_thread_hang.ivf` | 16 KB IVF of corrupt frames from an `av1_decode` fuzz timeout (unminimized). With dav1d frame threading on, repeated decodes of it hang in `dav1d_get_picture`; `Av1Decoder` sets `max_frame_delay = 1` (`crates/bitvue-decode/tests/fuzz_regression_test.rs`). dav1d refuses its packet 3 (EINVAL); `bitvue decode -o` skips it and writes the dav1d 1.5.5 CLI's 11 frames byte for byte (#862; `bitvue-cli` `decode_cli_regressions.rs`) | produced by the fuzzer: `cargo +nightly fuzz run -s none av1_decode` (timeout artifact) |
 | `av1_aomenc_194x72.ivf` | aomenc 3.15.2, 194x72, 11 frames (10 shown + 1 hidden) of `testsrc2`: a width that is not a multiple of 8 (`oracle_test.rs`) | commands below |
 | `av1_aomenc_114x136_palette.ivf` | aomenc 3.15.2, 114x136, 2 frames of `testsrc2`, palette on and most other tools off: blocks reaching past the right edge (`oracle_test.rs`) | commands below |
@@ -475,6 +475,56 @@ The dav1d digests in `oracle_test.rs` come from a dav1d build whose `ctx_norm` i
 and the FNV-1a digest of the `"{rng} {cnt} {dif}\n"` lines. The film grain digests come from the same build
 with a second print at the end of `film_grain_params()` in `src/obu.c`: every field of `hdr->film_grain.data`
 (after `load_grain_params`), one `key=value` line per frame that applies grain.
+
+## Container clips (#892)
+
+Self-encoded with FFmpeg 9.1 (libx264 0.165, libx265, SVT-AV1 4.3.0), `testsrc2` / `color` / `sine`. Expected values in
+`crates/bitvue-formats/tests/container_formats_test.rs` are ffprobe 9.1's
+`ffprobe -show_packets -show_entries packet=stream_index,pts,size,flags -of csv <clip>` (MKV PTS are
+in ms, TimestampScale 1 000 000).
+
+| file | what |
+|---|---|
+| `ts_h264_hevc_two_programs.ts` | 18.6 KB, two programs: program 1 = MP2 audio (PID 0x100) then H.264 (0x101), program 2 = HEVC (0x102); 4 video frames each. Program 2's PMT is always the last PSI packet (track selection: the first program's first video stream) |
+| `av1_svtav1_64x64.ts` | 4.7 KB, 4 AV1 temporal units in TS as FFmpeg writes them (stream type 0x06, no descriptor) |
+| `mkv_h264_laced.mkv` | 10.7 KB: PCM audio (track 1), H.264 32x32 (track 2, 12 frames, noise from frame 5 so frames 5+ are 465-883 bytes), H.264 16x16 gray (track 3). Track 2's SimpleBlocks relaced by `scripts/relace_mkv.py`: frame 0 alone, 1-3 fixed-size, 4-5 EBML, 6 alone, 7-8 Xiph, 9-11 EBML. Key frames (0, 6) are never in a lace with delta frames |
+| `mkv_h264_laced_no_default_duration.mkv` | the same without track 2's DefaultDuration: the PTS of laced frames after the first are unset |
+| `mkv_h264_laced_30000_1001.mkv` | 1.2 KB, H.264 16x16 gray at 30000/1001 fps, frames 1-14 in one Xiph lace (lace timestamps from a non-integer frame duration) |
+
+```bash
+# mkv_h264_laced.mkv                       sha256 2dab2a746722dbb3ddc93b3e4bb4c6db933b5bed37d93709f58243db5410f301
+# mkv_h264_laced_no_default_duration.mkv  sha256 6b109ae4aa11d3c52772f3cbd8ab9fa650530a19f3e3b1bb53e8ca1c756f95bd
+ffmpeg -f lavfi -i "sine=frequency=440:sample_rate=8000" \
+  -f lavfi -i "testsrc2=s=32x32:r=25,noise=alls=40:allf=t:enable='gte(n\,5)'" \
+  -f lavfi -i "color=c=gray:s=16x16:r=25" -map 0:a -map 1:v -map 2:v -t 0.48 -c:a pcm_u8 \
+  -c:v libx264 -preset ultrafast -g 6 -bf 0 -pix_fmt yuv420p src.mkv
+python3 scripts/relace_mkv.py src.mkv mkv_h264_laced.mkv 2 n1,f3,e2,n1,x2,e3
+python3 scripts/relace_mkv.py src.mkv mkv_h264_laced_no_default_duration.mkv 2 n1,f3,e2,n1,x2,e3 \
+  --no-default-duration
+
+# mkv_h264_laced_30000_1001.mkv  sha256 f0d3bd936fc30f563c1a5c72bdfcee8ffddece0c7394d7484e28aefc3ffe6441
+ffmpeg -f lavfi -i "color=c=gray:s=16x16:r=30000/1001" -t 0.5 -c:v libx264 -preset ultrafast -g 100 \
+  -bf 0 g.mkv
+python3 scripts/relace_mkv.py g.mkv mkv_h264_laced_30000_1001.mkv 1 n1,x14
+```
+
+The relaced files carry the same frame bytes as their source (`ffmpeg -i <f> -map 0:v:0 -c copy -f framemd5 -`
+agrees).
+
+```bash
+# ts_h264_hevc_two_programs.ts  sha256 2307e0e41c72a793c4aef2d4742a0e4b7805770868b9a613305f3b05da7a4429
+ffmpeg -f lavfi -i testsrc2=size=64x64:rate=25 -f lavfi -i sine=frequency=440:sample_rate=48000 \
+  -f lavfi -i testsrc2=size=64x64:rate=25 -map 1:a -map 0:v -map 2:v -t 0.16 \
+  -c:a mp2 -b:a 64k -c:v:0 libx264 -preset ultrafast -g 2 -bf 0 \
+  -c:v:1 libx265 -x265-params log-level=error:keyint=2 -preset ultrafast \
+  -program program_num=1:title=one:st=0:st=1 -program program_num=2:title=two:st=2 \
+  -mpegts_flags +resend_headers -muxrate 0 -f mpegts ts_h264_hevc_two_programs.ts
+
+# av1_svtav1_64x64.ts  sha256 e650dc006aa9a8af8fe10969bf69d97a38cbffa46f5d79ad088b112d6a1e3c8c
+ffmpeg -f lavfi -i testsrc2=size=64x64:rate=25 -frames:v 4 -c:v libsvtav1 -preset 10 -g 2 \
+  -svtav1-params lookahead=0 av1.mkv
+ffmpeg -i av1.mkv -c copy -muxrate 0 -f mpegts av1_svtav1_64x64.ts
+```
 
 ## Derived fixtures elsewhere
 

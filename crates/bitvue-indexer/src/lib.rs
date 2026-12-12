@@ -27,7 +27,7 @@
 //! entry point for this (`Command::RunFullAnalysis` stays unused; see the sidecar's module doc).
 
 use bitvue_av1_codec::frame_header::parse_frame_header_basic;
-use bitvue_av1_codec::ivf::parse_ivf_frames;
+use bitvue_av1_codec::ivf::parse_ivf_packets;
 use bitvue_av1_codec::parse_obu_syntax;
 use bitvue_av1_codec::sequence::SequenceHeader;
 use bitvue_av1_codec::{shown_header, HeaderEvent, PacketHeaders, RefSlotTypes};
@@ -83,6 +83,25 @@ fn frame_parse_diagnostic(
             offset_bytes: 0,
             timestamp_ms: now_ms(),
             frame_index: Some(frame_index),
+            count: 1,
+            impact_score: 30,
+        },
+    }
+}
+
+/// A container problem that does not stop indexing (Warn, at `offset_bytes`): the units before
+/// it are still listed.
+fn container_warning(stream: StreamId, offset_bytes: u64, message: String) -> bitvue_engine::Event {
+    bitvue_engine::Event::DiagnosticAdded {
+        diagnostic: Diagnostic {
+            id: NEXT_DIAGNOSTIC_ID.fetch_add(1, Ordering::Relaxed),
+            severity: Severity::Warn,
+            stream_id: stream,
+            message,
+            category: Category::Container,
+            offset_bytes,
+            timestamp_ms: now_ms(),
+            frame_index: None,
             count: 1,
             impact_score: 30,
         },
@@ -410,12 +429,12 @@ fn find_frame_obu(chunk_data: &[u8]) -> Option<bitvue_av1_codec::obu::ObuWithOff
     None
 }
 
-/// Real IVF/AV1 parsing: walks IVF chunks via `bitvue_av1_codec::ivf::parse_ivf_frames`, then
+/// Real IVF/AV1 parsing: walks IVF chunks via `bitvue_av1_codec::ivf::parse_ivf_packets`, then
 /// parses each frame's real Frame/FrameHeader OBU (found via [`find_frame_obu`], not assumed to
 /// be the first OBU in the chunk) for frame-type/QP/ref-frame metadata. Modeled on
 /// `bitvue-mcp`'s `parse_ivf_file` (proven working there) for the container-level walk, adapted
 /// to operate on an in-memory slice (via `ByteCache`) instead of re-reading the file, and to
-/// compute byte offsets manually since `parse_ivf_frames` doesn't expose them.
+/// compute byte offsets manually since `parse_ivf_packets` doesn't expose them.
 /// Returns `Ok(None)` if `cancel_flag` was set before the per-frame loop finished -- checked once
 /// per frame, which is coarse enough to not matter perf-wise on the common case (a stream that
 /// finishes) while still bailing out promptly on a long stream that gets cancelled.
@@ -431,9 +450,22 @@ fn index_ivf_av1(
     stream: StreamId,
     cancel_flag: &std::sync::atomic::AtomicBool,
 ) -> Result<Option<IndexIvfAv1Result>, bitvue_engine::error::BitvueError> {
-    let (header, frames) = parse_ivf_frames(data)?;
+    let bitvue_av1_codec::ivf::IvfPackets {
+        header,
+        frames,
+        truncation,
+    } = parse_ivf_packets(data)?;
 
     let mut diagnostics = Vec::new();
+    // A packet cut short or a garbage packet size: the packets before it are indexed, the cut is
+    // reported where it is (#928).
+    if let Some(cut) = truncation {
+        diagnostics.push(container_warning(
+            stream,
+            cut.offset() as u64,
+            cut.to_string(),
+        ));
+    }
     // Real, previously-silent gap: the fourcc is parsed but was never checked against what this
     // function actually parses (AV1 OBUs) -- an IVF file with any other fourcc (VP9, etc.) would
     // silently mis-parse every frame as AV1 with no indication why. Doesn't abort (this function

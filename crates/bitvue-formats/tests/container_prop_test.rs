@@ -407,6 +407,83 @@ proptest! {
         let expected: Vec<(u64, Vec<u8>)> = frames.iter().map(|(d, t)| (*t, d.clone())).collect();
         prop_assert_eq!(back, expected);
     }
+
+    /// Matroska lacing round trip (#892): frames laced by an independent encoder of RFC 9559
+    /// 10.3 (Xiph, EBML, fixed-size; any sizes, empty frames, 255 runs, EBML differences of
+    /// either sign and 1-3 bytes) come back as the same frames, each with the block's timestamp
+    /// spread by the BlockDuration as ffmpeg does, and the block's key flag.
+    #[test]
+    fn laced_blocks_give_back_their_frames(
+        mode in 1u8..=3,
+        sizes in prop::collection::vec(0usize..2000, 1..=12),
+        duration in 0u8..=255,
+        key in any::<bool>(),
+    ) {
+        let sizes = if mode == 0b10 { vec![sizes[0]; sizes.len()] } else { sizes };
+        let frames: Vec<Vec<u8>> = sizes
+            .iter()
+            .enumerate()
+            .map(|(i, &n)| vec![i as u8; n])
+            .collect();
+        let block = [
+            vec![0x81, 0, 7, (u8::from(key) << 7) | (mode << 1), (frames.len() - 1) as u8],
+            lace_header(mode, &sizes),
+            frames.concat(),
+        ]
+        .concat();
+        let group = el(&[0xA0], &[
+            el(&[0xA1], &block),
+            el(&[0x9B], &[duration]),
+            if key { vec![] } else { el(&[0xFB], &[0xFF]) },
+        ].concat());
+        let file = mkv_file(&[mkv_video_tracks("V_AV1"), cluster(9, &[group])]);
+        let info = mkv::parse_mkv(&file).unwrap();
+        prop_assert_eq!(&info.samples, &frames);
+        let laces = frames.len() as u64;
+        let expected: Vec<Option<u64>> = (0..laces)
+            .map(|i| (i == 0 || duration > 0).then(|| 16 + u64::from(duration) * i / laces))
+            .collect();
+        prop_assert_eq!(info.timestamps, expected);
+        let keys: Vec<u32> = if key { (1..=laces as u32).collect() } else { vec![] };
+        prop_assert_eq!(info.key_frames, keys);
+    }
+}
+
+/// The lace header after the frame-count byte: frame sizes but the last, in `mode`'s coding.
+fn lace_header(mode: u8, sizes: &[usize]) -> Vec<u8> {
+    let listed = &sizes[..sizes.len() - 1];
+    match mode {
+        0b01 => listed
+            .iter()
+            .flat_map(|&n| std::iter::repeat_n(255u8, n / 255).chain([(n % 255) as u8]))
+            .collect(),
+        0b11 => {
+            let mut out = Vec::new();
+            for (i, &n) in listed.iter().enumerate() {
+                if i == 0 {
+                    out.extend(ebml_vint(n as u64, 2));
+                } else {
+                    let diff = n as i64 - listed[i - 1] as i64;
+                    // the shortest signed form: 2^(7k-1) - 1 is added
+                    let k = (1..=3)
+                        .find(|&k| diff.abs() < (1 << (7 * k - 1)) - 1)
+                        .unwrap();
+                    out.extend(ebml_vint((diff + (1 << (7 * k - 1)) - 1) as u64, k));
+                }
+            }
+            if sizes.len() == 1 {
+                out.extend(ebml_vint(sizes[0] as u64, 2));
+            }
+            out
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// A `len`-byte VINT holding `v`.
+fn ebml_vint(v: u64, len: usize) -> Vec<u8> {
+    let marked = v | (1 << (7 * len));
+    marked.to_be_bytes()[8 - len..].to_vec()
 }
 
 /// Differential: one VP9 encode muxed three ways (MKV, WebM, IVF) has the same frames.

@@ -1,7 +1,9 @@
 //! Validate bitstream syntax
 
 use anyhow::{Context, Result};
-use bitvue_av1_codec::{parse_all_obus_resilient, parse_ivf_frames, parse_ivf_header, ObuType};
+use bitvue_av1_codec::{
+    parse_all_obus_resilient, parse_ivf_header, parse_ivf_packets, IvfPackets, ObuType,
+};
 use bitvue_engine::StreamId;
 use bitvue_formats::container::{detect_container_format, ContainerFormat};
 use std::path::PathBuf;
@@ -96,11 +98,19 @@ fn validate_ivf(data: &[u8], errors: &mut Vec<String>, warnings: &mut Vec<String
     }
 
     // Parse frames
-    match parse_ivf_frames(data) {
+    match parse_ivf_packets(data) {
         Err(e) => {
             errors.push(format!("IVF frame parsing error: {}", e));
         }
-        Ok((header, frames)) => {
+        Ok(IvfPackets {
+            header,
+            frames,
+            truncation,
+        }) => {
+            // A cut or garbage packet size: the packets before it are still checked (#928).
+            if let Some(cut) = truncation {
+                errors.push(cut.to_string());
+            }
             if header.frame_count as usize != frames.len() {
                 warnings.push(format!(
                     "IVF header declares {} frames but {} were parsed",
@@ -180,4 +190,56 @@ fn validate_raw_obus(data: &[u8], errors: &mut Vec<String>, warnings: &mut Vec<S
         warnings.push("No sequence header OBU found".to_string());
     }
     println!("OBUs parsed: {} ok, {} diagnostics", parsed.len(), failed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_ivf;
+
+    const CLIP: &[u8] = include_bytes!("../../../../test_data/av1_aomenc_33x17_420.ivf");
+
+    fn validate(data: &[u8]) -> (Vec<String>, Vec<String>) {
+        let (mut errors, mut warnings) = (Vec::new(), Vec::new());
+        validate_ivf(data, &mut errors, &mut warnings);
+        (errors, warnings)
+    }
+
+    /// #928: a clip cut inside its last payload, or with a garbage packet size after its last
+    /// packet, is one error naming the cut; the whole packets before it are still checked (no
+    /// OBU errors) instead of the file being one "IVF frame parsing error".
+    #[test]
+    fn a_cut_or_a_garbage_packet_size_is_one_error_and_the_earlier_packets_are_checked() {
+        assert_eq!(validate(CLIP), (vec![], vec![]));
+
+        let (errors, warnings) = validate(&CLIP[..CLIP.len() - 1]);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].starts_with("IVF packet 2 at byte "), "{errors:?}");
+        assert!(
+            errors[0].ends_with("payload bytes, packet dropped"),
+            "{errors:?}"
+        );
+        assert_eq!(
+            warnings,
+            ["IVF header declares 3 frames but 2 were parsed".to_string()]
+        );
+
+        let mut garbage = CLIP.to_vec();
+        garbage.extend(u32::MAX.to_le_bytes());
+        let (errors, warnings) = validate(&garbage);
+        assert_eq!(
+            errors,
+            [format!(
+                "IVF packet 3 at byte {}: 4 of the 12 header bytes, packet dropped",
+                CLIP.len()
+            )]
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        garbage.extend([0; 8]);
+        let (errors, _) = validate(&garbage);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(
+            errors[0].contains("size 4294967295 exceeds the maximum"),
+            "{errors:?}"
+        );
+    }
 }

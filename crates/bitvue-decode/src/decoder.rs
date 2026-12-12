@@ -1,6 +1,7 @@
 //! AV1 decoder wrapper using dav1d
 
 use crate::plane_utils;
+use bitvue_av1_codec::{parse_ivf_packets, IvfPackets};
 use bitvue_av1_codec::{shown_header, PacketHeaders};
 use bitvue_av1_codec::{HeaderEvent, RefSlotTypes};
 use bitvue_engine::limits::{MAX_FILE_SIZE, MAX_FRAMES_PER_FILE, MAX_FRAME_SIZE};
@@ -331,13 +332,6 @@ fn header_events(headers: &[bitvue_av1_codec::FrameHeader]) -> Option<Vec<Header
             }
         })
         .collect()
-}
-
-/// IVF frame header with data offset for frame extraction
-#[derive(Debug, Clone)]
-struct IvfFrameHeaderWithOffset {
-    timestamp: i64,
-    offset: usize,
 }
 
 impl Av1Decoder {
@@ -838,22 +832,45 @@ impl Av1Decoder {
     /// Decodes an IVF stream packet by packet, keeping every picture that decodes and each
     /// packet that fails (#843): a packet the decoder refuses, a picture error after a packet,
     /// an error of the end-of-stream drain. A failure does not stop the decode, so the pictures
-    /// before and after a corrupt packet are all kept. A broken container (header, packet
-    /// sizes) is still the error of the whole call.
+    /// before and after a corrupt packet are all kept. A packet cut short or a garbage packet
+    /// size ends the stream there: the packets before it are decoded and the cut is one more
+    /// failure, at its packet index, without a timestamp (#928). A broken file header, more
+    /// than `MAX_FRAMES_PER_FILE` packets or a timestamp past `i64::MAX` is still the error of
+    /// the whole call.
     pub fn decode_ivf_report(&mut self, data: &[u8]) -> Result<DecodeReport> {
-        let (header_size, _frame_count) = self.parse_ivf_header(data)?;
-        let mut packets = Vec::new();
-        let mut offset = header_size;
-        while let Some((frame_header, frame_end)) =
-            Self::parse_next_ivf_frame(data, offset, packets.len() as i64)?
-        {
-            packets.push((frame_header.offset..frame_end, frame_header.timestamp));
-            offset = frame_end;
+        let IvfPackets {
+            frames, truncation, ..
+        } = parse_ivf_packets(data).map_err(|e| DecodeError::Decode(e.to_string()))?;
+        if frames.len() > MAX_FRAMES_PER_FILE {
+            return Err(DecodeError::Decode(
+                "IVF file contains too many frames".to_string(),
+            ));
         }
-        let packets = packets
-            .into_iter()
-            .map(|(range, timestamp)| Ok((data[range].to_vec(), timestamp)));
-        decode_packets(self, packets)
+        let mut packets = Vec::with_capacity(frames.len());
+        for frame in frames {
+            let timestamp = i64::try_from(frame.timestamp).map_err(|_| {
+                DecodeError::Decode("IVF frame timestamp is out of valid range".to_string())
+            })?;
+            packets.push(Ok((frame.data, timestamp)));
+        }
+        let mut report = decode_packets(self, packets.into_iter())?;
+        if let Some(cut) = truncation {
+            // In stream order: after the packets, before the end-of-stream drain.
+            let at = report
+                .failures
+                .iter()
+                .position(|f| f.packet.is_none())
+                .unwrap_or(report.failures.len());
+            report.failures.insert(
+                at,
+                PacketFailure {
+                    packet: Some(cut.packet_index()),
+                    timestamp: None,
+                    error: DecodeError::Decode(cut.to_string()),
+                },
+            );
+        }
+        Ok(report)
     }
 
     /// Parse IVF header from data, returning (header_size, frame_count)
@@ -882,78 +899,6 @@ impl Av1Decoder {
         let frame_count = u32::from_le_bytes(frame_count_bytes) as usize;
 
         Ok((header_size, frame_count))
-    }
-
-    /// Parse next IVF frame header from data at offset
-    ///
-    /// Returns None when end of data is reached, Some(Ok(...)) on success,
-    /// Some(Err(...)) on parse error.
-    fn parse_next_ivf_frame(
-        data: &[u8],
-        offset: usize,
-        frame_idx: i64,
-    ) -> Result<Option<(IvfFrameHeaderWithOffset, usize)>> {
-        if frame_idx >= MAX_FRAMES_PER_FILE as i64 {
-            return Err(DecodeError::Decode(
-                "IVF file contains too many frames".to_string(),
-            ));
-        }
-
-        // Check if we have at least 12 bytes for frame header
-        let frame_header_bytes = data.get(offset..offset + 12);
-        let frame_header_bytes = match frame_header_bytes {
-            Some(bytes) => bytes,
-            None => return Ok(None), // End of data
-        };
-
-        let size_bytes: [u8; 4] = frame_header_bytes
-            .get(0..4)
-            .ok_or_else(|| DecodeError::Decode("IVF frame size bytes incomplete".to_string()))?
-            .try_into()
-            .map_err(|_| DecodeError::Decode("IVF frame size bytes invalid".to_string()))?;
-        let frame_size = u32::from_le_bytes(size_bytes);
-
-        if frame_size > MAX_FRAME_SIZE as u32 {
-            return Err(DecodeError::Decode(
-                "IVF frame size exceeds maximum allowed".to_string(),
-            ));
-        }
-
-        let ts_bytes: [u8; 8] = frame_header_bytes
-            .get(4..12)
-            .ok_or_else(|| DecodeError::Decode("IVF timestamp bytes incomplete".to_string()))?
-            .try_into()
-            .map_err(|_| DecodeError::Decode("IVF timestamp bytes invalid".to_string()))?;
-        let timestamp_u64 = u64::from_le_bytes(ts_bytes);
-
-        if timestamp_u64 > i64::MAX as u64 {
-            return Err(DecodeError::Decode(
-                "IVF frame timestamp is out of valid range".to_string(),
-            ));
-        }
-
-        let data_offset = offset
-            .checked_add(12)
-            .ok_or_else(|| DecodeError::Decode("IVF frame offset overflow".to_string()))?;
-
-        let frame_size_usize = frame_size as usize;
-        let frame_end = data_offset
-            .checked_add(frame_size_usize)
-            .ok_or_else(|| DecodeError::Decode("IVF frame size overflow".to_string()))?;
-
-        if frame_end > data.len() {
-            return Err(DecodeError::Decode(
-                "IVF frame data is incomplete or corrupt".to_string(),
-            ));
-        }
-
-        Ok(Some((
-            IvfFrameHeaderWithOffset {
-                timestamp: timestamp_u64 as i64,
-                offset: data_offset,
-            },
-            frame_end,
-        )))
     }
 
     /// Drain remaining buffered frames from the decoder at end-of-stream, once all input data has
@@ -991,7 +936,8 @@ impl Av1Decoder {
 pub struct PacketFailure {
     /// Index of the packet in the stream; `None` for the end-of-stream drain.
     pub packet: Option<usize>,
-    /// The packet's container timestamp; `None` for the end-of-stream drain.
+    /// The packet's container timestamp; `None` for the end-of-stream drain and for an IVF
+    /// packet cut short or with a garbage size (#928).
     pub timestamp: Option<i64>,
     /// Why: the decoder refused the packet, or reading its pictures failed.
     pub error: DecodeError,
@@ -1012,7 +958,8 @@ impl DecodeReport {
         if let Some(first) = self.failures.first() {
             let at = match (first.packet, first.timestamp) {
                 (Some(packet), Some(ts)) => format!("packet {packet} (ts={ts})"),
-                _ => "end-of-stream drain".to_string(),
+                (Some(packet), None) => format!("packet {packet}"),
+                (None, _) => "end-of-stream drain".to_string(),
             };
             return Err(DecodeError::Decode(format!(
                 "{at}: {} ({} frame(s) decoded, {} failure(s))",

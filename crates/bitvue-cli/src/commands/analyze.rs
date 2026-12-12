@@ -1,7 +1,7 @@
 //! Analyze a specific frame
 
 use anyhow::{Context, Result};
-use bitvue_av1_codec::{parse_ivf_frames, parse_obu_syntax, ObuIterator};
+use bitvue_av1_codec::{parse_obu_syntax, ObuIterator};
 use bitvue_formats::container::{detect_container_format, ContainerFormat};
 use bitvue_formats::mp4::{extract_av1_samples, parse_mp4};
 use std::path::PathBuf;
@@ -29,8 +29,7 @@ pub fn run(
     // Retrieve raw frame data
     let frame_data: Vec<u8> = match container {
         ContainerFormat::IVF => {
-            let (_header, frames) = parse_ivf_frames(&file_data)
-                .map_err(|e| anyhow::anyhow!("IVF parse error: {}", e))?;
+            let (_header, frames, _) = super::read_ivf_packets(&file_data, "IVF")?;
             if frame >= frames.len() {
                 anyhow::bail!(
                     "Frame index {} is out of range (file has {} frames)",

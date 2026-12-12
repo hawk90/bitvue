@@ -188,67 +188,194 @@ pub fn parse_ivf_header(data: &[u8]) -> Result<IvfHeader, BitvueError> {
     })
 }
 
-/// Parse all frames from IVF data
+/// Why an IVF packet list ended before the end of the data. The packets before the cut are
+/// kept; the cut and everything after it are not (#928).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IvfTruncation {
+    /// 1 to 11 bytes follow the last packet: not a whole 12-byte packet header.
+    PartialFrameHeader {
+        /// Index the packet would have had.
+        index: usize,
+        /// File offset of the partial header.
+        offset: usize,
+        /// Bytes present (less than 12).
+        available: usize,
+    },
+    /// A packet's payload runs past the end of the data (the dav1d CLI's "Failed to read frame
+    /// data").
+    PayloadCutShort {
+        /// Index of the cut packet.
+        index: usize,
+        /// File offset of its 12-byte header.
+        offset: usize,
+        /// Payload size its header declares.
+        declared: u32,
+        /// Payload bytes present.
+        available: usize,
+    },
+    /// A packet declares more than [`IVF_MAX_FRAME_SIZE`] bytes: a garbage size field, nothing
+    /// after it can be framed.
+    OversizedFrame {
+        /// Index of the packet.
+        index: usize,
+        /// File offset of its 12-byte header.
+        offset: usize,
+        /// Payload size its header declares.
+        declared: u32,
+    },
+    /// [`IVF_MAX_FRAME_COUNT`] packets were read and data is left.
+    FrameCountLimit {
+        /// File offset of the first packet not read.
+        offset: usize,
+    },
+}
+
+impl IvfTruncation {
+    /// Index of the packet that was not read: the cut one, or the first past the count limit.
+    pub fn packet_index(&self) -> usize {
+        match *self {
+            Self::PartialFrameHeader { index, .. }
+            | Self::PayloadCutShort { index, .. }
+            | Self::OversizedFrame { index, .. } => index,
+            Self::FrameCountLimit { .. } => IVF_MAX_FRAME_COUNT,
+        }
+    }
+
+    /// File offset where the unused bytes start.
+    pub fn offset(&self) -> usize {
+        match *self {
+            Self::PartialFrameHeader { offset, .. }
+            | Self::PayloadCutShort { offset, .. }
+            | Self::OversizedFrame { offset, .. }
+            | Self::FrameCountLimit { offset } => offset,
+        }
+    }
+}
+
+impl std::fmt::Display for IvfTruncation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            Self::PartialFrameHeader {
+                index,
+                offset,
+                available,
+            } => write!(
+                f,
+                "IVF packet {index} at byte {offset}: {available} of the 12 header bytes, \
+                 packet dropped"
+            ),
+            Self::PayloadCutShort {
+                index,
+                offset,
+                declared,
+                available,
+            } => write!(
+                f,
+                "IVF packet {index} at byte {offset}: {available} of {declared} payload bytes, \
+                 packet dropped"
+            ),
+            Self::OversizedFrame {
+                index,
+                offset,
+                declared,
+            } => write!(
+                f,
+                "IVF packet {index} at byte {offset}: size {declared} exceeds the maximum \
+                 {IVF_MAX_FRAME_SIZE}, the rest of the file is dropped"
+            ),
+            Self::FrameCountLimit { offset } => write!(
+                f,
+                "IVF packet limit {IVF_MAX_FRAME_COUNT} reached at byte {offset}, the rest of \
+                 the file is dropped"
+            ),
+        }
+    }
+}
+
+/// The packets of an IVF file and, if the list ended before the data did, why.
+#[derive(Debug, Clone)]
+pub struct IvfPackets {
+    /// File header.
+    pub header: IvfHeader,
+    /// Every whole packet before the end or the cut, in file order.
+    pub frames: Vec<IvfFrame>,
+    /// Set when bytes after the last packet were not used.
+    pub truncation: Option<IvfTruncation>,
+}
+
+/// Parse all frames from IVF data, ignoring a cut or garbage after the last whole packet. Use
+/// [`parse_ivf_packets`] to learn about it.
 pub fn parse_ivf_frames(data: &[u8]) -> Result<(IvfHeader, Vec<IvfFrame>), BitvueError> {
+    let packets = parse_ivf_packets(data)?;
+    Ok((packets.header, packets.frames))
+}
+
+/// Parse all frames from IVF data. Only a missing or foreign file header is an error. A packet
+/// cut short, a packet size above [`IVF_MAX_FRAME_SIZE`] or the packet count limit ends the list
+/// there, keeping every packet before it, and is returned as `truncation` (#928): the dav1d CLI
+/// also decodes the packets before such a cut.
+pub fn parse_ivf_packets(data: &[u8]) -> Result<IvfPackets, BitvueError> {
     let header = parse_ivf_header(data)?;
     let mut frames = Vec::new();
     let mut offset = header.header_size as usize;
+    let mut truncation = None;
 
-    while frames.len() < IVF_MAX_FRAME_COUNT {
-        // A frame header that is not all there ends the list.
-        let Some(frame_header) = data.get(offset..).and_then(|rest| rest.first_chunk::<12>())
-        else {
+    while offset < data.len() {
+        let index = frames.len();
+        if index >= IVF_MAX_FRAME_COUNT {
+            truncation = Some(IvfTruncation::FrameCountLimit { offset });
+            break;
+        }
+        let rest = &data[offset..];
+        let Some(frame_header) = rest.first_chunk::<IVF_FRAME_HEADER_SIZE>() else {
+            truncation = Some(IvfTruncation::PartialFrameHeader {
+                index,
+                offset,
+                available: rest.len(),
+            });
             break;
         };
-        let frame_size = u32::from_le_bytes([
-            frame_header[0],
-            frame_header[1],
-            frame_header[2],
-            frame_header[3],
-        ]);
-        let timestamp = u64::from_le_bytes([
-            frame_header[4],
-            frame_header[5],
-            frame_header[6],
-            frame_header[7],
-            frame_header[8],
-            frame_header[9],
-            frame_header[10],
-            frame_header[11],
-        ]);
+        let (size_bytes, timestamp_bytes) = frame_header.split_at(4);
+        let frame_size = u32::from_le_bytes(size_bytes.try_into().expect("4 bytes"));
+        let timestamp = u64::from_le_bytes(timestamp_bytes.try_into().expect("8 bytes"));
 
-        offset += 12;
-
-        // SECURITY: Validate frame size to prevent integer overflow and DoS
-        // Maximum frame size is 100MB (IVF_MAX_FRAME_SIZE)
+        // SECURITY: a size above the limit is not allocated or framed.
         if frame_size as usize > IVF_MAX_FRAME_SIZE {
-            return Err(BitvueError::InvalidData(format!(
-                "IVF frame size {} exceeds maximum allowed size of {}",
-                frame_size, IVF_MAX_FRAME_SIZE
-            )));
+            truncation = Some(IvfTruncation::OversizedFrame {
+                index,
+                offset,
+                declared: frame_size,
+            });
+            break;
         }
 
-        // Frame data that is cut short ends the list. (`offset` is at most `data.len()` here and
-        // the size is at most `IVF_MAX_FRAME_SIZE`, so the end cannot overflow.)
-        let frame_end = offset + frame_size as usize;
-        let Some(frame_data) = data.get(offset..frame_end) else {
+        // `rest` holds at least the 12 header bytes, and the size is at most
+        // `IVF_MAX_FRAME_SIZE`, so neither this end nor `offset + frame_end` can overflow.
+        let frame_end = IVF_FRAME_HEADER_SIZE + frame_size as usize;
+        let Some(frame_data) = rest.get(IVF_FRAME_HEADER_SIZE..frame_end) else {
+            truncation = Some(IvfTruncation::PayloadCutShort {
+                index,
+                offset,
+                declared: frame_size,
+                available: rest.len() - IVF_FRAME_HEADER_SIZE,
+            });
             break;
         };
-
-        // Extract temporal_id from frame header OBU
-        let temporal_id = extract_temporal_id_from_frame(frame_data).unwrap_or(0);
 
         frames.push(IvfFrame {
             size: frame_size,
             timestamp,
             data: frame_data.to_vec(),
-            temporal_id,
+            temporal_id: extract_temporal_id_from_frame(frame_data).unwrap_or(0),
         });
-
-        offset = frame_end;
+        offset += frame_end;
     }
 
-    Ok((header, frames))
+    Ok(IvfPackets {
+        header,
+        frames,
+        truncation,
+    })
 }
 
 /// Extract temporal_id from frame data: the id in the extension of the first Frame or Frame Header
@@ -505,14 +632,37 @@ mod tests {
         assert!(frames.is_empty());
     }
 
+    /// Packets and truncation of `data`, which must have a valid file header.
+    fn packets(data: &[u8]) -> (Vec<IvfFrame>, Option<IvfTruncation>) {
+        let p = parse_ivf_packets(data).unwrap();
+        (p.frames, p.truncation)
+    }
+
     #[test]
-    fn a_partial_frame_header_at_the_end_is_ignored() {
+    fn a_partial_frame_header_at_the_end_is_dropped_and_reported() {
         let complete = three_frames();
+        assert_eq!(packets(&complete).1, None, "a whole file reports nothing");
         for extra in 1..IVF_FRAME_HEADER_SIZE {
             let mut data = complete.clone();
             data.extend(vec![0x55; extra]);
-            let (_, frames) = parse_ivf_frames(&data).unwrap();
+            let (frames, cut) = packets(&data);
             assert_eq!(frames.len(), 3, "{extra} trailing bytes");
+            assert_eq!(
+                cut,
+                Some(IvfTruncation::PartialFrameHeader {
+                    index: 3,
+                    offset: complete.len(),
+                    available: extra
+                }),
+                "{extra} trailing bytes"
+            );
+            let cut = cut.unwrap();
+            assert_eq!(cut.offset(), complete.len());
+            assert_eq!(cut.packet_index(), 3);
+            assert_eq!(
+                cut.to_string(),
+                format!("IVF packet 3 at byte 76: {extra} of the 12 header bytes, packet dropped")
+            );
         }
     }
 
@@ -521,54 +671,215 @@ mod tests {
         let mut data = header_bytes(32);
         push_frame(&mut data, 2, 1, &[1, 2]);
         push_frame(&mut data, 4, 2, &[1, 2, 3]); // one byte missing
-        let (_, frames) = parse_ivf_frames(&data).unwrap();
+        let (frames, cut) = packets(&data);
         assert_eq!(frames.len(), 1);
+        assert_eq!(
+            cut,
+            Some(IvfTruncation::PayloadCutShort {
+                index: 1,
+                offset: 32 + 12 + 2,
+                declared: 4,
+                available: 3
+            })
+        );
+        assert_eq!(cut.as_ref().unwrap().offset(), 46);
+        assert_eq!(cut.as_ref().unwrap().packet_index(), 1);
+        assert_eq!(
+            cut.unwrap().to_string(),
+            "IVF packet 1 at byte 46: 3 of 4 payload bytes, packet dropped"
+        );
         // With the byte present it is complete (boundary: data ends exactly at the frame end).
         data.push(4);
-        let (_, frames) = parse_ivf_frames(&data).unwrap();
+        let (frames, cut) = packets(&data);
         assert_eq!(frames.len(), 2);
+        assert_eq!(cut, None);
         assert_eq!(frames[1].data, vec![1, 2, 3, 4]);
     }
 
+    /// Error injection, truncation at every byte: the frames that are whole, and the cut named
+    /// as a partial header (cut inside the 12 header bytes) or a short payload (after them).
     #[test]
     fn every_prefix_of_a_stream_returns_exactly_the_frames_that_are_complete() {
         let data = three_frames();
+        let starts = [32usize, 32 + 12 + 3, 32 + 12 + 3 + 12];
         let ends = [32 + 12 + 3, 32 + 12 + 3 + 12, 32 + 12 + 3 + 12 + 12 + 5];
         for len in 32..=data.len() {
             let expected = ends.iter().filter(|&&end| end <= len).count();
-            let (_, frames) = parse_ivf_frames(&data[..len]).unwrap();
+            let (frames, cut) = packets(&data[..len]);
             assert_eq!(frames.len(), expected, "prefix {len}");
+            assert_eq!(parse_ivf_frames(&data[..len]).unwrap().1.len(), expected);
+            let want = match starts.get(expected) {
+                Some(&start) if len > start && len < start + 12 => {
+                    Some(IvfTruncation::PartialFrameHeader {
+                        index: expected,
+                        offset: start,
+                        available: len - start,
+                    })
+                }
+                Some(&start) if len >= start + 12 => Some(IvfTruncation::PayloadCutShort {
+                    index: expected,
+                    offset: start,
+                    declared: frames_sizes()[expected],
+                    available: len - start - 12,
+                }),
+                _ => None,
+            };
+            assert_eq!(cut, want, "prefix {len}");
         }
     }
 
+    /// Payload sizes of [`three_frames`].
+    fn frames_sizes() -> [u32; 3] {
+        [3, 0, 5]
+    }
+
     #[test]
-    fn a_frame_size_above_the_limit_is_an_error_and_the_limit_itself_is_not() {
+    fn a_frame_size_above_the_limit_ends_the_list_and_the_limit_itself_does_not() {
         for size in [IVF_MAX_FRAME_SIZE as u32 + 1, u32::MAX, 0x8000_0000] {
             let mut data = header_bytes(32);
             push_frame(&mut data, size, 0, &[]);
-            assert!(is_invalid_data(parse_ivf_frames(&data)), "size {size}");
+            let (frames, cut) = packets(&data);
+            assert!(frames.is_empty(), "size {size}");
+            assert_eq!(
+                cut,
+                Some(IvfTruncation::OversizedFrame {
+                    index: 0,
+                    offset: 32,
+                    declared: size
+                })
+            );
         }
         // Exactly the limit is allowed; the data is simply not there, so the list ends.
         let mut data = header_bytes(32);
         push_frame(&mut data, IVF_MAX_FRAME_SIZE as u32, 0, &[1, 2, 3]);
-        let (_, frames) = parse_ivf_frames(&data).unwrap();
+        let (frames, cut) = packets(&data);
         assert!(frames.is_empty());
+        assert_eq!(
+            cut,
+            Some(IvfTruncation::PayloadCutShort {
+                index: 0,
+                offset: 32,
+                declared: IVF_MAX_FRAME_SIZE as u32,
+                available: 3
+            })
+        );
     }
 
+    /// #928: a garbage size after good packets used to fail the whole parse ("IVF parse error");
+    /// the packets before it are kept, as the dav1d CLI decodes them.
     #[test]
-    fn an_oversized_frame_after_good_ones_still_fails_the_whole_parse() {
-        let mut data = three_frames();
+    fn an_oversized_frame_after_good_ones_keeps_them() {
+        let good = three_frames();
+        let mut data = good.clone();
         push_frame(&mut data, u32::MAX, 0, &[]);
-        assert!(is_invalid_data(parse_ivf_frames(&data)));
-        assert!(is_invalid_data(extract_obu_data(&data)));
+        data.extend([0xAB; 40]); // bytes after the garbage size are not framed
+        let (frames, cut) = packets(&data);
+        assert_eq!(frames.len(), 3);
+        assert_eq!(
+            cut,
+            Some(IvfTruncation::OversizedFrame {
+                index: 3,
+                offset: good.len(),
+                declared: u32::MAX
+            })
+        );
+        assert!(cut
+            .unwrap()
+            .to_string()
+            .starts_with("IVF packet 3 at byte 76: size 4294967295 exceeds the maximum"));
+        assert_eq!(
+            extract_obu_data(&data).unwrap(),
+            extract_obu_data(&good).unwrap()
+        );
+    }
+
+    /// #928 on the two fuzz clips whose last packet size is garbage (124 MB and 3.8 GB, past the
+    /// limit): the packets before it are listed (9 and 1, as the dav1d 1.5.5 CLI reads them)
+    /// instead of an "IVF parse error".
+    #[test]
+    fn the_fuzz_clips_with_a_garbage_last_size_keep_their_earlier_packets() {
+        for (clip, kept, offset, declared) in [
+            (
+                &include_bytes!("../../../test_data/av1_fuzz_dav1d_pending_data.ivf")[..],
+                9,
+                15_376,
+                129_639_883u32,
+            ),
+            (
+                &include_bytes!("../../../test_data/av1_fuzz_dav1d_oversized_picture.ivf")[..],
+                1,
+                5_596,
+                3_829_068_607,
+            ),
+        ] {
+            let p = parse_ivf_packets(clip).unwrap();
+            assert_eq!(p.frames.len(), kept);
+            assert_eq!(
+                p.truncation,
+                Some(IvfTruncation::OversizedFrame {
+                    index: kept,
+                    offset,
+                    declared
+                })
+            );
+            let end: usize = 32 + p.frames.iter().map(|f| 12 + f.data.len()).sum::<usize>();
+            assert_eq!(end, offset);
+            assert_eq!(p.truncation.as_ref().unwrap().offset(), offset);
+            assert_eq!(p.truncation.unwrap().packet_index(), kept);
+        }
+    }
+
+    /// A real clip cut inside its last payload, and the same clip with a garbage size appended:
+    /// 249 and 250 of its 250 packets, byte for byte the same as the whole clip's.
+    #[test]
+    fn a_real_clip_cut_or_with_garbage_keeps_every_whole_packet() {
+        const CLIP: &[u8] = include_bytes!("../../../test_data/av1_test.ivf");
+        let whole = parse_ivf_packets(CLIP).unwrap();
+        assert_eq!((whole.frames.len(), &whole.truncation), (250, &None));
+        let last = whole.frames.last().unwrap();
+        let last_at = CLIP.len() - 12 - last.data.len();
+
+        let cut = parse_ivf_packets(&CLIP[..CLIP.len() - 1]).unwrap();
+        assert_eq!(cut.frames.len(), 249);
+        assert_eq!(
+            cut.truncation,
+            Some(IvfTruncation::PayloadCutShort {
+                index: 249,
+                offset: last_at,
+                declared: last.size,
+                available: last.data.len() - 1
+            })
+        );
+
+        let mut garbage = CLIP.to_vec();
+        garbage.extend(0xFFFF_FFF0u32.to_le_bytes());
+        garbage.extend([0x5A; 30]);
+        let g = parse_ivf_packets(&garbage).unwrap();
+        assert_eq!(g.frames.len(), 250);
+        assert!(matches!(
+            g.truncation,
+            Some(IvfTruncation::OversizedFrame { index: 250, .. })
+        ));
+        for (a, b) in g.frames.iter().zip(&whole.frames) {
+            assert_eq!((&a.data, a.timestamp), (&b.data, b.timestamp));
+        }
     }
 
     #[test]
-    fn a_header_size_of_zero_makes_the_signature_the_first_frame_size_and_fails() {
+    fn a_header_size_of_zero_makes_the_signature_the_first_frame_size() {
         // "DKIF" read as a little-endian frame size is far above the limit.
         let mut data = header_bytes(0);
         push_frame(&mut data, 1, 0, &[1]);
-        assert!(is_invalid_data(parse_ivf_frames(&data)));
+        let (frames, cut) = packets(&data);
+        assert!(frames.is_empty());
+        assert_eq!(
+            cut,
+            Some(IvfTruncation::OversizedFrame {
+                index: 0,
+                offset: 0,
+                declared: u32::from_le_bytes(*b"DKIF")
+            })
+        );
     }
 
     #[test]
@@ -580,10 +891,16 @@ mod tests {
         // The frame size limit as a literal, independent of the constant.
         let mut data = header_bytes(32);
         push_frame(&mut data, 104_857_601, 0, &[]);
-        assert!(is_invalid_data(parse_ivf_frames(&data)));
+        assert!(matches!(
+            packets(&data).1,
+            Some(IvfTruncation::OversizedFrame { .. })
+        ));
         let mut data = header_bytes(32);
         push_frame(&mut data, 104_857_600, 0, &[]);
-        assert!(parse_ivf_frames(&data).is_ok());
+        assert!(matches!(
+            packets(&data).1,
+            Some(IvfTruncation::PayloadCutShort { .. })
+        ));
     }
 
     #[test]
@@ -592,8 +909,17 @@ mod tests {
         let mut data = header_bytes(32);
         push_frame(&mut data, 2, 1, &[1, 2]);
         push_frame(&mut data, 100, 2, &[0; 40]);
-        let (_, frames) = parse_ivf_frames(&data).unwrap();
+        let (frames, cut) = packets(&data);
         assert_eq!(frames.len(), 1);
+        assert_eq!(
+            cut,
+            Some(IvfTruncation::PayloadCutShort {
+                index: 1,
+                offset: 46,
+                declared: 100,
+                available: 40
+            })
+        );
     }
 
     #[test]
@@ -614,12 +940,28 @@ mod tests {
         for ts in 0..=IVF_MAX_FRAME_COUNT as u64 {
             push_frame(&mut data, 0, ts, &[]);
         }
-        let (_, frames) = parse_ivf_frames(&data).unwrap();
+        let (frames, cut) = packets(&data);
         assert_eq!(frames.len(), IVF_MAX_FRAME_COUNT);
         assert_eq!(
             frames[IVF_MAX_FRAME_COUNT - 1].timestamp,
             IVF_MAX_FRAME_COUNT as u64 - 1
         );
+        let limit_at = 32 + IVF_MAX_FRAME_COUNT * IVF_FRAME_HEADER_SIZE;
+        assert_eq!(
+            cut,
+            Some(IvfTruncation::FrameCountLimit { offset: limit_at })
+        );
+        assert_eq!(cut.as_ref().unwrap().offset(), limit_at);
+        assert_eq!(cut.as_ref().unwrap().packet_index(), IVF_MAX_FRAME_COUNT);
+        assert!(cut
+            .unwrap()
+            .to_string()
+            .starts_with("IVF packet limit 1000000 reached at byte"));
+        // Exactly the limit, nothing after it: nothing was dropped.
+        drop(frames);
+        data.truncate(limit_at);
+        let (frames, cut) = packets(&data);
+        assert_eq!((frames.len(), cut), (IVF_MAX_FRAME_COUNT, None));
     }
 
     #[test]

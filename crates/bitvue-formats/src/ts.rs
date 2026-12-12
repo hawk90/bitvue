@@ -5,8 +5,8 @@
 //!
 //! Reference: ISO/IEC 13818-1 (MPEG-2 Systems)
 
+use crate::push_sample;
 use bitvue_engine::{BitvueError, Result};
-use std::collections::HashMap;
 
 /// TS packet size (188 bytes standard)
 const TS_PACKET_SIZE: usize = 188;
@@ -17,8 +17,15 @@ const TS_SYNC_BYTE: u8 = 0x47;
 /// PAT (Program Association Table) PID
 const PAT_PID: u16 = 0x0000;
 
-/// AV1 stream type in PMT
-const STREAM_TYPE_AV1: u8 = 0x06; // Private data, need descriptor check
+/// AV1 stream type in PMT: PES private data, with a registration descriptor naming "AV01"
+/// (AOM "Carriage of AV1 in MPEG-2 TS"), or with no descriptor at all (what ffmpeg 9.1 writes)
+const STREAM_TYPE_AV1: u8 = 0x06;
+
+/// `format_identifier` of the registration descriptor of an AV1 stream
+const AV1_REGISTRATION: [u8; 4] = *b"AV01";
+
+/// Registration descriptor tag (ISO/IEC 13818-1 2.6.8)
+const REGISTRATION_DESCRIPTOR: u8 = 0x05;
 
 /// H.264/AVC stream type in PMT (ISO/IEC 14496-10)
 const STREAM_TYPE_AVC: u8 = 0x1B;
@@ -49,11 +56,63 @@ struct PatEntry {
 }
 
 /// Program Map Table stream info
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct PmtStream {
     stream_type: u8,
     elementary_pid: u16,
+    /// `format_identifier` of the stream's registration descriptor, if it has one
+    registration: Option<[u8; 4]>,
+    /// Whether the ES_info loop holds any descriptor
+    has_descriptors: bool,
 }
+
+/// What a PMT stream entry carries, as far as track selection is concerned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TsVideoCodec {
+    Av1,
+    Avc,
+    Hevc,
+    /// A video stream of a codec this crate does not extract from TS (MPEG-1/2, MPEG-4 Visual,
+    /// JPEG 2000, VVC, AVS, VC-1, Dirac)
+    Other,
+}
+
+impl PmtStream {
+    /// The video codec of this stream, `None` for audio, data and anything unknown.
+    fn video_codec(&self) -> Option<TsVideoCodec> {
+        match self.stream_type {
+            STREAM_TYPE_AVC => Some(TsVideoCodec::Avc),
+            STREAM_TYPE_HEVC => Some(TsVideoCodec::Hevc),
+            STREAM_TYPE_AV1
+                if self.registration == Some(AV1_REGISTRATION) || !self.has_descriptors =>
+            {
+                Some(TsVideoCodec::Av1)
+            }
+            0x01 | 0x02 | 0x10 | 0x21 | 0x33 | 0x42 | 0xD1 | 0xD2 | 0xD4 | 0xEA => {
+                Some(TsVideoCodec::Other)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The video stream of a TS, by the crate's track-selection rule (see the crate docs): the
+/// first video stream of the first program's PMT, whatever its codec.
+fn select_video_stream(streams: &[PmtStream]) -> Option<(u16, TsVideoCodec)> {
+    streams
+        .iter()
+        .find_map(|s| s.video_codec().map(|codec| (s.elementary_pid, codec)))
+}
+
+/// PID of the selected video stream when it is `codec`.
+fn video_pid_for(streams: &[PmtStream], codec: TsVideoCodec) -> Option<u16> {
+    select_video_stream(streams)
+        .filter(|&(_, c)| c == codec)
+        .map(|(pid, _)| pid)
+}
+
+/// The track's name in the error past [`crate::MAX_SAMPLES_PER_TRACK`].
+const TS_VIDEO: &str = "TS video stream";
 
 /// PES (Packetized Elementary Stream) packet
 #[derive(Debug, Clone)]
@@ -91,8 +150,9 @@ pub struct TsInfo {
     pub sample_count: usize,
     /// AV1 samples (OBU data)
     pub samples: Vec<Vec<u8>>,
-    /// Presentation timestamps
-    pub timestamps: Vec<u64>,
+    /// Presentation timestamp (90 kHz) of each sample; `None` for a PES without a PTS (it used
+    /// to be stamped 0, which could not be told from a real 0, #892)
+    pub timestamps: Vec<Option<u64>>,
 }
 
 /// Check if data is a TS file
@@ -328,10 +388,16 @@ fn parse_pmt(payload: &[u8], pusi: bool) -> Result<Vec<PmtStream>> {
             (((payload[offset + 1] & 0x1F) as u16) << 8) | (payload[offset + 2] as u16);
         let es_info_length =
             (((payload[offset + 3] & 0x0F) as u16) << 8) | (payload[offset + 4] as u16);
+        // The descriptors, as far as the section holds them.
+        let info_start = offset + 5;
+        let info_end = (info_start + es_info_length as usize).min(end);
+        let info = payload.get(info_start..info_end).unwrap_or_default();
 
         streams.push(PmtStream {
             stream_type,
             elementary_pid,
+            registration: registration_of(info),
+            has_descriptors: !info.is_empty(),
         });
 
         // Use checked arithmetic to prevent overflow
@@ -345,6 +411,18 @@ fn parse_pmt(payload: &[u8], pusi: bool) -> Result<Vec<PmtStream>> {
     }
 
     Ok(streams)
+}
+
+/// `format_identifier` of the first whole registration descriptor in a descriptor loop.
+fn registration_of(mut descriptors: &[u8]) -> Option<[u8; 4]> {
+    while let [tag, length, rest @ ..] = descriptors {
+        let body = rest.get(..*length as usize)?;
+        if *tag == REGISTRATION_DESCRIPTOR {
+            return body.first_chunk::<4>().copied();
+        }
+        descriptors = &rest[*length as usize..];
+    }
+    None
 }
 
 /// Parse PES packet
@@ -464,6 +542,34 @@ fn is_hevc_keyframe(nal_data: &[u8]) -> bool {
     (16..=23).contains(&nal_type)
 }
 
+/// Calls `on_pes` with every whole PES packet (header included) of `pid`, in order.
+///
+/// A PES starts at a packet of the PID with payload_unit_start set and runs until the next one
+/// (or the end of the data); its header may span several TS packets (#887). Packets of the PID
+/// that come before the first start continue a PES whose start is not in the data and are
+/// dropped. This is the one reassembly rule for every codec: the AV1 path used to open a buffer
+/// for them instead (#892).
+fn for_each_pes(data: &[u8], pid: u16, mut on_pes: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
+    let mut buffer: Option<Vec<u8>> = None;
+    for packet_data in data.as_chunks::<TS_PACKET_SIZE>().0 {
+        let packet = parse_ts_packet(packet_data)?;
+        if packet.pid != pid {
+            continue;
+        }
+        if packet.payload_unit_start {
+            if let Some(done) = buffer.replace(packet.payload) {
+                on_pes(&done)?;
+            }
+        } else if let Some(open) = buffer.as_mut() {
+            open.extend_from_slice(&packet.payload);
+        }
+    }
+    match buffer {
+        Some(last) => on_pes(&last),
+        None => Ok(()),
+    }
+}
+
 /// Extract PES packets and convert them to VideoSamples for a specific PID.
 ///
 /// Reassembles fragmented TS payloads into complete PES packets, strips the
@@ -484,7 +590,7 @@ where
 }
 
 /// Like `extract_video_samples_for_pid`, with each NAL tagged by the index of the PES packet it
-/// came from (what `group_access_units` needs).
+/// came from (what `group_access_units` needs). A PES that does not parse is skipped.
 fn extract_nals_for_pid<F>(
     data: &[u8],
     video_pid: u16,
@@ -493,56 +599,31 @@ fn extract_nals_for_pid<F>(
 where
     F: Fn(&[u8]) -> bool,
 {
-    // Whole PES packets (header included) per PID, parsed once complete: a PES header may run
-    // past the first TS packet (#887).
-    let mut pes_buffers: HashMap<u16, Vec<u8>> = HashMap::new();
     let mut samples: Vec<(usize, VideoSample)> = Vec::new();
     let mut pes_index: usize = 0;
     let mut byte_offset: usize = 0;
 
-    let mut flush = |buffer: Vec<u8>, samples: &mut Vec<(usize, VideoSample)>| {
-        if let Ok(pes) = parse_pes(&buffer) {
+    for_each_pes(data, video_pid, |buffer| {
+        if let Ok(pes) = parse_pes(buffer) {
             flush_pes(
                 &pes.payload,
                 (pes.pts, pes.dts),
                 pes_index,
                 &is_keyframe_fn,
                 &mut byte_offset,
-                samples,
-            );
+                &mut samples,
+            )?;
             pes_index += 1;
         }
-    };
-
-    let mut offset = 0;
-    while offset + TS_PACKET_SIZE <= data.len() {
-        let packet_data = &data[offset..offset + TS_PACKET_SIZE];
-        let packet = parse_ts_packet(packet_data)?;
-
-        if packet.pid == video_pid {
-            if packet.payload_unit_start {
-                if let Some(buffer) = pes_buffers.remove(&video_pid) {
-                    flush(buffer, &mut samples);
-                }
-                pes_buffers.insert(video_pid, packet.payload);
-            } else if let Some(buf) = pes_buffers.get_mut(&video_pid) {
-                buf.extend_from_slice(&packet.payload);
-            }
-        }
-
-        offset += TS_PACKET_SIZE;
-    }
-
-    // Flush the final PES buffer
-    if let Some(buffer) = pes_buffers.remove(&video_pid) {
-        flush(buffer, &mut samples);
-    }
+        Ok(())
+    })?;
 
     Ok(samples)
 }
 
 /// Splits one finished PES payload into its Annex B NAL units and appends one `VideoSample` per
-/// non-empty NAL (all sharing the PES packet's PTS/DTS), advancing `byte_offset`.
+/// non-empty NAL (all sharing the PES packet's PTS/DTS), advancing `byte_offset`. Past
+/// [`crate::MAX_SAMPLES_PER_TRACK`] NAL units it is an error.
 fn flush_pes(
     buffer: &[u8],
     (pts, dts): (Option<u64>, Option<u64>),
@@ -550,26 +631,31 @@ fn flush_pes(
     is_keyframe_fn: &impl Fn(&[u8]) -> bool,
     byte_offset: &mut usize,
     samples: &mut Vec<(usize, VideoSample)>,
-) {
+) -> Result<()> {
     for nal in split_annex_b_nal_units(buffer) {
         if nal.is_empty() {
             continue;
         }
         let key_frame = is_keyframe_fn(nal);
         let size = nal.len();
-        samples.push((
-            pes_index,
-            VideoSample {
-                offset: *byte_offset,
-                size,
-                pts,
-                dts,
-                key_frame,
-                data: nal.to_vec(),
-            },
-        ));
+        push_sample(
+            samples,
+            (
+                pes_index,
+                VideoSample {
+                    offset: *byte_offset,
+                    size,
+                    pts,
+                    dts,
+                    key_frame,
+                    data: nal.to_vec(),
+                },
+            ),
+            TS_VIDEO,
+        )?;
         *byte_offset += size;
     }
+    Ok(())
 }
 
 /// Join the NAL units of each access unit (one coded picture) into one sample.
@@ -619,14 +705,6 @@ fn is_hevc_aud(nal: &[u8]) -> bool {
     nal.first().is_some_and(|b| (b >> 1) & 0x3F == 35)
 }
 
-/// Find the video PID in PMT streams matching a specific stream type.
-fn find_pid_by_stream_type(pmt_streams: &[PmtStream], stream_type: u8) -> Option<u16> {
-    pmt_streams
-        .iter()
-        .find(|s| s.stream_type == stream_type)
-        .map(|s| s.elementary_pid)
-}
-
 /// Extract AV1 samples from TS file
 pub fn extract_av1_samples(data: &[u8]) -> Result<Vec<Vec<u8>>> {
     let info = parse_ts(data)?;
@@ -635,47 +713,27 @@ pub fn extract_av1_samples(data: &[u8]) -> Result<Vec<Vec<u8>>> {
 
 /// Extract H.264/AVC samples from TS file.
 ///
-/// Parses the PAT and PMT to locate the H.264 video PID (stream type 0x1B),
-/// reassembles PES packets from that PID, and extracts individual NAL units
-/// by splitting on Annex B start codes (0x000001 / 0x00000001).
+/// Reassembles the PES packets of the selected video stream (see the crate's track-selection
+/// rule) when it is H.264 (stream type 0x1B), and extracts individual NAL units by splitting on
+/// Annex B start codes (0x000001 / 0x00000001).
 ///
 /// Returns a `Vec<Vec<u8>>` where each inner Vec is one raw NAL unit payload
-/// with start codes stripped.
+/// with start codes stripped. When the selected video stream is not H.264 (or there is none),
+/// the list is empty rather than an error, so callers can tell "no stream" from "parse failure".
 pub fn extract_avc_samples(data: &[u8]) -> Result<Vec<Vec<u8>>> {
-    let (_pat_entries, pmt_streams) = extract_pat_pmt(data)?;
-
-    let video_pid = match find_pid_by_stream_type(&pmt_streams, STREAM_TYPE_AVC) {
-        Some(pid) => pid,
-        None => {
-            // No H.264 stream found in PMT; return empty rather than an error so
-            // callers can distinguish "no stream" from "parse failure".
-            return Ok(Vec::new());
-        }
+    let Some(video_pid) = video_pid_for(&program_streams(data)?, TsVideoCodec::Avc) else {
+        return Ok(Vec::new());
     };
-
     let samples = extract_video_samples_for_pid(data, video_pid, is_avc_keyframe)?;
     Ok(samples.into_iter().map(|s| s.data).collect())
 }
 
-/// Extract H.265/HEVC samples from TS file.
-///
-/// Parses the PAT and PMT to locate the HEVC video PID (stream type 0x24),
-/// reassembles PES packets from that PID, and extracts individual NAL units
-/// by splitting on Annex B start codes (0x000001 / 0x00000001).
-///
-/// Returns a `Vec<Vec<u8>>` where each inner Vec is one raw NAL unit payload
-/// with start codes stripped.
+/// Extract H.265/HEVC samples from TS file: as [`extract_avc_samples`], for a selected video
+/// stream of stream type 0x24.
 pub fn extract_hevc_samples(data: &[u8]) -> Result<Vec<Vec<u8>>> {
-    let (_pat_entries, pmt_streams) = extract_pat_pmt(data)?;
-
-    let video_pid = match find_pid_by_stream_type(&pmt_streams, STREAM_TYPE_HEVC) {
-        Some(pid) => pid,
-        None => {
-            // No HEVC stream found in PMT; return empty rather than an error.
-            return Ok(Vec::new());
-        }
+    let Some(video_pid) = video_pid_for(&program_streams(data)?, TsVideoCodec::Hevc) else {
+        return Ok(Vec::new());
     };
-
     let samples = extract_video_samples_for_pid(data, video_pid, is_hevc_keyframe)?;
     Ok(samples.into_iter().map(|s| s.data).collect())
 }
@@ -686,13 +744,9 @@ pub fn extract_hevc_samples(data: &[u8]) -> Result<Vec<Vec<u8>>> {
 /// picture (Annex B, 4-byte start codes) with its PTS/DTS and key-frame flag, so
 /// `result.len()` is the frame count.
 pub fn extract_avc_video_samples(data: &[u8]) -> Result<Vec<VideoSample>> {
-    let (_pat_entries, pmt_streams) = extract_pat_pmt(data)?;
-
-    let video_pid = match find_pid_by_stream_type(&pmt_streams, STREAM_TYPE_AVC) {
-        Some(pid) => pid,
-        None => return Ok(Vec::new()),
+    let Some(video_pid) = video_pid_for(&program_streams(data)?, TsVideoCodec::Avc) else {
+        return Ok(Vec::new());
     };
-
     let nals = extract_nals_for_pid(data, video_pid, is_avc_keyframe)?;
     Ok(group_access_units(nals, is_avc_aud))
 }
@@ -703,132 +757,75 @@ pub fn extract_avc_video_samples(data: &[u8]) -> Result<Vec<VideoSample>> {
 /// picture (Annex B, 4-byte start codes) with its PTS/DTS and key-frame flag, so
 /// `result.len()` is the frame count.
 pub fn extract_hevc_video_samples(data: &[u8]) -> Result<Vec<VideoSample>> {
-    let (_pat_entries, pmt_streams) = extract_pat_pmt(data)?;
-
-    let video_pid = match find_pid_by_stream_type(&pmt_streams, STREAM_TYPE_HEVC) {
-        Some(pid) => pid,
-        None => return Ok(Vec::new()),
+    let Some(video_pid) = video_pid_for(&program_streams(data)?, TsVideoCodec::Hevc) else {
+        return Ok(Vec::new());
     };
-
     let nals = extract_nals_for_pid(data, video_pid, is_hevc_keyframe)?;
     Ok(group_access_units(nals, is_hevc_aud))
 }
 
-/// Extract PAT and PMT entries from TS data
+/// The elementary streams of the first program, from the last PAT and PMT sections seen.
 ///
-/// First pass through TS packets to find Program Association Table (PAT)
-/// and Program Map Table (PMT) which contain stream mapping information.
-fn extract_pat_pmt(data: &[u8]) -> Result<(Vec<PatEntry>, Vec<PmtStream>)> {
-    let mut pat_entries = Vec::new();
+/// The first program is the first entry of the PAT (the network PID, program 0, left out); only
+/// its PMT is read, so a second program's PMT can no longer replace the first one's streams (the
+/// last PMT seen of any program used to win). A section is only read from a packet that starts
+/// one (payload_unit_start): a later packet of a long section used to be read as a section of
+/// its own, which found nothing and wiped the streams found before.
+fn program_streams(data: &[u8]) -> Result<Vec<PmtStream>> {
+    let mut pmt_pid: Option<u16> = None;
     let mut pmt_streams = Vec::new();
 
-    let mut offset = 0;
-    while offset + TS_PACKET_SIZE <= data.len() {
-        let packet_data = &data[offset..offset + TS_PACKET_SIZE];
+    for packet_data in data.as_chunks::<TS_PACKET_SIZE>().0 {
         let packet = parse_ts_packet(packet_data)?;
-
-        // Extract PAT (Program Association Table)
-        if packet.pid == PAT_PID && !packet.payload.is_empty() {
-            pat_entries = parse_pat(&packet.payload, packet.payload_unit_start)?;
+        if !packet.payload_unit_start || packet.payload.is_empty() {
+            continue;
         }
-        // Extract PMT (Program Map Table) using PAT entries
-        else if !pat_entries.is_empty() {
-            for pat in &pat_entries {
-                if packet.pid == pat.pmt_pid && !packet.payload.is_empty() {
-                    pmt_streams = parse_pmt(&packet.payload, packet.payload_unit_start)?;
-                    break;
-                }
-            }
+        if packet.pid == PAT_PID {
+            pmt_pid = parse_pat(&packet.payload, true)?
+                .first()
+                .map(|program| program.pmt_pid);
+        } else if Some(packet.pid) == pmt_pid {
+            pmt_streams = parse_pmt(&packet.payload, true)?;
         }
-
-        offset += TS_PACKET_SIZE;
     }
 
-    Ok((pat_entries, pmt_streams))
+    Ok(pmt_streams)
 }
 
-/// Find the video stream PID from PMT streams
-///
-/// Searches through PMT streams to find AV1 video stream.
-/// Returns None if no AV1 stream is found.
-fn find_video_pid(pmt_streams: &[PmtStream]) -> Option<u16> {
-    pmt_streams
-        .iter()
-        .find(|stream| stream.stream_type == STREAM_TYPE_AV1)
-        .map(|stream| stream.elementary_pid)
-}
+/// AV1 samples and their PTS.
+type Av1Samples = (Vec<Vec<u8>>, Vec<Option<u64>>);
 
-/// Extract PES packets from TS data for a specific PID
-///
-/// Second pass through TS packets to extract PES (Packetized Elementary Stream)
-/// packets for the specified video PID.
-fn extract_pes_packets(data: &[u8], video_pid: u16) -> Result<(Vec<Vec<u8>>, Vec<u64>)> {
-    let mut pes_buffers: HashMap<u16, Vec<u8>> = HashMap::new();
+/// Extract the AV1 samples of `video_pid`: one per PES packet that parses and carries a payload.
+fn extract_pes_packets(data: &[u8], video_pid: u16) -> Result<Av1Samples> {
     let mut samples = Vec::new();
     let mut timestamps = Vec::new();
-
-    let mut offset = 0;
-    while offset + TS_PACKET_SIZE <= data.len() {
-        let packet_data = &data[offset..offset + TS_PACKET_SIZE];
-        let packet = parse_ts_packet(packet_data)?;
-
-        if packet.pid == video_pid {
-            if packet.payload_unit_start {
-                // New PES packet starts - flush previous buffer
-                if let Some(buffer) = pes_buffers.remove(&video_pid) {
-                    push_pes_sample(&buffer, &mut samples, &mut timestamps);
-                }
-                pes_buffers.insert(video_pid, packet.payload);
-            } else {
-                // Continue current PES packet
-                pes_buffers
-                    .entry(video_pid)
-                    .or_default()
-                    .extend_from_slice(&packet.payload);
+    for_each_pes(data, video_pid, |buffer| {
+        // A PES that does not parse, or that carries no payload, is not a sample (a zero-length
+        // one would count as a temporal unit, #887).
+        if let Ok(pes) = parse_pes(buffer) {
+            if !pes.payload.is_empty() {
+                push_sample(&mut samples, pes.payload, TS_VIDEO)?;
+                timestamps.push(pes.pts);
             }
         }
-
-        offset += TS_PACKET_SIZE;
-    }
-
-    // Process remaining buffer
-    if let Some(buffer) = pes_buffers.remove(&video_pid) {
-        push_pes_sample(&buffer, &mut samples, &mut timestamps);
-    }
-
+        Ok(())
+    })?;
     Ok((samples, timestamps))
 }
 
-/// One finished PES of the AV1 stream as a sample. A PES that does not parse, or that carries no
-/// payload, is not a sample (a zero-length one would count as a temporal unit, #887).
-fn push_pes_sample(buffer: &[u8], samples: &mut Vec<Vec<u8>>, timestamps: &mut Vec<u64>) {
-    if let Ok(pes) = parse_pes(buffer) {
-        if !pes.payload.is_empty() {
-            samples.push(pes.payload);
-            timestamps.push(pes.pts.unwrap_or(0));
-        }
-    }
-}
-
-/// Parse TS file and extract AV1 video stream
+/// Parse TS file and extract its AV1 video stream: the selected video stream (see the crate's
+/// track-selection rule) when it is AV1. Otherwise `video_pid` is `None` and there are no
+/// samples.
 pub fn parse_ts(data: &[u8]) -> Result<TsInfo> {
-    // First pass: extract PAT and PMT
-    let (_pat_entries, pmt_streams) = extract_pat_pmt(data)?;
-
-    // Find AV1 video stream PID
-    let video_pid = match find_video_pid(&pmt_streams) {
-        Some(pid) => pid,
-        None => {
-            return Ok(TsInfo {
-                video_pid: None,
-                sample_count: 0,
-                samples: Vec::new(),
-                timestamps: Vec::new(),
-            });
-        }
+    let Some(video_pid) = video_pid_for(&program_streams(data)?, TsVideoCodec::Av1) else {
+        return Ok(TsInfo {
+            video_pid: None,
+            sample_count: 0,
+            samples: Vec::new(),
+            timestamps: Vec::new(),
+        });
     };
 
-    // Second pass: extract PES packets
     let (samples, timestamps) = extract_pes_packets(data, video_pid)?;
 
     Ok(TsInfo {
@@ -1676,19 +1673,20 @@ mod stream_tests {
         d.extend(packet(0x55, true, &[0]));
         let (samples, ts) = extract_pes_packets(&d, VIDEO_PID).unwrap();
         assert_eq!(samples, vec![vec![1, 2, 3, 4, 5, 6, 7, 8], vec![9, 9]]);
-        assert_eq!(ts, vec![3000, 0]); // a PES without PTS is stamped 0
+        // a PES without PTS has none, not 0 (#892)
+        assert_eq!(ts, vec![Some(3000), None]);
     }
 
     #[test]
     fn pes_packets_drop_buffers_that_are_not_pes() {
-        // a continuation packet before any PUSI creates a buffer that fails to parse when flushed
+        // a continuation packet before any PUSI continues a PES that is not there: dropped
         let mut d = packet(VIDEO_PID, false, &[1, 2, 3]);
         d.extend(pes_packets(VIDEO_PID, &pes(0xE0, Some(1), None, &[5]), 184));
         // and a final PUSI packet that is not a PES at all
         d.extend(packet(VIDEO_PID, true, &[7, 7, 7, 7, 7, 7]));
         let (samples, ts) = extract_pes_packets(&d, VIDEO_PID).unwrap();
         assert_eq!(samples, vec![vec![5]]);
-        assert_eq!(ts, vec![1]);
+        assert_eq!(ts, vec![Some(1)]);
     }
 
     #[test]
@@ -1698,7 +1696,7 @@ mod stream_tests {
         assert!(extract_pes_packets(&d, VIDEO_PID).is_err());
     }
 
-    // ---- extract_pat_pmt and the public extractors ----
+    // ---- program_streams and the public extractors ----
 
     #[test]
     fn pat_pmt_scan_ignores_unrelated_and_early_packets() {
@@ -1713,20 +1711,18 @@ mod stream_tests {
 
         // PMT before any PAT is not recognised
         let d = [&pmt_pkt[..], &pat_pkt[..]].concat();
-        let (pat, pmt) = extract_pat_pmt(&d).unwrap();
-        assert_eq!((pat.len(), pmt.len()), (1, 0));
+        assert!(program_streams(&d).unwrap().is_empty());
 
         // PMT after the PAT is read; a PMT on a PID the PAT does not name and an empty PAT packet are ignored
         let d = [&pat_pkt[..], &other_pmt[..], &empty_pat[..], &pmt_pkt[..]].concat();
-        let (pat, pmt) = extract_pat_pmt(&d).unwrap();
-        assert_eq!(pat.len(), 1);
+        let pmt = program_streams(&d).unwrap();
         assert_eq!(pmt.len(), 1);
         assert_eq!(
             (pmt[0].stream_type, pmt[0].elementary_pid),
             (STREAM_TYPE_AVC, VIDEO_PID)
         );
 
-        assert!(extract_pat_pmt(&[0xFF; TS_PACKET_SIZE]).is_err());
+        assert!(program_streams(&[0xFF; TS_PACKET_SIZE]).is_err());
     }
 
     fn full_stream(stream_type: u8, es: &[u8]) -> Vec<u8> {
@@ -1900,7 +1896,7 @@ mod stream_tests {
         assert_eq!(info.video_pid, Some(VIDEO_PID));
         assert_eq!(info.sample_count, 1);
         assert_eq!(info.samples, vec![vec![0x12, 0x00, 0x0A]]);
-        assert_eq!(info.timestamps, vec![4500]);
+        assert_eq!(info.timestamps, vec![Some(4500)]);
         assert_eq!(extract_av1_samples(&d).unwrap(), info.samples);
     }
 
@@ -1912,26 +1908,213 @@ mod stream_tests {
         assert!(info.samples.is_empty() && info.timestamps.is_empty());
     }
 
+    fn stream(stream_type: u8, elementary_pid: u16, descriptors: &[u8]) -> PmtStream {
+        PmtStream {
+            stream_type,
+            elementary_pid,
+            registration: registration_of(descriptors),
+            has_descriptors: !descriptors.is_empty(),
+        }
+    }
+
+    /// The track-selection rule: the first video stream, whatever its codec; audio, data and
+    /// private streams that are not AV1 are passed over.
     #[test]
-    fn pid_lookup_picks_the_first_match() {
-        let s = [
-            PmtStream {
-                stream_type: 0x0F,
-                elementary_pid: 1,
-            },
-            PmtStream {
-                stream_type: STREAM_TYPE_AV1,
-                elementary_pid: 2,
-            },
-            PmtStream {
-                stream_type: STREAM_TYPE_AV1,
-                elementary_pid: 3,
-            },
-        ];
-        assert_eq!(find_video_pid(&s), Some(2));
-        assert_eq!(find_pid_by_stream_type(&s, 0x0F), Some(1));
-        assert_eq!(find_pid_by_stream_type(&s, STREAM_TYPE_HEVC), None);
-        assert_eq!(find_video_pid(&[]), None);
+    fn the_first_video_stream_is_selected_whatever_its_codec() {
+        let audio = stream(0x0F, 1, &[]);
+        let av1 = stream(STREAM_TYPE_AV1, 2, &[]);
+        let avc = stream(STREAM_TYPE_AVC, 3, &[]);
+        let hevc = stream(STREAM_TYPE_HEVC, 4, &[]);
+        let mpeg2 = stream(0x02, 5, &[]);
+        assert_eq!(
+            select_video_stream(&[audio.clone(), av1.clone(), avc.clone()]),
+            Some((2, TsVideoCodec::Av1))
+        );
+        assert_eq!(
+            select_video_stream(&[avc.clone(), av1.clone()]),
+            Some((3, TsVideoCodec::Avc))
+        );
+        assert_eq!(
+            select_video_stream(&[hevc.clone(), avc.clone()]),
+            Some((4, TsVideoCodec::Hevc))
+        );
+        // another video codec first: the AVC stream after it is not the video stream
+        let streams = [mpeg2, avc.clone()];
+        assert_eq!(
+            select_video_stream(&streams),
+            Some((5, TsVideoCodec::Other))
+        );
+        assert_eq!(video_pid_for(&streams, TsVideoCodec::Avc), None);
+        assert_eq!(select_video_stream(&[audio]), None);
+        assert_eq!(select_video_stream(&[]), None);
+        for t in [0x01u8, 0x02, 0x10, 0x21, 0x33, 0x42, 0xD1, 0xD2, 0xD4, 0xEA] {
+            assert_eq!(
+                stream(t, 9, &[]).video_codec(),
+                Some(TsVideoCodec::Other),
+                "{t:#x}"
+            );
+        }
+        for t in [0x00u8, 0x03, 0x04, 0x0F, 0x11, 0x15, 0x81, 0x86, 0xFF] {
+            assert_eq!(stream(t, 9, &[]).video_codec(), None, "{t:#x}");
+        }
+    }
+
+    /// AV1 is private data (0x06) with an "AV01" registration descriptor, or with no
+    /// descriptor at all (ffmpeg 9.1). Private data with other descriptors (DVB subtitles,
+    /// teletext, AC-3, another registration) is not video.
+    #[test]
+    fn private_data_is_av1_only_with_an_av01_registration_or_no_descriptor() {
+        let reg = |id: &[u8; 4]| [&[REGISTRATION_DESCRIPTOR, 4][..], id].concat();
+        let av1 = Some(TsVideoCodec::Av1);
+        assert_eq!(stream(0x06, 1, &[]).video_codec(), av1);
+        assert_eq!(stream(0x06, 1, &reg(b"AV01")).video_codec(), av1);
+        // the AV1 video descriptor (0x80) after the registration, and another one before it
+        let full = [reg(b"AV01"), vec![0x80, 4, 0x81, 0x00, 0x0C, 0x00]].concat();
+        assert_eq!(stream(0x06, 1, &full).video_codec(), av1);
+        let after = [vec![0x0A, 4, b'e', b'n', b'g', 0], reg(b"AV01")].concat();
+        assert_eq!(stream(0x06, 1, &after).video_codec(), av1);
+        // not AV1
+        for descriptors in [
+            reg(b"Opus"),
+            reg(b"AC-3"),
+            reg(b"av01"),
+            vec![0x59, 8, b'e', b'n', b'g', 0x10, 0, 1, 0, 1], // DVB subtitling
+            vec![0x56, 5, b'e', b'n', b'g', 0x09, 0x00],       // teletext
+            vec![0x6A, 1, 0x00],                               // DVB AC-3
+            vec![REGISTRATION_DESCRIPTOR, 3, b'A', b'V', b'0'], // registration too short
+            vec![REGISTRATION_DESCRIPTOR, 9, b'A', b'V', b'0', b'1'], // runs past the loop
+        ] {
+            assert_eq!(
+                stream(0x06, 1, &descriptors).video_codec(),
+                None,
+                "{descriptors:02x?}"
+            );
+        }
+        // the registration only counts on private data
+        assert_eq!(stream(0x0F, 1, &reg(b"AV01")).video_codec(), None);
+    }
+
+    /// PMT descriptors reach the stream entry: the registration of each stream, and whether
+    /// it has any descriptor.
+    #[test]
+    fn pmt_entries_carry_their_registration() {
+        let p = pmt(
+            &[],
+            &[
+                (0x06, 0x100, &[0x59, 2, 0, 0]),
+                (
+                    0x06,
+                    0x101,
+                    &[0x0A, 2, 0, 0, 0x05, 4, b'A', b'V', b'0', b'1'],
+                ),
+                (0x06, 0x102, &[]),
+            ],
+        );
+        let s = parse_pmt(&p, true).unwrap();
+        let got: Vec<(Option<[u8; 4]>, bool)> = s
+            .iter()
+            .map(|x| (x.registration, x.has_descriptors))
+            .collect();
+        assert_eq!(got, [(None, true), (Some(*b"AV01"), true), (None, false)]);
+        // a stream's descriptor loop that runs past the section end is cut at the end
+        let mut cut = pmt(&[], &[(0x06, 0x100, &[0x05, 4, b'A', b'V', b'0', b'1'])]);
+        let len_at = 1 + 2; // pointer field, table_id; the low byte of section_length
+        cut[len_at] -= 3; // the section now ends inside the registration
+        let s = parse_pmt(&cut, true).unwrap();
+        assert_eq!((s[0].registration, s[0].has_descriptors), (None, true));
+    }
+
+    /// A DVB subtitle stream (private data with a subtitling descriptor) before the AV1 stream
+    /// is not the video stream: the AV1 stream after it is (it used to be taken as AV1).
+    #[test]
+    fn a_private_data_subtitle_before_av1_is_not_the_video_stream() {
+        let mut d = psi_packets(&[
+            (0x06, 0x300, &[0x59, 8, b'e', b'n', b'g', 0x10, 0, 1, 0, 1]),
+            (0x06, VIDEO_PID, &[0x05, 4, b'A', b'V', b'0', b'1']),
+        ]);
+        d.extend(pes_packets(
+            0x300,
+            &pes(0xBD, Some(1), None, &[0x20, 0x00]),
+            184,
+        ));
+        d.extend(pes_packets(
+            VIDEO_PID,
+            &pes(0xE0, Some(2), None, &[0x12, 0x00]),
+            184,
+        ));
+        let info = parse_ts(&d).unwrap();
+        assert_eq!(info.video_pid, Some(VIDEO_PID));
+        assert_eq!(info.samples, vec![vec![0x12, 0x00]]);
+        assert_eq!(info.timestamps, vec![Some(2)]);
+    }
+
+    /// Only the first program's PMT is read: a second program's PMT, after it in the file, does
+    /// not replace its streams, whichever order the PAT and PMTs repeat in.
+    #[test]
+    fn only_the_first_programs_pmt_is_read() {
+        let pat2 = packet(PAT_PID, true, &pat(&[(0, 0x10), (1, PMT_PID), (2, 0x1001)]));
+        let pmt1 = packet(
+            PMT_PID,
+            true,
+            &pmt(&[], &[(STREAM_TYPE_AVC, VIDEO_PID, &[])]),
+        );
+        let pmt2 = packet(0x1001, true, &pmt(&[], &[(STREAM_TYPE_HEVC, 0x202, &[])]));
+        for order in [
+            [&pat2, &pmt1, &pmt2],
+            [&pat2, &pmt2, &pmt1],
+            [&pmt2, &pat2, &pmt1],
+        ] {
+            let mut d: Vec<u8> = order.iter().flat_map(|p| p.iter().copied()).collect();
+            d.extend(&pmt2);
+            let streams = program_streams(&d).unwrap();
+            let got: Vec<u16> = streams.iter().map(|x| x.elementary_pid).collect();
+            assert_eq!(got, [VIDEO_PID]);
+        }
+        // the first program of the latest PAT counts: a PAT listing program 2 first switches
+        let pat_2_first = packet(PAT_PID, true, &pat(&[(2, 0x1001), (1, PMT_PID)]));
+        let d = [pat2.clone(), pmt1.clone(), pat_2_first, pmt2.clone()].concat();
+        assert_eq!(program_streams(&d).unwrap()[0].elementary_pid, 0x202);
+        // a PAT without a program leaves no PMT to read: a later PMT is not read, the streams
+        // found before stay
+        let empty = packet(PAT_PID, true, &pat(&[(0, 0x10)]));
+        let other = packet(PMT_PID, true, &pmt(&[], &[(STREAM_TYPE_HEVC, 0x303, &[])]));
+        let d = [pat2, pmt1, empty, other].concat();
+        assert_eq!(program_streams(&d).unwrap()[0].elementary_pid, VIDEO_PID);
+    }
+
+    /// A packet that continues a PSI section (no payload_unit_start) is not a section of its
+    /// own: read as one it found no streams and wiped those of the PMT before it.
+    #[test]
+    fn a_psi_continuation_packet_keeps_the_streams_found() {
+        let mut d = psi_packets(&[(STREAM_TYPE_AVC, VIDEO_PID, &[])]);
+        d.extend(packet(PMT_PID, false, &[0xFF; 20])); // rest of a section, then stuffing
+        d.extend(packet(PAT_PID, false, &[0xFF; 20]));
+        let streams = program_streams(&d).unwrap();
+        assert_eq!(streams.len(), 1);
+        assert_eq!(streams[0].elementary_pid, VIDEO_PID);
+    }
+
+    /// One reassembly rule for every codec (#892): packets of the video PID before its first
+    /// payload_unit_start are dropped, even when they happen to look like a whole PES (the AV1
+    /// path used to open a buffer for them and could make a sample of one).
+    #[test]
+    fn a_continuation_before_the_first_start_is_dropped_on_every_path() {
+        let orphan = pes(0xE0, Some(7), None, &annex_b(&[(&[0, 0, 0, 1], &NON_IDR)]));
+        let first = pes(0xE0, Some(9), None, &annex_b(&[(&[0, 0, 0, 1], &IDR)]));
+        for stream_type in [STREAM_TYPE_AV1, STREAM_TYPE_AVC] {
+            let mut d = psi_packets(&[(stream_type, VIDEO_PID, &[])]);
+            d.extend(packet(VIDEO_PID, false, &orphan));
+            d.extend(pes_packets(VIDEO_PID, &first, 184));
+            if stream_type == STREAM_TYPE_AV1 {
+                let info = parse_ts(&d).unwrap();
+                assert_eq!(info.timestamps, vec![Some(9)]);
+                assert_eq!(info.samples, vec![annex_b(&[(&[0, 0, 0, 1], &IDR)])]);
+            } else {
+                let v = extract_avc_video_samples(&d).unwrap();
+                assert_eq!(v.len(), 1);
+                assert_eq!(v[0].pts, Some(9));
+            }
+        }
     }
 
     // ---- spec layout and malformed section lengths (#261) ----

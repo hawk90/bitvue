@@ -18,8 +18,8 @@ use std::io::{Cursor, Read, Seek, SeekFrom};
 /// Maximum entry count to prevent DoS via massive allocations
 const MAX_ENTRY_COUNT: u32 = 10_000_000;
 
-/// Maximum total samples to prevent memory exhaustion
-const MAX_TOTAL_SAMPLES: usize = 100_000;
+/// Maximum samples of one track: the crate-wide limit
+use crate::MAX_SAMPLES_PER_TRACK as MAX_TOTAL_SAMPLES;
 
 /// Maximum nesting depth for MP4 boxes to prevent stack overflow
 const MAX_BOX_DEPTH: u8 = 16;
@@ -1932,6 +1932,12 @@ mod box_tests {
     }
 
     #[test]
+    fn the_sample_limit_is_the_crate_wide_one_million() {
+        assert_eq!(MAX_TOTAL_SAMPLES, 1_000_000);
+        assert_eq!(MAX_TOTAL_SAMPLES, crate::MAX_SAMPLES_PER_TRACK);
+    }
+
+    #[test]
     fn stts_expands_durations_and_enforces_limits() {
         let (r, i) = run(&stts(&[(2, 100), (3, 50)]), parse_stts);
         r.unwrap();
@@ -1942,11 +1948,11 @@ mod box_tests {
         assert_eq!(i.sample_durations.len(), MAX_TOTAL_SAMPLES);
         let (r, _) = run(&stts(&[(MAX_TOTAL_SAMPLES as u32 + 1, 1)]), parse_stts);
         invalid(r, "Total sample count");
-        let ten: Vec<(u32, u32)> = vec![(10_000, 1); 11];
-        let (r, _) = run(&stts(&ten), parse_stts);
+        // entries add up to the limit: one tenth of it per entry
+        let tenth = (MAX_TOTAL_SAMPLES / 10) as u32;
+        let (r, _) = run(&stts(&[(tenth, 1); 11]), parse_stts);
         invalid(r, "Total sample count");
-        let ten: Vec<(u32, u32)> = vec![(10_000, 1); 10];
-        let (r, _) = run(&stts(&ten), parse_stts);
+        let (r, _) = run(&stts(&[(tenth, 1); 10]), parse_stts);
         r.unwrap();
         let (r, _) = run(&full(b"stts", 0, &be(&[MAX_ENTRY_COUNT + 1])), parse_stts);
         invalid(r, "Entry count");

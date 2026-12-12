@@ -15,7 +15,7 @@
 //! input combinations without panicking, returning errors for invalid inputs.
 
 use bitvue_av1_codec::ivf::IVF_MAX_FRAME_SIZE;
-use bitvue_av1_codec::{parse_ivf_frames, parse_ivf_header};
+use bitvue_av1_codec::{parse_ivf_frames, parse_ivf_header, parse_ivf_packets, IvfTruncation};
 use proptest::prelude::*;
 
 /// Property: IVF header validation should never panic
@@ -35,7 +35,7 @@ proptest! {
 
 /// Property: any 32-bit frame size is either refused (past `IVF_MAX_FRAME_SIZE`) or read as
 /// given, and a size the data cannot back ends the frame list instead of reading past the end.
-/// (Replaces a test that only called `checked_add` on its own numbers and never parsed.)
+/// Either way the cut is reported, never an error (#928).
 proptest! {
     #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
     #[test]
@@ -47,15 +47,89 @@ proptest! {
         data.extend(frame_size.to_le_bytes());
         data.extend(0u64.to_le_bytes());
         data.extend(vec![0u8; available]);
-        match parse_ivf_frames(&data) {
-            Err(_) => prop_assert!(frame_size as usize > IVF_MAX_FRAME_SIZE),
-            Ok((_, frames)) => {
-                prop_assert!(frame_size as usize <= IVF_MAX_FRAME_SIZE);
-                // (zero bytes left after the frame read as further empty frames)
-                let fits = frame_size as usize <= available;
-                prop_assert_eq!(frames.first().map(|f| f.data.len()), fits.then_some(frame_size as usize));
+        let p = parse_ivf_packets(&data).unwrap();
+        if frame_size as usize > IVF_MAX_FRAME_SIZE {
+            prop_assert!(p.frames.is_empty());
+            prop_assert_eq!(p.truncation, Some(IvfTruncation::OversizedFrame {
+                index: 0, offset: 32, declared: frame_size,
+            }));
+        } else {
+            // (zero bytes left after the frame read as further empty frames)
+            let fits = frame_size as usize <= available;
+            prop_assert_eq!(p.frames.first().map(|f| f.data.len()), fits.then_some(frame_size as usize));
+            if !fits {
+                prop_assert_eq!(p.truncation, Some(IvfTruncation::PayloadCutShort {
+                    index: 0, offset: 32, declared: frame_size, available,
+                }));
             }
         }
+    }
+}
+
+/// Packet `(size field, payload)` list as IVF bytes after a 32-byte header.
+fn ivf_of(packets: &[(u32, Vec<u8>)]) -> Vec<u8> {
+    let mut data = ivf_header(packets.len() as u32);
+    for (ts, (size, payload)) in packets.iter().enumerate() {
+        data.extend(size.to_le_bytes());
+        data.extend((ts as u64).to_le_bytes());
+        data.extend(payload);
+    }
+    data
+}
+
+/// Properties over arbitrary bytes after a valid header:
+/// - conservation: the header, the packets read and the cut (or the end of the data) account
+///   for every byte: packets end exactly where the cut starts, and with no cut, at the end;
+/// - monotonicity: the packets of any prefix are a prefix of the packets of the whole, so
+///   appending bytes never loses a packet that was already whole.
+proptest! {
+    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+    #[test]
+    fn prop_packets_and_cut_cover_the_data_and_grow_with_it(
+        packets in prop::collection::vec(
+            (prop_oneof![0u32..24, any::<u32>()], prop::collection::vec(any::<u8>(), 0..24)),
+            0..6,
+        ),
+        cut in any::<prop::sample::Index>(),
+    ) {
+        let data = ivf_of(&packets);
+        let whole = parse_ivf_packets(&data).unwrap();
+        let consumed: usize = 32 + whole.frames.iter().map(|f| 12 + f.data.len()).sum::<usize>();
+        let cut_at = match whole.truncation {
+            None => data.len(),
+            Some(IvfTruncation::PartialFrameHeader { offset, index, available }) => {
+                prop_assert_eq!(available, data.len() - offset);
+                prop_assert!(available < 12);
+                prop_assert_eq!(index, whole.frames.len());
+                offset
+            }
+            Some(IvfTruncation::PayloadCutShort { offset, index, declared, available }) => {
+                prop_assert_eq!(offset + 12 + available, data.len());
+                prop_assert!((declared as usize) > available);
+                prop_assert_eq!(index, whole.frames.len());
+                offset
+            }
+            Some(IvfTruncation::OversizedFrame { offset, index, declared }) => {
+                prop_assert!(declared as usize > IVF_MAX_FRAME_SIZE);
+                prop_assert_eq!(index, whole.frames.len());
+                offset
+            }
+            Some(IvfTruncation::FrameCountLimit { .. }) => unreachable!("fewer than 1M packets"),
+        };
+        prop_assert_eq!(consumed, cut_at);
+        for frame in &whole.frames {
+            prop_assert_eq!(frame.size as usize, frame.data.len());
+        }
+
+        let len = 32 + cut.index(data.len() - 31);
+        let prefix = parse_ivf_packets(&data[..len]).unwrap();
+        prop_assert!(prefix.frames.len() <= whole.frames.len());
+        for (a, b) in prefix.frames.iter().zip(&whole.frames) {
+            prop_assert_eq!(&a.data, &b.data);
+            prop_assert_eq!(a.timestamp, b.timestamp);
+        }
+        // `parse_ivf_frames` is the same list without the cut.
+        prop_assert_eq!(parse_ivf_frames(&data[..len]).unwrap().1.len(), prefix.frames.len());
     }
 }
 

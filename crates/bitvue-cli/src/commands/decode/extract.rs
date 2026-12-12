@@ -3,7 +3,7 @@
 
 use super::{codec_name, Codec};
 use anyhow::Result;
-use bitvue_av1_codec::{parse_ivf_frames, ObuIterator, ObuType};
+use bitvue_av1_codec::{ObuIterator, ObuType};
 
 // ─── Unified frame record ─────────────────────────────────────────────────────
 
@@ -73,12 +73,12 @@ fn extract_av1_frames(
     limit: usize,
     want_md5: bool,
 ) -> Result<(Vec<FrameRecord>, usize)> {
-    let (_header, frames) =
-        parse_ivf_frames(data).map_err(|e| anyhow::anyhow!("IVF parse error: {}", e))?;
+    let (header, frames, cut) = crate::commands::read_ivf_packets(data, "IVF")?;
 
     let mut records = Vec::with_capacity(frames.len().min(limit));
-    let mut errors = 0usize;
-    let mut offset: u64 = 32; // IVF file header
+    // A cut or garbage packet after the last whole one is one error of the stream.
+    let mut errors = usize::from(cut);
+    let mut offset = u64::from(header.header_size); // packets start after the file header
 
     for (idx, frame) in frames.iter().enumerate() {
         if records.len() >= limit {
@@ -253,11 +253,13 @@ fn extract_vp9_frames(
     let is_ivf = data.len() >= 4 && &data[0..4] == b"DKIF";
 
     let _owned: Vec<u8>; // keep allocations alive
+                         // A cut or garbage packet after the last whole one is one error of the stream.
+    let mut ivf_cut = false;
 
     let payloads: Vec<(i64, u64, &[u8])> = if is_ivf {
         // (pts, file_offset, vp9_payload)
-        let (hdr, ivf_frames) =
-            parse_ivf_frames(data).map_err(|e| anyhow::anyhow!("VP9 IVF parse error: {}", e))?;
+        let (hdr, ivf_frames, cut) = crate::commands::read_ivf_packets(data, "VP9 IVF")?;
+        ivf_cut = cut;
         let header_size = hdr.header_size as usize;
         ivf_frames
             .iter()
@@ -306,7 +308,7 @@ fn extract_vp9_frames(
         });
     }
 
-    Ok((records, 0))
+    Ok((records, usize::from(ivf_cut)))
 }
 
 // AVS3 ─────────────────────────────────────────────────────────────────────────

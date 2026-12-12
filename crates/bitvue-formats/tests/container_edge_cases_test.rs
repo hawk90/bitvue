@@ -175,7 +175,7 @@ fn mkv_segment_of_unknown_size() {
     data.extend_from_slice(&body);
     let info = mkv::parse_mkv(&data).unwrap();
     assert_eq!(info.samples, [b"x".to_vec(), b"y".to_vec()]);
-    assert_eq!(info.timestamps, [0, 10]);
+    assert_eq!(info.timestamps, [Some(0), Some(10)]);
 }
 
 /// More than 10 000 elements at one level is refused (a DoS guard), 10 000 is fine.

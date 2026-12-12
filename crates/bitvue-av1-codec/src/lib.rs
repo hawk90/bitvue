@@ -55,7 +55,8 @@ pub use dependency::{
 };
 pub use frame_header::{parse_frame_header_basic, FrameHeader, FrameType};
 pub use ivf::{
-    extract_obu_data, is_av1_ivf, is_ivf, parse_ivf_frames, parse_ivf_header, IvfFrame, IvfHeader,
+    extract_obu_data, is_av1_ivf, is_ivf, parse_ivf_frames, parse_ivf_header, parse_ivf_packets,
+    IvfFrame, IvfHeader, IvfPackets, IvfTruncation,
 };
 pub use leb128::{decode_uleb128, encode_uleb128, leb128_size};
 pub use obu::{

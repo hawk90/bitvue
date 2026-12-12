@@ -2,7 +2,6 @@
 
 use super::extract::FrameRecord;
 use anyhow::{Context, Result};
-use bitvue_av1_codec::parse_ivf_frames;
 
 // ─── PSNR ─────────────────────────────────────────────────────────────────────
 
@@ -64,7 +63,7 @@ pub(super) fn compute_psnr(
 /// Decode AV1 IVF → (luma_8bit, width, height) per frame.
 fn decode_av1_luma(data: &[u8]) -> Result<Vec<(Vec<u8>, usize, usize)>> {
     use bitvue_decode::Av1Decoder;
-    let (_hdr, frames) = parse_ivf_frames(data).map_err(|e| anyhow::anyhow!("IVF error: {}", e))?;
+    let (_hdr, frames, _) = crate::commands::read_ivf_packets(data, "IVF")?;
     let mut dec = Av1Decoder::new().map_err(|e| anyhow::anyhow!("Decoder init: {}", e))?;
     let mut out = Vec::new();
 
