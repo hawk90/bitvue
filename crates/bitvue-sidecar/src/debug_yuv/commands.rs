@@ -824,7 +824,15 @@ mod tests {
     fn load_reference_matching_every_real_fixture_frame(
         core: &Core,
     ) -> (tempfile::NamedTempFile, u32, u32, usize) {
-        open_real_fixture(core, "A");
+        load_reference_matching_every_frame_of(core, crate::test_support::AV1_IVF_FIXTURE)
+    }
+
+    /// `load_reference_matching_every_real_fixture_frame` with `stream` opened as stream A.
+    fn load_reference_matching_every_frame_of(
+        core: &Core,
+        stream: &[u8],
+    ) -> (tempfile::NamedTempFile, u32, u32, usize) {
+        crate::test_support::open_fixture_bytes(core, "A", stream);
         let decode_sessions = crate::decode_session::DecodeSessions::new();
         let mut file = tempfile::NamedTempFile::new().unwrap();
         let (mut width, mut height, mut count) = (0u32, 0u32, 0usize);
@@ -889,7 +897,10 @@ mod tests {
     #[test]
     fn get_yuv_diff_metrics_all_covers_every_frame_and_flags_the_corrupted_one() {
         let core = Core::new();
-        let (file, width, height, count) = load_reference_matching_every_real_fixture_frame(&core);
+        let (file, width, height, count) = load_reference_matching_every_frame_of(
+            &core,
+            &crate::test_support::fixture_first_packets(6),
+        );
         let state = load_i420_reference(file.path(), width, height);
 
         // Identical reference: every frame compared, none mismatched, mean at the 100 dB sentinel
@@ -1417,7 +1428,10 @@ mod tests {
     #[test]
     fn replies_match_the_frontends_compare_diff_types() {
         let core = Core::new();
-        let (file, width, height, count) = load_reference_matching_every_real_fixture_frame(&core);
+        let (file, width, height, count) = load_reference_matching_every_frame_of(
+            &core,
+            &crate::test_support::fixture_first_packets(3),
+        );
         let state = load_i420_reference(file.path(), width, height);
         let no = AtomicBool::new(false);
 
@@ -1757,7 +1771,14 @@ mod tests {
     #[test]
     fn whole_stream_metrics_are_the_single_frame_metrics_and_their_mean() {
         let core = Core::new();
-        let (file, width, height, count) = load_reference_matching_every_real_fixture_frame(&core);
+        // Six packets: the three damaged frames and three untouched ones. Not the whole fixture:
+        // each single-frame reply decodes from the start of the stream, so checking every frame
+        // costs O(n^2) decodes (#827).
+        let (file, width, height, count) = load_reference_matching_every_frame_of(
+            &core,
+            &crate::test_support::fixture_first_packets(6),
+        );
+        assert_eq!(count, 6);
         let (w, h) = (width as usize, height as usize);
         let frame_bytes = w * h * 3 / 2;
         let chroma = (w / 2) * (h / 2);
