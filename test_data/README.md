@@ -93,6 +93,7 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `vp9_libvpx_576x32_resize.ivf` | libvpx 1.17.0 through `scripts/vp9_resize_enc.c`, 6 frames of `testsrc2`, no hidden frames: 3 at 576x32 (`tile_cols_log2` 1), then `vpx_codec_enc_config_set` to 288x16, which the 4th frame (inter) codes with `found_ref` 0 0 0 and the 5th and 6th take from slot 0 (`found_ref[0]` 1) (#849; `bitvue-vp9` `header_oracle_test.rs`) | commands below |
 | `jpegxs_svt_64x32_422_10bit.jxs` | SVT-JPEG-XS 0.11 (`ee54e70`), 2 codestreams of `testsrc2`, 64x32 4:2:2 10-bit, 3 bpp: Ppih 0x4A44, Nlx 5, Nly 2, Hsl 4, Lcod 768 (#853; `bitvue-jpegxs` `codestream_test.rs`) | commands below |
 | `jpegxs_svt_70x38_rgb_rct.jxs` | SVT-JPEG-XS 0.11, 1 codestream of `testsrc2`, 70x38 RGB 8-bit, 4 bpp, `--color-transform 1` (Cpih 1, RCT), Nlx 3, Nly 1, odd size (#853) | commands below |
+| `jpegxs_svt_64x32_nlt_quadratic.jxs`, `jpegxs_svt_64x32_nlt_extended.jxs` | The first codestream of `jpegxs_svt_64x32_422_10bit.jxs` with an NLT segment inserted in front of its SLH and Lcod updated (SVT-JPEG-XS cannot encode NLT): Tnlt 1 (sigma 1, alpha 5) and Tnlt 2 (T1 256, T2 0x1234, E 3). `SvtJpegxsDecApp` decodes both to output that differs from the source's, so it read and applied the segment (#909; `bitvue-jpegxs` `overlay_nlt_test.rs`) | commands below |
 | `mpeg2_ffmpeg_64x32_ibp.m2v`, `mpeg2_ffmpeg_64x48_422_interlaced.m2v`, `mpeg2_ffmpeg_4112x16.m2v`, `mpeg2_ffmpeg_16x2832.m2v` | FFmpeg 9.1 `mpeg2video`, `testsrc2` / flat gray: 8 frames I/P/B in two closed GOPs; 5 frames 4:2:2 interlaced (TFF) at 120 Mbit/s max (bit_rate_extension 1, profile_and_level_indication 0x85) with loaded intra / non-intra matrices, non-linear q_scale_type, alternate scan, intra_dc_precision 2, a sequence display extension and drop-frame time code 01:02:03;04; one I frame 4112 wide (horizontal_size_extension 1); one I frame 2832 tall (slice_vertical_position_extension). Header oracle: FFmpeg `trace_headers` as `scripts/mpeg2_trace_fixture.py` fixtures (#906; `bitvue-mpeg2-codec` `ffmpeg_trace_oracle_test.rs`) | commands below |
 | `mpeg1_ffmpeg_48x32.m1v` | FFmpeg 9.1 `mpeg1video`, 4 frames of `testsrc2`, I P B P in decode order. FFmpeg's `trace_headers` does not read MPEG-1: oracle is ffprobe (size, packet positions, picture types) (#906) | commands below |
 | `vc3_dnxhr_lb_256x120.dnxhd`, `vc3_dnxhr_hqx_264x136_10bit.dnxhd`, `vc3_dnxhr_444_256x120.dnxhd` | FFmpeg 9.1 `dnxhd`, `testsrc2`: 2 frames DNxHR LB 8-bit 4:2:2 (CID 1274), 2 frames DNxHR HQX 10-bit 4:2:2 at 264x136 (CID 1271, width not a multiple of 16), 1 frame DNxHR 444 10-bit (CID 1270). 256x120 is the encoder's minimum; DNxHD CIDs are fixed 1080/720 sizes (188 KB+ a frame) and are hand-built instead. Oracle: ffprobe `stream=width,height,pix_fmt,profile,bits_per_raw_sample:packet=pos,size` (#905; `bitvue-vc3` `dnxhd_header_test.rs`) | commands below |
@@ -552,6 +553,22 @@ ffmpeg -f lavfi -i "testsrc2=size=70x38:rate=30" -frames:v 1 -pix_fmt gbrp -f ra
 python3 -c "d=open('g.rgb','rb').read(); n=70*38; open('c.rgb','wb').write(d[2*n:]+d[:2*n])"
 SvtJpegxsEncApp -i c.rgb -w 70 -h 38 --colour-format rgb --input-depth 8 --bpp 4 -n 1 --color-transform 1 \
   --decomp_v 1 --decomp_h 3 --slice-height 8 -b jpegxs_svt_70x38_rgb_rct.jxs
+
+# jpegxs_svt_64x32_nlt_quadratic.jxs  sha256 b9f21463abb4e53f617c2aabdbf1b0f34364c904bd6e38637d2bbf49fd9132b8
+# jpegxs_svt_64x32_nlt_extended.jxs   sha256 726c29902e5f3f32856b69c876be55ec5dd3fc42cdca4da19bfe4d05363a5d84
+# The NLT segment goes where the SLH was (offset 110); Lcod is bytes 12..16.
+python3 - <<'PY'
+import struct
+src = open("jpegxs_svt_64x32_422_10bit.jxs", "rb").read()[:768]
+for name, seg in [("quadratic", bytes([0xFF, 0x16, 0, 5, 1, 0x80, 0x05])),
+                  ("extended", bytes([0xFF, 0x16, 0, 12, 2]) + struct.pack(">IIB", 256, 0x1234, 3))]:
+    d = bytearray(src[:110] + seg + src[110:])
+    struct.pack_into(">I", d, 12, len(d))
+    open(f"jpegxs_svt_64x32_nlt_{name}.jxs", "wb").write(d)
+PY
+SvtJpegxsDecApp -i jpegxs_svt_64x32_nlt_quadratic.jxs -o q.yuv   # md5 0829f71740aab1ab98b33eae21dee122
+SvtJpegxsDecApp -i jpegxs_svt_64x32_nlt_extended.jxs -o e.yuv    # md5 0542ef9b819fee472d4e0ecafc1408dc
+# the source's first codestream decodes to md5 00f5df7c8c6aa24728b82c8294d81903
 ```
 
 `vvc_vvenc_*.266` (FFmpeg 9.1, vvenc 1.14; #968). No vvenc mode emits OPI, DCI, VPS, GDR, PH, EOS or
