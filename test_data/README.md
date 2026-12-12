@@ -81,6 +81,7 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `av1_aomenc_33x1_420.ivf`, `_422.ivf`, `_444.ivf` and the same three for `1x17` and `1x1` | aomenc 3.15.3, one frame of `testsrc2` scaled to one pixel tall, wide or both, per chroma layout (profile 0, 2, 1): chroma plane sizes that coincide with another layout's (33x1 4:2:0 is 4:2:2's size, 1x17 4:2:2 is 4:4:4's), so the label must be dav1d's `pixel_layout` (#842; `bitvue-decode/tests/odd_dimensions_test.rs`) | commands below |
 | `avc_x264_34x18_422.h264`, `avc_x264_33x17_444.h264`, `avc_x264_34x18_420_10bit.h264` | FFmpeg 9.1 libx264 (x264 0.165), 3 frames of `testsrc2` scaled down, 4:2:2, odd-sized 4:4:4 and 10-bit 4:2:0: pictures the FFmpeg decoder converts to 4:2:0 8-bit, whose rows are padded (#844; `bitvue-decode/tests/ffmpeg_test.rs`) | commands below |
 | `avc_x264_mmco5_poc0_64x32.h264`, `avc_x264_mmco5_poc2_64x32.h264` | FFmpeg 9.1 libx264 (x264 0.165), 64x32 `testsrc2`, CAVLC, two slices per picture; `scripts/avc_insert_mmco5.py` adds memory_management_control_operation 5 to P pictures (type 0: picture 10 of I P B B ..., 30 frames; type 2: pictures 3 and 9 of 15 P-only frames) and renumbers frame_num / pic_order_cnt_lsb after them. POC oracle only: later slices still reference pictures the mmco 5 removed (#860; `bitvue-avc` `poc_test.rs`) | commands below |
+| `avc_x264_slices4_mbaff_64x128.h264` | FFmpeg 9.1 libx264 (x264 0.165), 12 frames of `testsrc2` 64x128, 4 slices per picture, MBAFF (`interlaced`, `tff`, delta_pic_order_cnt_bottom -1), 3 B frames with B pyramid: pictures that share frame_num, frame POC oracle from FFmpeg `-debug pict` (#931; `bitvue-avc` `frames_poc_test.rs`) | commands below |
 | `vp9_libvpx_4160x16_tiles.ivf` | FFmpeg 9.1 libvpx-vp9 (libvpx 1.17.0), 4160x16, 2 frames of `testsrc2`, `-tile-columns 6`: `Sb64Cols` 65 gives `minLog2TileCols` 1 and `maxLog2TileCols` 4, so `tile_cols_log2` 4 is three increment bits and no terminating 0 (#848; `bitvue-vp9` `header_oracle_test.rs`) | commands below |
 | `vp9_libvpx_576x32_resize.ivf` | libvpx 1.17.0 through `scripts/vp9_resize_enc.c`, 6 frames of `testsrc2`, no hidden frames: 3 at 576x32 (`tile_cols_log2` 1), then `vpx_codec_enc_config_set` to 288x16, which the 4th frame (inter) codes with `found_ref` 0 0 0 and the 5th and 6th take from slot 0 (`found_ref[0]` 1) (#849; `bitvue-vp9` `header_oracle_test.rs`) | commands below |
 | `jpegxs_svt_64x32_422_10bit.jxs` | SVT-JPEG-XS 0.11 (`ee54e70`), 2 codestreams of `testsrc2`, 64x32 4:2:2 10-bit, 3 bpp: Ppih 0x4A44, Nlx 5, Nly 2, Hsl 4, Lcod 768 (#853; `bitvue-jpegxs` `codestream_test.rs`) | commands below |
@@ -403,6 +404,16 @@ x264enc 1 bframes=2:b-pyramid=none src_t0.h264
 python3 scripts/avc_insert_mmco5.py src_t0.h264 avc_x264_mmco5_poc0_64x32.h264 10
 x264enc 0.5 bframes=0 src_t2.h264
 python3 scripts/avc_insert_mmco5.py src_t2.h264 avc_x264_mmco5_poc2_64x32.h264 3 9
+```
+
+`avc_x264_slices4_mbaff_64x128.h264` (FFmpeg 9.1, libx264 0.165; #931). SHA-256
+`7f5f9f32b6000bccebc497888bf3808e3ca6a8ab538667f893574c90468457fa`. Expected frame POCs are FFmpeg
+`-debug pict -threads 1` slice "poc:" values (top/bottom, less FFmpeg's 65536 offset), the smaller of the two.
+
+```bash
+ffmpeg -y -f lavfi -i "testsrc2=s=64x128:r=30:d=0.4" -pix_fmt yuv420p -c:v libx264 \
+  -x264-params "slices=4:bframes=3:b-pyramid=normal:keyint=100:scenecut=0:interlaced=1:tff=1" \
+  -f h264 avc_x264_slices4_mbaff_64x128.h264
 ```
 
 `vp9_libvpx_*.ivf` (FFmpeg 9.1, libvpx 1.17.0). Expected header fields in `header_oracle_test.rs` are
