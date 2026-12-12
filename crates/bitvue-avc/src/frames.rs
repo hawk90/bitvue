@@ -242,9 +242,9 @@ impl AvcFrameType {
 /// whose header does not parse joins the current frame unless IdrPicFlag changes, and the first
 /// parsed slice after such units (or after partitions B, C whose partition A is cut off before
 /// the data) joins their frame unless IdrPicFlag changes. An access unit delimiter ends the
-/// frame. Slices of auxiliary coded pictures
-/// (nal_unit_type 19) and slice extensions (20, 21: other layers or views) are not part of the
-/// primary coded picture and are left out.
+/// frame. Only VCL NAL units ([`NalUnitType::is_vcl`], Table 7-1 Annex A) are in frames:
+/// slices of auxiliary coded pictures (nal_unit_type 19) and slice extensions (20, 21: other
+/// layers or views) are not part of the primary coded picture and are left out.
 pub fn extract_annex_b_frames(data: &[u8]) -> Result<Vec<AvcFrame>, BitvueError> {
     // First, parse the full stream to get slice information
     let stream = parse_avc(data).map_err(|e| BitvueError::Parse {
@@ -275,13 +275,12 @@ pub fn extract_annex_b_frames(data: &[u8]) -> Result<Vec<AvcFrame>, BitvueError>
         let nal_header = &nal.header;
         let nal_type = nal_header.nal_unit_type;
 
-        if is_primary_picture_vcl(nal_type) {
+        if nal_type.is_vcl() {
             let is_idr = nal_type == NalUnitType::IdrSlice;
             let slice = slice_of_unit[unit_index];
             // Partitions B and C follow the partition A of their slice in its access unit
             // (7.4.1.2.5): they never start a picture.
-            let partition_bc =
-                matches!(nal_type, NalUnitType::SliceDataB | NalUnitType::SliceDataC);
+            let partition_bc = nal_type.is_partition_b_or_c();
 
             let new_frame = match (&current, slice) {
                 (None, _) => true,
@@ -322,20 +321,6 @@ pub fn extract_annex_b_frames(data: &[u8]) -> Result<Vec<AvcFrame>, BitvueError>
     }
 
     Ok(frames)
-}
-
-/// VCL NAL units of a primary coded picture (Table 7-1, Annex A): coded slices of non-IDR and IDR
-/// pictures and slice data partitions A, B, C. Not nal_unit_type 19 (auxiliary coded picture)
-/// or 20 / 21 (slice extensions of Annexes G, H, I, J), which [`NalUnitType::is_vcl`] includes.
-fn is_primary_picture_vcl(nal_type: NalUnitType) -> bool {
-    matches!(
-        nal_type,
-        NalUnitType::NonIdrSlice
-            | NalUnitType::SliceDataA
-            | NalUnitType::SliceDataB
-            | NalUnitType::SliceDataC
-            | NalUnitType::IdrSlice
-    )
 }
 
 /// The VCL NAL units of the frame being collected, and its first parsed slice.

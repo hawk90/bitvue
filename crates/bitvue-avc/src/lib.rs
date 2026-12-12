@@ -259,7 +259,7 @@ pub fn parse_avc(data: &[u8]) -> Result<AvcStream> {
             }
             // A slice: without partitioning (7.3.2.8), or partition A, which holds the slice
             // header followed by slice_id (7.3.2.9.1).
-            NalUnitType::IdrSlice | NalUnitType::NonIdrSlice | NalUnitType::SliceDataA => {
+            t if t.has_slice_header() => {
                 let parsed = if nal_type == NalUnitType::SliceDataA {
                     slice::parse_partition_a_header(&nal.payload, &sps_map, &pps_map, ref_idc)
                         .map(|(header, id)| (header, Some(id)))
@@ -296,7 +296,7 @@ pub fn parse_avc(data: &[u8]) -> Result<AvcStream> {
                     });
                 }
             }
-            NalUnitType::SliceDataB | NalUnitType::SliceDataC => {
+            t if t.is_partition_b_or_c() => {
                 if let Ok(slice_id) = slice::parse_partition_slice_id(&nal.payload) {
                     let partition_a = find_partition_a(
                         &nal.payload,

@@ -733,6 +733,32 @@ fn overlay_reads_partition_a_without_residual() {
     assert_eq!((mv.mv_l0[0].dx_qpel, mv.mv_l0[0].dy_qpel), (3, -2));
 }
 
+/// The partitions B / C of that slice next to it add no macroblocks (#958: they have no slice
+/// header; before, each was walked as a slice and added a picture of scaffold macroblocks),
+/// nor do an auxiliary slice (19) and a slice extension (20).
+#[test]
+fn overlay_skips_partitions_b_c_and_non_primary_slices() {
+    let p = Slice {
+        p: true,
+        ..slice(1, 2, 0)
+    };
+    let a = part_a_with(&p, 0, |w| {
+        w.ue(0).ue(0).se(3).se(-2).ue(1).se(0).ue(3);
+    });
+    let mut aux = slice_nal(&slice(1, 2, 0));
+    aux[4] = (2 << 5) | 19;
+    let ext = vec![0, 0, 0, 1, (2 << 5) | 20, 0x80];
+    let data = stream(&[a, part_b(&p, 0), part_c(&p, 0), aux, ext]);
+    let nals = parse_nal_units(&data).unwrap();
+    let sps = parse_sps(&nals[0].payload).unwrap();
+    let (_, _, _, _, types) = extract_mb_type_grid(&nals, &sps).unwrap();
+    assert_eq!(types, [Some(3), Some(10), Some(10), Some(10)]);
+    let mv = extract_mv_grid(&nals, &sps).unwrap();
+    assert_eq!(mv.mv_l0.len(), 4);
+    let qp = bitvue_avc::extract_qp_grid(&nals, &sps, 26).unwrap();
+    assert_eq!(qp.qp.len(), 4);
+}
+
 // ---------------------------------------------------------------------------
 // Truncation
 // ---------------------------------------------------------------------------

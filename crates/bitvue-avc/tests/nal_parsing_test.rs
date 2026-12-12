@@ -676,48 +676,26 @@ fn test_nal_type_from_u8_all_values() {
 // NalUnitType::is_vcl Tests
 // ============================================================================
 
+/// Every nal_unit_type 0..=31 against Table 7-1 (#958): VCL in the Annex A class is 1..=5 only
+/// (19, the auxiliary slice, is non-VCL in every annex; 20 / 21 are VCL only to Annex G / H and
+/// I / J decoders), slice_header() starts 1, 2, 5, partitions B / C are 3, 4.
 #[test]
-fn test_nal_type_is_vcl_all_vcl_types() {
-    let vcl_types = vec![
-        NalUnitType::NonIdrSlice,
-        NalUnitType::SliceDataA,
-        NalUnitType::SliceDataB,
-        NalUnitType::SliceDataC,
-        NalUnitType::IdrSlice,
-        NalUnitType::AuxSlice,
-        NalUnitType::SliceExtension,
-        NalUnitType::SliceExtensionDepth,
-    ];
-
-    for nal_type in vcl_types {
-        assert!(nal_type.is_vcl(), "{:?} should be VCL", nal_type);
-    }
-}
-
-#[test]
-fn test_nal_type_is_vcl_non_vcl_types() {
-    let non_vcl_types = vec![
-        NalUnitType::Unspecified,
-        NalUnitType::Sei,
-        NalUnitType::Sps,
-        NalUnitType::Pps,
-        NalUnitType::Aud,
-        NalUnitType::EndOfSequence,
-        NalUnitType::EndOfStream,
-        NalUnitType::FillerData,
-        NalUnitType::SpsExtension,
-        NalUnitType::PrefixNal,
-        NalUnitType::SubsetSps,
-        NalUnitType::Dps,
-        NalUnitType::Reserved17,
-        NalUnitType::Reserved18,
-        NalUnitType::Reserved22,
-        NalUnitType::Reserved23,
-        NalUnitType::Unspecified24,
-    ];
-
-    for nal_type in non_vcl_types {
-        assert!(!nal_type.is_vcl(), "{:?} should not be VCL", nal_type);
+fn test_nal_type_vcl_predicates_for_every_type() {
+    for raw in 0u8..=31 {
+        let t = NalUnitType::from_u8(raw);
+        assert_eq!(t.is_vcl(), (1..=5).contains(&raw), "is_vcl {raw}");
+        assert_eq!(
+            t.has_slice_header(),
+            matches!(raw, 1 | 2 | 5),
+            "has_slice_header {raw}"
+        );
+        assert_eq!(
+            t.is_partition_b_or_c(),
+            matches!(raw, 3 | 4),
+            "is_partition_b_or_c {raw}"
+        );
+        // a slice header or a partition B / C: exactly the VCL units
+        assert_eq!(t.is_vcl(), t.has_slice_header() || t.is_partition_b_or_c());
     }
 }
 
