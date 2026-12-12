@@ -28,22 +28,35 @@ export type FrameAnalysisWireResult = Omit<FrameAnalysisData, "qp_grid"> & {
 // Av1FeaturesData in components/panels/OverlayRenderer/types.ts -- that's a separate,
 // pre-existing consumer shape; useAv1Features.ts translates between the two at its boundary).
 
+/** One 8x8 block of the CDEF process. `cdef_idx` indexes `Av1CdefDataWire.strengths`, -1 when
+ *  its 64x64 unit coded none; `skip`: all four 4x4 units skipped, so it is not filtered. There is
+ *  no direction: the decoder derives it from pre-CDEF pixels bitvue does not have (#983). */
 export interface Av1CdefBlockWire {
   x: number;
   y: number;
   size: number;
-  direction: number;
-  strength: number;
+  cdef_idx: number;
+  skip: boolean;
+}
+
+/** One strength set of the frame header (secondary strengths already 0/1/2/4). */
+export interface Av1CdefStrengthsWire {
+  y_primary: number;
+  y_secondary: number;
+  uv_primary: number;
+  uv_secondary: number;
 }
 
 export interface Av1CdefDataWire {
   width: number;
   height: number;
   block_size: number;
-  blocks: Av1CdefBlockWire[];
   damping: number;
-  y_primary_strength: number;
-  y_secondary_strength: number;
+  cdef_bits: number;
+  strengths: Av1CdefStrengthsWire[];
+  blocks: Av1CdefBlockWire[];
+  block_status: "complete" | "partial" | "unavailable";
+  provenance: string | null;
 }
 
 export interface Av1RestorationUnitWire {

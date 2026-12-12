@@ -29,6 +29,8 @@
 //! part can be trusted.
 
 mod cache;
+#[cfg(test)]
+mod cdef_oracle_test;
 pub(crate) mod cu_parser;
 pub use cu_parser::MAX_FRAME_LUMA_SAMPLES;
 mod bit_extractor;

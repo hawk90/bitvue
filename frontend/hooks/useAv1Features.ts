@@ -16,15 +16,37 @@ import {
   getAv1Features as bridgeGetAv1Features,
   type Av1FeaturesWireResult,
 } from "../services/electronBridgeService";
+import type {
+  Av1CdefBlockWire,
+  Av1CdefStrengthsWire,
+} from "../services/bridge/frameAnalysis";
+import type { CdefBlockInfo, CdefStrengthSet } from "../utils/av1Cdef";
 import { createLogger } from "../utils/logger";
 
 const logger = createLogger("useAv1Features");
+
+/** Wire strength set -> camelCase. */
+export function cdefSetFromWire(s: Av1CdefStrengthsWire): CdefStrengthSet {
+  return {
+    yPrimary: s.y_primary,
+    ySecondary: s.y_secondary,
+    uvPrimary: s.uv_primary,
+    uvSecondary: s.uv_secondary,
+  };
+}
+
+/** Wire block -> camelCase. */
+export function cdefBlockFromWire(b: Av1CdefBlockWire): CdefBlockInfo {
+  return { x: b.x, y: b.y, size: b.size, cdefIdx: b.cdef_idx, skip: b.skip };
+}
 
 /** Translates the bridge's snake_case wire shape (matching bitvue-sidecar's own field naming
  *  directly) into this hook's camelCase `Av1FeaturesData` -- the two shapes predate each other by
  *  design (see electronBridgeService.ts's wire-type doc comment), so this is the boundary where
  *  they meet. */
-function wireToAv1FeaturesData(data: Av1FeaturesWireResult): Av1FeaturesData {
+export function wireToAv1FeaturesData(
+  data: Av1FeaturesWireResult,
+): Av1FeaturesData {
   return {
     frameIndex: data.frame_index,
     cdef: data.cdef
@@ -32,10 +54,12 @@ function wireToAv1FeaturesData(data: Av1FeaturesWireResult): Av1FeaturesData {
           width: data.cdef.width,
           height: data.cdef.height,
           blockSize: data.cdef.block_size,
-          blocks: data.cdef.blocks,
           damping: data.cdef.damping,
-          yPrimaryStrength: data.cdef.y_primary_strength,
-          ySecondaryStrength: data.cdef.y_secondary_strength,
+          cdefBits: data.cdef.cdef_bits,
+          strengths: data.cdef.strengths.map(cdefSetFromWire),
+          blocks: data.cdef.blocks.map(cdefBlockFromWire),
+          blockStatus: data.cdef.block_status,
+          provenance: data.cdef.provenance,
         }
       : undefined,
     loopRestoration: data.loop_restoration

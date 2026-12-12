@@ -1,20 +1,27 @@
 /**
  * AV1 CDEF Filter Overlay Renderer
  *
- * F6 (AV1): Renders CDEF direction / strength per superblock.
- *   Pass 1 — fill block with a blue→red strength heatmap
- *   Pass 2 — draw a direction arrow at block center (8 directions)
- * Blocks with strength=0 are shown in light gray (no filter applied).
- * A summary legend is drawn in the bottom-left corner.
+ * F6 (AV1): over the picture, fills each filtered 8x8 block with the colour of the frame-header
+ * strength set its 64x64 unit uses (`cdef_idx`), leaves skipped blocks (all four 4x4 units skip:
+ * not filtered) clear, and dims the blocks of units that coded no set. A legend lists the sets.
  *
- * CDEF direction encoding (AV1 spec §7.15):
- *   0=horizontal, 1=≈22°, 2=45°, 3=≈67°, 4=vertical,
- *   5=≈112°, 6=135°, 7=≈157°
+ * No direction arrows: the CDEF direction (spec 7.15.2) is computed by the decoder from the
+ * reconstructed pixels before CDEF, which bitvue does not have; the arrows used to be drawn
+ * from a placeholder 0 (#983).
  */
 
 import type { FrameInfo } from "../../../../types/video";
 import { drawNoDataNotice } from "../utils/drawing";
 import type { Av1CdefData } from "../types";
+import {
+  CDEF_SET_COLORS,
+  cdefBlockState,
+  cdefBlockStatusNote,
+  formatCdefSet,
+} from "../../../../utils/av1Cdef";
+
+/** Over the picture: a skipped block is left clear, a block of a unit without a set is dimmed. */
+const DIM = "rgba(0, 0, 0, 0.6)";
 
 interface Av1CdefRendererProps {
   ctx: CanvasRenderingContext2D;
@@ -24,67 +31,28 @@ interface Av1CdefRendererProps {
   cdef: Av1CdefData | undefined;
 }
 
-/** Map a CDEF strength value (0–255) to an RGBA fill color string. */
-function strengthToColor(strength: number): string {
-  if (strength === 0) return "rgba(180, 180, 180, 0.35)";
-  const t = Math.min(strength / 255, 1);
-  const r = Math.round(t * 220);
-  const g = Math.round(80 * (1 - t));
-  const b = Math.round(220 * (1 - t));
-  return `rgba(${r}, ${g}, ${b}, 0.50)`;
-}
-
-/**
- * CDEF direction → angle in radians.
- * AV1 direction 0 = horizontal (east), increases counter-clockwise.
- */
-const CDEF_DIR_ANGLE: number[] = [
-  0, // 0: horizontal
-  Math.PI / 8, // 1: 22.5°
-  Math.PI / 4, // 2: 45°
-  (3 * Math.PI) / 8, // 3: 67.5°
-  Math.PI / 2, // 4: vertical
-  (5 * Math.PI) / 8, // 5: 112.5°
-  (3 * Math.PI) / 4, // 6: 135°
-  (7 * Math.PI) / 8, // 7: 157.5°
-];
-
-/** Draw a bidirectional direction arrow (CDEF filter direction). */
-function drawDirectionArrow(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  angle: number,
-  length: number,
-): void {
-  const dx = Math.cos(angle) * length;
-  const dy = Math.sin(angle) * length;
-
-  ctx.beginPath();
-  ctx.moveTo(cx - dx, cy - dy);
-  ctx.lineTo(cx + dx, cy + dy);
-  ctx.stroke();
-
-  // Arrowheads on both ends (bidirectional)
-  const headLen = Math.max(3, length * 0.3);
-  const headAngle = Math.PI / 5;
-  for (const sign of [1, -1]) {
-    const ex = cx + sign * dx;
-    const ey = cy + sign * dy;
-    const backAngle = angle + Math.PI; // reverse direction for arrowhead
-    ctx.beginPath();
-    ctx.moveTo(ex, ey);
-    ctx.lineTo(
-      ex + sign * Math.cos(backAngle - headAngle) * headLen,
-      ey + sign * Math.sin(backAngle - headAngle) * headLen,
-    );
-    ctx.moveTo(ex, ey);
-    ctx.lineTo(
-      ex + sign * Math.cos(backAngle + headAngle) * headLen,
-      ey + sign * Math.sin(backAngle + headAngle) * headLen,
-    );
-    ctx.stroke();
-  }
+/** Legend lines: damping, one per strength set (with its swatch colour), skip and unset. */
+export function cdefLegendLines(
+  cdef: Av1CdefData,
+): { text: string; color: string | null }[] {
+  const lines: { text: string; color: string | null }[] = [
+    {
+      text: `CDEF damping ${cdef.damping}, ${cdef.strengths.length} set(s)`,
+      color: null,
+    },
+  ];
+  cdef.strengths.forEach((set, i) =>
+    lines.push({
+      text: `Set ${i}: ${formatCdefSet(set)}`,
+      color: CDEF_SET_COLORS[i & 7],
+    }),
+  );
+  lines.push({ text: "Clear: skipped (not filtered)", color: null });
+  lines.push({ text: "No set in 64x64 (not filtered)", color: DIM });
+  const note = cdefBlockStatusNote(cdef.blockStatus);
+  if (note) lines.push({ text: note, color: null });
+  lines.push({ text: "Direction: not available", color: null });
+  return lines;
 }
 
 export function Av1CdefRenderer({
@@ -110,52 +78,43 @@ export function Av1CdefRenderer({
     return;
   }
 
-  // ── Pass 1: block strength heatmap ────────────────────────────────────────
+  // Blocks: filtered ones in their set's colour, unset ones dimmed, skipped ones clear.
   ctx.lineWidth = 0.5;
   ctx.strokeStyle = "rgba(255, 255, 255, 0.30)";
-
   for (const block of cdef.blocks) {
-    ctx.fillStyle = strengthToColor(block.strength);
+    const state = cdefBlockState(block);
+    if (state === "skip") continue;
+    ctx.globalAlpha = state === "filtered" ? 0.6 : 1;
+    ctx.fillStyle =
+      state === "filtered" ? CDEF_SET_COLORS[block.cdefIdx & 7] : DIM;
     ctx.fillRect(block.x, block.y, block.size, block.size);
+  }
+  ctx.globalAlpha = 1;
+  for (const block of cdef.blocks) {
     ctx.strokeRect(block.x, block.y, block.size, block.size);
   }
 
-  // ── Pass 2: direction arrows (skip blocks with no filter) ─────────────────
-  const arrowLength = Math.max(4, cdef.blockSize * 0.28);
-
-  for (const block of cdef.blocks) {
-    if (block.strength === 0) continue;
-
-    const cx = block.x + block.size / 2;
-    const cy = block.y + block.size / 2;
-    const angle = CDEF_DIR_ANGLE[block.direction & 7] ?? 0;
-
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.80)";
-    ctx.lineWidth = 1.2;
-    drawDirectionArrow(ctx, cx, cy, angle, arrowLength);
-  }
-
-  // ── Legend box ────────────────────────────────────────────────────────────
-  const legendText = [
-    `CDEF Y-Primary: ${cdef.yPrimaryStrength}`,
-    `Y-Secondary: ${cdef.ySecondaryStrength}`,
-    `Damping: ${cdef.damping}`,
-    "Arrows = filter direction",
-  ];
-
+  // Legend box.
+  const lines = cdefLegendLines(cdef);
+  const lineH = 16;
+  ctx.font = "11px monospace";
+  const textW = Math.max(...lines.map((l) => ctx.measureText(l.text).width));
+  const boxW = Math.ceil(textW) + 36;
+  const boxH = 12 + lines.length * lineH;
   const boxX = 10;
-  const boxY = height - 90;
-  const boxW = 215;
-  const boxH = 80;
-
+  const boxY = Math.max(0, height - boxH - 10);
   ctx.fillStyle = "rgba(0, 0, 0, 0.72)";
   ctx.fillRect(boxX, boxY, boxW, boxH);
-
-  ctx.font = "11px monospace";
-  legendText.forEach((line, i) => {
-    ctx.fillStyle = i === 3 ? "#aaddff" : "#ffffff";
-    ctx.fillText(line, boxX + 10, boxY + 18 + i * 18);
+  lines.forEach((line, i) => {
+    const y = boxY + 18 + i * lineH;
+    let textX = boxX + 10;
+    if (line.color) {
+      ctx.fillStyle = line.color;
+      ctx.fillRect(textX, y - 9, 10, 10);
+      textX += 16;
+    }
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(line.text, textX, y);
   });
-
   ctx.restore();
 }

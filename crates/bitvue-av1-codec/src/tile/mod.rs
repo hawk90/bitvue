@@ -202,6 +202,7 @@ mod tests {
             mi_rows: 32,
             mi_cols: 32,
             cdef_bits: 2,
+            cdef_enabled: true,
             restoration: RestorationParams::none(),
             skip_mode_present: false,
             skip_mode_refs: [0, 0],

@@ -6,6 +6,7 @@
 
 import type { VisualizationMode } from "../../../contexts/ModeContext";
 import type { FrameInfo } from "../../../types/video";
+import type { CdefBlockInfo, CdefStrengthSet } from "../../../utils/av1Cdef";
 
 /**
  * Color stop for gradient interpolation
@@ -18,15 +19,9 @@ export interface ColorStop {
 }
 
 /**
- * AV1 CDEF block data
+ * AV1 CDEF block data: see utils/av1Cdef.ts (no direction -- #983).
  */
-export interface Av1CdefBlock {
-  x: number;
-  y: number;
-  size: number;
-  direction: number;
-  strength: number;
-}
+export type Av1CdefBlock = CdefBlockInfo;
 
 /**
  * AV1 CDEF filter data for a frame
@@ -35,10 +30,13 @@ export interface Av1CdefData {
   width: number;
   height: number;
   blockSize: number;
-  blocks: Av1CdefBlock[];
   damping: number;
-  yPrimaryStrength: number;
-  ySecondaryStrength: number;
+  cdefBits: number;
+  /** The frame header's strength sets, in `cdefIdx` order */
+  strengths: CdefStrengthSet[];
+  blocks: Av1CdefBlock[];
+  blockStatus: "complete" | "partial" | "unavailable";
+  provenance: string | null;
 }
 
 /**

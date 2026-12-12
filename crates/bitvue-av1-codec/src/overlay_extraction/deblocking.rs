@@ -399,6 +399,7 @@ mod tests {
             partition_symbols: 0.0,
             partition: crate::tile::PartitionType::None,
             partition_depth: 0,
+            cdef_idx: -1,
         }
     }
 

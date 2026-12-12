@@ -10,8 +10,10 @@ use bitvue_engine::Result;
 /// `MAX_LOOP_FILTER` (spec 3): the largest loop filter level, and the `DeltaLF` clamp bound.
 const MAX_LOOP_FILTER: i32 = 63;
 
-/// `cdef_idx()` -- previously never read at all in this crate. Gated only on `!skip` (NOT on
-/// whether CDEF is enabled: `cdef_bits` is already `0` then, making the read a no-op), and read at
+/// `cdef_idx()` -- previously never read at all in this crate. Gated on `!skip` and on the frame
+/// coding `cdef_params` at all (`cdef_bits`: `None` when it does not -- spec 5.11.56 returns for
+/// `CodedLossless || !enable_cdef || allow_intrabc`; the bitstream is the same either way since
+/// `cdef_bits` is `0` then, but the unit must stay `-1`, "not filtered"), and read at
 /// most once per 64x64 CDEF unit within the superblock; `sb.cdef_idx` (`-1` = "not yet read",
 /// reset per superblock) tracks that, mirroring dav1d's `cur_sb_cdef_idx_ptr`. A 128x128
 /// superblock has 4 units (2x2) addressed by `idx`; a 64x64 one always uses unit `0` (NOT simply
@@ -22,11 +24,11 @@ pub(super) fn read_cdef_idx(
     sb: &mut SuperblockCtx,
     mi: MiRect,
     skip: bool,
-    cdef_bits: u8,
+    cdef_bits: Option<u8>,
 ) -> Result<()> {
-    if skip {
+    let Some(cdef_bits) = cdef_bits.filter(|_| !skip) else {
         return Ok(());
-    }
+    };
     let idx = if sb.size4 == 32 {
         ((mi.x4 & 16) >> 4) + ((mi.y4 & 16) >> 3)
     } else {
@@ -153,14 +155,14 @@ mod tests {
         let data = [0xA7u8; 64];
         let mut decoder = SymbolDecoder::new(&data).unwrap();
         let mut sb = SuperblockCtx::new(0, 0, 128);
-        read_cdef_idx(&mut decoder, &mut sb, mi(0, 0, 32, 32), false, 2).unwrap();
+        read_cdef_idx(&mut decoder, &mut sb, mi(0, 0, 32, 32), false, Some(2)).unwrap();
         let v = sb.cdef_idx[0];
         assert!(v >= 0);
         assert_eq!(sb.cdef_idx, [v; 4], "128x128 block covers all four units");
 
         // Already read: a later block must not consume more symbols or overwrite the value.
         let before = sb.cdef_idx;
-        read_cdef_idx(&mut decoder, &mut sb, mi(0, 0, 32, 32), false, 2).unwrap();
+        read_cdef_idx(&mut decoder, &mut sb, mi(0, 0, 32, 32), false, Some(2)).unwrap();
         assert_eq!(sb.cdef_idx, before);
     }
 
@@ -173,7 +175,7 @@ mod tests {
             &mut sb,
             mi(0, 0, 32, 16),
             false,
-            2,
+            Some(2),
         )
         .unwrap();
         let v = sb.cdef_idx[0];
@@ -185,7 +187,7 @@ mod tests {
             &mut sb,
             mi(0, 0, 16, 32),
             false,
-            2,
+            Some(2),
         )
         .unwrap();
         let v = sb.cdef_idx[0];
@@ -201,10 +203,81 @@ mod tests {
             &mut sb,
             mi(0, 0, 16, 16),
             true,
-            2,
+            Some(2),
         )
         .unwrap();
         assert_eq!(sb.cdef_idx, [-1; 4]);
+    }
+
+    /// Spec 5.11.56 returns before touching `cdef_idx` when the frame codes no `cdef_params`
+    /// (lossless, intra block copy, `enable_cdef = 0`): every unit stays `-1`, and no symbol is
+    /// read, skip or not.
+    #[test]
+    fn cdef_idx_stays_unset_and_reads_nothing_when_the_frame_has_no_cdef_params() {
+        let data = [0xA7u8; 64];
+        for skip in [false, true] {
+            let mut decoder = SymbolDecoder::new(&data).unwrap();
+            let before = decoder.decoder.count;
+            let mut sb = SuperblockCtx::new(0, 0, 128);
+            read_cdef_idx(&mut decoder, &mut sb, mi(0, 0, 32, 32), skip, None).unwrap();
+            assert_eq!(sb.cdef_idx, [-1; 4], "skip {skip}");
+            assert_eq!(decoder.decoder.count, before, "skip {skip}");
+        }
+    }
+
+    /// `cdef_bits` 0..=3: the value is a `cdef_bits`-bit literal (one bool symbol per bit), so it
+    /// is below `1 << cdef_bits`, and `cdef_bits = 0` is `0` (strength set 0), not "unset".
+    #[test]
+    fn cdef_idx_is_a_cdef_bits_literal_for_every_width() {
+        for bits in 0..=3u8 {
+            for seed in 0u8..32 {
+                let data: Vec<u8> = (0..64u8).map(|i| i.wrapping_mul(37) ^ seed).collect();
+                let mut decoder = SymbolDecoder::new(&data).unwrap();
+                let before = decoder.decoder.count;
+                let mut sb = SuperblockCtx::new(0, 0, 64);
+                read_cdef_idx(&mut decoder, &mut sb, mi(0, 0, 16, 16), false, Some(bits)).unwrap();
+                let v = sb.cdef_idx[0];
+                assert!(
+                    (0..1i8 << bits).contains(&v),
+                    "bits {bits} seed {seed}: {v}"
+                );
+                assert_eq!(decoder.decoder.count - before, u64::from(bits));
+                assert_eq!(sb.cdef_idx[1..], [-1; 3], "a 64x64 superblock has one unit");
+            }
+        }
+    }
+
+    /// In a 128x128 superblock each 64x64 quadrant has its own slot, raster order; a block in one
+    /// quadrant leaves the others unset.
+    #[test]
+    fn each_quadrant_of_a_128_superblock_has_its_own_slot() {
+        let data = [0x3Cu8; 64];
+        for (slot, (x4, y4)) in [
+            (0usize, (0u32, 0u32)),
+            (1, (16, 0)),
+            (2, (0, 16)),
+            (3, (16, 16)),
+        ] {
+            // Superblock at MI (32, 32): the quadrant comes from the offset in it.
+            let mut sb = SuperblockCtx::new(128, 128, 128);
+            let mut decoder = SymbolDecoder::new(&data).unwrap();
+            read_cdef_idx(
+                &mut decoder,
+                &mut sb,
+                mi(32 + x4, 32 + y4, 2, 2),
+                false,
+                Some(3),
+            )
+            .unwrap();
+            for (i, v) in sb.cdef_idx.iter().enumerate() {
+                assert_eq!(
+                    *v >= 0,
+                    i == slot,
+                    "block in quadrant {slot}: {:?}",
+                    sb.cdef_idx
+                );
+            }
+        }
     }
 
     // ---- read_delta_q_lf ----------------------------------------------------------------

@@ -56,6 +56,22 @@ pub struct CdefInfo {
     /// entirely -- see `tile::coding_unit::parse_coding_unit`'s doc for why this crate previously
     /// never read `cdef_idx()` at all, a real per-superblock desync).
     pub bits: u8,
+    /// Every strength set the header codes (spec 5.9.19), `1 << bits` of them, in `cdef_idx`
+    /// order: the tile data's per-64x64 `cdef_idx` picks one. Empty when `!enabled`. The four
+    /// fields above are set `0` of this list.
+    pub strengths: Vec<CdefStrengths>,
+}
+
+/// One CDEF strength set of the frame header (spec 5.9.19): `cdef_y_pri_strength[i]`,
+/// `cdef_y_sec_strength[i]`, `cdef_uv_pri_strength[i]`, `cdef_uv_sec_strength[i]`. Secondary
+/// strengths are the semantic values (a coded `3` is `4`); chroma is `0` for a monochrome
+/// sequence, which codes none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CdefStrengths {
+    pub y_primary: u8,
+    pub y_secondary: u8,
+    pub uv_primary: u8,
+    pub uv_secondary: u8,
 }
 
 /// Loop restoration info parsed from the frame header

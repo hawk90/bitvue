@@ -104,6 +104,7 @@ pub fn parse_coding_unit(
         is_key_frame,
         segmentation,
         cdef_bits,
+        cdef_enabled,
         skip_mode_present,
         ..
     } = *frame;
@@ -141,7 +142,7 @@ pub fn parse_coding_unit(
     }
 
     // cdef_idx() then delta_q/delta_lf (spec 5.11.56, 5.11.38) -- see `delta`.
-    delta::read_cdef_idx(decoder, sb, mi, cu.skip, cdef_bits)?;
+    delta::read_cdef_idx(decoder, sb, mi, cu.skip, cdef_enabled.then_some(cdef_bits))?;
     let new_qp = delta::read_delta_q_lf(
         decoder,
         sb,

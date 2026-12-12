@@ -114,6 +114,18 @@ pub struct CodingUnit {
     /// Depth of that decision: the `Split`s between the superblock and it (0 = the superblock's
     /// own partition; dav1d's `bl` minus the superblock's level).
     pub partition_depth: u8,
+
+    /// `cdef_idx` (spec 5.11.56) of the 64x64 CDEF unit holding this block's top-left corner, as
+    /// it stands once the whole superblock is decoded: the frame header strength set the unit is
+    /// filtered with, or `-1` when no non-skip block of the unit coded one (spec 7.15: not
+    /// filtered) or the frame codes no `cdef_params`. A block spanning several units (128-wide
+    /// or 128-high) coded or skipped all of them alike, so they share this value.
+    #[serde(default = "no_cdef_idx")]
+    pub cdef_idx: i8,
+}
+
+fn no_cdef_idx() -> i8 {
+    -1
 }
 
 /// `{:?}` of coding units (one, or any collection of them) without each one's `bits`/`symbols`/`partition_*` cost fields.
@@ -183,6 +195,7 @@ impl CodingUnit {
             partition_symbols: 0.0,
             partition: PartitionType::None,
             partition_depth: 0,
+            cdef_idx: -1,
         }
     }
 
