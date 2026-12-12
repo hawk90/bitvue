@@ -400,10 +400,6 @@ export default defineConfig({
         replacement: path.resolve(__dirname, "components/TitleBar"),
       },
       {
-        find: /^\.\.\/Tooltip$/,
-        replacement: path.resolve(__dirname, "components/Tooltip"),
-      },
-      {
         find: /^\.\.\/VirtualizedFilmstrip$/,
         replacement: path.resolve(__dirname, "components/VirtualizedFilmstrip"),
       },

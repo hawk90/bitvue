@@ -924,7 +924,7 @@ function useActiveTabEffect(isActiveTab: boolean, tick: () => void) {
 **예외**:
 - 탭 전환 시 상태를 완전히 잃으면 안 되는 매우 가벼운 위젯(입력 폼 등)은 계속 마운트해도 비용이 무시할 만하다.
 
-**Bitvue 판정**: N/A (반대 패턴 확인) — DockableLayout.tsx:111,184는 활성 패널 컴포넌트 하나만 `{ActivePanel && <ActivePanel />}`로 렌더하고, TabContent(common/TabContainer.tsx:123)는 비활성일 때 `return null`로 언마운트한다 — `display:none`으로 전부 마운트 유지하는 코드는 grep(`display:.*none`)으로도 전혀 발견되지 않음.
+**Bitvue 판정**: N/A (반대 패턴 확인) — panels/DockableLayout.tsx:277,319는 활성 패널 컴포넌트 하나만 `{ActivePanel && <ActivePanel />}`로 렌더한다(TabContainer는 마운트된 적 없어 #950에서 삭제) — `display:none`으로 전부 마운트 유지하는 코드는 grep(`display:.*none`)으로도 전혀 발견되지 않음.
 
 ---
 
