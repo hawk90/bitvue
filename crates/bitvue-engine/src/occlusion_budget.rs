@@ -378,6 +378,7 @@ impl OcclusionStats {
     }
 }
 
-// TODO: Fix occlusion_budget_test.rs - needs API rewrite to match actual implementation
-// #[cfg(test)]
-// include!("occlusion_budget_test.rs");
+#[cfg(test)]
+mod tests {
+    include!("occlusion_budget_test.rs");
+}
