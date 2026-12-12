@@ -421,6 +421,7 @@ fn test_hevc_stream_with_sps() {
             strong_intra_smoothing_enabled_flag: false,
             vui_parameters_present_flag: false,
             vui_parameters: None,
+            sps_extension: Default::default(),
         },
     );
 
@@ -1665,6 +1666,7 @@ fn test_extract_mv_grid_with_empty_data() {
         strong_intra_smoothing_enabled_flag: false,
         vui_parameters_present_flag: false,
         vui_parameters: None,
+        sps_extension: Default::default(),
     };
     let result = extract_mv_grid(nal_units, &sps);
     // Should handle gracefully - may return empty grid or error
@@ -1731,6 +1733,7 @@ fn test_extract_qp_grid_with_empty_data() {
         strong_intra_smoothing_enabled_flag: false,
         vui_parameters_present_flag: false,
         vui_parameters: None,
+        sps_extension: Default::default(),
     };
     let result = extract_qp_grid(nal_units, &sps, 26); // Valid QP value
                                                        // Empty data should return error or empty grid

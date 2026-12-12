@@ -976,6 +976,7 @@ mod tests {
             strong_intra_smoothing_enabled_flag: false,
             vui_parameters_present_flag: false,
             vui_parameters: None,
+            sps_extension: Default::default(),
         }
     }
 

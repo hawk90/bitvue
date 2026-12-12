@@ -122,6 +122,7 @@ fn test_sps_create() {
         strong_intra_smoothing_enabled_flag: true,
         vui_parameters_present_flag: false,
         vui_parameters: None,
+        sps_extension: Default::default(),
     };
 
     assert_eq!(sps.sps_video_parameter_set_id, 0);
@@ -348,6 +349,7 @@ fn create_minimal_sps() -> Sps {
         strong_intra_smoothing_enabled_flag: false,
         vui_parameters_present_flag: false,
         vui_parameters: None,
+        sps_extension: Default::default(),
     }
 }
 

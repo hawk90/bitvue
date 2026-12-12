@@ -74,6 +74,8 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `hevc_x265_scaling_list_64x64.hevc` | x265 4.3, 64x64, 3 frames of `testsrc2`, `--scaling-list` with the custom list file below: `sps_scaling_list_data_present_flag` 1, lists predicted from another matrix (`scaling_list_pred_matrix_id_delta` 1) and from the default (0), coded 16x16 / 32x32 DC values (#851; `bitvue-hevc` `x265_clip_oracle_test.rs`) | commands below |
 | `hevc_x265_sps_rps_64x64.hevc` | x265 4.3, 64x64, 8 frames of `testsrc2`, two-pass `--multi-pass-opt-rps`: 7 short-term RPS sets in the SPS, every slice picks one by `short_term_ref_pic_set_idx` (#851; `x265_clip_oracle_test.rs`) | commands below |
 | `hevc_x265_sps_rps_interpred_64x64.hevc` | `hevc_x265_sps_rps_64x64.hevc` with SPS sets 1..=6 rewritten as inter RPS predictions (`inter_ref_pic_set_prediction_flag` 1, deltaRps +1, +1, -5, +1, +1, -3, some `use_delta_flag` 0) by `scripts/hevc_sps_inter_rps.py`. FFmpeg decodes both clips to the same MD5 `ed2e72ea3ef05b6402487e1f79cde365` (#851; `x265_clip_oracle_test.rs`) | commands below |
+| `hevc_x265_hrd_vui_64x64.hevc` | x265 4.3, 64x64, 3 frames of `testsrc2`, `--hrd` with VBV, `--temporal-layers 2` and every VUI part x265 writes (SAR, overscan, full range, BT.709, chroma location, default display window), then FFmpeg `hevc_metadata` for vui_poc_proportional_to_timing_flag: hrd_parameters() with NAL HRD for two sub-layers (#924; `x265_clip_oracle_test.rs`) | commands below |
+| `hevc_x265_sps_ext_64x64.hevc` | `hevc_x265_hrd_vui_64x64.hevc` with every SPS tail rewritten by `scripts/hevc_sps_vui_tail.py`: bitstream_restriction(), sps_range_extension(), sps_multilayer_extension(), sps_scc_extension() with palette predictor initializers, sps_extension_4bits 0b1010 and extension data. Header-syntax oracle only: the range / SCC flags change how the slice data would decode (#924; `x265_clip_oracle_test.rs`) | commands below |
 | `av1_aomenc_33x1_420.ivf`, `_422.ivf`, `_444.ivf` and the same three for `1x17` and `1x1` | aomenc 3.15.3, one frame of `testsrc2` scaled to one pixel tall, wide or both, per chroma layout (profile 0, 2, 1): chroma plane sizes that coincide with another layout's (33x1 4:2:0 is 4:2:2's size, 1x17 4:2:2 is 4:4:4's), so the label must be dav1d's `pixel_layout` (#842; `bitvue-decode/tests/odd_dimensions_test.rs`) | commands below |
 | `avc_x264_34x18_422.h264`, `avc_x264_33x17_444.h264`, `avc_x264_34x18_420_10bit.h264` | FFmpeg 9.1 libx264 (x264 0.165), 3 frames of `testsrc2` scaled down, 4:2:2, odd-sized 4:4:4 and 10-bit 4:2:0: pictures the FFmpeg decoder converts to 4:2:0 8-bit, whose rows are padded (#844; `bitvue-decode/tests/ffmpeg_test.rs`) | commands below |
 | `vp9_libvpx_4160x16_tiles.ivf` | FFmpeg 9.1 libvpx-vp9 (libvpx 1.17.0), 4160x16, 2 frames of `testsrc2`, `-tile-columns 6`: `Sb64Cols` 65 gives `minLog2TileCols` 1 and `maxLog2TileCols` 4, so `tile_cols_log2` 4 is three increment bits and no terminating 0 (#848; `bitvue-vp9` `header_oracle_test.rs`) | commands below |
@@ -326,6 +328,22 @@ O="--input src.yuv --input-res 64x64 --fps 30 --bframes 2 --b-adapt 0 --keyint 8
 x265 $O --pass 1 --output /dev/null
 x265 $O --pass 2 --output hevc_x265_sps_rps_64x64.hevc
 python3 scripts/hevc_sps_inter_rps.py hevc_x265_sps_rps_64x64.hevc hevc_x265_sps_rps_interpred_64x64.hevc 197 301
+```
+
+`hevc_x265_hrd_vui_64x64.hevc`, `hevc_x265_sps_ext_64x64.hevc` (FFmpeg 9.1, x265 4.3; #924). SHA-256: `hrd_vui`
+`4ae2f399669a8056cbb85dda238d3736ec35d7f27173ffacbbce3f80e0932250`, `sps_ext`
+`3c2be9b725402da163436c0cf04f2f5038f05b490d13499bd27e34cb2946db34`. `tick_rate=30000/1000` is written reduced (1 / 30).
+500 is the bit position of bitstream_restriction_flag in `ffmpeg -bsf:v trace_headers`.
+
+```bash
+ffmpeg -y -f lavfi -i "testsrc2=s=64x64:r=30:d=0.1" -pix_fmt yuv420p -f rawvideo src.yuv
+x265 --input src.yuv --input-res 64x64 --fps 30 --output hrd0.hevc --preset ultrafast --frames 3 --no-info \
+  --bframes 2 --temporal-layers 2 --hrd --vbv-bufsize 500 --vbv-maxrate 400 --bitrate 300 \
+  --sar 1 --overscan show --range full --colorprim bt709 --transfer bt709 --colormatrix bt709 --chromaloc 1 \
+  --display-window 2,4,6,8
+ffmpeg -y -i hrd0.hevc -c copy -bsf:v "hevc_metadata=tick_rate=30000/1000:num_ticks_poc_diff_one=2" -f hevc \
+  hevc_x265_hrd_vui_64x64.hevc
+python3 scripts/hevc_sps_vui_tail.py hevc_x265_hrd_vui_64x64.hevc hevc_x265_sps_ext_64x64.hevc 500
 ```
 
 `av1_aomenc_{33x1,1x17,1x1}_{420,422,444}.ivf` (FFmpeg 9.1, aomenc 3.15.3; #842). dav1d 1.5.5 writes `C420jpeg`, `C422`,

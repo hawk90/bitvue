@@ -136,6 +136,7 @@ fn sps_rbsp(s: &SpsSpec) -> Vec<u8> {
         }
     }
     w.flag(false).flag(false).flag(false); // temporal mvp, strong intra smoothing, vui
+    w.flag(false); // sps_extension_present_flag
     w.finish()
 }
 
