@@ -96,10 +96,126 @@ pub struct Pps {
     /// cu_chroma_qp_offset_enabled_flag.
     #[serde(default)]
     pub chroma_qp_offset_list_enabled_flag: bool,
-    /// pps_scc_extension() (7.3.2.3.5). None when absent, or when a pps_multilayer_extension()
-    /// or pps_3d_extension() comes before it (neither is parsed, so it cannot be found).
+    /// pps_multilayer_extension() (F.7.3.2.3.4). None when absent.
+    #[serde(default)]
+    pub multilayer: Option<PpsMultilayerExtension>,
+    /// pps_3d_extension() (I.7.3.2.3.7). None when absent.
+    #[serde(default)]
+    pub three_d: Option<Pps3dExtension>,
+    /// pps_scc_extension() (7.3.2.3.5). None when absent.
     #[serde(default)]
     pub scc: Option<PpsSccExtension>,
+}
+
+/// pps_multilayer_extension() (F.7.3.2.3.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct PpsMultilayerExtension {
+    pub poc_reset_info_present_flag: bool,
+    pub pps_infer_scaling_list_flag: bool,
+    /// 0..=62; 0 when pps_infer_scaling_list_flag is 0.
+    pub pps_scaling_list_ref_layer_id: u8,
+    /// One entry per i of num_ref_loc_offsets.
+    pub ref_loc_offsets: Vec<RefLocOffset>,
+    /// colour_mapping_table() when colour_mapping_enabled_flag is 1.
+    pub colour_mapping_table: Option<ColourMappingTable>,
+}
+
+/// The i-th entry of the num_ref_loc_offsets loop of pps_multilayer_extension().
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct RefLocOffset {
+    /// ref_loc_offset_layer_id[i]: 0..=62.
+    pub ref_loc_offset_layer_id: u8,
+    /// scaled_ref_layer_left/top/right/bottom_offset (-2^14..=2^14 - 1) when
+    /// scaled_ref_layer_offset_present_flag[i] is 1.
+    pub scaled_ref_layer_offset: Option<[i32; 4]>,
+    /// ref_region_left/top/right/bottom_offset (-2^14..=2^14 - 1) when
+    /// ref_region_offset_present_flag[i] is 1.
+    pub ref_region_offset: Option<[i32; 4]>,
+    /// phase_hor_luma, phase_ver_luma (0..=31), phase_hor_chroma_plus8, phase_ver_chroma_plus8
+    /// (0..=63) when resample_phase_set_present_flag[i] is 1.
+    pub resample_phase_set: Option<[u32; 4]>,
+}
+
+/// colour_mapping_table() (F.7.3.2.3.5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ColourMappingTable {
+    /// cm_ref_layer_id[i] for i in 0..=num_cm_ref_layers_minus1 (0..=61).
+    pub cm_ref_layer_id: Vec<u8>,
+    /// 0..=1.
+    pub cm_octant_depth: u8,
+    /// 0..=3 - cm_octant_depth.
+    pub cm_y_part_num_log2: u8,
+    pub luma_bit_depth_cm_input_minus8: u8,
+    pub chroma_bit_depth_cm_input_minus8: u8,
+    pub luma_bit_depth_cm_output_minus8: u8,
+    pub chroma_bit_depth_cm_output_minus8: u8,
+    pub cm_res_quant_bits: u8,
+    pub cm_delta_flc_bits_minus1: u8,
+    /// Coded when cm_octant_depth is 1, else 0.
+    pub cm_adapt_threshold_u_delta: i32,
+    pub cm_adapt_threshold_v_delta: i32,
+    /// split_octant_flag of the top octant (coded only when cm_octant_depth is 1; the octants
+    /// below it are at the maximum depth and are never split).
+    pub split_octant_flag: bool,
+    /// The residuals with coded_res_flag 1, in coding order (F.7.3.2.3.6).
+    pub coded_res: Vec<ColourMappingResidual>,
+}
+
+/// One coded_res_flag[idxShiftY][idxCb][idxCr][j] equal to 1 of colour_mapping_octants() and
+/// the three colour components after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ColourMappingResidual {
+    /// [idxShiftY, idxCb, idxCr].
+    pub idx: [u32; 3],
+    /// j: 0..=3.
+    pub vertex: u8,
+    /// res_coeff_q[..][c]: 0..=3.
+    pub res_coeff_q: [u32; 3],
+    /// res_coeff_r[..][c]: CMResLSBits bits (0 when CMResLSBits is 0).
+    pub res_coeff_r: [u32; 3],
+    /// res_coeff_s[..][c]: coded when res_coeff_q or res_coeff_r is not 0.
+    pub res_coeff_s: [bool; 3],
+}
+
+/// pps_3d_extension() (I.7.3.2.3.7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct Pps3dExtension {
+    pub dlts_present_flag: bool,
+    /// 0..=62 (0 when dlts_present_flag is 0).
+    pub pps_depth_layers_minus1: u8,
+    /// 0..=8 (0 when dlts_present_flag is 0).
+    pub pps_bit_depth_for_depth_layers_minus8: u8,
+    /// One per i in 0..=pps_depth_layers_minus1; empty when dlts_present_flag is 0.
+    pub dlts: Vec<DepthLookupTable>,
+}
+
+/// The i-th depth lookup table of pps_3d_extension().
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct DepthLookupTable {
+    pub dlt_flag: bool,
+    pub dlt_pred_flag: bool,
+    /// Coded when dlt_flag is 1 and dlt_pred_flag is 0, else 0.
+    pub dlt_val_flags_present_flag: bool,
+    /// The j with dlt_value_flag[i][j] equal to 1 (dlt_val_flags_present_flag 1), increasing.
+    pub dlt_values: Vec<u32>,
+    /// delta_dlt(i) (dlt_flag 1, dlt_val_flags_present_flag 0).
+    pub delta_dlt: Option<DeltaDlt>,
+}
+
+/// delta_dlt(i) (I.7.3.2.3.8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct DeltaDlt {
+    pub num_val_delta_dlt: u32,
+    /// Coded when num_val_delta_dlt > 1, else 0.
+    pub max_diff: u32,
+    /// min_diff_minus1 + 1: coded when num_val_delta_dlt > 2 and max_diff > 0, else equal to
+    /// max_diff. 1..=max_diff when coded.
+    pub min_diff: u32,
+    /// Coded when num_val_delta_dlt > 0, else 0.
+    pub delta_dlt_val0: u32,
+    /// delta_val_diff_minus_min[k] for k in 1..num_val_delta_dlt (0..=max_diff - min_diff), when
+    /// max_diff > min_diff; else empty.
+    pub delta_val_diff_minus_min: Vec<u32>,
 }
 
 /// pps_scc_extension() (7.3.2.3.5).
@@ -201,6 +317,8 @@ impl Default for Pps {
             pps_3d_extension_flag: false,
             pps_scc_extension_flag: false,
             chroma_qp_offset_list_enabled_flag: false,
+            multilayer: None,
+            three_d: None,
             scc: None,
         }
     }
@@ -398,10 +516,13 @@ pub fn parse_pps(data: &[u8]) -> Result<Pps> {
         if pps.pps_range_extension_flag {
             parse_pps_range_extension(&mut reader, &mut pps)?;
         }
-        if pps.pps_scc_extension_flag
-            && !pps.pps_multilayer_extension_flag
-            && !pps.pps_3d_extension_flag
-        {
+        if pps.pps_multilayer_extension_flag {
+            pps.multilayer = Some(parse_pps_multilayer_extension(&mut reader)?);
+        }
+        if pps.pps_3d_extension_flag {
+            pps.three_d = Some(parse_pps_3d_extension(&mut reader)?);
+        }
+        if pps.pps_scc_extension_flag {
             pps.scc = Some(parse_pps_scc_extension(&mut reader)?);
         }
     }
@@ -433,6 +554,249 @@ fn read_ue_at_most(reader: &mut BitReader, name: &str, max: u32) -> Result<u32> 
         )));
     }
     Ok(v)
+}
+
+/// Layer ids that a PPS can name: nuh_layer_id 63 is reserved and MaxLayersMinus1 is at most
+/// 62 (F.7.4.3.1), so num_ref_loc_offsets (0..=vps_max_layers_minus1, F.7.4.3.3.4; the VPS is
+/// not known here) and the layer ids are at most 62.
+const MAX_LAYER_ID: u32 = 62;
+
+fn read_u_at_most(reader: &mut BitReader, bits: u8, name: &str, max: u32) -> Result<u32> {
+    let v = reader.read_bits(bits)?;
+    if v > max {
+        return Err(HevcError::InvalidData(format!(
+            "{} {} exceeds maximum {}",
+            name, v, max
+        )));
+    }
+    Ok(v)
+}
+
+/// pps_multilayer_extension() (F.7.3.2.3.4), ranges from F.7.4.3.3.4.
+fn parse_pps_multilayer_extension(reader: &mut BitReader) -> Result<PpsMultilayerExtension> {
+    let mut e = PpsMultilayerExtension {
+        poc_reset_info_present_flag: reader.read_bit()?,
+        pps_infer_scaling_list_flag: reader.read_bit()?,
+        ..PpsMultilayerExtension::default()
+    };
+    if e.pps_infer_scaling_list_flag {
+        e.pps_scaling_list_ref_layer_id =
+            read_u_at_most(reader, 6, "pps_scaling_list_ref_layer_id", MAX_LAYER_ID)? as u8;
+    }
+    let num_ref_loc_offsets = read_ue_at_most(reader, "num_ref_loc_offsets", MAX_LAYER_ID)?;
+    let offsets = |reader: &mut BitReader, name: &str| -> Result<[i32; 4]> {
+        let mut v = [0; 4];
+        for x in &mut v {
+            *x = read_se_in(reader, name, -(1 << 14), (1 << 14) - 1)?;
+        }
+        Ok(v)
+    };
+    for _ in 0..num_ref_loc_offsets {
+        let mut o = RefLocOffset {
+            ref_loc_offset_layer_id: read_u_at_most(
+                reader,
+                6,
+                "ref_loc_offset_layer_id",
+                MAX_LAYER_ID,
+            )? as u8,
+            ..RefLocOffset::default()
+        };
+        if reader.read_bit()? {
+            o.scaled_ref_layer_offset = Some(offsets(reader, "scaled_ref_layer_offset")?);
+        }
+        if reader.read_bit()? {
+            o.ref_region_offset = Some(offsets(reader, "ref_region_offset")?);
+        }
+        if reader.read_bit()? {
+            o.resample_phase_set = Some([
+                read_ue_at_most(reader, "phase_hor_luma", 31)?,
+                read_ue_at_most(reader, "phase_ver_luma", 31)?,
+                read_ue_at_most(reader, "phase_hor_chroma_plus8", 63)?,
+                read_ue_at_most(reader, "phase_ver_chroma_plus8", 63)?,
+            ]);
+        }
+        e.ref_loc_offsets.push(o);
+    }
+    if reader.read_bit()? {
+        e.colour_mapping_table = Some(parse_colour_mapping_table(reader)?);
+    }
+    Ok(e)
+}
+
+/// colour_mapping_table() (F.7.3.2.3.5), ranges from F.7.4.3.3.5.
+fn parse_colour_mapping_table(reader: &mut BitReader) -> Result<ColourMappingTable> {
+    let num_cm_ref_layers_minus1 = read_ue_at_most(reader, "num_cm_ref_layers_minus1", 61)?;
+    let mut t = ColourMappingTable {
+        cm_ref_layer_id: (0..=num_cm_ref_layers_minus1)
+            .map(|_| Ok(reader.read_bits(6)? as u8))
+            .collect::<Result<_>>()?,
+        ..ColourMappingTable::default()
+    };
+    t.cm_octant_depth = read_u_at_most(reader, 2, "cm_octant_depth", 1)? as u8;
+    t.cm_y_part_num_log2 = read_u_at_most(
+        reader,
+        2,
+        "cm_y_part_num_log2",
+        3 - u32::from(t.cm_octant_depth),
+    )? as u8;
+    t.luma_bit_depth_cm_input_minus8 =
+        read_ue_at_most(reader, "luma_bit_depth_cm_input_minus8", 8)? as u8;
+    t.chroma_bit_depth_cm_input_minus8 =
+        read_ue_at_most(reader, "chroma_bit_depth_cm_input_minus8", 8)? as u8;
+    t.luma_bit_depth_cm_output_minus8 =
+        read_ue_at_most(reader, "luma_bit_depth_cm_output_minus8", 8)? as u8;
+    t.chroma_bit_depth_cm_output_minus8 =
+        read_ue_at_most(reader, "chroma_bit_depth_cm_output_minus8", 8)? as u8;
+    t.cm_res_quant_bits = reader.read_bits(2)? as u8;
+    t.cm_delta_flc_bits_minus1 = reader.read_bits(2)? as u8;
+    if t.cm_octant_depth == 1 {
+        t.cm_adapt_threshold_u_delta =
+            read_se_in(reader, "cm_adapt_threshold_u_delta", -32768, 32767)?;
+        t.cm_adapt_threshold_v_delta =
+            read_se_in(reader, "cm_adapt_threshold_v_delta", -32768, 32767)?;
+    }
+    // colour_mapping_octants(0, 0, 0, 0, 1 << cm_octant_depth). cm_octant_depth <= 1, so only
+    // the top octant can be split, into eight octants of length 1 at depth 1.
+    let depth = u32::from(t.cm_octant_depth);
+    t.split_octant_flag = depth > 0 && reader.read_bit()?;
+    if t.split_octant_flag {
+        let part_num_y = 1u32 << t.cm_y_part_num_log2;
+        for k in 0..2 {
+            for m in 0..2 {
+                for n in 0..2 {
+                    parse_colour_mapping_leaf(reader, &mut t, 1, [part_num_y * k, m, n])?;
+                }
+            }
+        }
+    } else {
+        parse_colour_mapping_leaf(reader, &mut t, 0, [0, 0, 0])?;
+    }
+    Ok(t)
+}
+
+/// The residuals of an octant that is not split (the else branch of colour_mapping_octants(),
+/// F.7.3.2.3.6), at depth `inp_depth` and index [idxY, idxCb, idxCr].
+fn parse_colour_mapping_leaf(
+    reader: &mut BitReader,
+    t: &mut ColourMappingTable,
+    inp_depth: u32,
+    idx: [u32; 3],
+) -> Result<()> {
+    // CMResLSBits = Max(0, 10 + BitDepthCmInputY - BitDepthCmOutputY - cm_res_quant_bits -
+    // (cm_delta_flc_bits_minus1 + 1)) (F.7.4.3.3.6)
+    let res_ls_bits = (10 + i32::from(t.luma_bit_depth_cm_input_minus8)
+        - i32::from(t.luma_bit_depth_cm_output_minus8)
+        - i32::from(t.cm_res_quant_bits)
+        - (i32::from(t.cm_delta_flc_bits_minus1) + 1))
+        .max(0) as u8;
+    let depth = u32::from(t.cm_octant_depth);
+    for i in 0..(1u32 << t.cm_y_part_num_log2) {
+        let idx_shift_y = idx[0] + (i << (depth - inp_depth));
+        for j in 0..4u8 {
+            if !reader.read_bit()? {
+                continue;
+            }
+            let mut r = ColourMappingResidual {
+                idx: [idx_shift_y, idx[1], idx[2]],
+                vertex: j,
+                ..ColourMappingResidual::default()
+            };
+            for c in 0..3 {
+                r.res_coeff_q[c] = read_ue_at_most(reader, "res_coeff_q", 3)?;
+                r.res_coeff_r[c] = reader.read_bits(res_ls_bits)?;
+                if r.res_coeff_q[c] != 0 || r.res_coeff_r[c] != 0 {
+                    r.res_coeff_s[c] = reader.read_bit()?;
+                }
+            }
+            t.coded_res.push(r);
+        }
+    }
+    Ok(())
+}
+
+/// pps_3d_extension() (I.7.3.2.3.7), ranges from I.7.4.3.3.7.
+fn parse_pps_3d_extension(reader: &mut BitReader) -> Result<Pps3dExtension> {
+    let mut e = Pps3dExtension {
+        dlts_present_flag: reader.read_bit()?,
+        ..Pps3dExtension::default()
+    };
+    if !e.dlts_present_flag {
+        return Ok(e);
+    }
+    e.pps_depth_layers_minus1 =
+        read_u_at_most(reader, 6, "pps_depth_layers_minus1", MAX_LAYER_ID)? as u8;
+    e.pps_bit_depth_for_depth_layers_minus8 =
+        read_u_at_most(reader, 4, "pps_bit_depth_for_depth_layers_minus8", 8)? as u8;
+    let bit_depth = e.pps_bit_depth_for_depth_layers_minus8 + 8;
+    let depth_max_value = (1u32 << bit_depth) - 1;
+    for _ in 0..=e.pps_depth_layers_minus1 {
+        let mut d = DepthLookupTable {
+            dlt_flag: reader.read_bit()?,
+            ..DepthLookupTable::default()
+        };
+        if d.dlt_flag {
+            d.dlt_pred_flag = reader.read_bit()?;
+            if !d.dlt_pred_flag {
+                d.dlt_val_flags_present_flag = reader.read_bit()?;
+            }
+            if d.dlt_val_flags_present_flag {
+                for j in 0..=depth_max_value {
+                    if reader.read_bit()? {
+                        d.dlt_values.push(j);
+                    }
+                }
+            } else {
+                d.delta_dlt = Some(parse_delta_dlt(reader, bit_depth)?);
+            }
+        }
+        e.dlts.push(d);
+    }
+    Ok(e)
+}
+
+/// delta_dlt(i) (I.7.3.2.3.8): the values are u(v) of `bit_depth` bits, min_diff_minus1 of
+/// Ceil(Log2(max_diff + 1)) bits and delta_val_diff_minus_min of
+/// Ceil(Log2(max_diff - min_diff + 1)) bits.
+fn parse_delta_dlt(reader: &mut BitReader, bit_depth: u8) -> Result<DeltaDlt> {
+    let mut d = DeltaDlt {
+        num_val_delta_dlt: reader.read_bits(bit_depth)?,
+        ..DeltaDlt::default()
+    };
+    if d.num_val_delta_dlt == 0 {
+        return Ok(d);
+    }
+    if d.num_val_delta_dlt > 1 {
+        d.max_diff = reader.read_bits(bit_depth)?;
+    }
+    // min_diff_minus1 is inferred equal to max_diff - 1 when not present
+    d.min_diff = d.max_diff;
+    if d.num_val_delta_dlt > 2 && d.max_diff > 0 {
+        let minus1 = reader.read_bits(crate::slice::ceil_log2(d.max_diff + 1))?;
+        // MinDiff <= MaxDiff: min_diff_minus1 0..=max_diff - 1
+        if minus1 >= d.max_diff {
+            return Err(HevcError::InvalidData(format!(
+                "min_diff_minus1 {} not below max_diff {}",
+                minus1, d.max_diff
+            )));
+        }
+        d.min_diff = minus1 + 1;
+    }
+    d.delta_dlt_val0 = reader.read_bits(bit_depth)?;
+    if d.max_diff > d.min_diff {
+        let range = d.max_diff - d.min_diff;
+        let bits = crate::slice::ceil_log2(range + 1);
+        for _ in 1..d.num_val_delta_dlt {
+            let v = reader.read_bits(bits)?;
+            if v > range {
+                return Err(HevcError::InvalidData(format!(
+                    "delta_val_diff_minus_min {} exceeds max_diff - min_diff {}",
+                    v, range
+                )));
+            }
+            d.delta_val_diff_minus_min.push(v);
+        }
+    }
+    Ok(d)
 }
 
 /// pps_scc_extension() (7.3.2.3.5), ranges from 7.4.3.3.3.

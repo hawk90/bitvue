@@ -78,6 +78,7 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `hevc_x265_sps_ext_64x64.hevc` | `hevc_x265_hrd_vui_64x64.hevc` with every SPS tail rewritten by `scripts/hevc_sps_vui_tail.py`: bitstream_restriction(), sps_range_extension(), sps_multilayer_extension(), sps_scc_extension() with palette predictor initializers, sps_extension_4bits 0b1010 and extension data. Header-syntax oracle only: the range / SCC flags change how the slice data would decode (#924; `x265_clip_oracle_test.rs`) | commands below |
 | `hevc_x265_vps_hrd_64x64.hevc` | `hevc_x265_hrd_vui_64x64.hevc` with the VPS tail rewritten by `scripts/hevc_vps_hrd.py`: 4 layer sets, timing info and 4 hrd_parameters() (sub-picture NAL + VCL HRD with 2 CPBs, NAL only with 32 CPBs, neither, cprms_present_flag 0), then vps_extension_flag. Header-syntax oracle against FFmpeg `trace_headers` (#932; `bitvue-hevc` `vps_hrd_test.rs`) | commands below |
 | `hevc_synthetic_scc_headers.hevc` | Not encoded: VPS, SPS, PPS and three slice NAL units (I, P, B) written bit by bit by `bitvue-hevc` `scc_slice_header_test.rs` (64x64 4:4:4, SCC profile): sps_scc_extension() with sps_curr_pic_ref_enabled_flag and motion_vector_resolution_control_idc 2, pps_scc_extension() with ACT offsets and palette predictor initializers after a pps_range_extension(), slice headers with use_integer_mv_flag, slice_act_*_qp_offset at the PpsActQpOffset + offset limits, list_entry_l0 with the current picture in NumPicTotalCurr. 4 bytes of filler as slice data: header-syntax oracle against FFmpeg `trace_headers` only (#933) | commands below |
+| `hevc_synthetic_pps_multilayer.hevc` | Not encoded: VPS (vps_max_layers_minus1 3), SPS and three PPSs, each with an IDR slice, written bit by bit by `bitvue-hevc` `pps_multilayer_3d_extension_test.rs`: pps_multilayer_extension() with an inferred scaling list, three reference location offsets (each part present / absent, values at their limits), a split colour mapping table (cm_octant_depth 1, CMResLSBits 8) and an unsplit one (CMResLSBits 0), each followed by a pps_scc_extension(). 4 bytes of filler as slice data: header-syntax oracle against FFmpeg `trace_headers` only; FFmpeg does not parse pps_3d_extension(), which is tested by hand (#936) | commands below |
 | `hevc_x265_skip_wpp_sao_64x64.hevc` | 8 identical frames, CTU 16, 2 slices, WPP, SAO, P/B. Every P/B CTU is skip (x265 CSV 100 % skip); slice data offsets checked against FFmpeg trace_headers (#923; `ctu_scan_test.rs`) | commands below |
 | `hevc_x265_skip_corner_lossless_64x64.hevc` | Static picture with a 6x6 box moving only inside the last 16x16 CTU, lossless (cu_transquant_bypass), no WPP. CTUs 0..14 of each P frame are skip by construction (#923; `ctu_scan_test.rs`) | commands below |
 | `av1_aomenc_33x1_420.ivf`, `_422.ivf`, `_444.ivf` and the same three for `1x17` and `1x1` | aomenc 3.15.3, one frame of `testsrc2` scaled to one pixel tall, wide or both, per chroma layout (profile 0, 2, 1): chroma plane sizes that coincide with another layout's (33x1 4:2:0 is 4:2:2's size, 1x17 4:2:2 is 4:4:4's), so the label must be dav1d's `pixel_layout` (#842; `bitvue-decode/tests/odd_dimensions_test.rs`) | commands below |
@@ -369,6 +370,16 @@ what the builder writes. Expected values are `ffmpeg -i hevc_synthetic_scc_heade
 ```bash
 BITVUE_WRITE_SCC_HEADERS=$PWD/test_data/hevc_synthetic_scc_headers.hevc \
   cargo test -p bitvue-hevc --test scc_slice_header_test synthetic_scc_stream_matches_ffmpeg
+```
+
+`hevc_synthetic_pps_multilayer.hevc` (#936). SHA-256 `f445525120d4736c7511a0131ecd28c0a0ceeeb6f8dd86a2c01cf4fc8b235b63`.
+Written by the test's bit writer like `hevc_synthetic_scc_headers.hevc`; FFmpeg 9.1 `trace_headers` reads every
+PPS through rbsp_trailing_bits() without an error and prints the values the test asserts.
+
+```bash
+BITVUE_WRITE_PPS_MULTILAYER=$PWD/test_data/hevc_synthetic_pps_multilayer.hevc \
+  cargo test -p bitvue-hevc --test pps_multilayer_3d_extension_test synthetic_multilayer_pps_stream_matches_ffmpeg
+ffmpeg -i test_data/hevc_synthetic_pps_multilayer.hevc -c copy -bsf:v trace_headers -f null -
 ```
 
 `hevc_x265_skip_wpp_sao_64x64.hevc`, `hevc_x265_skip_corner_lossless_64x64.hevc` (FFmpeg 9.1, x265 4.3; #923). SHA-256:

@@ -669,9 +669,9 @@ mod tests {
         }
     }
 
-    /// A PPS payload up to `init_qp_minus26` (ids 0, flags 0, ref counts 0) with that value
-    /// se(v)-coded, then 1-bits so every later field reads as ue(0) / flag 1 (enough of them for
-    /// the scaling_list_data() that pps_scaling_list_data_present_flag = 1 brings in).
+    /// A PPS payload: ids 0, flags 0, ref counts 0, `init_qp_minus26` se(v)-coded, then every
+    /// later field 0 (no tiles, deblocking control, scaling list or extensions) and
+    /// rbsp_trailing_bits().
     fn pps_payload(init_qp_minus26: i32) -> Vec<u8> {
         let mut bits = String::from("110000000"); // ue(0) ue(0) 2 flags, 3-bit extra, 2 flags
         bits.push_str("11"); // num_ref_idx_l0/l1_default_active_minus1 = ue(0)
@@ -684,9 +684,13 @@ mod tests {
         let n = 32 - code.leading_zeros();
         bits.push_str(&"0".repeat(n as usize - 1));
         bits.push_str(&format!("{code:b}"));
-        bits.push_str(&"1".repeat(1200));
+        // constrained_intra_pred, transform_skip, cu_qp_delta flags; pps_cb/cr_qp_offset se(0);
+        // chroma offsets, weighted pred/bipred, transquant bypass, tiles, WPP, loop filter
+        // across slices, deblocking control, scaling list, lists modification flags;
+        // log2_parallel_merge_level_minus2 ue(0); header extension, pps_extension_present flags
+        bits.push_str("000110000000000001001");
         while bits.len() % 8 != 0 {
-            bits.push('1');
+            bits.push('0');
         }
         bits.as_bytes()
             .chunks(8)

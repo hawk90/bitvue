@@ -64,6 +64,8 @@ fn test_pps_create_minimal() {
         pps_3d_extension_flag: false,
         pps_scc_extension_flag: false,
         chroma_qp_offset_list_enabled_flag: false,
+        multilayer: None,
+        three_d: None,
         scc: None,
     };
 
@@ -373,6 +375,8 @@ fn test_pps_extensions() {
         pps_3d_extension_flag: true,
         pps_scc_extension_flag: true,
         chroma_qp_offset_list_enabled_flag: false,
+        multilayer: None,
+        three_d: None,
         scc: None,
         ..Pps::default()
     };
