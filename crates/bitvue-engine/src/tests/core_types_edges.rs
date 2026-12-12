@@ -404,35 +404,157 @@ fn convenience_errors() {
 
 #[test]
 fn io_errors_map_by_kind() {
+    // #884: the category follows the kind, and the code is of that category's family.
     let table = [
         (
             io::ErrorKind::NotFound,
-            codes::not_found::FILE_NOT_FOUND,
+            ErrorCategory::NotFound,
+            "NF_001",
             "File not found: ",
         ),
         (
             io::ErrorKind::PermissionDenied,
-            codes::validation::INVALID_PATH,
+            ErrorCategory::Permission,
+            "PERM_001",
             "Permission denied: ",
         ),
         (
             io::ErrorKind::InvalidInput,
-            codes::validation::INVALID_TYPE,
+            ErrorCategory::Validation,
+            "VAL_004",
             "Invalid input: ",
         ),
         (
             io::ErrorKind::UnexpectedEof,
-            codes::io::READ_FAILED,
+            ErrorCategory::Io,
+            "IO_001",
             "I/O error: ",
         ),
-        (io::ErrorKind::Other, codes::io::READ_FAILED, "I/O error: "),
+        (
+            io::ErrorKind::Other,
+            ErrorCategory::Io,
+            "IO_001",
+            "I/O error: ",
+        ),
     ];
-    for (kind, code, prefix) in table {
+    for (kind, category, code, prefix) in table {
         let e = io::Error::new(kind, "boom").into_app_error();
-        assert_eq!(e.category, ErrorCategory::Io, "{kind:?}");
-        assert_eq!(e.code, code, "{kind:?}");
+        assert_eq!((e.category, e.code), (category, code), "{kind:?}");
+        assert!(e.code.starts_with(e.category.code_prefix()), "{kind:?}");
         assert_eq!(e.message, format!("{prefix}boom"));
         assert_eq!(e.details.as_deref(), Some("boom"));
+    }
+}
+
+/// Wire values of the code constants (#884): pinned so a renumbering is a visible change.
+#[test]
+fn code_constants_are_stable_and_of_their_category_family() {
+    let table: [(ErrorCategory, &[&str], &[&str]); 6] = [
+        (
+            ErrorCategory::Validation,
+            &[
+                codes::validation::INVALID_PATH,
+                codes::validation::INVALID_RANGE,
+                codes::validation::MISSING_FIELD,
+                codes::validation::INVALID_TYPE,
+            ],
+            &["VAL_001", "VAL_002", "VAL_003", "VAL_004"],
+        ),
+        (
+            ErrorCategory::NotFound,
+            &[
+                codes::not_found::FILE_NOT_FOUND,
+                codes::not_found::STREAM_NOT_FOUND,
+                codes::not_found::FRAME_NOT_FOUND,
+                codes::not_found::CODEC_NOT_FOUND,
+            ],
+            &["NF_001", "NF_002", "NF_003", "NF_004"],
+        ),
+        (
+            ErrorCategory::Permission,
+            &[codes::permission::ACCESS_DENIED],
+            &["PERM_001"],
+        ),
+        (
+            ErrorCategory::Parse,
+            &[
+                codes::parse::INVALID_HEADER,
+                codes::parse::INVALID_SYNTAX,
+                codes::parse::TRUNCATED_DATA,
+                codes::parse::UNKNOWN_CODEC,
+            ],
+            &["PARSE_001", "PARSE_002", "PARSE_003", "PARSE_004"],
+        ),
+        (
+            ErrorCategory::Io,
+            &[
+                codes::io::READ_FAILED,
+                codes::io::WRITE_FAILED,
+                codes::io::OPEN_FAILED,
+                codes::io::CREATE_FAILED,
+            ],
+            &["IO_001", "IO_002", "IO_003", "IO_004"],
+        ),
+        (
+            ErrorCategory::Codec,
+            &[
+                codes::codec::UNSUPPORTED_CODEC,
+                codes::codec::INVALID_BITSTREAM,
+                codes::codec::DECODE_FAILED,
+                codes::codec::MISSING_REFERENCE,
+            ],
+            &["CODEC_001", "CODEC_002", "CODEC_003", "CODEC_004"],
+        ),
+    ];
+    for (category, got, want) in table {
+        assert_eq!(got, want, "{category:?}");
+        for code in got {
+            // Exactly one category claims each code.
+            let owners: Vec<_> = CATEGORIES
+                .iter()
+                .filter(|c| code.starts_with(c.code_prefix()))
+                .collect();
+            assert_eq!(owners, [&category], "{code}");
+        }
+    }
+    let mut prefixes: Vec<_> = CATEGORIES.iter().map(|c| c.code_prefix()).collect();
+    prefixes.sort_unstable();
+    prefixes.dedup();
+    assert_eq!(prefixes.len(), 9);
+    for p in &prefixes {
+        assert!(p.ends_with('_'), "{p}");
+    }
+}
+
+/// Every error this module builds has a code of its category's family.
+#[test]
+fn built_in_errors_keep_category_and_code_family_together() {
+    let json: Result<u8, _> = serde_json::from_str("{nope");
+    let built = [
+        AppError::invalid_path("/x", "bad"),
+        AppError::file_not_found("/x"),
+        AppError::invalid_frame_index(9, 3),
+        AppError::invalid_byte_range(1, 0, 2),
+        AppError::parse_failure("AV1", "x"),
+        AppError::unsupported_codec("X"),
+        AppError::decode_failure(0, "x"),
+        json.to_app_result().unwrap_err(),
+        io::Error::from(io::ErrorKind::NotFound).into_app_error(),
+        io::Error::from(io::ErrorKind::PermissionDenied).into_app_error(),
+        io::Error::from(io::ErrorKind::InvalidInput).into_app_error(),
+        io::Error::from(io::ErrorKind::WriteZero).into_app_error(),
+    ];
+    for e in built {
+        assert!(
+            e.code.starts_with(e.category.code_prefix()),
+            "{:?} {}",
+            e.category,
+            e.code
+        );
+        // The JSON carries both, as the category's Debug name.
+        let j = e.to_json();
+        assert_eq!(j["category"], format!("{:?}", e.category));
+        assert_eq!(j["code"], e.code);
     }
 }
 

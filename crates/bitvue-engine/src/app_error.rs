@@ -52,6 +52,23 @@ impl ErrorCategory {
         }
     }
 
+    /// Prefix of the error codes of this category (#884): every code in [`codes`] and every
+    /// error this module builds has the prefix of its category, `VAL_001` is a `Validation`
+    /// error, `IO_001` an `Io` one.
+    pub fn code_prefix(&self) -> &'static str {
+        match self {
+            Self::Validation => "VAL_",
+            Self::NotFound => "NF_",
+            Self::Permission => "PERM_",
+            Self::Parse => "PARSE_",
+            Self::Io => "IO_",
+            Self::Network => "NET_",
+            Self::Codec => "CODEC_",
+            Self::Internal => "INT_",
+            Self::NotImplemented => "NI_",
+        }
+    }
+
     /// Get icon for the category (for UI)
     pub fn icon(&self) -> &'static str {
         match self {
@@ -209,6 +226,11 @@ pub mod codes {
         pub const CODEC_NOT_FOUND: &str = "NF_004";
     }
 
+    /// Permission error codes
+    pub mod permission {
+        pub const ACCESS_DENIED: &str = "PERM_001";
+    }
+
     /// Parse error codes
     pub mod parse {
         pub const INVALID_HEADER: &str = "PARSE_001";
@@ -243,25 +265,41 @@ pub trait IntoAppError {
     fn into_app_error(self) -> AppError;
 }
 
+/// An I/O error's category follows its kind, and its code is of that category's family
+/// (#884; they used to all be `Io` with `VAL_`/`NF_` codes):
+///
+/// | `io::ErrorKind` | Category | Code |
+/// |---|---|---|
+/// | `NotFound` | `NotFound` | `NF_001` |
+/// | `PermissionDenied` | `Permission` | `PERM_001` |
+/// | `InvalidInput` | `Validation` | `VAL_004` |
+/// | any other | `Io` | `IO_001` |
 impl IntoAppError for io::Error {
     fn into_app_error(self) -> AppError {
-        let (code, message) = match self.kind() {
+        let (category, code, message) = match self.kind() {
             io::ErrorKind::NotFound => (
+                ErrorCategory::NotFound,
                 codes::not_found::FILE_NOT_FOUND,
                 format!("File not found: {}", self),
             ),
             io::ErrorKind::PermissionDenied => (
-                codes::validation::INVALID_PATH,
+                ErrorCategory::Permission,
+                codes::permission::ACCESS_DENIED,
                 format!("Permission denied: {}", self),
             ),
             io::ErrorKind::InvalidInput => (
+                ErrorCategory::Validation,
                 codes::validation::INVALID_TYPE,
                 format!("Invalid input: {}", self),
             ),
-            _ => (codes::io::READ_FAILED, format!("I/O error: {}", self)),
+            _ => (
+                ErrorCategory::Io,
+                codes::io::READ_FAILED,
+                format!("I/O error: {}", self),
+            ),
         };
 
-        AppError::new(ErrorCategory::Io, code, message).with_details(self.to_string())
+        AppError::new(category, code, message).with_details(self.to_string())
     }
 }
 
