@@ -159,7 +159,7 @@ Below it a drop-down switches the lower panel between four views:
 | `FRAME` | `Frame:` (number), `Type:` (I/P badge, same colours as the filmstrip) and the OBU tree (`obu_0`, ...). Expand the tree to see syntax elements |
 | `REFS` | The references of the current frame as an `L0` list (sample clip, frame 3: `L0`, `6 references`, rows such as `[3] #0 POC -3` where `#0` is the referenced frame; the type letter has the filmstrip colour of that frame, #707). On frame 0 it shows only a "no data" icon |
 | `STATS` | Statistics of the current frame, starting with `Current Frame`: `Index`, `Type`, `Size`, `Temporal ID`, then `Frame Type Distribution` and `Intra / Inter Ratio` pies and a `Frame Sizes` bar per frame (the current frame white, the light theme black). Types use the filmstrip colours (I red, P green, B blue, #707) |
-| `SEARCH` | Find a frame by type, number or PTS (`Search by frame type, number, or PTS...`) |
+| `SEARCH` | Find a frame by type, number or PTS. The box reads `Search frames…` (fits the 900x600 sidebar; the full hint is its tooltip) and the `Search Tips:` below list what to type |
 
 `Unit HEX` tabs:
 

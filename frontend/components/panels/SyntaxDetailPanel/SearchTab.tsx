@@ -50,7 +50,11 @@ export const SearchTab = memo(function SearchTab({
           <input
             type="text"
             className="search-input"
-            placeholder="Search by frame type, number, or PTS..."
+            // Short enough for the 900x600 sidebar; the tips below and the
+            // tooltip say what can be searched.
+            placeholder="Search frames…"
+            title="Search by frame type, number, or PTS"
+            aria-label="Search by frame type, number, or PTS"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             autoFocus
