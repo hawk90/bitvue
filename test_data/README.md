@@ -70,6 +70,7 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `hevc_x265_cra_rasl_64x32.hevc` | x265 4.3, 64x32, 9 frames of `testsrc2`, `--open-gop --keyint 6`: a CRA (POC 6) mid-stream followed by RASL pictures POC 5 and 4; POC runs on through the CRA (#856; CLI `decode/extract.rs`) | commands below |
 | `hevc_x265_radl_64x32.hevc` | x265 4.3, 64x32, 7 frames of `testsrc2`, `--radl 2`: the second IDR (`IDR_W_RADL`) is followed by two RADL pictures with POC -1 and -2, the only clip with a negative POC (#840; CLI `decode/extract.rs`, `decode_golden.rs`) | commands below |
 | `hevc_x265_slices_64x64.hevc` | x265 4.3, 64x64, 8 frames of `testsrc2`, 32x32 CTBs, `--slices 2 --open-gop --keyint 4 --bframes 2`: every picture is two slice segments, the second at `slice_segment_address` 2 (2 bits); I, P (weighted prediction table) and B slices with the RPS in the slice header, a CRA at POC 4 (#859; `x265_clip_oracle_test.rs`) | commands below |
+| `hevc_x265_cra_poc100_64x32.hevc` | x265 4.3, 64x32, 104 frames of `testsrc2`, `--log2-max-poc-lsb 4` (x265 signals MaxPicOrderCntLsb 64), `--temporal-layers 2` (TSA_N pictures with TemporalId 1), `--open-gop --keyint 100`: a CRA at POC 100 with lsb 36 and PicOrderCntMsb 64. Tests rewrite it to a BLA, cut the stream at the CRA and put an end of sequence NAL unit before it (#861; `x265_clip_oracle_test.rs`) | commands below |
 | `hevc_x265_scaling_list_64x64.hevc` | x265 4.3, 64x64, 3 frames of `testsrc2`, `--scaling-list` with the custom list file below: `sps_scaling_list_data_present_flag` 1, lists predicted from another matrix (`scaling_list_pred_matrix_id_delta` 1) and from the default (0), coded 16x16 / 32x32 DC values (#851; `bitvue-hevc` `x265_clip_oracle_test.rs`) | commands below |
 | `hevc_x265_sps_rps_64x64.hevc` | x265 4.3, 64x64, 8 frames of `testsrc2`, two-pass `--multi-pass-opt-rps`: 7 short-term RPS sets in the SPS, every slice picks one by `short_term_ref_pic_set_idx` (#851; `x265_clip_oracle_test.rs`) | commands below |
 | `hevc_x265_sps_rps_interpred_64x64.hevc` | `hevc_x265_sps_rps_64x64.hevc` with SPS sets 1..=6 rewritten as inter RPS predictions (`inter_ref_pic_set_prediction_flag` 1, deltaRps +1, +1, -5, +1, +1, -3, some `use_delta_flag` 0) by `scripts/hevc_sps_inter_rps.py`. FFmpeg decodes both clips to the same MD5 `ed2e72ea3ef05b6402487e1f79cde365` (#851; `x265_clip_oracle_test.rs`) | commands below |
@@ -273,6 +274,18 @@ x265 --input src.yuv --input-res 64x32 --fps 30 --output hevc_x265_radl_64x32.he
 # hevc_x265_cra_rasl_64x32.hevc, same src.yuv (0.3 s = 9 frames)
 x265 --input src.yuv --input-res 64x32 --fps 30 --output hevc_x265_cra_rasl_64x32.hevc --preset ultrafast \
   --bframes 2 --b-adapt 0 --keyint 6 --min-keyint 6 --open-gop --no-info --frames 9
+```
+
+`hevc_x265_cra_poc100_64x32.hevc` (FFmpeg 9.1, x265 4.3; #861). SHA-256
+`26edb1f3a7e05c6bc9514611113879fce74b8378800f411c3913e9cdfac35fce`. FFmpeg's decoder zeroes PicOrderCntMsb at BLA
+pictures only, so for the cut stream (first picture a CRA) and the CRA after an end of sequence NAL unit its POCs
+(-28.., 100..) differ from H.265 8.1.3 / 8.3.1 (36..); the tests use the spec values.
+
+```bash
+ffmpeg -y -f lavfi -i "testsrc2=s=64x32:r=30:d=3.5" -pix_fmt yuv420p -f rawvideo src.yuv
+x265 --input src.yuv --input-res 64x32 --fps 30 --output hevc_x265_cra_poc100_64x32.hevc --preset ultrafast \
+  --log2-max-poc-lsb 4 --open-gop --keyint 100 --min-keyint 100 --bframes 2 --b-adapt 0 --temporal-layers 2 \
+  --no-info --frames 104
 ```
 
 `hevc_x265_slices_64x64.hevc` (FFmpeg 9.1, x265 4.3; #859, the issue's command). SHA-256

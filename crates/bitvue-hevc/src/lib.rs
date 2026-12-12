@@ -30,6 +30,7 @@ pub mod error;
 pub mod frames;
 pub mod nal;
 pub mod overlay_extraction;
+mod poc;
 pub mod pps;
 pub mod scaling_list;
 pub mod slice;
@@ -201,9 +202,9 @@ pub fn parse_hevc(data: &[u8]) -> Result<HevcStream> {
     let mut pps_map = HashMap::new();
     let mut slices = Vec::new();
 
-    // POC calculation state
-    let mut prev_poc_msb: i32 = 0;
-    let mut prev_poc_lsb: i32 = 0;
+    // POC derivation state (8.3.1) and the POC of the current picture, for its later segments.
+    let mut poc_state = poc::PocState::default();
+    let mut picture_poc: Option<i32> = None;
     // The last independent slice segment header, for the dependent segments after it.
     let mut last_independent: Option<SliceHeader> = None;
 
@@ -224,6 +225,7 @@ pub fn parse_hevc(data: &[u8]) -> Result<HevcStream> {
                     pps_map.insert(pps.pps_pic_parameter_set_id, pps);
                 }
             }
+            NalUnitType::EosNut => poc_state.end_of_sequence(),
             nal_type if nal_type.is_vcl() => {
                 let parsed = slice::parse_slice_segment_header(
                     &nal.payload,
@@ -238,48 +240,25 @@ pub fn parse_hevc(data: &[u8]) -> Result<HevcStream> {
                     }
                     Ok(_) => {}
                     // A dependent segment after a lost independent one must not take the
-                    // header of an earlier one.
-                    Err(_) => last_independent = None,
+                    // header of an earlier one, nor a later segment that picture's POC.
+                    Err(_) => {
+                        last_independent = None;
+                        picture_poc = None;
+                    }
                 }
                 if let Ok(header) = parsed {
-                    // Calculate POC
-                    let poc = if nal_type.is_idr() {
-                        prev_poc_msb = 0;
-                        prev_poc_lsb = 0;
-                        0
-                    } else {
-                        // Get max_poc_lsb from SPS
-                        let sps = pps_map
-                            .get(&header.slice_pic_parameter_set_id)
-                            .and_then(|pps| sps_map.get(&pps.pps_seq_parameter_set_id));
-
-                        if let Some(sps) = sps {
-                            let max_poc_lsb =
-                                1 << sps.log2_max_pic_order_cnt_lsb_minus4.saturating_add(4);
-                            let poc_lsb = header.slice_pic_order_cnt_lsb as i32;
-
-                            let poc_msb = if poc_lsb < prev_poc_lsb
-                                && (prev_poc_lsb - poc_lsb) >= (max_poc_lsb / 2)
-                            {
-                                prev_poc_msb + max_poc_lsb
-                            } else if poc_lsb > prev_poc_lsb
-                                && (poc_lsb - prev_poc_lsb) > (max_poc_lsb / 2)
-                            {
-                                prev_poc_msb - max_poc_lsb
-                            } else {
-                                prev_poc_msb
-                            };
-
-                            if nal_type.is_reference() {
-                                prev_poc_msb = poc_msb;
-                                prev_poc_lsb = poc_lsb;
-                            }
-
-                            poc_msb + poc_lsb
-                        } else {
-                            0
+                    let max_poc_lsb = pps_map
+                        .get(&header.slice_pic_parameter_set_id)
+                        .and_then(|pps| sps_map.get(&pps.pps_seq_parameter_set_id))
+                        .map(|sps| sps.max_poc_lsb() as i32);
+                    let poc = match (picture_poc, max_poc_lsb) {
+                        (Some(poc), _) if !header.first_slice_segment_in_pic_flag => poc,
+                        (_, Some(max)) => {
+                            poc_state.picture(&nal.header, header.slice_pic_order_cnt_lsb, max)
                         }
+                        (_, None) => 0,
                     };
+                    picture_poc = Some(poc);
 
                     slices.push(ParsedSlice {
                         nal_index,

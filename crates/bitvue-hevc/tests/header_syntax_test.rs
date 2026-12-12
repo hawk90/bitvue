@@ -1622,4 +1622,140 @@ fn frame_extraction_removes_emulation_prevention_bytes() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// prevTid0Pic (#861): 8.3.1
+// ---------------------------------------------------------------------------
+
+/// MaxPicOrderCntLsb 16. `pictures`: (nal_unit_type, TemporalId, slice_pic_order_cnt_lsb), I
+/// slices with an empty slice-coded RPS (none for IDR).
+fn poc_stream(pictures: &[(u8, u8, u64)]) -> Vec<u8> {
+    let sps = SpsCfg {
+        log2_max_poc_lsb_minus4: 0,
+        max_sub_layers_minus1: 1,
+        ..SpsCfg::default()
+    };
+    let mut out = annexb_nal(33, 0, &sps_rbsp(&sps));
+    out.extend(annexb_nal(34, 0, &pps_rbsp(&PpsCfg::default())));
+    for &(nal_type, tid, lsb) in pictures {
+        let mut w = BitWriter::default();
+        w.flag(true);
+        if (16..=23).contains(&nal_type) {
+            w.flag(false);
+        }
+        w.ue(0).ue(2);
+        if nal_type != 19 && nal_type != 20 {
+            w.u(4, lsb).flag(false).ue(0).ue(0);
+        }
+        w.se(0);
+        out.extend(annexb_nal(nal_type, tid, &w.finish()));
+    }
+    out
+}
+
+fn stream_pocs(pictures: &[(u8, u8, u64)]) -> Vec<i32> {
+    parse_hevc(&poc_stream(pictures))
+        .unwrap()
+        .slices
+        .iter()
+        .map(|s| s.poc)
+        .collect()
+}
+
+/// prevTid0Pic is the previous picture with TemporalId 0 that is not RASL, RADL or a sub-layer
+/// non-reference picture. Here the last picture (lsb 15) must unwrap against POC 8 (+7, msb 0),
+/// not against the picture with lsb 1 just before it (+14 would wrap to msb -16, POC -1).
+#[test]
+fn poc_unwraps_against_prev_tid0_pic_only() {
+    // TSA_R with TemporalId 1: a reference picture, but not TemporalId 0
+    assert_eq!(
+        stream_pocs(&[(19, 0, 0), (1, 0, 8), (3, 1, 1), (1, 0, 15)]),
+        [0, 8, 1, 15]
+    );
+    // RADL_R and RASL_R with TemporalId 0 (leading pictures of the CRA at 8)
+    for leading in [7, 9] {
+        assert_eq!(
+            stream_pocs(&[(19, 0, 0), (21, 0, 8), (leading, 0, 1), (1, 0, 15)]),
+            [0, 8, 1, 15],
+            "nal_unit_type {leading}"
+        );
+    }
+    // TRAIL_R with TemporalId 0 is prevTid0Pic: lsb 15 after lsb 1 wraps back to -1
+    assert_eq!(
+        stream_pocs(&[(19, 0, 0), (1, 0, 8), (1, 0, 1), (1, 0, 15)]),
+        [0, 8, 1, -1]
+    );
+    // sub-layer non-reference pictures (TRAIL_N, TSA_N, STSA_N) never are
+    for slnr in [0, 2, 4] {
+        assert_eq!(
+            stream_pocs(&[(19, 0, 0), (1, 0, 8), (slnr, 0, 1), (1, 0, 15)]),
+            [0, 8, 1, 15],
+            "nal_unit_type {slnr}"
+        );
+    }
+}
+
+/// Forward wrap: from prevTid0Pic lsb 14 to lsb 2 is +4, PicOrderCntMsb + 16.
+#[test]
+fn poc_wraps_forward_and_backward() {
+    assert_eq!(
+        stream_pocs(&[(19, 0, 0), (1, 0, 6), (1, 0, 14), (1, 0, 2), (1, 0, 10)]),
+        [0, 6, 14, 18, 26]
+    );
+    // exactly half of MaxPicOrderCntLsb: -8 wraps (>=), +8 does not (>)
+    assert_eq!(
+        stream_pocs(&[(19, 0, 0), (1, 0, 6), (1, 0, 10), (1, 0, 2)]),
+        [0, 6, 10, 18]
+    );
+    assert_eq!(
+        stream_pocs(&[(19, 0, 0), (1, 0, 2), (1, 0, 10)]),
+        [0, 2, 10]
+    );
+    // the first picture of a stream that is not IRAP unwraps against 0 (no prevTid0Pic)
+    assert_eq!(stream_pocs(&[(1, 0, 12), (1, 0, 2)]), [-4, 2]);
+}
+
+/// Every slice segment of a picture has the picture's POC, computed from its first segment.
+#[test]
+fn the_slice_segments_of_a_picture_share_its_poc() {
+    let s = parse_hevc(&dependent_segments_stream()).unwrap();
+    assert!(s.slices.iter().all(|p| p.poc == 0));
+}
+
+/// A picture whose first segment does not parse: its next segment gets a POC of its own, not
+/// the previous picture's.
+#[test]
+fn a_segment_after_a_lost_first_segment_does_not_take_the_previous_poc() {
+    let sps = SpsCfg {
+        log2_ctb: 5,
+        log2_max_poc_lsb_minus4: 0,
+        ..SpsCfg::default()
+    };
+    let mut out = annexb_nal(33, 0, &sps_rbsp(&sps));
+    out.extend(annexb_nal(34, 0, &pps_rbsp(&PpsCfg::default())));
+    let mut idr = BitWriter::default();
+    idr.flag(true).flag(false).ue(0).ue(2).se(0);
+    out.extend(annexb_nal(19, 0, &idr.finish()));
+    let mut lost = BitWriter::default();
+    lost.flag(true)
+        .ue(1)
+        .ue(2)
+        .u(4, 5)
+        .flag(false)
+        .ue(0)
+        .ue(0)
+        .se(0); // PPS 1: not present
+    out.extend(annexb_nal(1, 0, &lost.finish()));
+    let mut second = BitWriter::default();
+    second.flag(false).ue(0).u(2, 2).ue(2).u(4, 5); // address 2, I, lsb 5
+    second.flag(false).ue(0).ue(0).se(0);
+    out.extend(annexb_nal(1, 0, &second.finish()));
+    let s = parse_hevc(&out).unwrap();
+    let got: Vec<_> = s
+        .slices
+        .iter()
+        .map(|p| (p.header.slice_segment_address, p.poc))
+        .collect();
+    assert_eq!(got, [(0, 0), (2, 5)]);
+}
+
 bitvue_test_alloc::install!();

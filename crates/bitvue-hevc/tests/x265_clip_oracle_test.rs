@@ -516,4 +516,96 @@ fn extracted_frames_match_parse_hevc_on_every_clip() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// #861: PicOrderCntVal (8.3.1) at IRAP pictures with NoRaslOutputFlag 1
+// ---------------------------------------------------------------------------
+
+/// x265 `--log2-max-poc-lsb 4` (x265 raises it to MaxPicOrderCntLsb 64), `--temporal-layers 2`
+/// (unreferenced B pictures are TSA_N with TemporalId 1) and a CRA at POC 100: lsb 36, msb 64.
+const CRA_CLIP: &str = "hevc_x265_cra_poc100_64x32.hevc";
+
+/// FFmpeg "Decoded frame with POC", decode order.
+const CRA_CLIP_POCS: [i32; 104] = [
+    0, 3, 2, 1, 6, 5, 4, 9, 8, 7, 12, 11, 10, 15, 14, 13, 18, 17, 16, 21, 20, 19, 24, 23, 22, 27,
+    26, 25, 30, 29, 28, 33, 32, 31, 36, 35, 34, 39, 38, 37, 42, 41, 40, 45, 44, 43, 48, 47, 46, 51,
+    50, 49, 54, 53, 52, 57, 56, 55, 60, 59, 58, 63, 62, 61, 66, 65, 64, 69, 68, 67, 72, 71, 70, 75,
+    74, 73, 78, 77, 76, 81, 80, 79, 84, 83, 82, 87, 86, 85, 90, 89, 88, 93, 92, 91, 96, 95, 94, 99,
+    98, 97, 100, 103, 102, 101,
+];
+
+fn pocs(data: &[u8]) -> Vec<i32> {
+    parse_hevc(data)
+        .unwrap()
+        .slices
+        .iter()
+        .map(|s| s.poc)
+        .collect()
+}
+
+/// Offset of the CRA's NAL unit header.
+fn cra_offset(data: &[u8]) -> usize {
+    data.windows(4)
+        .position(|w| w == [0, 0, 1, 21 << 1])
+        .unwrap()
+        + 3
+}
+
+/// A CRA in the middle of a coded video sequence keeps PicOrderCntMsb: 100, not its lsb 36.
+#[test]
+fn a_mid_stream_cra_continues_the_poc() {
+    assert_eq!(pocs(&clip(CRA_CLIP)), CRA_CLIP_POCS);
+}
+
+/// The CRA rewritten to BLA_W_LP (21 -> 16): NoRaslOutputFlag 1, PicOrderCntMsb 0. FFmpeg:
+/// ..., 98, 97, 36, 39, 38, 37.
+#[test]
+fn a_bla_sets_the_poc_msb_to_zero() {
+    let mut data = clip(CRA_CLIP);
+    let cra = cra_offset(&data);
+    data[cra] = 16 << 1;
+    let mut want = CRA_CLIP_POCS[..100].to_vec();
+    want.extend([36, 39, 38, 37]);
+    assert_eq!(pocs(&data), want);
+}
+
+/// The stream cut to the parameter sets and the CRA onward: the CRA is the first picture in the
+/// bitstream, so NoRaslOutputFlag is 1 (8.1.3) and PicOrderCntMsb 0: 36, 39, 38, 37.
+/// FFmpeg 9.1 gives -28, -25, -26, -27 here: it zeroes the msb for BLA only, and unwraps a first
+/// CRA's lsb 36 against an initial prevPicOrderCnt of 0. The constants follow the spec.
+#[test]
+fn the_first_picture_cra_has_msb_zero() {
+    let data = clip(CRA_CLIP);
+    let first_vcl = data
+        .windows(4)
+        .position(|w| w == [0, 0, 1, 20 << 1])
+        .unwrap();
+    let mut cut = data[..first_vcl].to_vec();
+    cut.extend_from_slice(&data[cra_offset(&data) - 3..]);
+    assert_eq!(pocs(&cut), [36, 39, 38, 37]);
+}
+
+/// An end of sequence NAL unit before the CRA: the CRA is the first picture after it, so
+/// NoRaslOutputFlag is 1 and its POC is its lsb 36 (8.1.3, 8.3.1). FFmpeg 9.1 keeps 100, 103,
+/// 102, 101 (same reason as above); the constants follow the spec.
+#[test]
+fn a_cra_after_end_of_sequence_has_msb_zero() {
+    let data = clip(CRA_CLIP);
+    let cra = cra_offset(&data) - 3;
+    let mut with_eos = data[..cra].to_vec();
+    with_eos.extend_from_slice(&[0, 0, 1, 36 << 1, 1]); // EOS_NUT
+    with_eos.extend_from_slice(&data[cra..]);
+    let mut want = CRA_CLIP_POCS[..100].to_vec();
+    want.extend([36, 39, 38, 37]);
+    assert_eq!(pocs(&with_eos), want);
+    // A CRA that does not follow an EOS is unaffected by one earlier in the stream.
+    let idr = data
+        .windows(4)
+        .position(|w| w == [0, 0, 1, 20 << 1])
+        .unwrap();
+    let mut early_eos = data[..idr].to_vec();
+    early_eos.extend_from_slice(&[0, 0, 1, 36 << 1, 1]);
+    early_eos.extend_from_slice(&data[idr..]);
+    assert_eq!(pocs(&early_eos), CRA_CLIP_POCS);
+}
+
 bitvue_test_alloc::install!();
