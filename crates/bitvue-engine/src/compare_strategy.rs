@@ -69,70 +69,106 @@ impl ComparisonResult {
         }
     }
 
-    /// Check if result is excellent quality
+    /// The score is in the excellent tier of [`ComparisonType::thresholds`]. `false` for a
+    /// type without thresholds (`Custom`) and for a NaN score.
     pub fn is_excellent(&self) -> bool {
-        match self.comparison_type {
-            ComparisonType::PSNR => self.score >= 40.0,
-            ComparisonType::SSIM => self.score >= 0.95,
-            ComparisonType::VMAF => self.score >= 90.0,
-            ComparisonType::MSE => self.score <= 5.0,
-            ComparisonType::MAE => self.score <= 2.0,
-            ComparisonType::Bitwise => self.score >= 99.0,
-            ComparisonType::Custom => false,
-        }
+        self.comparison_type
+            .thresholds()
+            .is_some_and(|t| t.meets(self.score, t.excellent))
     }
 
-    /// Check if result is good quality
+    /// The score is in the good tier or better of [`ComparisonType::thresholds`]. `false` for a
+    /// type without thresholds (`Custom`) and for a NaN score.
     pub fn is_good(&self) -> bool {
-        match self.comparison_type {
-            ComparisonType::PSNR => self.score >= 30.0,
-            ComparisonType::SSIM => self.score >= 0.85,
-            ComparisonType::VMAF => self.score >= 75.0,
-            ComparisonType::MSE => self.score <= 20.0,
-            ComparisonType::MAE => self.score <= 10.0,
-            ComparisonType::Bitwise => self.score >= 95.0,
-            ComparisonType::Custom => false,
+        self.comparison_type
+            .thresholds()
+            .is_some_and(|t| t.meets(self.score, t.good))
+    }
+
+    /// "Excellent", "Good", "Fair" or "Poor" from [`ComparisonType::thresholds`]; "Unknown" for
+    /// a type without thresholds (`Custom`). A NaN score is "Poor".
+    pub fn quality_tier(&self) -> &'static str {
+        self.comparison_type
+            .thresholds()
+            .map_or("Unknown", |t| t.tier(self.score))
+    }
+}
+
+/// Tier boundaries of one metric (#884): the one table that [`ComparisonResult::is_excellent`],
+/// [`ComparisonResult::is_good`], [`ComparisonResult::quality_tier`] and the `*_threshold`
+/// methods of [`ComparisonStrategy`] all read, so they cannot disagree.
+///
+/// Every boundary is inclusive: a score equal to `excellent` is excellent. A NaN score meets no
+/// boundary and is "Poor".
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct QualityThresholds {
+    /// Worst score that is still "Excellent".
+    pub excellent: f64,
+    /// Worst score that is still "Good".
+    pub good: f64,
+    /// Worst score that is still "Fair"; anything worse is "Poor".
+    pub fair: f64,
+    /// `false` for the error metrics (MSE, MAE), whose boundaries are upper bounds.
+    pub higher_is_better: bool,
+}
+
+impl QualityThresholds {
+    /// `score` is at `bound` or on its better side.
+    pub fn meets(&self, score: f64, bound: f64) -> bool {
+        if self.higher_is_better {
+            score >= bound
+        } else {
+            score <= bound
         }
     }
 
-    /// Get quality tier description
-    pub fn quality_tier(&self) -> &'static str {
-        match self.comparison_type {
-            ComparisonType::PSNR => {
-                if self.score >= 40.0 {
-                    "Excellent"
-                } else if self.score >= 30.0 {
-                    "Good"
-                } else if self.score >= 20.0 {
-                    "Fair"
-                } else {
-                    "Poor"
-                }
-            }
-            ComparisonType::SSIM => {
-                if self.score >= 0.95 {
-                    "Excellent"
-                } else if self.score >= 0.85 {
-                    "Good"
-                } else if self.score >= 0.70 {
-                    "Fair"
-                } else {
-                    "Poor"
-                }
-            }
-            ComparisonType::VMAF => {
-                if self.score >= 90.0 {
-                    "Excellent"
-                } else if self.score >= 75.0 {
-                    "Good"
-                } else if self.score >= 60.0 {
-                    "Fair"
-                } else {
-                    "Poor"
-                }
-            }
-            _ => "Unknown",
+    /// "Excellent", "Good", "Fair" or "Poor".
+    pub fn tier(&self, score: f64) -> &'static str {
+        if self.meets(score, self.excellent) {
+            "Excellent"
+        } else if self.meets(score, self.good) {
+            "Good"
+        } else if self.meets(score, self.fair) {
+            "Fair"
+        } else {
+            "Poor"
         }
+    }
+}
+
+impl ComparisonType {
+    /// The tier boundaries of this metric, `None` for `Custom`.
+    ///
+    /// | Type | Excellent | Good | Fair | Better |
+    /// |---|---|---|---|---|
+    /// | PSNR (dB) | 40 | 30 | 20 | higher |
+    /// | SSIM | 0.95 | 0.85 | 0.70 | higher |
+    /// | VMAF | 90 | 75 | 60 | higher |
+    /// | Bitwise (% equal bits) | 99 | 95 | 90 | higher |
+    /// | MSE (8-bit) | 6.5025 | 65.025 | 650.25 | lower |
+    /// | MAE (8-bit) | 2.55 | 8.0638 | 25.5 | lower |
+    ///
+    /// MSE and MAE have no scale of their own, so their boundaries are the PSNR ones converted
+    /// (#884): MSE = 255² / 10^(dB/10), so a frame gets the same tier from its MSE as from its
+    /// PSNR; MAE takes the RMSE at those PSNRs, 255 / 10^(dB/20). MAE <= RMSE for every frame,
+    /// so a frame's MAE tier is never worse than its PSNR tier, and equal to it when every pixel
+    /// is off by the same amount.
+    pub fn thresholds(self) -> Option<QualityThresholds> {
+        let (excellent, good, fair, higher_is_better) = match self {
+            ComparisonType::PSNR => (40.0, 30.0, 20.0, true),
+            ComparisonType::SSIM => (0.95, 0.85, 0.70, true),
+            ComparisonType::VMAF => (90.0, 75.0, 60.0, true),
+            ComparisonType::Bitwise => (99.0, 95.0, 90.0, true),
+            ComparisonType::MSE => (6.5025, 65.025, 650.25, false),
+            ComparisonType::MAE => (2.55, 8.063_808_033_429_368, 25.5, false),
+            ComparisonType::Custom => return None,
+        };
+        Some(QualityThresholds {
+            excellent,
+            good,
+            fair,
+            higher_is_better,
+        })
     }
 }
 
@@ -263,14 +299,26 @@ pub trait ComparisonStrategy: Send + Sync {
             .collect()
     }
 
-    /// Get threshold for excellent quality
-    fn excellent_threshold(&self) -> f64;
+    /// Excellent boundary of [`ComparisonType::thresholds`]; NaN for a type without one.
+    fn excellent_threshold(&self) -> f64 {
+        self.comparison_type()
+            .thresholds()
+            .map_or(f64::NAN, |t| t.excellent)
+    }
 
-    /// Get threshold for good quality
-    fn good_threshold(&self) -> f64;
+    /// Good boundary of [`ComparisonType::thresholds`]; NaN for a type without one.
+    fn good_threshold(&self) -> f64 {
+        self.comparison_type()
+            .thresholds()
+            .map_or(f64::NAN, |t| t.good)
+    }
 
-    /// Get threshold for fair quality
-    fn fair_threshold(&self) -> f64;
+    /// Fair boundary of [`ComparisonType::thresholds`]; NaN for a type without one.
+    fn fair_threshold(&self) -> f64 {
+        self.comparison_type()
+            .thresholds()
+            .map_or(f64::NAN, |t| t.fair)
+    }
 
     /// Get unit for score display
     fn score_unit(&self) -> &str;
@@ -355,18 +403,6 @@ impl ComparisonStrategy for PsnrComparisonStrategy {
             score,
             metadata,
         })
-    }
-
-    fn excellent_threshold(&self) -> f64 {
-        40.0
-    }
-
-    fn good_threshold(&self) -> f64 {
-        30.0
-    }
-
-    fn fair_threshold(&self) -> f64 {
-        20.0
     }
 
     fn score_unit(&self) -> &str {
@@ -490,18 +526,6 @@ impl ComparisonStrategy for SsimComparisonStrategy {
         })
     }
 
-    fn excellent_threshold(&self) -> f64 {
-        0.95
-    }
-
-    fn good_threshold(&self) -> f64 {
-        0.85
-    }
-
-    fn fair_threshold(&self) -> f64 {
-        0.70
-    }
-
     fn score_unit(&self) -> &str {
         ""
     }
@@ -566,18 +590,6 @@ impl ComparisonStrategy for MseComparisonStrategy {
                 ..Default::default()
             },
         })
-    }
-
-    fn excellent_threshold(&self) -> f64 {
-        0.0 // Lower is better for MSE
-    }
-
-    fn good_threshold(&self) -> f64 {
-        50.0
-    }
-
-    fn fair_threshold(&self) -> f64 {
-        200.0
     }
 
     fn score_unit(&self) -> &str {
@@ -645,18 +657,6 @@ impl ComparisonStrategy for MaeComparisonStrategy {
         })
     }
 
-    fn excellent_threshold(&self) -> f64 {
-        0.0 // Lower is better for MAE
-    }
-
-    fn good_threshold(&self) -> f64 {
-        5.0
-    }
-
-    fn fair_threshold(&self) -> f64 {
-        15.0
-    }
-
     fn score_unit(&self) -> &str {
         ""
     }
@@ -666,10 +666,16 @@ impl ComparisonStrategy for MaeComparisonStrategy {
 // Bitwise Comparison Strategy
 // =============================================================================
 
-/// Bitwise comparison strategy
+/// Bitwise comparison strategy: the score is the percentage of equal bits.
+///
+/// `threshold` is a per-pixel tolerance on the sample value (#884): a pixel whose absolute
+/// difference `|a - b|` is at most `threshold` counts as equal, and every bit of every other
+/// pixel that differs (`(a ^ b).count_ones()`) counts against the score. 0, the default, is an
+/// exact bit comparison; 255 treats every pixel as equal. The score never falls as the
+/// threshold rises.
 #[derive(Debug, Clone)]
 pub struct BitwiseComparisonStrategy {
-    /// Threshold for considering bits different (0-255)
+    /// Largest absolute sample difference that still counts as equal (0-255)
     threshold: u8,
 }
 
@@ -713,19 +719,14 @@ impl ComparisonStrategy for BitwiseComparisonStrategy {
         let mut different_bits = 0;
 
         for i in 0..size {
-            let xor = reference[i] ^ distorted[i];
-            if xor > self.threshold {
-                // Count different bits
-                different_bits += xor.count_ones() as u64;
+            if reference[i].abs_diff(distorted[i]) > self.threshold {
+                different_bits += (reference[i] ^ distorted[i]).count_ones() as u64;
             }
         }
 
+        // check_compatibility rejected an empty frame, so total_bits > 0.
         let total_bits = size as u64 * 8;
-        let similarity_ratio = if total_bits > 0 {
-            1.0 - (different_bits as f64 / total_bits as f64)
-        } else {
-            1.0
-        };
+        let similarity_ratio = 1.0 - (different_bits as f64 / total_bits as f64);
 
         Ok(ComparisonResult {
             comparison_type: ComparisonType::Bitwise,
@@ -737,18 +738,6 @@ impl ComparisonStrategy for BitwiseComparisonStrategy {
                 ..Default::default()
             },
         })
-    }
-
-    fn excellent_threshold(&self) -> f64 {
-        99.0 // Higher is better for Bitwise
-    }
-
-    fn good_threshold(&self) -> f64 {
-        95.0
-    }
-
-    fn fair_threshold(&self) -> f64 {
-        90.0
     }
 
     fn score_unit(&self) -> &str {
