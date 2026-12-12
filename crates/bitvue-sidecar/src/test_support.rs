@@ -127,6 +127,13 @@ pub(crate) fn fixture_first_packets(n: usize) -> Vec<u8> {
 /// A temporal delimiter and a `show_existing_frame` header showing reference slot 0.
 pub(crate) const SHOW_EXISTING_SLOT_0: &[u8] = &[0x12, 0x00, 0x1A, 0x01, 0x80];
 
+/// A temporal delimiter and a `show_existing_frame` header showing reference `slot` (0..=7): one
+/// payload byte, the flag and `frame_to_show_map_idx` (valid for a sequence header without a
+/// decoder model, timing info or frame ids, as `av1_aomenc_filmgrain.ivf`'s).
+pub(crate) fn show_existing_packet(slot: u8) -> [u8; 5] {
+    [0x12, 0x00, 0x1A, 0x01, 0x80 | slot << 4]
+}
+
 /// A stream whose second packet is the fixture's key frame with its tile removed: a frame with
 /// no tile bytes, so nothing of it can be decoded.
 pub(crate) fn stream_with_an_undecodable_frame() -> Vec<u8> {
