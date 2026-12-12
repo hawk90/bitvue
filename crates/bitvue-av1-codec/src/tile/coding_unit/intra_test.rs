@@ -119,10 +119,13 @@ fn sweep(seed: u64, n: usize) -> u64 {
     h
 }
 
+/// Re-pinned for #864: a 4:2:2 or 4:4:4 block's chroma palette index map is
+/// `(w4 + ss_x) >> ss_x` by `(h4 + ss_y) >> ss_y`, not always half the block (4:2:0 is unchanged:
+/// with the old size the sweeps give the old values).
 #[test]
 fn seeded_sweeps_are_pinned() {
-    assert_eq!(sweep(0x5eed, 3000), 759801822928652269);
-    assert_eq!(sweep(0xfeed, 3000), 13632656610397451821);
+    assert_eq!(sweep(0x5eed, 3000), 15217083847674209721);
+    assert_eq!(sweep(0xfeed, 3000), 12746268238767999922);
 }
 
 #[test]

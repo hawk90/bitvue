@@ -142,9 +142,11 @@ fn read_pal_indices(
 /// Real per-plane palette-token read for one CU (spec: `Y` when `PaletteSizeY > 0`, then `UV`
 /// -- shared U/V index map -- when `has_chroma && PaletteSizeUV > 0`) -- wraps `read_pal_indices`
 /// with the real frame-edge-clamped `w4`/`h4` computation (`mi_rows`/`mi_cols`, same reasoning as
-/// `compute_inter_tx_blocks`) for luma, then the real 4:2:0 chroma-subsampled equivalent
-/// (`cw4 = (w4+1)>>1` etc, dav1d's own formula for `ss_hor=ss_ver=1`) for chroma. Returns
-/// `(y_index_map, uv_index_map)`, each `None` when that plane's palette size is `0`.
+/// `compute_inter_tx_blocks`) for luma, then the chroma-subsampled equivalent for chroma
+/// (dav1d `cw4 = (w4 + ss_hor) >> ss_hor`, `cbw4 = (bw4 + ss_hor) >> ss_hor`, likewise
+/// vertically). `chroma` is the block's `(subsampling_x, subsampling_y)` shifts when it has chroma
+/// (`HasChroma`), `None` otherwise. Returns `(y_index_map, uv_index_map)`, each `None` when that
+/// plane's palette size is `0`.
 /// `(y_index_map, uv_index_map)` returned by [`read_palette_tokens`]; each entry is `None` when
 /// that plane's palette size is `0`.
 type PaletteTokenMaps = (Option<Vec<u8>>, Option<Vec<u8>>);
@@ -156,7 +158,7 @@ pub(in crate::tile::coding_unit) fn read_palette_tokens(
     y4: u32,
     width_4x4: u32,
     height_4x4: u32,
-    has_chroma: bool,
+    chroma: Option<(u32, u32)>,
     palette: &PaletteInfo,
     mi_rows: u32,
     mi_cols: u32,
@@ -177,9 +179,9 @@ pub(in crate::tile::coding_unit) fn read_palette_tokens(
         None
     };
 
-    let uv_map = if has_chroma && palette.uv_size > 0 {
-        let (cw4, ch4) = (w4.div_ceil(2), h4.div_ceil(2));
-        let cbw4 = width_4x4.div_ceil(2);
+    let uv_map = if let Some((ss_x, ss_y)) = chroma.filter(|_| palette.uv_size > 0) {
+        let (cw4, ch4) = ((w4 + ss_x) >> ss_x, (h4 + ss_y) >> ss_y);
+        let cbw4 = (width_4x4 + ss_x) >> ss_x;
         Some(read_pal_indices(
             decoder,
             1,
@@ -379,6 +381,7 @@ mod tests {
         let untouched = SymbolDecoder::new(&data).unwrap().read_bools_n(24).unwrap();
         let run = |p: &PaletteInfo, chroma: bool| {
             let mut d = SymbolDecoder::new(&data).unwrap();
+            let chroma = chroma.then_some((1, 1));
             let maps = read_palette_tokens(&mut d, 0, 0, 4, 4, chroma, p, 16, 16).unwrap();
             (maps, d.read_bools_n(24).unwrap())
         };
@@ -404,7 +407,8 @@ mod tests {
         // 16x16-unit block at x4 = 13 in a frame 16 units wide, 9 rows tall at y4 = 6: 3 x 3 visible.
         let mut d = SymbolDecoder::new(&data).unwrap();
         let (y, uv) =
-            read_palette_tokens(&mut d, 13, 6, 16, 16, true, &palette(4, 4), 9, 16).unwrap();
+            read_palette_tokens(&mut d, 13, 6, 16, 16, Some((1, 1)), &palette(4, 4), 9, 16)
+                .unwrap();
         assert_eq!(y.unwrap().len(), 12 * 12, "3x3 units of 4 px");
         assert_eq!(
             uv.unwrap().len(),
@@ -415,7 +419,7 @@ mod tests {
         // A block starting at or past the edge still decodes the minimum 1x1 unit.
         let mut d = SymbolDecoder::new(&data).unwrap();
         let (y, _) =
-            read_palette_tokens(&mut d, 20, 30, 4, 4, false, &palette(2, 0), 9, 16).unwrap();
+            read_palette_tokens(&mut d, 20, 30, 4, 4, None, &palette(2, 0), 9, 16).unwrap();
         assert_eq!(y.unwrap().len(), 16);
     }
 }

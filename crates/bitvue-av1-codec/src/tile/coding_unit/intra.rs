@@ -56,7 +56,10 @@ pub(super) fn read_intra_mode_info(
             mi.y4,
             mi.width,
             mi.height,
-            has_chroma,
+            has_chroma.then_some((
+                u32::from(frame.tx_type_flags.subsampling_x),
+                u32::from(frame.tx_type_flags.subsampling_y),
+            )),
             &cu.palette,
             frame.mi_rows,
             frame.mi_cols,
