@@ -662,6 +662,8 @@ export const YuvViewerPanel = memo(function YuvViewerPanel({
             frame={currentFrame}
             width={decodedFrame?.width ?? frameImage?.width ?? 1920}
             height={decodedFrame?.height ?? frameImage?.height ?? 1080}
+            zoom={zoom}
+            containerRef={canvasContainerRef}
           />
         </div>
       ) : currentMode === "av1-features" ? (
@@ -681,6 +683,8 @@ export const YuvViewerPanel = memo(function YuvViewerPanel({
             frame={currentFrame}
             width={decodedFrame?.width ?? frameImage?.width ?? 1920}
             height={decodedFrame?.height ?? frameImage?.height ?? 1080}
+            zoom={zoom}
+            containerRef={canvasContainerRef}
           />
         </div>
       ) : (

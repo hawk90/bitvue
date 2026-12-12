@@ -8,7 +8,7 @@
  * - Super Resolution
  */
 
-import { memo, useMemo, useEffect, useState } from "react";
+import { memo, useMemo, useEffect, useState, type RefObject } from "react";
 import type { FrameInfo } from "../../../types/video";
 import { getAv1Features } from "../../../services/electronBridgeService";
 import "./AV1FeaturesView.css";
@@ -21,6 +21,11 @@ interface AV1FeaturesViewProps {
   showLoopRestoration?: boolean;
   showFilmGrain?: boolean;
   showSuperRes?: boolean;
+  /** The player's zoom (fit-to-area by default, #952/#962): each map is drawn at
+   *  `width * zoom` x `height * zoom`, like VideoCanvas and DeblockingView. Defaults to 1. */
+  zoom?: number;
+  /** The player's fit-zoom measures this box (the first map's area; both maps are the same size). */
+  containerRef?: RefObject<HTMLDivElement | null>;
 }
 
 interface CdefBlock {
@@ -69,6 +74,8 @@ export const AV1FeaturesView = memo(function AV1FeaturesView({
   showLoopRestoration = true,
   showFilmGrain = true,
   showSuperRes = true,
+  zoom = 1,
+  containerRef,
 }: AV1FeaturesViewProps) {
   const [cdefBlocks, setCdefBlocks] = useState<CdefBlock[]>([]);
   const [restorationUnits, setRestorationUnits] = useState<RestorationUnit[]>(
@@ -205,10 +212,10 @@ export const AV1FeaturesView = memo(function AV1FeaturesView({
               </span>
             </div>
           </div>
-          <div className="av1-features-visualization">
+          <div className="av1-features-visualization" ref={containerRef}>
             <svg
-              width={width}
-              height={height}
+              width={width * zoom}
+              height={height * zoom}
               viewBox={`0 0 ${width} ${height}`}
             >
               {cdefBlocks.map((block, index) => (
@@ -259,10 +266,13 @@ export const AV1FeaturesView = memo(function AV1FeaturesView({
               </span>
             </div>
           </div>
-          <div className="av1-features-visualization">
+          <div
+            className="av1-features-visualization"
+            ref={showCdef ? undefined : containerRef}
+          >
             <svg
-              width={width}
-              height={height}
+              width={width * zoom}
+              height={height * zoom}
               viewBox={`0 0 ${width} ${height}`}
             >
               {restorationUnits.map((unit, index) => (

@@ -54,6 +54,50 @@ describe("F5 Loop Filter view sits like the other modes (#711)", () => {
   });
 });
 
+describe("Residuals and AV1 Features maps follow the player's fit and zoom (#962)", () => {
+  const PANEL = "components/panels/YuvViewerPanel/YuvViewerPanel.css";
+  const RES = "components/Player/views/ResidualsView.css";
+  const AV1 = "components/Player/views/AV1FeaturesView.css";
+
+  it("each map box is the player area's height, black like the player, map centered", () => {
+    for (const [path, sel] of [
+      [RES, ".residuals-heatmap-container"],
+      [AV1, ".av1-features-visualization"],
+    ]) {
+      const box = rule(path, sel);
+      expect(box["min-height"], sel).toBe("100cqh");
+      expect(box["place-items"], sel).toBe("center");
+      expect(box.overflow, sel).toBe("hidden");
+      expect(box.background, sel).toBe(
+        rule(PANEL, ".yuv-canvas-container").background,
+      );
+    }
+    // a dark-theme override used to paint the AV1 map box grey
+    expect(css(AV1)).not.toMatch(/data-theme[^{]*\.av1-features-visualization/);
+    expect(css(RES)).not.toMatch(
+      /data-theme[^{]*\.residuals-heatmap-container/,
+    );
+  });
+
+  it("the maps are sized by the zoom, not capped by max-width / height:auto", () => {
+    for (const [path, sel] of [
+      [RES, ".residuals-heatmap"],
+      [AV1, ".av1-features-visualization svg"],
+    ]) {
+      const r = rule(path, sel);
+      expect(r["max-width"], sel).toBeUndefined();
+      expect(r.height, sel).toBeUndefined();
+    }
+  });
+
+  it("Residuals: no card, the heatmap is flush (no padding above it)", () => {
+    const view = rule(RES, ".residuals-view");
+    expect(view.padding).toBeUndefined();
+    expect(view["padding-top"]).toBeUndefined();
+    expect(view["border-radius"]).toBeUndefined();
+  });
+});
+
 describe("player toolbar never pushes controls off-screen (#708)", () => {
   const PANEL = "components/panels/YuvViewerPanel/YuvViewerPanel.css";
 

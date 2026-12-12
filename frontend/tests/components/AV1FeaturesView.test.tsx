@@ -2,6 +2,7 @@
  * Tests for AV1FeaturesView component
  */
 
+import { createRef } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import { renderAct } from "@/test/test-utils";
@@ -171,6 +172,46 @@ describe("AV1FeaturesView", () => {
     expect(screen.getByText(/CDEF Direction/)).toBeInTheDocument();
     expect(screen.getByText(/Wiener Filter/)).toBeInTheDocument();
     expect(screen.getByText(/SgrProj Filter/)).toBeInTheDocument();
+  });
+
+  it("draws both maps at the player's zoom; the fit measures the first map's box (#962)", async () => {
+    const ref = createRef<HTMLDivElement>();
+    const { container } = await renderAct(
+      <AV1FeaturesView
+        frame={mockFrame}
+        width={64}
+        height={64}
+        zoom={2.5}
+        containerRef={ref}
+      />,
+    );
+    const boxes = container.querySelectorAll(".av1-features-visualization");
+    expect(boxes).toHaveLength(2);
+    for (const box of boxes) {
+      const svg = box.querySelector("svg")!;
+      expect(svg.getAttribute("width")).toBe("160");
+      expect(svg.getAttribute("height")).toBe("160");
+      expect(svg.getAttribute("viewBox")).toBe("0 0 64 64");
+    }
+    expect(ref.current).toBe(boxes[0]);
+  });
+
+  it("with CDEF hidden, the fit measures the loop restoration map's box", async () => {
+    const ref = createRef<HTMLDivElement>();
+    const { container } = await renderAct(
+      <AV1FeaturesView
+        frame={mockFrame}
+        width={64}
+        height={64}
+        showCdef={false}
+        containerRef={ref}
+      />,
+    );
+    const boxes = container.querySelectorAll(".av1-features-visualization");
+    expect(boxes).toHaveLength(1);
+    expect(ref.current).toBe(boxes[0]);
+    // no zoom: 100%
+    expect(boxes[0].querySelector("svg")!.getAttribute("width")).toBe("64");
   });
 
   it("handles null frame gracefully", async () => {

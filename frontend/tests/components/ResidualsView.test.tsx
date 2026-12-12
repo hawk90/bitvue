@@ -2,6 +2,7 @@
  * Tests for ResidualsView component
  */
 
+import { createRef } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderAct, screen, waitFor } from "@/test/test-utils";
 import { ResidualsView } from "../ResidualsView";
@@ -132,6 +133,40 @@ describe("ResidualsView", () => {
 
     expect(screen.getByText("Residual Energy Heatmap")).toBeInTheDocument();
     expect(screen.getByText("Coefficient Distribution")).toBeInTheDocument();
+  });
+
+  it("draws the heatmap at the player's zoom in the box the fit measures (#962)", async () => {
+    const ref = createRef<HTMLDivElement>();
+    const { container } = await renderAct(
+      <ResidualsView
+        frame={mockFrame}
+        width={320}
+        height={240}
+        zoom={0.5}
+        containerRef={ref}
+      />,
+    );
+    const svg = container.querySelector("svg.residuals-heatmap")!;
+    expect(svg.getAttribute("width")).toBe("160");
+    expect(svg.getAttribute("height")).toBe("120");
+    // block coordinates stay in frame pixels
+    expect(svg.getAttribute("viewBox")).toBe("0 0 320 240");
+    expect(ref.current?.className).toBe("residuals-heatmap-container");
+    // the heatmap is the view's first child, so it starts at the top of the player area (#711)
+    const view = container.querySelector(".residuals-view");
+    expect(view?.firstElementChild?.className).toBe(
+      "residuals-heatmap-section",
+    );
+    expect(view?.firstElementChild?.firstElementChild).toBe(ref.current);
+  });
+
+  it("defaults to 100% without a zoom", async () => {
+    const { container } = await renderAct(
+      <ResidualsView frame={mockFrame} width={320} height={240} />,
+    );
+    const svg = container.querySelector("svg.residuals-heatmap")!;
+    expect(svg.getAttribute("width")).toBe("320");
+    expect(svg.getAttribute("height")).toBe("240");
   });
 
   it("handles null frame gracefully", async () => {

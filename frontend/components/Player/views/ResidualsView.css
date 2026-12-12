@@ -1,13 +1,18 @@
 /* Residuals View Styles */
 
+/* No card: the heatmap sits flush in the player area like F5 (#711) and is fitted by the player's
+   zoom (#962); the numbers below it are inset. */
 .residuals-view {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding: 16px;
-  background: var(--bitvue-bg-secondary);
-  border-radius: 8px;
-  overflow: auto;
+  padding-bottom: 16px;
+}
+
+.residuals-view > :not(.residuals-heatmap-section),
+.residuals-heatmap-section > :not(.residuals-heatmap-container) {
+  margin-left: 16px;
+  margin-right: 16px;
 }
 
 .residuals-view-empty {
@@ -87,8 +92,7 @@
   gap: 24px;
 }
 
-/* Heatmap Section */
-.residuals-heatmap-section h4,
+/* Histogram Section */
 .residuals-histogram-section h4 {
   margin: 0 0 12px;
   font-size: 14px;
@@ -96,19 +100,24 @@
   color: var(--bitvue-fg-primary);
 }
 
+/* Same box as .yuv-canvas-container / .deblocking-canvas-container: black in both themes, the
+   player area's full height (100cqh of .yuv-analysis-view-container), picture centered. */
 .residuals-heatmap-container {
-  background: var(--bitvue-bg-primary);
-  border-radius: 8px;
+  background: #000;
   overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 200px;
+  display: grid;
+  place-items: center;
+  min-height: 100cqh;
 }
 
+/* Sized by the player's zoom (width * zoom, fit-to-area by default), not capped here. */
 .residuals-heatmap {
-  max-width: 100%;
-  height: auto;
+  display: block;
+}
+
+.residuals-heatmap-title {
+  font-weight: 600;
+  color: var(--bitvue-fg-primary);
 }
 
 .residuals-heatmap rect:hover {
@@ -162,12 +171,7 @@
 }
 
 /* Dark theme adjustments */
-[data-theme="dark"] .residuals-view {
-  background: #1e1e1e;
-}
-
 [data-theme="dark"] .residuals-stats,
-[data-theme="dark"] .residuals-heatmap-container,
 [data-theme="dark"] .residuals-histogram-container {
   background: #2d2d2d;
 }

@@ -83,19 +83,20 @@
   font-weight: 600;
 }
 
+/* A box as tall as the player area (100cqh of .yuv-analysis-view-container), black like the
+   player, the map centered and sized by the player's zoom (fit-to-area by default, #962): before,
+   the map was drawn at 100% and capped by max-width, ignoring the zoom shown in the toolbar. */
 .av1-features-visualization {
-  background: var(--bitvue-bg-secondary);
+  background: #000;
   border-radius: 6px;
   overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 150px;
+  display: grid;
+  place-items: center;
+  min-height: 100cqh;
 }
 
 .av1-features-visualization svg {
-  max-width: 100%;
-  height: auto;
+  display: block;
 }
 
 .av1-features-visualization rect:hover {
@@ -155,7 +156,6 @@
 }
 
 [data-theme="dark"] .av1-features-section,
-[data-theme="dark"] .av1-features-visualization,
 [data-theme="dark"] .av1-features-legend {
   background: #2d2d2d;
 }
