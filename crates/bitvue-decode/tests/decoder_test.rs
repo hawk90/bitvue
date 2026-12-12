@@ -240,6 +240,44 @@ fn decode_from_file_reports_a_clip_cut_inside_a_frame_as_an_error() {
     }
 }
 
+/// #843: a packet dav1d refuses is the error of `decode_from_file` and of `decode_all`, naming
+/// the packet; it used to come back `Ok` with the pictures that happened to decode.
+/// `decode_ivf_report` keeps those pictures, the three before the bad packet unchanged.
+#[test]
+fn a_refused_packet_is_the_error_of_a_whole_stream_decode() {
+    let full = ivf("av1_aomenc_testsrc2.ivf");
+    let packets = packets(&full);
+    let start = 32 + packets[..3].iter().map(|p| 12 + p.len()).sum::<usize>() + 12;
+    let mut corrupt = full.clone();
+    for b in corrupt[start..start + packets[3].len()]
+        .iter_mut()
+        .skip(4)
+        .step_by(3)
+    {
+        *b ^= 0xA5;
+    }
+    let dir = TempDir::new_in(".").unwrap();
+    let path = dir.path().join("corrupt.ivf");
+    std::fs::write(&path, &corrupt).unwrap();
+    for result in [
+        Av1Decoder::new().unwrap().decode_from_file(&path),
+        Av1Decoder::new().unwrap().decode_all(&corrupt),
+    ] {
+        let err = result.map(|f| f.len()).unwrap_err().to_string();
+        assert!(err.starts_with("Decode failed: packet 3 (ts="), "{err}");
+    }
+    let report = Av1Decoder::new()
+        .unwrap()
+        .decode_ivf_report(&corrupt)
+        .unwrap();
+    let clean = Av1Decoder::new().unwrap().decode_all(&full).unwrap();
+    assert_eq!(report.failures[0].packet, Some(3));
+    assert!(report.frames.len() >= 3);
+    for (got, want) in report.frames.iter().zip(&clean).take(3) {
+        assert_eq!(got.y_plane, want.y_plane);
+    }
+}
+
 #[test]
 fn decode_from_file_reads_a_file_below_the_working_directory_and_refuses_others() {
     // tests run with the crate directory as working directory
