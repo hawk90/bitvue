@@ -1,10 +1,10 @@
 //! AV1 decoder wrapper using dav1d
 
 use crate::plane_utils;
-use bitvue_av1_codec::{parse_ivf_packets, IvfPackets};
+use bitvue_av1_codec::IvfPacketReader;
 use bitvue_av1_codec::{shown_header, PacketHeaders};
 use bitvue_av1_codec::{HeaderEvent, RefSlotTypes};
-use bitvue_engine::limits::{MAX_FILE_SIZE, MAX_FRAMES_PER_FILE, MAX_FRAME_SIZE};
+use bitvue_engine::limits::{MAX_FILE_SIZE, MAX_FRAMES_PER_FILE};
 use dav1d::{Decoder, PlanarImageComponent};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -692,7 +692,7 @@ impl Av1Decoder {
         // Decode frames in streaming fashion - read and process frame by frame
         match format {
             VideoFormat::Ivf => self
-                .decode_ivf_streaming(&mut reader, file_size as usize)?
+                .decode_ivf_streaming(&mut reader, &header)?
                 .into_frames(),
             VideoFormat::AnnexB => {
                 // For Annex B, we need to load all data (no frame boundaries)
@@ -708,125 +708,27 @@ impl Av1Decoder {
         }
     }
 
-    /// Read IVF frame header (12 bytes)
-    ///
-    /// Returns (frame_size, timestamp) or None if EOF/incomplete
-    fn read_ivf_frame_header<R: std::io::Read>(reader: &mut R) -> Result<Option<(usize, i64)>> {
-        let mut frame_header_buf = [0u8; 12];
-        let bytes_read = reader
-            .read(&mut frame_header_buf)
-            .map_err(|e| DecodeError::Decode(format!("Failed to read frame header: {}", e)))?;
-
-        if bytes_read < 12 {
-            // End of file or incomplete frame header
-            return Ok(None);
-        }
-
-        let frame_size = u32::from_le_bytes([
-            frame_header_buf[0],
-            frame_header_buf[1],
-            frame_header_buf[2],
-            frame_header_buf[3],
-        ]) as usize;
-
-        if frame_size == 0 || frame_size > MAX_FRAME_SIZE {
-            return Ok(None);
-        }
-
-        let timestamp = i64::from_le_bytes([
-            frame_header_buf[4],
-            frame_header_buf[5],
-            frame_header_buf[6],
-            frame_header_buf[7],
-            frame_header_buf[8],
-            frame_header_buf[9],
-            frame_header_buf[10],
-            frame_header_buf[11],
-        ]);
-
-        Ok(Some((frame_size, timestamp)))
-    }
-
-    /// Read exact frame data with retry logic
-    fn read_exact_frame_data<R: std::io::Read>(
-        reader: &mut R,
-        frame_size: usize,
-        frame_idx: i64,
-    ) -> Result<Vec<u8>> {
-        let mut frame_data = vec![0u8; frame_size];
-        let mut bytes_read_total = 0;
-
-        while bytes_read_total < frame_size {
-            let n = reader
-                .read(&mut frame_data[bytes_read_total..])
-                .map_err(|e| DecodeError::Decode(format!("Failed to read frame data: {}", e)))?;
-            if n == 0 {
-                break;
-            }
-            bytes_read_total += n;
-        }
-
-        if bytes_read_total < frame_size {
-            abseil::LOG!(
-                WARNING,
-                "Incomplete frame data at frame {}: expected {} bytes, got {}",
-                frame_idx,
-                frame_size,
-                bytes_read_total
-            );
-            return Err(DecodeError::Decode("Incomplete frame data".to_string()));
-        }
-
-        Ok(frame_data)
-    }
-
-    /// Decode IVF file using streaming I/O (reads frame-by-frame)
-    ///
-    /// This significantly reduces memory usage by keeping only one frame
-    /// in memory at a time instead of loading the entire file.
+    /// Decodes an IVF file packet by packet as it is read (#939): only one packet is held at a
+    /// time. `reader` has read the 32-byte `header`; the packets start at its `header_size`.
+    /// Gives the same report as [`Self::decode_ivf_report`] on the file's bytes: both read the
+    /// packets with [`IvfPacketReader`], so a short read (a `BufReader` at the end of its
+    /// buffer) is not mistaken for the end of the file.
     fn decode_ivf_streaming<R: std::io::Read + std::io::Seek>(
         &mut self,
         reader: &mut std::io::BufReader<R>,
-        file_size: usize,
+        header: &[u8; 32],
     ) -> Result<DecodeReport> {
-        use std::io::{Read, Seek, SeekFrom};
+        use std::io::{Seek, SeekFrom};
 
-        // Parse IVF header first (32 bytes)
-        let mut header_buf = [0u8; 32];
-
-        // Seek back to start to read header. Through the BufReader itself: seeking the inner file
-        // behind its back left the buffered bytes and the file position out of step, so after the
-        // first 16 KB it re-read the file from byte 32 and lost or corrupted the later frames.
+        let header_size = bitvue_av1_codec::parse_ivf_header(header)
+            .map_err(|e| DecodeError::Decode(e.to_string()))?
+            .header_size;
+        // Through the BufReader itself: seeking the inner file behind its back left the
+        // buffered bytes and the file position out of step.
         reader
-            .seek(SeekFrom::Start(0))
+            .seek(SeekFrom::Start(u64::from(header_size)))
             .map_err(|e| DecodeError::Decode(format!("Failed to seek: {}", e)))?;
-        reader
-            .read_exact(&mut header_buf)
-            .map_err(|e| DecodeError::Decode(format!("Failed to read IVF header: {}", e)))?;
-
-        let (header_size, _frame_count) = self.parse_ivf_header(&header_buf)?;
-        let mut frame_idx = 0i64;
-        let mut remaining = file_size.saturating_sub(header_size);
-
-        // Read the packets one at a time, as they are decoded.
-        let packets = std::iter::from_fn(|| {
-            if remaining == 0 || frame_idx >= MAX_FRAMES_PER_FILE as i64 {
-                return None;
-            }
-            let (frame_size, timestamp) = match Self::read_ivf_frame_header(reader) {
-                Ok(Some(header)) => header,
-                Ok(None) => return None,
-                Err(e) => return Some(Err(e)),
-            };
-            // A frame cut short is an error, as in `decode_ivf`: stopping quietly here made
-            // `Ok` with the frames before the cut look like a complete decode.
-            let packet = Self::read_exact_frame_data(reader, frame_size, frame_idx)
-                .map(|data| (data, timestamp));
-            remaining = remaining.saturating_sub(12 + frame_size);
-            frame_idx += 1;
-            Some(packet)
-        });
-        decode_packets(self, packets)
+        decode_ivf_packets(self, IvfPacketReader::new(reader, usize::from(header_size)))
     }
 
     /// Decodes an IVF stream packet by packet, keeping every picture that decodes and each
@@ -838,67 +740,11 @@ impl Av1Decoder {
     /// than `MAX_FRAMES_PER_FILE` packets or a timestamp past `i64::MAX` is still the error of
     /// the whole call.
     pub fn decode_ivf_report(&mut self, data: &[u8]) -> Result<DecodeReport> {
-        let IvfPackets {
-            frames, truncation, ..
-        } = parse_ivf_packets(data).map_err(|e| DecodeError::Decode(e.to_string()))?;
-        if frames.len() > MAX_FRAMES_PER_FILE {
-            return Err(DecodeError::Decode(
-                "IVF file contains too many frames".to_string(),
-            ));
-        }
-        let mut packets = Vec::with_capacity(frames.len());
-        for frame in frames {
-            let timestamp = i64::try_from(frame.timestamp).map_err(|_| {
-                DecodeError::Decode("IVF frame timestamp is out of valid range".to_string())
-            })?;
-            packets.push(Ok((frame.data, timestamp)));
-        }
-        let mut report = decode_packets(self, packets.into_iter())?;
-        if let Some(cut) = truncation {
-            // In stream order: after the packets, before the end-of-stream drain.
-            let at = report
-                .failures
-                .iter()
-                .position(|f| f.packet.is_none())
-                .unwrap_or(report.failures.len());
-            report.failures.insert(
-                at,
-                PacketFailure {
-                    packet: Some(cut.packet_index()),
-                    timestamp: None,
-                    error: DecodeError::Decode(cut.to_string()),
-                },
-            );
-        }
-        Ok(report)
-    }
-
-    /// Parse IVF header from data, returning (header_size, frame_count)
-    fn parse_ivf_header(&self, data: &[u8]) -> Result<(usize, usize)> {
-        if data.len() < 32 {
-            return Err(DecodeError::Decode("IVF data too short".to_string()));
-        }
-
-        // Safe header bytes access using get()
-        let header_bytes = data
-            .get(0..32)
-            .ok_or_else(|| DecodeError::Decode("IVF header data incomplete".to_string()))?;
-
-        let header_size_bytes: [u8; 2] = header_bytes
-            .get(6..8)
-            .ok_or_else(|| DecodeError::Decode("IVF header too short for header_size".to_string()))?
-            .try_into()
-            .map_err(|_| DecodeError::Decode("IVF header_size bytes invalid".to_string()))?;
-        let header_size = u16::from_le_bytes(header_size_bytes) as usize;
-
-        let frame_count_bytes: [u8; 4] = header_bytes
-            .get(24..28)
-            .ok_or_else(|| DecodeError::Decode("IVF header too short for frame_count".to_string()))?
-            .try_into()
-            .map_err(|_| DecodeError::Decode("IVF frame_count bytes invalid".to_string()))?;
-        let frame_count = u32::from_le_bytes(frame_count_bytes) as usize;
-
-        Ok((header_size, frame_count))
+        let header_size = bitvue_av1_codec::parse_ivf_header(data)
+            .map_err(|e| DecodeError::Decode(e.to_string()))?
+            .header_size as usize;
+        let packets = data.get(header_size..).unwrap_or_default();
+        decode_ivf_packets(self, IvfPacketReader::new(packets, header_size))
     }
 
     /// Drain remaining buffered frames from the decoder at end-of-stream, once all input data has
@@ -991,6 +837,58 @@ impl PacketDecoder for Av1Decoder {
     fn next_frame(&mut self) -> Result<DecodedFrame> {
         self.get_frame()
     }
+}
+
+/// Decodes the packets `packets` reads (#939): the one IVF path of [`Av1Decoder::decode_ivf_report`]
+/// and of the streaming [`Av1Decoder::decode_from_file`], so both give the same report for the
+/// same bytes however the reads are cut. The packets before a cut are decoded and the cut is
+/// one more failure, at its packet index, without a timestamp (#928). A read error, more than
+/// `MAX_FRAMES_PER_FILE` packets or a timestamp past `i64::MAX` is the error of the whole call.
+fn decode_ivf_packets<D: PacketDecoder, R: std::io::Read>(
+    decoder: &mut D,
+    mut packets: IvfPacketReader<R>,
+) -> Result<DecodeReport> {
+    let mut count = 0usize;
+    let stream = std::iter::from_fn(|| {
+        let frame = match packets.next_packet() {
+            Ok(frame) => frame?,
+            Err(e) => {
+                return Some(Err(DecodeError::Decode(format!(
+                    "Failed to read IVF packet: {e}"
+                ))))
+            }
+        };
+        count += 1;
+        if count > MAX_FRAMES_PER_FILE {
+            return Some(Err(DecodeError::Decode(
+                "IVF file contains too many frames".to_string(),
+            )));
+        }
+        Some(match i64::try_from(frame.timestamp) {
+            Ok(timestamp) => Ok((frame.data, timestamp)),
+            Err(_) => Err(DecodeError::Decode(
+                "IVF frame timestamp is out of valid range".to_string(),
+            )),
+        })
+    });
+    let mut report = decode_packets(decoder, stream)?;
+    if let Some(cut) = packets.into_truncation() {
+        // In stream order: after the packets, before the end-of-stream drain.
+        let at = report
+            .failures
+            .iter()
+            .position(|f| f.packet.is_none())
+            .unwrap_or(report.failures.len());
+        report.failures.insert(
+            at,
+            PacketFailure {
+                packet: Some(cut.packet_index()),
+                timestamp: None,
+                error: DecodeError::Decode(cut.to_string()),
+            },
+        );
+    }
+    Ok(report)
 }
 
 /// Feeds `packets` to `decoder` in order and reads each packet's pictures up to `NoFrame`, then
@@ -1949,7 +1847,7 @@ mod tests {
             .unwrap()
             .decode_ivf_streaming(
                 &mut std::io::BufReader::new(std::io::Cursor::new(corrupt.clone())),
-                corrupt.len(),
+                corrupt[..32].try_into().unwrap(),
             )
             .unwrap();
         for report in [&from_memory, &from_reader] {
@@ -1965,5 +1863,210 @@ mod tests {
 
         let err = Av1Decoder::new().unwrap().decode_all(&corrupt).unwrap_err();
         assert!(err.to_string().contains("packet 3 (ts="), "{err}");
+    }
+
+    /// Takes any packet: an empty one is refused, any other gives one picture with its
+    /// timestamp. Records what it was sent.
+    #[derive(Default)]
+    struct Echo {
+        sent: Vec<(Vec<u8>, i64)>,
+        waiting: Option<i64>,
+    }
+
+    impl PacketDecoder for Echo {
+        fn send_packet(&mut self, data: Vec<u8>, timestamp: i64) -> Result<()> {
+            let empty = data.is_empty();
+            self.sent.push((data, timestamp));
+            if empty {
+                return Err(DecodeError::Decode("empty packet".to_string()));
+            }
+            self.waiting = Some(timestamp);
+            Ok(())
+        }
+
+        fn next_frame(&mut self) -> Result<DecodedFrame> {
+            self.waiting.take().map(picture).ok_or(DecodeError::NoFrame)
+        }
+    }
+
+    /// One byte per read.
+    struct OneByte<'a>(&'a [u8]);
+
+    impl std::io::Read for OneByte<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let Some((&first, rest)) = self.0.split_first() else {
+                return Ok(0);
+            };
+            if buf.is_empty() {
+                return Ok(0);
+            }
+            buf[0] = first;
+            self.0 = rest;
+            Ok(1)
+        }
+    }
+
+    /// An IVF file of `payloads`, packet `i` at timestamp `i + 10`.
+    fn ivf_of(payloads: &[&[u8]]) -> Vec<u8> {
+        let mut data = b"DKIF\0\0\x20\0AV01".to_vec();
+        data.resize(32, 0);
+        for (i, p) in payloads.iter().enumerate() {
+            data.extend((p.len() as u32).to_le_bytes());
+            data.extend((i as u64 + 10).to_le_bytes());
+            data.extend(*p);
+        }
+        data
+    }
+
+    fn echo_report<R: std::io::Read>(reader: R) -> (Result<DecodeReport>, Vec<(Vec<u8>, i64)>) {
+        let mut echo = Echo::default();
+        let report = decode_ivf_packets(&mut echo, IvfPacketReader::new(reader, 32));
+        (report, echo.sent)
+    }
+
+    /// #939: the IVF decode reads the same packets and reports the same cut whether the bytes
+    /// come whole or one per read, at every cut of a file with empty packets in it. An empty
+    /// packet is sent (and refused by this decoder) like any other, it no longer ends the stream
+    /// in silence.
+    #[test]
+    fn the_ivf_decode_does_not_depend_on_how_the_reads_are_split() {
+        let whole = ivf_of(&[b"ab", b"", b"cdefg", b"", b"h"]);
+        for len in 32..=whole.len() {
+            let (slice, slice_sent) = echo_report(&whole[32..len]);
+            let (bytes, bytes_sent) = echo_report(OneByte(&whole[32..len]));
+            let (slice, bytes) = (slice.unwrap(), bytes.unwrap());
+            assert_eq!(failures(&slice), failures(&bytes), "len {len}");
+            assert_eq!(timestamps(&slice.frames), timestamps(&bytes.frames));
+            assert_eq!(slice_sent, bytes_sent, "len {len}");
+        }
+        let (report, sent) = echo_report(OneByte(&whole[32..]));
+        let report = report.unwrap();
+        assert_eq!(
+            sent.iter().map(|(d, t)| (d.len(), *t)).collect::<Vec<_>>(),
+            [(2, 10), (0, 11), (5, 12), (0, 13), (1, 14)]
+        );
+        assert_eq!(timestamps(&report.frames), [10, 12, 14]);
+        assert_eq!(
+            failures(&report),
+            [
+                (Some(1), Some(11), "Decode failed: empty packet".to_string()),
+                (Some(3), Some(13), "Decode failed: empty packet".to_string()),
+            ]
+        );
+        // Cut 3 bytes into packet 2's payload: packets 0 and 1 are sent, the cut is a failure
+        // at packet 2 with no timestamp, before nothing else.
+        let len = 32 + 12 + 2 + 12 + 12 + 3;
+        let (report, sent) = echo_report(OneByte(&whole[32..len]));
+        assert_eq!(sent.len(), 2);
+        assert_eq!(
+            failures(&report.unwrap())[1],
+            (
+                Some(2),
+                None,
+                "Decode failed: IVF packet 2 at byte 58: 3 of 5 payload bytes, packet dropped"
+                    .to_string()
+            )
+        );
+    }
+
+    /// A timestamp past `i64::MAX` and a read error are the error of the whole call, after the
+    /// packets before them were sent.
+    #[test]
+    fn a_bad_timestamp_or_a_read_error_ends_the_ivf_decode() {
+        let mut data = ivf_of(&[b"a", b"b"]);
+        data[32 + 12 + 1 + 4..32 + 12 + 1 + 12].copy_from_slice(&u64::MAX.to_le_bytes());
+        let (report, sent) = echo_report(OneByte(&data[32..]));
+        assert_eq!(
+            report.unwrap_err().to_string(),
+            "Decode failed: IVF frame timestamp is out of valid range"
+        );
+        assert_eq!(sent.len(), 1);
+
+        struct Broken;
+        impl std::io::Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("disk on fire"))
+            }
+        }
+        let data = ivf_of(&[b"a"]);
+        let (report, sent) = echo_report(std::io::Read::chain(&data[32..], Broken));
+        assert_eq!(
+            report.unwrap_err().to_string(),
+            "Decode failed: Failed to read IVF packet: disk on fire"
+        );
+        assert_eq!(sent.len(), 1);
+    }
+
+    /// A cut is reported in stream order: after the packets' failures, before the
+    /// end-of-stream drain's.
+    #[test]
+    fn an_ivf_cut_comes_before_the_drain_failure() {
+        let script = [Scripted {
+            refused: false,
+            steps: vec![Step::Done, Step::Picture, Step::Fail(0)],
+        }];
+        let mut data = ivf_of(&[b"a"]);
+        data.extend([9, 0, 0]);
+        let mut decoder = FakeDecoder::new(&script);
+        let report =
+            decode_ivf_packets(&mut decoder, IvfPacketReader::new(&data[32..], 32)).unwrap();
+        assert_eq!(timestamps(&report.frames), [0]);
+        assert_eq!(
+            failures(&report),
+            [
+                (
+                    Some(1),
+                    None,
+                    "Decode failed: IVF packet 1 at byte 45: 3 of the 12 header bytes, packet \
+                     dropped"
+                        .to_string()
+                ),
+                (None, None, error_of(0).to_string()),
+            ]
+        );
+    }
+
+    /// `MAX_FRAMES_PER_FILE` packets decode; one more is the error of the whole call.
+    #[test]
+    fn more_than_the_packet_limit_ends_the_ivf_decode() {
+        let mut data = Vec::with_capacity(12 * (MAX_FRAMES_PER_FILE + 1));
+        for ts in 0..=MAX_FRAMES_PER_FILE as u64 {
+            data.extend([1, 0, 0, 0]);
+            data.extend(ts.to_le_bytes());
+            data.push(0xAA);
+        }
+        let at_limit = 13 * MAX_FRAMES_PER_FILE;
+        let (report, sent) = echo_report(&data[..at_limit]);
+        assert_eq!(report.unwrap().frames.len(), MAX_FRAMES_PER_FILE);
+        assert_eq!(sent.len(), MAX_FRAMES_PER_FILE);
+        let (report, sent) = echo_report(&data[..]);
+        assert_eq!(
+            report.unwrap_err().to_string(),
+            "Decode failed: IVF file contains too many frames"
+        );
+        assert_eq!(sent.len(), MAX_FRAMES_PER_FILE);
+    }
+
+    /// The report path reads the packets from the header's `header_size` on, as the streaming
+    /// path does after seeking there: 4 bytes of header extension before the key frame packet.
+    #[test]
+    fn both_ivf_paths_start_at_the_header_size() {
+        let key = &clip_packets("av1_aomenc_testsrc2.ivf")[0];
+        let mut data = ivf_of(&[key]);
+        data[6] = 36;
+        data.splice(32..32, [0xEE; 4]);
+        let from_bytes = Av1Decoder::new().unwrap().decode_ivf_report(&data).unwrap();
+        let from_reader = Av1Decoder::new()
+            .unwrap()
+            .decode_ivf_streaming(
+                &mut std::io::BufReader::with_capacity(5, std::io::Cursor::new(data.clone())),
+                data[..32].try_into().unwrap(),
+            )
+            .unwrap();
+        for report in [&from_bytes, &from_reader] {
+            assert!(report.failures.is_empty(), "{:?}", failures(report));
+            assert_eq!(timestamps(&report.frames), [10]);
+        }
+        assert_eq!(from_bytes.frames[0].y_plane, from_reader.frames[0].y_plane);
     }
 }

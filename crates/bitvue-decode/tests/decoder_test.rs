@@ -240,6 +240,105 @@ fn decode_from_file_reports_a_clip_cut_inside_a_frame_as_an_error() {
     }
 }
 
+/// The aomenc clip with a padding OBU of `pad` bytes (header and size field included, 3 to 129)
+/// at the end of packet 0, so every later packet header moves by `pad`.
+fn padded_clip(pad: usize) -> Vec<u8> {
+    let full = ivf("av1_aomenc_testsrc2.ivf");
+    let mut packets = packets(&full);
+    // OBU_PADDING (type 15) with a size field, then `pad - 2` payload bytes.
+    packets[0].extend([15 << 3 | 0b010, (pad - 2) as u8]);
+    packets[0].extend(vec![0xAB; pad - 2]);
+    let mut data = full[..32].to_vec();
+    for (i, p) in packets.iter().enumerate() {
+        data.extend((p.len() as u32).to_le_bytes());
+        data.extend((i as u64).to_le_bytes());
+        data.extend(p);
+    }
+    data
+}
+
+/// #939: `decode_from_file` reads through a 16 KB `BufReader`; a packet header that straddles
+/// the end of its buffer came back as a short read, which was taken for the end of the file, so
+/// the decode stopped there and returned the frames before it as a complete success. Packet 10
+/// of the padded clip starts 5 bytes before byte 16384 (pad 34) or 16416 (pad 66, the buffer
+/// boundary once the reader seeks to the packets): all 12 frames decode, as `decode_all` gives.
+#[test]
+fn decode_from_file_reads_a_packet_header_across_the_read_buffer_boundary() {
+    let dir = TempDir::new_in(".").unwrap();
+    let clean = Av1Decoder::new()
+        .unwrap()
+        .decode_all(&ivf("av1_aomenc_testsrc2.ivf"))
+        .unwrap();
+    for pad in [3, 34, 37, 66, 69] {
+        let data = padded_clip(pad);
+        let path = dir.path().join(format!("pad{pad}.ivf"));
+        std::fs::write(&path, &data).unwrap();
+        let streamed = Av1Decoder::new().unwrap().decode_from_file(&path).unwrap();
+        let in_memory = Av1Decoder::new().unwrap().decode_all(&data).unwrap();
+        assert_eq!(streamed.len(), 12, "pad {pad}");
+        for ((a, b), c) in streamed.iter().zip(&in_memory).zip(&clean) {
+            assert_eq!(a.y_plane, b.y_plane, "pad {pad}");
+            assert_eq!(a.y_plane, c.y_plane, "pad {pad}");
+        }
+    }
+}
+
+/// #939: `decode_from_file` and `decode_all` give the same result for the same bytes: cut at
+/// every byte around each packet header and inside the last packets, a zero-size packet
+/// (FFmpeg's demuxer reads past it; dav1d's `send_data` refuses the empty data, so it is the
+/// failure of that packet instead of a silent end of the stream), and a garbage size.
+#[test]
+fn decode_from_file_and_decode_all_agree_on_cut_and_odd_files() {
+    let full = ivf("av1_aomenc_testsrc2.ivf");
+    let dir = TempDir::new_in(".").unwrap();
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    for cut in (17289 - 13..=17289 + 13).chain([full.len() - 1, 9957 + 3, 32 + 7]) {
+        files.push((format!("cut{cut}"), full[..cut].to_vec()));
+    }
+    let zero = 0u32.to_le_bytes().into_iter().chain(5u64.to_le_bytes());
+    let mut zero_mid = full[..9957].to_vec();
+    zero_mid.extend(zero.clone());
+    zero_mid.extend(&full[9957..]);
+    files.push(("zero_mid".into(), zero_mid));
+    let mut zero_end = full.clone();
+    zero_end.extend(zero);
+    files.push(("zero_end".into(), zero_end));
+    let mut garbage = full.clone();
+    garbage.extend(u32::MAX.to_le_bytes());
+    garbage.extend([0; 8]);
+    files.push(("garbage".into(), garbage));
+    for (name, data) in &files {
+        let path = dir.path().join(format!("{name}.ivf"));
+        std::fs::write(&path, data).unwrap();
+        let streamed = Av1Decoder::new().unwrap().decode_from_file(&path);
+        let in_memory = Av1Decoder::new().unwrap().decode_all(data);
+        let message = |r: &Result<Vec<DecodedFrame>, DecodeError>| match r {
+            Ok(frames) => format!("ok {}", frames.len()),
+            Err(e) => e.to_string(),
+        };
+        assert_eq!(message(&streamed), message(&in_memory), "{name}");
+        // A cut exactly between two packets is a shorter clip; every other file here is reported,
+        // none is a quiet success.
+        if name == "cut17289" {
+            assert_eq!(message(&streamed), "ok 11");
+        } else {
+            assert!(streamed.is_err(), "{name}: {}", message(&streamed));
+        }
+    }
+    let zero_mid = &files.iter().find(|(n, _)| n == "zero_mid").unwrap().1;
+    let report = Av1Decoder::new()
+        .unwrap()
+        .decode_ivf_report(zero_mid)
+        .unwrap();
+    assert_eq!(report.failures.len(), 1);
+    assert_eq!(report.failures[0].packet, Some(2));
+    assert_eq!(
+        report.frames.len(),
+        12,
+        "the packets after the empty one decode"
+    );
+}
+
 /// #843: a packet dav1d refuses is the error of `decode_from_file` and of `decode_all`, naming
 /// the packet; it used to come back `Ok` with the pictures that happened to decode.
 /// `decode_ivf_report` keeps those pictures, the three before the bad packet unchanged.
