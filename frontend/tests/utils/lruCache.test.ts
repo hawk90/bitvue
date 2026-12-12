@@ -163,6 +163,48 @@ describe("LRUCache delete / clear", () => {
     expect(cache.values()).toEqual([5]);
     expect(cache.memoryUsage).toBe(5);
   });
+
+  it("delete gives the entry's memory back (#897)", () => {
+    const { cache, evicted } = memCache(10);
+    cache.set("a", 3);
+    cache.set("b", 4);
+    cache.delete("a");
+    expect(cache.memoryUsage).toBe(4);
+    cache.delete("b");
+    expect(cache.memoryUsage).toBe(0);
+    // the freed memory is usable again: 10 fits without evicting anything
+    cache.set("c", 10);
+    expect(evicted).toEqual([]);
+    // an explicit delete is not an eviction
+    expect(cache.has("c")).toBe(true);
+  });
+
+  it("clear reports every entry to onEvict, least recently used first (#897)", () => {
+    const { cache, evicted } = countCache(10);
+    cache.set("a", 1);
+    cache.set("b", 2);
+    cache.set("c", 3);
+    cache.get("a");
+    cache.clear();
+    expect(evicted).toEqual([
+      ["b", 2],
+      ["c", 3],
+      ["a", 1],
+    ]);
+    expect(cache.size).toBe(0);
+  });
+
+  it("an onEvict that reads the cache during clear sees it already empty", () => {
+    const seen: number[] = [];
+    const cache: LRUCache<string, number> = new LRUCache<string, number>({
+      maxSize: 5,
+      onEvict: () => seen.push(cache.size),
+    });
+    cache.set("a", 1);
+    cache.set("b", 2);
+    cache.clear();
+    expect(seen).toEqual([0, 0]);
+  });
 });
 
 describe("LRUCache memory limit", () => {
@@ -199,6 +241,21 @@ describe("LRUCache memory limit", () => {
     cache.set("b", 0);
     expect(evicted).toEqual([]);
     expect(cache.size).toBe(2);
+  });
+
+  it("re-setting a key with a larger value evicts down to the limit (#897)", () => {
+    const { cache, evicted } = memCache(10);
+    cache.set("a", 3);
+    cache.set("b", 3);
+    cache.set("a", 6); // 9 <= 10: fits
+    expect(evicted).toEqual([]);
+    cache.set("a", 8); // 11 > 10: the least recently used ("b") goes
+    expect(evicted).toEqual(["b"]);
+    expect(cache.memoryUsage).toBe(8);
+    cache.set("a", 50); // larger than the whole limit: "a" itself goes
+    expect(evicted).toEqual(["b", "a"]);
+    expect(cache.memoryUsage).toBe(0);
+    expect(cache.size).toBe(0);
   });
 
   it("re-setting a key with a smaller value lowers the memory used", () => {
@@ -252,6 +309,60 @@ describe("LRUCache property: matches a recency-list model (seeded)", () => {
     }
     expect(evicted.map(([k]) => k)).toEqual(modelEvicted);
     expect(cache.keys().sort()).toEqual([...order].sort());
+  });
+});
+
+describe("LRUCache property: memory accounting matches a model (seeded, #897)", () => {
+  it.each([1, 2, 3, 42, 1337, 9001])("seed %i", (seed) => {
+    const rand = seededRandom(seed);
+    const maxSize = randInt(rand, 1, 6);
+    const maxMemory = randInt(rand, 0, 40);
+    const evicted: string[] = [];
+    const cache = new LRUCache<string, number>({
+      maxSize,
+      maxMemory,
+      sizeEstimator: (v) => v,
+      onEvict: (k) => evicted.push(k),
+    });
+    // model: [key, size] from least to most recent
+    let order: Array<[string, number]> = [];
+    const modelEvicted: string[] = [];
+    const used = () => order.reduce((n, [, v]) => n + v, 0);
+    const evictModel = () => {
+      while (order.length > maxSize) modelEvicted.push(order.shift()![0]);
+      while (used() > maxMemory && order.length > 0)
+        modelEvicted.push(order.shift()![0]);
+    };
+
+    for (let step = 0; step < 400; step++) {
+      const key = `k${randInt(rand, 0, 7)}`;
+      const op = randInt(rand, 0, 4);
+      if (op <= 1) {
+        const v = randInt(rand, 0, 15);
+        order = order.filter(([k]) => k !== key);
+        order.push([key, v]);
+        evictModel();
+        cache.set(key, v);
+      } else if (op === 2) {
+        const hit = order.find(([k]) => k === key);
+        expect(cache.get(key)).toBe(hit?.[1]);
+        if (hit) {
+          order = order.filter(([k]) => k !== key);
+          order.push(hit);
+        }
+      } else if (op === 3) {
+        expect(cache.delete(key)).toBe(order.some(([k]) => k === key));
+        order = order.filter(([k]) => k !== key);
+      } else if (randInt(rand, 0, 20) === 0) {
+        modelEvicted.push(...order.map(([k]) => k));
+        order = [];
+        cache.clear();
+      }
+      expect(cache.memoryUsage).toBe(used());
+      expect(cache.memoryUsage).toBeLessThanOrEqual(maxMemory);
+      expect(cache.size).toBe(order.length);
+    }
+    expect(evicted).toEqual(modelEvicted);
   });
 });
 
@@ -322,5 +433,21 @@ describe("FrameDataCache", () => {
     c.set(0, { frameIndex: 0, width: 1, height: 1 });
     c.clear();
     expect(c.getStats()).toEqual({ size: 0, memoryUsage: 0 });
+  });
+
+  it("clear revokes the blob: thumbnail URLs it held (#897)", () => {
+    const revoke = vi.fn();
+    const original = URL.revokeObjectURL;
+    URL.revokeObjectURL = revoke;
+    const c = createFrameDataCache(10, 100);
+    c.set(0, { frameIndex: 0, width: 1, height: 1, thumbnailUrl: "blob:a" });
+    c.set(1, { frameIndex: 1, width: 1, height: 1, thumbnailUrl: "data:b" });
+    c.set(2, { frameIndex: 2, width: 1, height: 1, thumbnailUrl: "blob:c" });
+    c.clear();
+    expect(revoke.mock.calls.map((x) => x[0]).sort()).toEqual([
+      "blob:a",
+      "blob:c",
+    ]);
+    URL.revokeObjectURL = original;
   });
 });

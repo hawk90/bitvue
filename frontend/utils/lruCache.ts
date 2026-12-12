@@ -76,6 +76,9 @@ export class LRUCache<K, V> {
       existingNode.size = this.estimateSize(value);
       this.addToMemory(existingNode);
       this.moveToHead(existingNode);
+
+      // A larger value can push memory over the limit (#897)
+      this.evictIfNeeded();
     } else {
       // Create new node
       const node: CacheNode<K, V> = {
@@ -103,7 +106,7 @@ export class LRUCache<K, V> {
   }
 
   /**
-   * Delete a key from the cache
+   * Delete a key from the cache. An explicit delete is not an eviction: onEvict is not called.
    */
   delete(key: K): boolean {
     const node = this.cache.get(key);
@@ -111,17 +114,27 @@ export class LRUCache<K, V> {
 
     this.removeNode(node);
     this.cache.delete(key);
+    this.removeFromMemory(node);
     return true;
   }
 
   /**
-   * Clear all entries
+   * Clear all entries. Every entry is passed to onEvict (least recently used first), so an owner
+   * that frees resources there (FrameDataCache revokes blob URLs) frees them on clear too (#897).
+   * The cache is already empty when the callbacks run.
    */
   clear(): void {
+    const dropped: CacheNode<K, V>[] = [];
+    for (let node = this.tail; node; node = node.prev) dropped.push(node);
+
     this.cache.clear();
     this.head = null;
     this.tail = null;
     this.currentMemory = 0;
+
+    if (this.onEvict) {
+      for (const node of dropped) this.onEvict(node.key, node.value);
+    }
   }
 
   /**
