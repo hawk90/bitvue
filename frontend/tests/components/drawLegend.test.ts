@@ -16,19 +16,20 @@ const item = (label: string, color = "#123456") => ({ label, color });
 const SWATCH_W = 16;
 const LABEL_DX = 22; // swatch + gap
 
-function labelRight(c: LegendLayout["cells"][number]) {
-  return c.x + LABEL_DX + measure(c.label);
+function labelRight(c: LegendLayout["cells"][number], scale = 1) {
+  return c.x + (LABEL_DX + measure(c.label)) * scale;
 }
 
 /** Every swatch and label inside the box, the box inside the canvas, no two cells overlapping. */
 function expectSane(l: LegendLayout, width: number, height: number) {
-  const { box, cells } = l;
+  const { box, cells, scale } = l;
+  const eps = 1e-9;
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.y).toBeGreaterThanOrEqual(0);
   for (const c of cells) {
-    expect(c.x).toBeGreaterThanOrEqual(box.x);
-    expect(labelRight(c)).toBeLessThanOrEqual(box.x + box.width);
-    expect(c.y + 12).toBeLessThanOrEqual(box.y + box.height);
+    expect(c.x).toBeGreaterThanOrEqual(box.x - eps);
+    expect(labelRight(c, scale)).toBeLessThanOrEqual(box.x + box.width + eps);
+    expect(c.y + 12 * scale).toBeLessThanOrEqual(box.y + box.height + eps);
   }
   if (box.width <= width) expect(box.x + box.width).toBeLessThanOrEqual(width);
   if (box.height <= height)
@@ -38,7 +39,7 @@ function expectSane(l: LegendLayout, width: number, height: number) {
   for (let i = 0; i < cells.length; i++)
     for (let j = i + 1; j < cells.length; j++)
       if (sameRow(cells[i], cells[j]))
-        expect(labelRight(cells[i])).toBeLessThan(cells[j].x);
+        expect(labelRight(cells[i], scale)).toBeLessThan(cells[j].x);
 }
 
 describe("layoutLegend", () => {
@@ -105,6 +106,51 @@ describe("layoutLegend", () => {
     expect(l.box.x).toBe(0);
     expect(l.box.y).toBe(0);
     for (const c of l.cells) expect(c.x).toBeGreaterThanOrEqual(0);
+  });
+
+  it("a normal canvas draws the legend at full size", () => {
+    expect(layoutLegend(measure, [item("NEWMV")], 320, 240).scale).toBe(1);
+  });
+
+  // Legend taller than a tiny picture: 128x72 with the six F2 prediction labels wrapped one per
+  // row was 113px tall, and the box was pinned at y = 0 and ran past the bottom.
+  it("a 128x72 canvas shrinks the legend so the whole box fits", () => {
+    const labels = ["DC", "SMOOTH", "NEWMV", "NEARESTMV", "NEARMV", "Compound"];
+    const items = labels.map((s) => item(s));
+    const l = layoutLegend(measure, items, 128, 72);
+    expect(l.scale).toBeLessThan(1);
+    expect(l.scale).toBeGreaterThanOrEqual(0.4);
+    expect(l.box.y + l.box.height).toBeLessThanOrEqual(72);
+    expect(l.box.x + l.box.width).toBeLessThanOrEqual(128);
+    // every item kept, in order (a label may be cut with an ellipsis)
+    l.cells.forEach((c, k) => {
+      const kept = c.label.endsWith("…") ? c.label.slice(0, -1) : c.label;
+      expect(labels[k].startsWith(kept)).toBe(true);
+    });
+    expectSane(l, 128, 72);
+  });
+
+  it("the shrink stops at 40%: a 20x20 canvas keeps a readable minimum", () => {
+    const l = layoutLegend(
+      measure,
+      ["NEWMV", "NEARMV", "Compound"].map((s) => item(s)),
+      20,
+      20,
+    );
+    expect(l.scale).toBe(0.4);
+  });
+
+  it("metamorphic: a shorter canvas never gets a larger legend", () => {
+    const items = ["DC", "SMOOTH", "NEWMV", "NEARESTMV", "NEARMV"].map((s) =>
+      item(s),
+    );
+    let prev = Infinity;
+    for (const h of [480, 240, 120, 90, 72, 48, 30]) {
+      const l = layoutLegend(measure, items, 160, h);
+      expect(l.scale).toBeLessThanOrEqual(prev);
+      if (l.scale > 0.4) expect(l.box.y + l.box.height).toBeLessThanOrEqual(h);
+      prev = l.scale;
+    }
   });
 
   it("metamorphic: widening the canvas never adds rows", () => {
@@ -192,6 +238,31 @@ describe("drawLegend", () => {
       root.removeProperty("--text-bright");
       root.removeProperty("--text-tooltip");
     }
+  });
+
+  it("a tiny canvas draws scaled swatches, font and label offsets", () => {
+    const { ctx, rects, texts } = fakeCtx();
+    const fonts: string[] = [];
+    const realFillText = ctx.fillText.bind(ctx);
+    ctx.fillText = (t: string, x: number, y: number) => {
+      fonts.push(ctx.font);
+      realFillText(t, x, y);
+    };
+    drawLegend(
+      ctx,
+      ["DC", "SMOOTH", "NEWMV", "NEARMV"].map((s) => item(s)),
+      128,
+      72,
+    );
+    const box = rects[0];
+    expect(box.y + box.h).toBeLessThanOrEqual(72);
+    const swatch = rects[1];
+    expect(swatch.w).toBeLessThan(SWATCH_W);
+    const scale = swatch.w / SWATCH_W;
+    expect(swatch.h).toBeCloseTo(12 * scale, 10);
+    expect(texts[0].x).toBeCloseTo(swatch.x + LABEL_DX * scale, 10);
+    expect(texts[0].y).toBeCloseTo(swatch.y + 10 * scale, 10);
+    expect(fonts[0]).toBe(`${11 * scale}px sans-serif`);
   });
 
   it("no items draws nothing", () => {
