@@ -104,6 +104,12 @@
   color: var(--text-tooltip);
 }
 
+.av1-features-note {
+  margin: -8px 0 0;
+  font-size: 12px;
+  color: var(--bitvue-fg-secondary);
+}
+
 .av1-features-visualization svg {
   display: block;
 }

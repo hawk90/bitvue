@@ -281,13 +281,18 @@ describe("codec overlay renderers: data present", () => {
       width: W,
       height: H,
       blockSize: 64,
-      blocks: [
-        { x: 0, y: 0, size: 64, direction: 0, strength: 0 },
-        { x: 64, y: 0, size: 64, direction: 3, strength: 100 },
-      ],
       damping: 3,
-      yPrimaryStrength: 4,
-      ySecondaryStrength: 1,
+      cdefBits: 1,
+      strengths: [
+        { yPrimary: 4, ySecondary: 1, uvPrimary: 2, uvSecondary: 0 },
+        { yPrimary: 9, ySecondary: 4, uvPrimary: 0, uvSecondary: 2 },
+      ],
+      blocks: [
+        { x: 0, y: 0, size: 64, cdefIdx: 0, skip: false },
+        { x: 64, y: 0, size: 64, cdefIdx: 1, skip: true },
+      ],
+      blockStatus: "complete",
+      provenance: "verified",
     };
     const lr: Av1LoopRestorationData = {
       width: W,

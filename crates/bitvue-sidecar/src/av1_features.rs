@@ -10,12 +10,20 @@
 //! `parse_frame_header_full` -- see its module doc for why this needs a *sequential* scan from
 //! frame 0 (not a single isolated frame, unlike `frame_analysis::get_frame_analysis`) and for the
 //! documented unsupported case (short reference-frame signaling).
+//!
+//! **CDEF per block (#983).** The frame header gives the strength sets; which one each 64x64 unit
+//! uses (`cdef_idx`) and which 8x8 blocks are skipped come from the frame's decoded coding units,
+//! from the shared analysis session (the same decode `get_frame_analysis` uses). The per-8x8
+//! filter direction and variance are not reported: spec 7.15.2 computes them from the
+//! reconstructed pixels before CDEF, which nothing in bitvue exposes.
 
 use bitvue_av1_codec::advanced_features::{
     extract_cdef_data, extract_film_grain_data, extract_loop_restoration_data,
     extract_super_resolution_data, CdefBlock, CdefData, FilmGrainData, LoopRestorationData,
     RestorationUnit, SuperResolutionData,
 };
+use bitvue_av1_codec::frame_header::FrameHeader;
+use bitvue_av1_codec::overlay_extraction::{frame_provenance, ParsedFrame};
 use serde_json::{json, Value};
 
 /// Fixed AV1 CDEF operating block size -- always 8x8 per spec, not a per-stream/per-frame value,
@@ -43,33 +51,83 @@ pub fn get_av1_features(data: &[u8], frame_index: usize) -> Result<Value, String
     // the slot it shows: #773, #830).
     let header = crate::av1_displayed::displayed_header(&frames, &seq, frame_index)?;
 
-    let cdef = extract_cdef_data(&header);
+    // Only a decode threaded through the earlier frames (`decoded`) counts: a frame without one
+    // would be decoded on its own from the default CDFs, which is wrong for an inter frame.
+    let decoded = header
+        .cdef_damping
+        .enabled
+        .then(|| decoded_frame_of(data, frame_index, &header))
+        .flatten()
+        .filter(|frame| frame.decoded.is_some());
+    let units = decoded
+        .as_ref()
+        .and_then(|frame| frame.decoded.as_ref())
+        .map(|d| std::sync::Arc::clone(&d.units));
+    let cdef = extract_cdef_data(&header, units.as_ref().map(|u| u.as_slice()));
+    let provenance = decoded.as_deref().map(|f| frame_provenance(f).as_str());
     let loop_restoration = extract_loop_restoration_data(&header);
     let film_grain = extract_film_grain_data(&header);
     let super_resolution = extract_super_resolution_data(&header);
 
     Ok(json!({
         "frame_index": frame_index,
-        "cdef": cdef.as_ref().map(cdef_to_json),
+        "cdef": cdef.as_ref().map(|d| cdef_to_json(d, provenance)),
         "loop_restoration": loop_restoration.as_ref().map(loop_restoration_to_json),
         "film_grain": film_grain.as_ref().map(film_grain_to_json),
         "super_resolution": super_resolution.as_ref().map(super_resolution_to_json),
     }))
 }
 
+/// The decoded frame packet `frame_index` shows, when it is the frame `header` describes: the
+/// analysis session answers a packet with its last frame that has tile data (or, for a
+/// `show_existing_frame` packet, the frame it shows), which is `header`'s frame unless the packet
+/// mixes a decoded frame with a `show_existing_frame` header. `None` when it is not the same frame
+/// or the stream could not be analyzed: the blocks are then unknown, not guessed.
+fn decoded_frame_of(
+    data: &[u8],
+    frame_index: usize,
+    header: &FrameHeader,
+) -> Option<std::sync::Arc<ParsedFrame>> {
+    let frame = crate::analysis_session::analyzed_frame(data, frame_index).ok()?;
+    let same = frame.order_hint == header.order_hint
+        && frame.dimensions.width == header.width
+        && frame.dimensions.height == header.height
+        && frame.cdef_enabled
+        && frame.cdef_bits == header.cdef_damping.bits;
+    same.then_some(frame)
+}
 fn cdef_block_to_json(b: &CdefBlock) -> Value {
-    json!({ "x": b.x, "y": b.y, "size": b.size, "direction": b.direction, "strength": b.strength })
+    json!({ "x": b.x, "y": b.y, "size": b.size, "cdef_idx": b.cdef_idx, "skip": b.skip })
 }
 
-fn cdef_to_json(d: &CdefData) -> Value {
+/// How much of the frame `blocks` covers: every 8x8 block (`complete`), some (`partial`: the
+/// decode stopped part-way), or none (`unavailable`: not decoded).
+fn block_status(d: &CdefData) -> &'static str {
+    let all =
+        d.width.div_ceil(CDEF_BLOCK_SIZE) as usize * d.height.div_ceil(CDEF_BLOCK_SIZE) as usize;
+    match d.blocks.len() {
+        0 => "unavailable",
+        n if n == all => "complete",
+        _ => "partial",
+    }
+}
+
+fn cdef_to_json(d: &CdefData, provenance: Option<&str>) -> Value {
     json!({
         "width": d.width,
         "height": d.height,
         "block_size": CDEF_BLOCK_SIZE,
-        "blocks": d.block_strengths.iter().map(cdef_block_to_json).collect::<Vec<_>>(),
         "damping": d.damping,
-        "y_primary_strength": d.y_primary_strength,
-        "y_secondary_strength": d.y_secondary_strength,
+        "cdef_bits": d.cdef_bits,
+        "strengths": d.strengths.iter().map(|s| json!({
+            "y_primary": s.y_primary,
+            "y_secondary": s.y_secondary,
+            "uv_primary": s.uv_primary,
+            "uv_secondary": s.uv_secondary,
+        })).collect::<Vec<_>>(),
+        "blocks": d.blocks.iter().map(cdef_block_to_json).collect::<Vec<_>>(),
+        "block_status": block_status(d),
+        "provenance": provenance,
     })
 }
 
@@ -349,16 +407,30 @@ mod tests {
             assert_eq!(cdef["height"], h.height, "{name}");
             assert_eq!(cdef["block_size"], 8, "{name}");
             assert_eq!(cdef["damping"], h.cdef_damping.damping, "{name}");
-            assert_eq!(
-                cdef["y_primary_strength"], h.cdef_y_primary_strength,
-                "{name}"
-            );
-            assert_eq!(
-                cdef["y_secondary_strength"], h.cdef_y_secondary_strength,
-                "{name}"
-            );
-            let blocks = (h.width.div_ceil(8) * h.height.div_ceil(8)) as usize;
-            assert_eq!(cdef["blocks"].as_array().unwrap().len(), blocks, "{name}");
+            assert_eq!(cdef["cdef_bits"], h.cdef_damping.bits, "{name}");
+            let sets = cdef["strengths"].as_array().unwrap();
+            assert_eq!(sets.len(), 1 << h.cdef_damping.bits, "{name}");
+            for (set, s) in sets.iter().zip(&h.cdef_damping.strengths) {
+                assert_eq!(set["y_primary"], s.y_primary, "{name}");
+                assert_eq!(set["y_secondary"], s.y_secondary, "{name}");
+                assert_eq!(set["uv_primary"], s.uv_primary, "{name}");
+                assert_eq!(set["uv_secondary"], s.uv_secondary, "{name}");
+            }
+            assert_eq!(sets[0]["y_primary"], h.cdef_y_primary_strength, "{name}");
+            let all = (h.width.div_ceil(8) * h.height.div_ceil(8)) as usize;
+            let blocks = cdef["blocks"].as_array().unwrap();
+            match cdef["block_status"].as_str().unwrap() {
+                "complete" => assert_eq!(blocks.len(), all, "{name}"),
+                "partial" => assert!(!blocks.is_empty() && blocks.len() < all, "{name}"),
+                "unavailable" => assert!(blocks.is_empty(), "{name}"),
+                other => panic!("{name}: block_status {other}"),
+            }
+            for b in blocks {
+                let idx = b["cdef_idx"].as_i64().unwrap();
+                assert!((-1..1 << h.cdef_damping.bits).contains(&idx), "{name}: {b}");
+                // A unit without a strength set holds only skipped blocks (spec 5.11.56).
+                assert!(idx >= 0 || b["skip"] == true, "{name}: {b}");
+            }
         } else {
             assert!(cdef.is_null(), "{name}: {cdef}");
         }
@@ -619,16 +691,19 @@ mod tests {
             );
             assert_eq!(v["super_resolution"]["upscaled_width"], 352, "#{index}");
             assert_eq!(v["cdef"]["damping"], damping, "#{index}");
-            assert_eq!(v["cdef"]["y_primary_strength"], pri, "#{index}");
-            assert_eq!(v["cdef"]["y_secondary_strength"], sec, "#{index}");
+            assert_eq!(v["cdef"]["strengths"][0]["y_primary"], pri, "#{index}");
+            assert_eq!(v["cdef"]["strengths"][0]["y_secondary"], sec, "#{index}");
             assert_eq!(v["loop_restoration"]["y_type"], lr, "#{index}");
             assert_eq!(v["loop_restoration"]["width"], width, "#{index}");
         }
         // Spot checks from the same replay on two more clips (194x72 #4: the only shown frame
         // of that clip with a primary strength; aomenc #2: luma restoration NONE, chroma not).
-        assert_eq!(features(W194X72, 4)["cdef"]["y_primary_strength"], 11);
+        assert_eq!(
+            features(W194X72, 4)["cdef"]["strengths"][0]["y_primary"],
+            11
+        );
         assert_eq!(features(AOMENC, 2)["loop_restoration"]["y_type"], 0);
-        assert_eq!(features(AOMENC, 8)["cdef"]["y_primary_strength"], 1);
+        assert_eq!(features(AOMENC, 8)["cdef"]["strengths"][0]["y_primary"], 1);
     }
 
     /// Equivalence class: a `show_existing_frame` of slot 0 or 7 (the index's range ends)
@@ -795,14 +870,15 @@ mod tests {
     }
 
     /// Metamorphic + boundary: the CDEF blocks tile the frame exactly in 8x8 steps, row-major,
-    /// with the frame-level strength and direction 0 -- on 194x72 (width not a multiple of 8,
-    /// so the last column starts at 192), 320x240 and 352x288 (`globalmotion`, the clip whose
-    /// `y_primary_strength` is not 0, so a block strength stuck at 0 is caught).
+    /// on 194x72 (width not a multiple of 8, so the last column starts at 192), 320x240 and
+    /// 352x288; each block carries only its position, `cdef_idx` and `skip` -- no direction or
+    /// per-block strength, which were placeholders (#983).
     #[test]
     fn metamorphic_cdef_blocks_tile_the_frame_row_major() {
-        assert_ne!(features(GLOBALMOTION, 0)["cdef"]["y_primary_strength"], 0);
         for data in [W194X72, AV1_IVF_FIXTURE, GLOBALMOTION] {
             let cdef = features(data, 0)["cdef"].clone();
+            assert_eq!(cdef["block_status"], "complete");
+            assert_eq!(cdef["provenance"], "verified");
             let (w, h) = (
                 cdef["width"].as_u64().unwrap(),
                 cdef["height"].as_u64().unwrap(),
@@ -815,9 +891,8 @@ mod tests {
                 assert_eq!(b["x"], (i % cols) * 8);
                 assert_eq!(b["y"], (i / cols) * 8);
                 assert_eq!(b["size"], 8);
-                assert_eq!(b["direction"], 0);
-                assert_eq!(b["strength"], cdef["y_primary_strength"]);
-                assert_eq!(b.as_object().unwrap().len(), 5);
+                let keys: Vec<&String> = b.as_object().unwrap().keys().collect();
+                assert_eq!(keys, ["cdef_idx", "size", "skip", "x", "y"]);
             }
             assert_eq!(blocks.last().unwrap()["x"], (cols - 1) * 8);
         }
@@ -829,6 +904,130 @@ mod tests {
                 .unwrap()["x"],
             192
         );
+    }
+
+    /// The blocks as the `cdef_oracle_test` print: one `R` line per row, each block its
+    /// `cdef_idx` with an `s` suffix when skipped.
+    fn cdef_rows(cdef: &Value) -> String {
+        let cols = cdef["width"].as_u64().unwrap().div_ceil(8) as usize;
+        let blocks = cdef["blocks"].as_array().unwrap();
+        blocks
+            .chunks(cols)
+            .map(|row| {
+                let cells: String = row
+                    .iter()
+                    .map(|b| {
+                        let skip = if b["skip"] == true { "s" } else { "" };
+                        format!(" {}{skip}", b["cdef_idx"])
+                    })
+                    .collect();
+                format!("R{cells}\n")
+            })
+            .collect()
+    }
+
+    fn fnv(text: &str) -> u64 {
+        text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+        })
+    }
+
+    /// Oracle (#983): packet 1 of the aomenc clip shows order hint 1, decoded fourth (after three
+    /// hidden frames). An instrumented dav1d 1.5.5 (`bitvue-av1-codec`'s `cdef_oracle_test`
+    /// module doc) printed that frame's 1,200 blocks: 57 filtered, 1,143 skipped, 848 of those in
+    /// 64x64 units without a strength set. The FNV-1a digest of its rows is pinned; the counts
+    /// are checked from the payload.
+    #[test]
+    fn oracle_aomenc_packet_1_blocks_match_dav1d() {
+        let cdef = features(AOMENC, 1)["cdef"].clone();
+        assert_eq!(cdef["block_status"], "complete");
+        assert_eq!(cdef["provenance"], "verified");
+        assert_eq!(cdef["cdef_bits"], 0);
+        assert_eq!(cdef["strengths"].as_array().unwrap().len(), 1);
+        assert_eq!(fnv(&cdef_rows(&cdef)), 716084959424671298);
+        let blocks = cdef["blocks"].as_array().unwrap();
+        let count = |f: &dyn Fn(&Value) -> bool| blocks.iter().filter(|b| f(b)).count();
+        assert_eq!(count(&|b| b["skip"] == false && b["cdef_idx"] != -1), 57);
+        assert_eq!(count(&|b| b["skip"] == true), 1143);
+        assert_eq!(count(&|b| b["cdef_idx"] == -1), 848);
+    }
+
+    /// Oracle: `globalmotion` packet 16 is a `cdef_bits = 2` frame whose blocks use all four
+    /// strength sets. The dav1d print of that frame: filtered blocks per set 82 / 116 / 161 / 51,
+    /// skipped 710 more in units with a set, 464 in units without.
+    #[test]
+    fn a_two_bit_frame_uses_its_four_sets_like_dav1d() {
+        let cdef = features(GLOBALMOTION, 16)["cdef"].clone();
+        assert_eq!(cdef["cdef_bits"], 2);
+        assert_eq!(cdef["strengths"].as_array().unwrap().len(), 4);
+        assert_eq!(cdef["block_status"], "complete");
+        let blocks = cdef["blocks"].as_array().unwrap();
+        let filtered = |idx: i64| {
+            blocks
+                .iter()
+                .filter(|b| b["cdef_idx"] == idx && b["skip"] == false)
+                .count()
+        };
+        assert_eq!(
+            [filtered(0), filtered(1), filtered(2), filtered(3)],
+            [82, 116, 161, 51]
+        );
+        let skipped_with_set = blocks
+            .iter()
+            .filter(|b| b["cdef_idx"] != -1 && b["skip"] == true)
+            .count();
+        assert_eq!(skipped_with_set, 174 + 76 + 319 + 141);
+        assert_eq!(blocks.iter().filter(|b| b["cdef_idx"] == -1).count(), 464);
+    }
+
+    /// Error injection: a damaged inter frame decodes part-way. The blocks the decode reached
+    /// are sent and match the undamaged clip's where both stop at the same superblock; the rest
+    /// are missing, not reported unfiltered.
+    #[test]
+    fn a_partly_decoded_frame_sends_only_the_blocks_it_reached() {
+        let corrupted = crate::test_support::stream_with_a_corrupted_inter_frame();
+        let cdef = features(&corrupted, 2)["cdef"].clone();
+        assert_eq!(cdef["provenance"], "unverified");
+        assert_eq!(cdef["block_status"], "partial");
+        let all = (cdef["width"].as_u64().unwrap().div_ceil(8)
+            * cdef["height"].as_u64().unwrap().div_ceil(8)) as usize;
+        let n = cdef["blocks"].as_array().unwrap().len();
+        assert!(n > 0 && n < all, "{n} of {all}");
+        // Frame-level values come from the header, which the damage did not touch.
+        let clean = features(AV1_IVF_FIXTURE, 2)["cdef"].clone();
+        for key in ["damping", "cdef_bits", "strengths", "width", "height"] {
+            assert_eq!(cdef[key], clean[key], "{key}");
+        }
+    }
+
+    /// Boundary: CDEF off (intra block copy key frame, lossless clip) gives no CDEF section at
+    /// all, so no blocks either way.
+    #[test]
+    fn frames_without_cdef_params_have_no_cdef_section() {
+        assert!(features(AOMENC, 0)["cdef"].is_null());
+        assert!(features(LOSSLESS_TILED, 0)["cdef"].is_null());
+        assert!(!features(AOMENC, 1)["cdef"].is_null());
+    }
+
+    /// A packet whose decoded frame is not the one it shows (a frame followed by a
+    /// `show_existing_frame` of the key frame): the header is the shown key frame's, the analysis
+    /// session's frame is the decoded one, so the blocks are unknown -- sent as unavailable,
+    /// never another frame's.
+    #[test]
+    fn blocks_of_a_frame_other_than_the_shown_one_are_not_sent() {
+        let all = packets(FILMGRAIN);
+        let mut mixed = all[1].data.clone();
+        mixed.extend_from_slice(&crate::test_support::show_existing_packet(0)[2..]);
+        let stream = crate::test_support::ivf_of_chunks(&[&all[0].data, &mixed]);
+        let v = features(&stream, 1);
+        let key = features(FILMGRAIN, 0);
+        assert_eq!(v["cdef"]["strengths"], key["cdef"]["strengths"]);
+        assert_eq!(v["cdef"]["block_status"], "unavailable");
+        assert!(v["cdef"]["blocks"].as_array().unwrap().is_empty());
+        assert!(v["cdef"]["provenance"].is_null());
+        // The same packet without the trailing header shows its own frame, with its blocks.
+        let plain = crate::test_support::ivf_of_chunks(&[&all[0].data, &all[1].data]);
+        assert_eq!(features(&plain, 1)["cdef"]["block_status"], "complete");
     }
 
     /// Metamorphic: the restoration units tile the frame in `unit_size` steps and each carries
@@ -1009,8 +1208,9 @@ mod tests {
         }
 
         /// Property (error injection): any truncation or single-byte corruption of a real clip
-        /// returns Ok or Err, never panics; an Ok answer keeps the CDEF grid consistent with
-        /// its own width and height.
+        /// returns Ok or Err, never panics; an Ok answer keeps the CDEF blocks consistent with
+        /// its own width and height: inside the frame, on the 8x8 grid, all of it exactly when
+        /// `block_status` says `complete`, none when `unavailable`.
         #[test]
         fn proptest_truncated_or_corrupted_clips_never_panic(
             cut in 0usize..=PALETTE_114X136.len(),
@@ -1028,10 +1228,21 @@ mod tests {
                 if !cdef.is_null() {
                     let w = cdef["width"].as_u64().unwrap();
                     let h = cdef["height"].as_u64().unwrap();
-                    proptest::prop_assert_eq!(
-                        cdef["blocks"].as_array().unwrap().len() as u64,
-                        w.div_ceil(8) * h.div_ceil(8)
-                    );
+                    let blocks = cdef["blocks"].as_array().unwrap();
+                    let all = w.div_ceil(8) * h.div_ceil(8);
+                    let n = blocks.len() as u64;
+                    match cdef["block_status"].as_str().unwrap() {
+                        "complete" => proptest::prop_assert_eq!(n, all),
+                        "partial" => proptest::prop_assert!(n > 0 && n < all),
+                        status => {
+                            proptest::prop_assert_eq!(status, "unavailable");
+                            proptest::prop_assert_eq!(n, 0);
+                        }
+                    }
+                    for b in blocks {
+                        let (x, y) = (b["x"].as_u64().unwrap(), b["y"].as_u64().unwrap());
+                        proptest::prop_assert!(x < w && y < h && x % 8 == 0 && y % 8 == 0);
+                    }
                 }
             }
         }
@@ -1076,8 +1287,20 @@ mod tests {
             }
             return;
         }
+        if ty.starts_with('"') {
+            let allowed: Vec<&str> = ty.split(" | ").map(|v| v.trim_matches('"')).collect();
+            let text = value
+                .as_str()
+                .unwrap_or_else(|| panic!("{path}: not a string"));
+            assert!(allowed.contains(&text), "{path}: {text} not in {ty}");
+            return;
+        }
         match ty {
-            "number" => assert!(value.is_u64(), "{path}: {value} is not a number"),
+            "number" => assert!(
+                value.is_u64() || value.is_i64(),
+                "{path}: {value} is not a number"
+            ),
+            "string" => assert!(value.is_string(), "{path}: {value} is not a string"),
             "boolean" => assert!(value.is_boolean(), "{path}: {value} is not a boolean"),
             interface => {
                 let object = value

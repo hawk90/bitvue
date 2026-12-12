@@ -38,36 +38,38 @@ const WIDTH = 480;
 const HEIGHT = 270;
 const BLOCK_SIZE = 60;
 
-function buildCdef(strengthAt: (r: number, c: number) => number) {
+// Each block: its 64x64 unit's strength set (`cdefIdx`, -1 = none) and whether it is skipped.
+function buildCdef(stateAt: (r: number, c: number) => { cdefIdx: number; skip: boolean }) {
   const cols = Math.ceil(WIDTH / BLOCK_SIZE);
   const rows = Math.ceil(HEIGHT / BLOCK_SIZE);
   const blocks = [];
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      blocks.push({
-        x: c * BLOCK_SIZE,
-        y: r * BLOCK_SIZE,
-        size: BLOCK_SIZE,
-        direction: (r * cols + c) % 8,
-        strength: strengthAt(r, c),
-      });
+      blocks.push({ x: c * BLOCK_SIZE, y: r * BLOCK_SIZE, size: BLOCK_SIZE, ...stateAt(r, c) });
     }
   }
   return {
     width: WIDTH,
     height: HEIGHT,
     blockSize: BLOCK_SIZE,
-    blocks,
     damping: 4,
-    yPrimaryStrength: 6,
-    ySecondaryStrength: 2,
+    cdefBits: 2,
+    strengths: [
+      { yPrimary: 6, ySecondary: 2, uvPrimary: 3, uvSecondary: 1 },
+      { yPrimary: 2, ySecondary: 0, uvPrimary: 0, uvSecondary: 0 },
+      { yPrimary: 12, ySecondary: 4, uvPrimary: 8, uvSecondary: 2 },
+      { yPrimary: 0, ySecondary: 1, uvPrimary: 0, uvSecondary: 1 },
+    ],
+    blocks,
+    blockStatus: "complete",
+    provenance: "verified",
   };
 }
 
 const frame: any = { frame_index: 30, frame_type: "P", size: 61204 };
 
 export const StrongFiltering = () => {
-  const cdef = buildCdef((r, c) => 30 + ((r * 37 + c * 53) % 200));
+  const cdef = buildCdef((r, c) => ({ cdefIdx: (r * 37 + c * 53) % 4, skip: false }));
   return (
     <div style={previewBg}>
       <CanvasStage
@@ -80,7 +82,10 @@ export const StrongFiltering = () => {
 };
 
 export const MostlyUnfiltered = () => {
-  const cdef = buildCdef((r, c) => ((r + c) % 5 === 0 ? 90 : 0));
+  const cdef = buildCdef((r, c) => ({
+    cdefIdx: (r + c) % 5 === 0 ? 1 : -1,
+    skip: (r + c) % 5 !== 0,
+  }));
   return (
     <div style={previewBg}>
       <CanvasStage
