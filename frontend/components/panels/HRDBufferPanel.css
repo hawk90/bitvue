@@ -71,7 +71,7 @@
   min-height: 140px;
   position: relative;
   background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-default);
   border-radius: 4px;
   overflow: hidden;
 }
@@ -87,7 +87,7 @@
   top: 10px;
   right: 10px;
   background: var(--bg-tertiary);
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-default);
   border-radius: 4px;
   padding: 8px 12px;
   font-size: 11px;

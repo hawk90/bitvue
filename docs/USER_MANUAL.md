@@ -196,7 +196,7 @@ Open a second stream with `File` > `Open dependent bitstream...`. The window cha
 
 | Part | Content |
 |---|---|
-| Toolbar | `unlink` / `Sync` (follow the other stream), `Offset` with `-`, `+` and `Reset`, a match badge (`PtsExact High`), the layout switch `Side-by-Side` / `Split`, the `Show Diff` checkbox, `Temperature`, `Find First Diff`, `Export Diff Bundle` |
+| Toolbar | `unlink` / `Sync` (follow the other stream; outlined red while sync is off), `Offset` with `-`, `+` and `Reset`, a match badge (`PtsExact High`), the layout switch `Side-by-Side` / `Split`, the `Show Diff` checkbox, `Temperature`, `Find First Diff`, `Export Diff Bundle`. Buttons have outlines and a line separates the toolbar from the stream panels (these were missing while the stylesheet named undefined colour variables, #713); at 1280x800 the toolbar fits on one line |
 | Stream panels | `Stream A` and `Stream B`, each with its size and frame count (`320x240 • 12 frames`), its own navigation buttons and frame box, and a badge with the frame number, type and size (`A: 0 / 12`, `I`, `3.7 KB`; 0-based like every other panel) |
 | Diff panel | `Temperature Map (real diff heatmap)` with `min`/`max` and a `Low` to `High` scale. Identical streams give `min: 0.0  max: 0.0` |
 | Bottom line | `Gap: 0 frames`, `Offset: 0` and a confidence badge (`High`); an `EXACT` badge when the two streams match exactly |

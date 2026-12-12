@@ -60,7 +60,7 @@ function StreamPlayer({
           case AlignmentQuality.Gap:
             return "var(--color-error)";
           default:
-            return "var(--color-text-secondary)";
+            return "var(--text-secondary)";
         }
       },
     [],

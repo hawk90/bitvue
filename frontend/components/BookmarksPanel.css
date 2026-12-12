@@ -7,8 +7,8 @@
   flex-direction: column;
   height: 100%;
   overflow: hidden;
-  background: var(--vscode-sidebar-background);
-  color: var(--vscode-foreground);
+  background: var(--bg-panel);
+  color: var(--text-primary);
   font-size: 12px;
 }
 
@@ -17,7 +17,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 8px 12px;
-  border-bottom: 1px solid var(--vscode-sideBar-border);
+  border-bottom: 1px solid var(--border-default);
 }
 
 .bookmarks-panel .panel-header h3 {
@@ -26,21 +26,21 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.5px;
-  color: var(--vscode-foreground);
+  color: var(--text-primary);
 }
 
 .add-bookmark-btn {
-  background: var(--vscode-button-secondaryBackground);
-  border: 1px solid var(--vscode-button-secondaryBorder);
+  background: var(--bg-button);
+  border: 1px solid var(--border-default);
   border-radius: 3px;
   padding: 4px 8px;
-  color: var(--vscode-button-secondaryForeground);
+  color: var(--text-primary);
   cursor: pointer;
   transition: all 0.15s ease;
 }
 
 .add-bookmark-btn:hover:not(:disabled) {
-  background: var(--vscode-button-secondaryHoverBackground);
+  background: var(--bg-button-hover);
 }
 
 .add-bookmark-btn:disabled {
@@ -68,12 +68,12 @@
 }
 
 .bookmarks-panel .panel-content::-webkit-scrollbar-thumb {
-  background: var(--vscode-scrollbarSlider-background);
+  background: var(--scrollbar-thumb);
   border-radius: 4px;
 }
 
 .bookmarks-panel .panel-content::-webkit-scrollbar-thumb:hover {
-  background: var(--vscode-scrollbarSlider-hoverBackground);
+  background: var(--scrollbar-thumb-hover);
 }
 
 .empty-state {
@@ -82,7 +82,7 @@
   align-items: center;
   justify-content: center;
   height: 100%;
-  color: var(--vscode-descriptionForeground);
+  color: var(--text-secondary);
   opacity: 0.7;
   text-align: center;
   padding: 20px;
@@ -114,14 +114,14 @@
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
-  background: var(--vscode-editor-background);
-  border: 1px solid var(--vscode-widget-border);
+  background: var(--bg-app);
+  border: 1px solid var(--border-default);
   border-radius: 4px;
   transition: all 0.15s ease;
 }
 
 .bookmark-item:hover {
-  background: var(--vscode-list-hoverBackground);
+  background: var(--bg-hover);
 }
 
 .bookmark-item.editing {
@@ -141,16 +141,16 @@
   font-family: "SF Mono", "Monaco", "Consolas", monospace;
   font-size: 12px;
   font-weight: 600;
-  color: var(--vscode-textLink-foreground);
+  color: var(--text-link);
   padding: 2px 6px;
-  background: var(--vscode-button-secondaryBackground);
+  background: var(--bg-button);
   border-radius: 3px;
 }
 
 .bookmark-desc {
   flex: 1;
   font-size: 11px;
-  color: var(--vscode-foreground);
+  color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -164,7 +164,7 @@
   cursor: pointer;
   opacity: 0.6;
   transition: opacity 0.15s ease;
-  color: var(--vscode-foreground);
+  color: var(--text-primary);
 }
 
 .bookmark-edit-btn:hover,
@@ -179,9 +179,9 @@
 
 .bookmark-edit-input {
   flex: 1;
-  background: var(--vscode-input-background);
-  border: 1px solid var(--vscode-inputBorder);
-  color: var(--vscode-foreground);
+  background: var(--bg-input);
+  border: 1px solid var(--border-default);
+  color: var(--text-primary);
   font-size: 11px;
   padding: 4px 8px;
   border-radius: 2px;
@@ -189,7 +189,7 @@
 }
 
 .bookmark-edit-input:focus {
-  border-color: var(--vscode-focusBorder);
+  border-color: var(--border-focus);
 }
 
 .panel-footer {
@@ -197,11 +197,11 @@
   align-items: center;
   justify-content: center;
   padding: 6px 12px;
-  border-top: 1px solid var(--vscode-sideBar-border);
+  border-top: 1px solid var(--border-default);
 }
 
 .bookmarks-count {
   font-size: 9px;
-  color: var(--vscode-descriptionForeground);
+  color: var(--text-secondary);
   font-weight: 500;
 }

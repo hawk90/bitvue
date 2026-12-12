@@ -164,6 +164,9 @@
   --text-bright: #fff;
   --text-inverse: #000;
 
+  /* Text on --bg-tooltip, which is dark in both themes */
+  --text-tooltip: rgb(255 255 255 / 90%);
+
   /* Link colors */
   --text-link: #75beff;
   --text-link-hover: #9dcdff;

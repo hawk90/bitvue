@@ -31,7 +31,7 @@
 
 .skeleton-text {
   height: 1em;
-  margin-bottom: var(--space-sm);
+  margin-bottom: var(--space-2);
   border-radius: var(--radius-xs);
 }
 
@@ -309,7 +309,7 @@
 .tooltip {
   position: absolute;
   z-index: var(--z-tooltip);
-  padding: var(--space-xs) var(--space-sm);
+  padding: var(--space-1) var(--space-2);
   background: var(--bg-tooltip);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -342,14 +342,14 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: var(--space-xl);
+  padding: var(--space-6);
   text-align: center;
   color: var(--text-secondary);
 }
 
 .empty-state-icon {
   font-size: 48px;
-  margin-bottom: var(--space-md);
+  margin-bottom: var(--space-3);
   opacity: 0.4;
 }
 
@@ -357,19 +357,19 @@
   font-size: var(--font-size-lg);
   font-weight: var(--font-weight-semibold);
   color: var(--text-primary);
-  margin-bottom: var(--space-sm);
+  margin-bottom: var(--space-2);
 }
 
 .empty-state-description {
   font-size: var(--font-size-base);
   line-height: var(--line-height-normal);
   max-width: 300px;
-  margin-bottom: var(--space-md);
+  margin-bottom: var(--space-3);
   opacity: 0.8;
 }
 
 .empty-state-action {
-  margin-top: var(--space-sm);
+  margin-top: var(--space-2);
 }
 
 /* ═════════════════════════════════════════════════════════════════════════
@@ -458,7 +458,7 @@
   left: 0;
   background: var(--accent);
   color: white;
-  padding: var(--space-sm) var(--space-md);
+  padding: var(--space-2) var(--space-3);
   z-index: 9999;
   transition: top var(--transition-fast) var(--ease-default);
 }
