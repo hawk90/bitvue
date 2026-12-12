@@ -1,462 +1,328 @@
-#![allow(hidden_glob_reexports)]
-#![allow(unreachable_code)]
-#![allow(non_camel_case_types)]
-#![allow(unused_assignments)]
-#![allow(unused_parens)]
-#![allow(unused_imports)]
-//! Comprehensive edge case tests for container formats (MP4, MKV)
+//! Edge cases of MP4 and Matroska files, each on a synthesized file through the public API.
 //!
-//! This test suite covers critical edge cases for container format parsing
-//! that were identified as missing in the edge case analysis report.
+//! This file used to hold 34 `#[ignore]`d placeholders with empty or commented-out bodies. The
+//! ones about what this crate parses are real tests below (the giant/zero box sizes, nesting and
+//! fragment cases are in `container_branch_gaps_test.rs`). Dropped: endianness checks that only
+//! tested `u32::from_be_bytes`, path/permission/symlink checks (this crate opens no file except in
+//! `container::detect_*`, tested at the end), and Matroska lacing/SeekHead/Cues cases (not parsed).
 
-#![allow(dead_code)]
-#![allow(unused_variables)]
-#![allow(unused_mut)]
-#![allow(unused_comparisons)]
-#![allow(unused_doc_comments)]
+mod common;
 
-// Note: This is a template file showing what tests SHOULD be added
-// Actual implementation would require the parser modules to be imported
-// and adapted to the actual API
+use bitvue_formats::container::{self, ContainerFormat};
+use bitvue_formats::{mkv, mp4};
+use common::*;
 
-#[cfg(test)]
-mod mp4_edge_cases {
-    // These tests would require the MP4 parser module
-    // For now, they serve as documentation of what should be tested
+// ---------------------------------------------------------------------------------------------
+// MP4
+// ---------------------------------------------------------------------------------------------
 
-    #[test]
-    #[ignore = "MP4 parser module needed"]
-    fn test_mp4_atom_size_overflow() {
-        // Atom claims 4GB but file is only 1KB
-        // Expected: Should reject or handle gracefully
-        // Impact: HIGH - Could cause memory allocation issues
-    }
+/// A box whose size is exactly the rest of the file parses; one byte more is an error.
+#[test]
+fn mp4_box_size_exactly_the_file_size() {
+    let ftyp = bx(b"ftyp", b"isom\0\0\0\0mp41");
+    assert_eq!(
+        mp4::parse_mp4(&ftyp).unwrap().brand.as_deref(),
+        Some("isom")
+    );
+    let mut over = ftyp.clone();
+    over[3] += 1;
+    assert!(mp4::parse_mp4(&over)
+        .unwrap_err()
+        .to_string()
+        .contains("beyond file"));
+}
 
-    #[test]
-    #[ignore = "MP4 parser module needed"]
-    fn test_mp4_atom_size_exactly_file_size() {
-        // Atom size equals remaining file size
-        // Expected: Should parse correctly
-        // Impact: MEDIUM - Boundary condition
-    }
+/// No `stsd`: the samples have no codec, so no extractor accepts them.
+#[test]
+fn mp4_without_sample_description() {
+    let file = movie_with_stbl(&[stsz(&[4]), stco(&[0]), stsc(&[(1, 1)])]);
+    assert_eq!(mp4::parse_mp4(&file).unwrap().codec, None);
+    let err = mp4::extract_av1_samples(&file).unwrap_err().to_string();
+    assert!(err.contains("No codec information"), "{err}");
+}
 
-    #[test]
-    #[ignore = "MP4 parser module needed"]
-    fn test_mp4_deeply_nested_atoms() {
-        // Create atoms nested 100 levels deep
-        // Expected: Should enforce MAX_RECURSION_DEPTH
-        // Impact: HIGH - Stack overflow risk
-    }
+/// `stsd` with two entries: the first names the codec. With zero entries there is none.
+#[test]
+fn mp4_sample_description_entry_counts() {
+    let mut p = be32(&[2, 16]);
+    p.extend_from_slice(b"av01");
+    p.extend_from_slice(&[0; 4]);
+    p.extend_from_slice(&be32(&[16]));
+    p.extend_from_slice(b"avc1");
+    p.extend_from_slice(&[0; 4]);
+    let two = movie_with_stbl(&[full(b"stsd", 0, &p)]);
+    assert_eq!(mp4::parse_mp4(&two).unwrap().codec.as_deref(), Some("av01"));
 
-    #[test]
-    #[ignore = "MP4 parser module needed"]
-    fn test_mp4_atom_with_zero_size() {
-        // Atom with size field = 0 (extends to EOF)
-        // Expected: Should handle correctly
-        // Impact: MEDIUM - Common edge case
-    }
+    let none = movie_with_stbl(&[full(b"stsd", 0, &be32(&[0]))]);
+    assert_eq!(mp4::parse_mp4(&none).unwrap().codec, None);
+}
 
-    #[test]
-    #[ignore = "MP4 parser module needed"]
-    fn test_mp4_fragmented_mp4_missing_sidx() {
-        // Fragmented MP4 without sidx atom
-        // Expected: Should handle gracefully
-        // Impact: HIGH - Common in streaming
-    }
+/// A chunk offset of `u32::MAX` parses, and extraction refuses the sample beyond the file.
+#[test]
+fn mp4_chunk_offset_at_u32_max() {
+    let file = movie_with_stbl(&[
+        stsd(b"av01"),
+        stsz(&[4]),
+        stco(&[u32::MAX]),
+        stsc(&[(1, 1)]),
+    ]);
+    assert_eq!(
+        mp4::parse_mp4(&file).unwrap().sample_offsets,
+        [u32::MAX as u64]
+    );
+    let err = mp4::extract_av1_samples(&file).unwrap_err().to_string();
+    assert!(err.contains("exceeds file size"), "{err}");
+}
 
-    #[test]
-    #[ignore = "MP4 parser module needed"]
-    fn test_mp4_edit_list_empty() {
-        // Edit list atom with no entries
-        // Expected: Should handle empty elst
-        // Impact: LOW - Edge case
-    }
+/// Timescale 0 is stored as is (no division happens while parsing).
+#[test]
+fn mp4_timescale_zero() {
+    let mdhd = full(b"mdhd", 0, &be32(&[0, 0, 0, 0]));
+    let file = bx(b"moov", &bx(b"trak", &bx(b"mdia", &mdhd)));
+    assert_eq!(mp4::parse_mp4(&file).unwrap().timescale, 0);
+    // version 1: 64-bit times, then the timescale
+    let mut p = vec![0; 16];
+    p.extend_from_slice(&be32(&[90_000, 0]));
+    let file = bx(b"moov", &bx(b"trak", &bx(b"mdia", &full(b"mdhd", 1, &p))));
+    assert_eq!(mp4::parse_mp4(&file).unwrap().timescale, 90_000);
+}
 
-    #[test]
-    #[ignore = "MP4 parser module needed"]
-    fn test_mp4_edit_list_negative_duration() {
-        // Edit list with negative segment duration
-        // Expected: Should reject or handle
-        // Impact: MEDIUM - Invalid data
-    }
+/// Sample durations of `u32::MAX` add up in 64 bits: no wrap in the timestamps.
+#[test]
+fn mp4_maximum_sample_durations() {
+    let stts = full(b"stts", 0, &be32(&[1, 3, u32::MAX]));
+    let info = mp4::parse_mp4(&movie_with_stbl(&[stts])).unwrap();
+    let d = u32::MAX as u64;
+    assert_eq!(info.timestamps, [0, d, 2 * d]);
+    assert_eq!(info.presentation_timestamps, info.timestamps);
+}
 
-    #[test]
-    #[ignore = "MP4 parser module needed"]
-    fn test_mp4_sample_description_missing() {
-        // stsd atom with no sample entries
-        // Expected: Should reject
-        // Impact: HIGH - Missing critical data
-    }
+/// Composition offsets move PTS both ways, and a negative one below DTS 0 saturates at 0.
+#[test]
+fn mp4_composition_offsets_saturate_at_zero() {
+    let stts = full(b"stts", 0, &be32(&[1, 3, 100]));
+    let ctts = full(
+        b"ctts",
+        1,
+        &be32(&[3, 1, 200, 1, (-50i32) as u32, 1, (-500i32) as u32]),
+    );
+    let info = mp4::parse_mp4(&movie_with_stbl(&[stts, ctts])).unwrap();
+    assert_eq!(info.timestamps, [0, 100, 200]);
+    assert_eq!(info.presentation_timestamps, [200, 50, 0]);
+}
 
-    #[test]
-    #[ignore = "MP4 parser module needed"]
-    fn test_mp4_sample_description_multiple_entries() {
-        // stsd with multiple format entries
-        // Expected: Should handle all formats
-        // Impact: MEDIUM - Multiple codecs
-    }
-
-    #[test]
-    #[ignore = "MP4 parser module needed"]
-    fn test_mp4_chunk_offset_max_value() {
-        // Chunk offset at u64::MAX
-        // Expected: Should handle or reject
-        // Impact: HIGH - Overflow risk
-    }
-
-    #[test]
-    #[ignore = "MP4 parser module needed"]
-    fn test_mp4_time_scale_zero() {
-        // Time scale of 0 (division by zero)
-        // Expected: Should reject
-        // Impact: HIGH - Division by zero
-    }
-
-    #[test]
-    #[ignore = "MP4 parser module needed"]
-    fn test_mp4_duration_max_value() {
-        // Duration at u64::MAX
-        // Expected: Should handle without overflow
-        // Impact: MEDIUM - Overflow risk
+/// Edit lists are not applied: an `elst` (empty, or with a negative media time) changes nothing.
+#[test]
+fn mp4_edit_lists_are_ignored() {
+    let base = av1_mp4(&[b"abc", b"defg"]);
+    let samples = mp4::extract_av1_samples(&base).unwrap();
+    for elst in [
+        full(b"elst", 0, &be32(&[0])),
+        full(b"elst", 0, &be32(&[1, 1000, (-1i32) as u32, 0x0001_0000])),
+    ] {
+        // put the edts inside the trak, in front of mdia
+        let at = box_offsets(&base, b"trak")[0] + 8;
+        let edts = bx(b"edts", &elst);
+        let mut data = base.clone();
+        data.splice(at..at, edts.iter().copied());
+        for t in [b"moov", b"trak"] {
+            let o = box_offsets(&data, t)[0];
+            let size = u32::from_be_bytes(data[o..o + 4].try_into().unwrap()) + edts.len() as u32;
+            data[o..o + 4].copy_from_slice(&size.to_be_bytes());
+        }
+        assert_eq!(mp4::extract_av1_samples(&data).unwrap(), samples);
     }
 }
 
-#[cfg(test)]
-mod mkv_edge_cases {
-    // These tests would require the MKV/WebM parser module
+// ---------------------------------------------------------------------------------------------
+// Matroska
+// ---------------------------------------------------------------------------------------------
 
-    #[test]
-    #[ignore = "MKV parser module needed"]
-    fn test_mkv_ebml_unknown_length() {
-        // EBML element with unknown length (all 1s)
-        // Expected: Should handle gracefully
-        // Impact: HIGH - Valid EBML feature
-    }
+/// The EBML header must have a known size.
+#[test]
+fn mkv_ebml_header_with_unknown_size() {
+    let mut data = EBML.to_vec();
+    data.push(0xFF);
+    data.extend_from_slice(&el(&SEGMENT, &[]));
+    let err = mkv::parse_mkv(&data).unwrap_err().to_string();
+    assert!(err.contains("unknown size"), "{err}");
+}
 
-    #[test]
-    #[ignore = "MKV parser module needed"]
-    fn test_mkv_ebml_length_invalid() {
-        // EBML length with invalid value
-        // Expected: Should reject
-        // Impact: MEDIUM - Corrupt data
-    }
-
-    #[test]
-    #[ignore = "MKV parser module needed"]
-    fn test_mkv_segment_size_unknown() {
-        // Segment with unknown size
-        // Expected: Should parse until EOF
-        // Impact: HIGH - Common in streaming
-    }
-
-    #[test]
-    #[ignore = "MKV parser module needed"]
-    fn test_mkv_seek_head_max_entries() {
-        // SeekHead with 1000+ entries
-        // Expected: Should enforce limits
-        // Impact: MEDIUM - DoS prevention
-    }
-
-    #[test]
-    #[ignore = "MKV parser module needed"]
-    fn test_mkv_seek_head_duplicate_ids() {
-        // SeekHead with duplicate seek entries
-        // Expected: Should handle duplicates
-        // Impact: LOW - Data integrity
-    }
-
-    #[test]
-    #[ignore = "MKV parser module needed"]
-    fn test_mkv_block_max_lacing() {
-        // Block with XIPH lacing value of 255
-        // Expected: Should handle max lacing
-        // Impact: MEDIUM - Boundary condition
-    }
-
-    #[test]
-    #[ignore = "MKV parser module needed"]
-    fn test_mkv_block_invalid_lacing() {
-        // Block with invalid lacing value
-        // Expected: Should reject
-        // Impact: MEDIUM - Corrupt data
-    }
-
-    #[test]
-    #[ignore = "MKV parser module needed"]
-    fn test_mkv_cluster_empty() {
-        // Cluster with no blocks
-        // Expected: Should handle empty cluster
-        // Impact: LOW - Edge case
-    }
-
-    #[test]
-    #[ignore = "MKV parser module needed"]
-    fn test_mkv_cue_points_max() {
-        // Cue points at maximum allowed count
-        // Expected: Should handle max cues
-        // Impact: MEDIUM - Boundary condition
-    }
-
-    #[test]
-    #[ignore = "MKV parser module needed"]
-    fn test_mkv_tracks_max_count() {
-        // Maximum number of tracks (255)
-        // Expected: Should handle max tracks
-        // Impact: MEDIUM - Boundary condition
-    }
-
-    #[test]
-    #[ignore = "MKV parser module needed"]
-    fn test_mkv_void_element_large() {
-        // Void element with maximum size
-        // Expected: Should skip correctly
-        // Impact: LOW - Padding element
+/// A VINT byte of 0x00 has no length marker: invalid as an ID and as a size.
+#[test]
+fn mkv_vint_without_a_marker_bit() {
+    for data in [
+        vec![0x00, 0x45, 0xDF, 0xA3, 0x80],
+        [&EBML[..], &[0x00, 0x80]].concat(),
+    ] {
+        let err = mkv::parse_mkv(&data).unwrap_err().to_string();
+        assert!(err.contains("no marker bit"), "{err}");
     }
 }
 
-#[cfg(test)]
-mod endianness_tests {
-    // Critical tests for endianness handling
+/// A Segment of unknown size runs to the end of the file.
+#[test]
+fn mkv_segment_of_unknown_size() {
+    let body = [
+        mkv_video_tracks("V_AV1"),
+        cluster(0, &[simple_block(0, b"x")]),
+        cluster(9, &[simple_block(1, b"y")]),
+    ]
+    .concat();
+    let mut data = el(&EBML, &[]);
+    data.extend_from_slice(&SEGMENT);
+    data.push(0xFF);
+    data.extend_from_slice(&body);
+    let info = mkv::parse_mkv(&data).unwrap();
+    assert_eq!(info.samples, [b"x".to_vec(), b"y".to_vec()]);
+    assert_eq!(info.timestamps, [0, 10]);
+}
 
-    #[test]
-    #[ignore = "Container parser needed"]
-    fn test_mp4_big_endian_parsing() {
-        // MP4 uses big-endian byte order
-        // Create test data with known big-endian values
-        let mut atom = [0u8; 8];
-        atom[0..4].copy_from_slice(&1024u32.to_be_bytes()); // Size
-        atom[4..8].copy_from_slice(b"ftyp");
-
-        let size = u32::from_be_bytes(atom[0..4].try_into().unwrap());
-        assert_eq!(size, 1024);
-
-        // Verify on little-endian platform
-        #[cfg(target_endian = "little")]
-        {
-            // On little-endian, the first byte of the big-endian representation
-            // will be 0 (high byte), not 4 (low byte of 1024 in little-endian)
-            assert_eq!(atom[0], 0); // High byte of big-endian 1024
-            assert_eq!(atom[3], 0); // Low byte of big-endian 1024 is 0
-        }
-
-        // Verify parsing works correctly regardless of platform
-        // let parsed = parse_mp4_atom(&atom);
-        // assert!(parsed.is_ok());
-    }
-
-    #[test]
-    #[ignore = "Container parser needed"]
-    fn test_ivf_little_endian_parsing() {
-        // IVF uses little-endian byte order
-        let mut header = [0u8; 4];
-        header.copy_from_slice(&1024u32.to_le_bytes());
-
-        let size = u32::from_le_bytes(header);
-        assert_eq!(size, 1024);
-
-        // Verify on big-endian platform
-        #[cfg(target_endian = "big")]
-        {
-            assert_ne!(header[0], 1024u8); // Not equal in native order
-        }
-    }
-
-    #[test]
-    #[ignore = "MKV parser needed"]
-    fn test_mkv_ebml_endianness_detection() {
-        // EBML can specify endianness
-        // Test little-endian integer
-        let ebml_le = [0x40]; // Indicates little-endian
-        let value = 0x12345678u32;
-        let data_le = value.to_le_bytes().to_vec();
-
-        // let result_le = parse_ebml_integer(&ebml_le, &data_le);
-        // assert_eq!(result_le.unwrap(), value);
-
-        // Test big-endian integer (default)
-        let ebml_be = [0x80]; // Indicates big-endian
-        let data_be = value.to_be_bytes().to_vec();
-
-        // let result_be = parse_ebml_integer(&ebml_be, &data_be);
-        // assert_eq!(result_be.unwrap(), value);
-
-        // Both should give same result
-        // assert_eq!(result_le.unwrap(), result_be.unwrap());
-    }
-
-    #[test]
-    #[ignore = "Container parser needed"]
-    fn test_cross_platform_consistency() {
-        // Verify that parsing gives same results on LE and BE platforms
-
-        // Create test data with known values
-        let test_value = 0x12345678u32;
-        let be_bytes = test_value.to_be_bytes();
-        let le_bytes = test_value.to_le_bytes();
-
-        // Parse on current platform
-        let parsed_be = u32::from_be_bytes(be_bytes);
-        let parsed_le = u32::from_le_bytes(le_bytes);
-
-        assert_eq!(parsed_be, test_value);
-        assert_eq!(parsed_le, test_value);
-
-        // Verify both give same result
-        assert_eq!(parsed_be, parsed_le);
-    }
-
-    #[test]
-    #[ignore = "Container parser needed"]
-    fn test_mixed_endianness_detection() {
-        // Test detection of files with mixed endianness (corrupt)
-
-        // MP4 file with little-endian atom (should be big-endian)
-        let mut corrupt_mp4 = [0u8; 8];
-        corrupt_mp4[0..4].copy_from_slice(&1024u32.to_le_bytes()); // Wrong!
-        corrupt_mp4[4..8].copy_from_slice(b"ftyp");
-
-        // Should detect as corrupt or reject
-        // let result = parse_mp4_atom(&corrupt_mp4);
-        // assert!(result.is_err());
+/// More than 10 000 elements at one level is refused (a DoS guard), 10 000 is fine.
+#[test]
+fn mkv_element_count_limit_per_level() {
+    let void = [0xEC, 0x80]; // Void, size 0
+    for (count, ok) in [(10_000, true), (10_001, false)] {
+        let data = mkv_file(&[void.repeat(count)]);
+        assert_eq!(mkv::parse_mkv(&data).is_ok(), ok, "{count} elements");
     }
 }
 
-#[cfg(test)]
-mod platform_specific_tests {
-    // Platform-specific edge cases
+/// A Cluster with only a timecode gives no samples.
+#[test]
+fn mkv_empty_cluster() {
+    let info = mkv::parse_mkv(&mkv_file(&[mkv_video_tracks("V_AV1"), cluster(5, &[])])).unwrap();
+    assert_eq!(info.sample_count, 0);
+    assert_eq!(info.codec_id.as_deref(), Some("V_AV1"));
+}
 
-    #[test]
-    #[ignore = "File I/O needed"]
-    fn test_windows_max_path_limit() {
-        // Windows has MAX_PATH limit of 260 characters
-
-        #[cfg(windows)]
-        {
-            // Create path with 260+ characters
-            let long_path = "a".repeat(300);
-            // let result = open_file(&long_path);
-            // assert!(matches!(result, Err(BitvueError::PathTooLong(_))));
-        }
-
-        #[cfg(unix)]
-        {
-            // Unix doesn't have this limitation
-            let long_path = "a".repeat(300);
-            // let result = open_file(&long_path);
-            // May succeed or fail for other reasons
-        }
+/// 255 tracks, one of them video (track 200, a 2-byte track-number VINT in its blocks): that one
+/// is found, and the blocks of the others are skipped.
+#[test]
+fn mkv_many_tracks() {
+    let mut entries = Vec::new();
+    for n in 1u8..=255 {
+        let (kind, codec): (u8, &[u8]) = if n == 200 {
+            (1, b"V_MPEG4/ISO/AVC")
+        } else {
+            (2, b"A_OPUS")
+        };
+        entries.extend(el(
+            &[0xAE],
+            &[el(&[0xD7], &[n]), el(&[0x83], &[kind]), el(&[0x86], codec)].concat(),
+        ));
     }
+    let block = |track_vint: &[u8], frame: &[u8]| {
+        let mut p = track_vint.to_vec();
+        p.extend_from_slice(&[0, 0, 0x80]);
+        p.extend_from_slice(frame);
+        el(&[0xA3], &p)
+    };
+    let data = mkv_file(&[
+        el(&TRACKS, &entries),
+        cluster(
+            0,
+            &[
+                block(&[0x81], b"audio"),
+                block(&[0x40, 200], b"video"),
+                block(&[0x40, 0xFF], b"audio"),
+            ],
+        ),
+    ]);
+    let info = mkv::parse_mkv(&data).unwrap();
+    assert_eq!(info.video_track_number, Some(200));
+    assert_eq!(info.samples, [b"video".to_vec()]);
+    assert_eq!(
+        mkv::extract_avc_samples(&data).unwrap(),
+        [b"video".to_vec()]
+    );
+}
 
-    #[test]
-    #[ignore = "File I/O needed"]
-    fn test_windows_path_with_invalid_chars() {
-        // Windows has reserved characters: < > : " | ? *
+/// A Void element larger than the rest of the file, in a Segment of unknown size: skipping it ends
+/// the parse, without error and without losing what came before.
+#[test]
+fn mkv_void_element_past_the_end() {
+    let mut data = el(&EBML, &[]);
+    data.extend_from_slice(&SEGMENT);
+    data.push(0xFF);
+    data.extend_from_slice(&mkv_video_tracks("V_AV1"));
+    data.extend_from_slice(&cluster(0, &[simple_block(0, b"z")]));
+    data.extend_from_slice(&[0xEC, 0x01]);
+    data.extend_from_slice(&(1u64 << 40).to_be_bytes()[1..]);
+    assert_eq!(mkv::parse_mkv(&data).unwrap().samples, [b"z".to_vec()]);
+}
 
-        #[cfg(windows)]
-        {
-            let invalid_chars = ["<", ">", ":", "\"", "|", "?", "*"];
-            for &ch in &invalid_chars {
-                let path = format!("test{}file.mp4", ch);
-                // let result = open_file(&path);
-                // assert!(result.is_err());
-            }
-        }
+// ---------------------------------------------------------------------------------------------
+// Detection (the only file access in this crate)
+// ---------------------------------------------------------------------------------------------
+
+/// A missing file is an I/O error, not `Unknown`; an empty or tiny file falls back to the extension.
+#[test]
+fn detection_of_missing_empty_and_tiny_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing.mp4");
+    assert_eq!(
+        container::detect_container_format(&missing)
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::NotFound
+    );
+    assert!(container::is_supported_format(&missing).is_err());
+
+    for (name, format, supported) in [
+        ("empty.mkv", ContainerFormat::Matroska, true),
+        ("tiny.ivf", ContainerFormat::IVF, true),
+        ("tiny.AVI", ContainerFormat::AVI, false),
+        ("tiny.txt", ContainerFormat::Unknown, false),
+    ] {
+        let path = dir.path().join(name);
+        std::fs::write(
+            &path,
+            if name.starts_with("empty") {
+                &b""[..]
+            } else {
+                b"DKIF"
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            container::detect_container_format(&path).unwrap(),
+            format,
+            "{name}"
+        );
+        assert_eq!(
+            container::is_supported_format(&path).unwrap(),
+            supported,
+            "{name}"
+        );
     }
+}
 
-    #[test]
-    #[ignore = "File I/O needed"]
-    fn test_unix_permission_denied() {
-        // Test file with no read permissions
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-
-            let temp_file = create_temp_file();
-            let mut perms = std::fs::metadata(&temp_file).unwrap().permissions();
-            perms.set_mode(0o000); // No permissions
-            std::fs::set_permissions(&temp_file, perms.clone()).unwrap();
-
-            // let result = parse_file(&temp_file);
-            // assert!(matches!(result, Err(BitvueError::PermissionDenied(_))));
-
-            // Restore for cleanup
-            perms.set_mode(0o644);
-            std::fs::set_permissions(&temp_file, perms).unwrap();
-        }
+/// Magic bytes win over the extension.
+#[test]
+fn detection_prefers_magic_bytes_over_the_extension() {
+    let dir = tempfile::tempdir().unwrap();
+    let cases: [(&[u8], ContainerFormat); 4] = [
+        (b"\0\0\0\x18ftypisom", ContainerFormat::MP4),
+        (
+            &[0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x86, 0x81],
+            ContainerFormat::Matroska,
+        ),
+        (b"RIFF\0\0\0\0AVI LIST", ContainerFormat::AVI),
+        (b"DKIF\0\0\x20\0AV01", ContainerFormat::IVF),
+    ];
+    for (bytes, format) in cases {
+        let path = dir.path().join("clip.h264");
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(container::detect_container_format(&path).unwrap(), format);
     }
-
-    #[test]
-    #[ignore = "File I/O needed"]
-    fn test_path_traversal_attempts() {
-        // Test that path traversal is rejected
-
-        #[cfg(unix)]
-        {
-            let traversal_path = "../../../../../etc/passwd";
-            // let result = open_file(traversal_path);
-            // assert!(result.is_err());
-        }
-
-        #[cfg(windows)]
-        {
-            let traversal_path = "..\\..\\..\\..\\..\\..\\windows\\system32\\config\\sam";
-            // let result = open_file(traversal_path);
-            // assert!(result.is_err());
-        }
-    }
-
-    #[test]
-    #[ignore = "File I/O needed"]
-    fn test_symlink_outside_directory() {
-        // Test that symlinks outside working directory are rejected
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::symlink;
-
-            let temp_dir = create_temp_dir();
-            let link_path = temp_dir.path().join("link_to_outside");
-
-            let _ = symlink("/etc/passwd", &link_path);
-
-            // let result = parse_file(&link_path);
-            // assert!(result.is_err()); // Should reject
-        }
-    }
-
-    #[test]
-    #[ignore = "File I/O needed"]
-    fn test_mixed_path_separators() {
-        // Test handling of mixed path separators
-
-        #[cfg(unix)]
-        {
-            // On Unix, backslash is valid filename character
-            let _path = "test\\file.ivf"; // Not a directory separator
-                                          // let result = open_file(path);
-                                          // Should treat as single filename
-        }
-
-        #[cfg(windows)]
-        {
-            // On Windows, forward slash is accepted as separator
-            let path = "test/file.ivf"; // Forward slash
-                                        // let result = open_file(path);
-                                        // Should normalize and work
-        }
-    }
-
-    // Helper functions
-    fn create_temp_file() -> std::path::PathBuf {
-        // Placeholder for actual implementation
-        std::path::PathBuf::from("/tmp/test.mp4")
-    }
-
-    fn create_temp_dir() -> tempfile::TempDir {
-        // Placeholder for actual implementation
-        tempfile::TempDir::new().unwrap()
-    }
+    // RIFF without the AVI list type is not AVI
+    let path = dir.path().join("sound.wav");
+    std::fs::write(&path, b"RIFF\0\0\0\0WAVEfmt ").unwrap();
+    assert_eq!(
+        container::detect_container_format(&path).unwrap(),
+        ContainerFormat::Unknown
+    );
 }
 
 bitvue_test_alloc::install!();
