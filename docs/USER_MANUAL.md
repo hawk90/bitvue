@@ -189,8 +189,8 @@ The `BITRATE` panel sits between `STATS` and `DIAGNOSTICS` in the bottom row. It
 
 - **Bars.** One bar per frame, coloured by frame type in the same colours as the timeline and filmstrip (I red, P green, B blue; the light theme uses its own shades of the same colours) (#707). `Frame Size` draws each frame's size; `Smoothed` draws the average size of the surrounding frames (10 before and after), which shows the bitrate trend. Hover a bar to read its frame number, type, size and PTS. Only the first 500 frames are drawn; a note says so for longer streams.
 - **Counters** above the chart: number of frames, total and average size, and the I, P and B counts.
-- **X axis.** Bars follow display order (sorted by PTS), so a stream with B-frames is drawn in time order, not decode order. If any frame has no PTS, or two frames share one, the bars stay in decode order and the caption under the axis says so. Tick labels are bar numbers (`#0`, `#15`, ...). Seconds are not shown, because the application does not yet know the stream's frame rate (#615).
-- **No QP curve yet.** The panel shows frame sizes only; a per-frame QP series needs sidecar support (#614).
+- **X axis.** Bars follow display order (sorted by PTS), so a stream with B-frames is drawn in time order, not decode order. If any frame has no PTS, or two frames share one, the bars stay in decode order and the caption under the axis says so (`Display order (by PTS)` otherwise). When the stream's frame rate is known the ticks are seconds (sample clip, 12 frames at 30 fps: `0.00s`, `0.20s`, `0.37s`); without a frame rate they are bar numbers (`#0`, `#15`, ...) (#615, #954).
+- **QP.** The `QP` button appears when the frames carry a QP value (AV1: `base_q_idx`). It draws a line over the bars with its own axis on the right (`0`, `128`, `255`) and works with both `Frame Size` and `Smoothed`; a frame without a value leaves a gap in the line. Hovering a bar also shows `base_q_idx` (#614, #635, #954).
 
 ## 9. Comparing two streams (`A/B Compare`)
 
