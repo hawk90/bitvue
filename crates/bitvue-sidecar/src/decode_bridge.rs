@@ -35,15 +35,6 @@ pub enum GetThumbnailsError {
     Other(String),
 }
 
-impl From<FeedError> for GetThumbnailsError {
-    fn from(e: FeedError) -> Self {
-        match e {
-            FeedError::Cancelled => GetThumbnailsError::Cancelled,
-            other => GetThumbnailsError::Other(other.to_string()),
-        }
-    }
-}
-
 /// Longest side a thumbnail may have. The frontend asks for 120px; this only exists so a bad
 /// `target_width` cannot make the sidecar allocate gigabytes (a huge one used to abort the whole
 /// process, taking every open stream with it) or spend a minute encoding one PNG (#569).
@@ -213,22 +204,55 @@ pub struct ThumbnailResult {
     pub height: u32,
 }
 
+/// A requested index the batch has no thumbnail for, and why: the decoder failed at or before
+/// its picture (#756), or the stream ended with fewer pictures than packets (#755).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThumbnailFailure {
+    pub frame_index: usize,
+    pub error: String,
+}
+
+/// One batch's answer: every requested index exactly once, either in `thumbnails` or in
+/// `failures`, each list in ascending index order. Every thumbnail comes before the first
+/// failure (decoding stops at the first failure), so the two together are in index order too.
+#[derive(Default)]
+pub struct ThumbnailBatch {
+    pub thumbnails: Vec<ThumbnailResult>,
+    pub failures: Vec<ThumbnailFailure>,
+}
+
+#[cfg(test)]
+impl ThumbnailBatch {
+    /// The thumbnails of a batch expected to answer every index.
+    fn all_ok(self) -> Vec<ThumbnailResult> {
+        assert_eq!(self.failures, [], "expected no failed index");
+        self.thumbnails
+    }
+}
+
 /// Decodes once, capturing a thumbnail at every requested index along the way, rather than one
 /// full decode pass per index (`frame_indices` is typically a batch of up to
 /// `THUMBNAIL_BATCH_SIZE` -- see `frontend/constants/ui.ts`). `target_width` matches
 /// `ThumbnailCache::default()`'s 120px (`THUMBNAIL_SIZE.WIDTH` on the frontend) unless overridden.
+///
+/// A decode failure part-way does not fail the batch: the thumbnails made before it are kept
+/// and every index not reached yet is a [`ThumbnailFailure`] with the decode error (#756). An
+/// index within the packet count that no picture ever answers (packets that show nothing, such
+/// as a lone temporal delimiter) is a failure with `get_decoded_frame_yuv`'s message for the
+/// same index (#755). Only problems with the request itself -- its width, the container, an
+/// index past the packet count, a frame too tall at that width -- and a cancel fail the batch.
 pub fn get_thumbnails(
     data: &[u8],
     frame_indices: &[usize],
     target_width: u32,
     cancel_flag: &AtomicBool,
-) -> Result<Vec<ThumbnailResult>, GetThumbnailsError> {
+) -> Result<ThumbnailBatch, GetThumbnailsError> {
     check_thumbnail_width(target_width)?;
     let mut feed = FrameFeed::open(data).map_err(GetThumbnailsError::Other)?;
     let wanted: HashSet<usize> = frame_indices.iter().copied().collect();
     let max_wanted = match wanted.iter().max() {
         Some(&m) => m,
-        None => return Ok(Vec::new()),
+        None => return Ok(ThumbnailBatch::default()),
     };
     if max_wanted >= feed.packet_count() {
         return Err(GetThumbnailsError::Other(format!(
@@ -274,14 +298,50 @@ pub fn get_thumbnails(
     // The feed checks `cancel_flag` before each packet and before the end-of-stream drain:
     // each is a real AV1 decode, and a batch can be a whole filmstrip re-decoded from the start
     // of the stream (see module doc), so it is worth being cancellable mid-batch.
-    while let Some((index, frame)) = feed.next_frame(Some(cancel_flag))? {
-        capture(&frame, index, &mut results)?;
-        if index == max_wanted {
-            break;
-        }
+    /// Why the decode loop ended before `max_wanted`; `None` when it reached it.
+    enum Stop {
+        EndOfStream,
+        Failed(String),
     }
+    let stopped = loop {
+        match feed.next_frame(Some(cancel_flag)) {
+            Ok(Some((index, frame))) => {
+                capture(&frame, index, &mut results)?;
+                if index == max_wanted {
+                    break None;
+                }
+            }
+            Ok(None) => break Some(Stop::EndOfStream),
+            Err(FeedError::Cancelled) => return Err(GetThumbnailsError::Cancelled),
+            Err(e) => break Some(Stop::Failed(e.to_string())),
+        }
+    };
 
-    Ok(results)
+    // Every wanted index from the first picture not handed out on: each one below it got its
+    // thumbnail along the way.
+    let produced = feed.decoded();
+    let mut missing: Vec<usize> = match stopped {
+        None => Vec::new(),
+        Some(_) => wanted.into_iter().filter(|&i| i >= produced).collect(),
+    };
+    missing.sort_unstable();
+    let failures = missing
+        .into_iter()
+        .map(|frame_index| ThumbnailFailure {
+            frame_index,
+            error: match &stopped {
+                Some(Stop::Failed(message)) => message.clone(),
+                _ => {
+                    format!("decoder produced only {produced} frame(s), needed index {frame_index}")
+                }
+            },
+        })
+        .collect();
+
+    Ok(ThumbnailBatch {
+        thumbnails: results,
+        failures,
+    })
 }
 
 fn thumbnail_to_png_data_url(thumb: &Thumbnail) -> String {
@@ -345,8 +405,11 @@ pub fn get_thumbnails_command(
 
     let target_width = params.target_width.unwrap_or(DEFAULT_THUMBNAIL_WIDTH);
     match get_thumbnails(data, &params.frame_indices, target_width, cancel_flag) {
-        Ok(results) => {
-            let json_results: Vec<serde_json::Value> = results
+        Ok(batch) => {
+            // A failed index keeps the success shape (empty data, zero size) plus `error`, so a
+            // reader that only checks `success` needs nothing new.
+            let json_results: Vec<serde_json::Value> = batch
+                .thumbnails
                 .into_iter()
                 .map(|t| {
                     serde_json::json!({
@@ -357,6 +420,16 @@ pub fn get_thumbnails_command(
                         "success": true,
                     })
                 })
+                .chain(batch.failures.into_iter().map(|f| {
+                    serde_json::json!({
+                        "frame_index": f.frame_index,
+                        "thumbnail_data": "",
+                        "width": 0,
+                        "height": 0,
+                        "success": false,
+                        "error": f.error,
+                    })
+                }))
                 .collect();
             Response::success(request.id, serde_json::json!(json_results))
         }
@@ -464,8 +537,9 @@ mod tests {
 
     #[test]
     fn get_thumbnails_returns_one_real_decodable_png_per_requested_index() {
-        let results =
-            get_thumbnails(AV1_IVF_FIXTURE, &[0, 5, 10], 120, &AtomicBool::new(false)).unwrap();
+        let results = get_thumbnails(AV1_IVF_FIXTURE, &[0, 5, 10], 120, &AtomicBool::new(false))
+            .unwrap()
+            .all_ok();
         assert_eq!(results.len(), 3);
 
         let mut by_index: Vec<&ThumbnailResult> = results.iter().collect();
@@ -497,7 +571,9 @@ mod tests {
 
     #[test]
     fn get_thumbnails_empty_request_returns_empty_not_an_error() {
-        let results = get_thumbnails(AV1_IVF_FIXTURE, &[], 120, &AtomicBool::new(false)).unwrap();
+        let results = get_thumbnails(AV1_IVF_FIXTURE, &[], 120, &AtomicBool::new(false))
+            .unwrap()
+            .all_ok();
         assert!(results.is_empty());
     }
 
@@ -910,7 +986,9 @@ mod tests {
         let key = get_decoded_frame_yuv(&stream, 0).unwrap();
         let shown_again = get_decoded_frame_yuv(&stream, 1).unwrap();
         assert_eq!(shown_again.bytes, key.bytes);
-        let thumbs = get_thumbnails(&stream, &[1, 0], 40, &no_cancel()).unwrap();
+        let thumbs = get_thumbnails(&stream, &[1, 0], 40, &no_cancel())
+            .unwrap()
+            .all_ok();
         assert_eq!(
             thumbs.iter().map(|t| t.frame_index).collect::<Vec<_>>(),
             [0, 1]
@@ -922,13 +1000,17 @@ mod tests {
     /// order and repeats of the request, and each answer is the one asking alone would give.
     #[test]
     fn a_batch_answers_each_index_once_in_decode_order_as_if_asked_alone() {
-        let batch = get_thumbnails(TESTSRC2, &[10, 0, 5, 5, 0, 11], 48, &no_cancel()).unwrap();
+        let batch = get_thumbnails(TESTSRC2, &[10, 0, 5, 5, 0, 11], 48, &no_cancel())
+            .unwrap()
+            .all_ok();
         assert_eq!(
             batch.iter().map(|t| t.frame_index).collect::<Vec<_>>(),
             [0, 5, 10, 11]
         );
         for thumb in &batch {
-            let alone = get_thumbnails(TESTSRC2, &[thumb.frame_index], 48, &no_cancel()).unwrap();
+            let alone = get_thumbnails(TESTSRC2, &[thumb.frame_index], 48, &no_cancel())
+                .unwrap()
+                .all_ok();
             assert_eq!(alone.len(), 1);
             assert_eq!(
                 alone[0].data_url, thumb.data_url,
@@ -948,7 +1030,9 @@ mod tests {
     #[test]
     fn a_thumbnail_at_the_source_width_is_the_decoded_frame() {
         let oracle = decode_all(TESTSRC2);
-        let thumbs = get_thumbnails(TESTSRC2, &[0, 7], 320, &no_cancel()).unwrap();
+        let thumbs = get_thumbnails(TESTSRC2, &[0, 7], 320, &no_cancel())
+            .unwrap()
+            .all_ok();
         for thumb in &thumbs {
             assert_eq!((thumb.width, thumb.height), (320, 240));
             let pixels = png_pixels(&thumb.data_url);
@@ -981,7 +1065,9 @@ mod tests {
             4095,
             MAX_THUMBNAIL_EDGE,
         ] {
-            let thumbs = get_thumbnails(TESTSRC2, &[0], width, &no_cancel()).unwrap();
+            let thumbs = get_thumbnails(TESTSRC2, &[0], width, &no_cancel())
+                .unwrap()
+                .all_ok();
             let expected = (width, (width * 3 / 4).max(1));
             assert_eq!(
                 (thumbs[0].width, thumbs[0].height),
@@ -1012,6 +1098,7 @@ mod tests {
         );
         assert!(get_thumbnails(TESTSRC2, &[], 120, &cancelled)
             .unwrap()
+            .all_ok()
             .is_empty());
         assert_eq!(
             other_message(get_thumbnails(TESTSRC2, &[3, 12, 3], 120, &cancelled)),
@@ -1030,81 +1117,165 @@ mod tests {
         ));
     }
 
-    /// Error injection: a packet the decoder rejects fails a batch that reaches it, and only
-    /// such a batch -- the frames before it still get thumbnails when asked for on their own.
-    #[test]
-    fn a_rejected_packet_fails_only_the_batches_that_reach_it() {
-        let undecodable = crate::test_support::stream_with_an_undecodable_frame();
-        let message = other_message(get_thumbnails(&undecodable, &[1], 40, &no_cancel()));
-        assert!(message.starts_with("decode send: "), "{message}");
-        let message = other_message(get_thumbnails(&undecodable, &[0, 1], 40, &no_cancel()));
-        assert!(message.starts_with("decode send: "), "{message}");
-        let first = get_thumbnails(&undecodable, &[0], 40, &no_cancel()).unwrap();
-        assert_eq!(first.len(), 1);
-        assert_eq!(
-            first[0].data_url,
-            get_thumbnails(AV1_IVF_FIXTURE, &[0], 40, &no_cancel()).unwrap()[0].data_url
-        );
+    /// A batch as `(thumbnail indices, (failed index, error) pairs)`, after checking every
+    /// thumbnail against the clean fixture's thumbnail at the same index (differential oracle:
+    /// the streams below are prefixes of the fixture's frames, with packets that show nothing
+    /// or fail in between).
+    fn outcome(batch: ThumbnailBatch) -> (Vec<usize>, Vec<(usize, String)>) {
+        for thumb in &batch.thumbnails {
+            let clean = get_thumbnails(AV1_IVF_FIXTURE, &[thumb.frame_index], 40, &no_cancel())
+                .unwrap()
+                .all_ok();
+            assert_eq!(thumb.data_url, clean[0].data_url, "#{}", thumb.frame_index);
+        }
+        (
+            batch.thumbnails.iter().map(|t| t.frame_index).collect(),
+            batch
+                .failures
+                .into_iter()
+                .map(|f| (f.frame_index, f.error))
+                .collect(),
+        )
     }
 
-    /// Streams with fewer pictures than packets, so a batch's largest index is never decoded and
-    /// the batch reaches the end-of-stream drain: a packet holding only a temporal delimiter,
-    /// and a first packet whose second frame `get_frame` fails on (a decode error the batch
-    /// loop stops on). Whatever the batch answers for the index without a picture (#755: today
-    /// it is left out without an error; a refusal is what that issue asks for), it never
-    /// invents one, never loses an index that has a picture, and every thumbnail it does give
-    /// is the clean fixture's frame at that index (differential oracle).
+    /// The fixture's packets `0..n` and `stream_with_an_undecodable_frame`'s rejected packet.
+    fn fixture_packets_and_a_rejected_one(n: usize) -> (Vec<Vec<u8>>, Vec<u8>) {
+        let (_hdr, frames) = parse_ivf_frames(AV1_IVF_FIXTURE).unwrap();
+        let undecodable = crate::test_support::stream_with_an_undecodable_frame();
+        let (_hdr, bad) = parse_ivf_frames(&undecodable).unwrap();
+        (
+            frames[..n].iter().map(|f| f.data.clone()).collect(),
+            bad[1].data.clone(),
+        )
+    }
+
+    const TD: &[u8] = &[0x12, 0x00];
+
+    /// #756, error injection: a packet the decoder rejects no longer fails the batch. The
+    /// thumbnails before it are kept and every requested index from it on is a failure with
+    /// the send error -- the rejected index first, last or in the middle of the batch, a batch
+    /// of one, and indices behind it that the decoder never got to.
     #[test]
-    fn a_batch_past_the_last_picture_never_answers_with_another_frame() {
-        use crate::test_support::{
-            ivf_of_chunks, stream_with_a_broken_second_frame_in_the_first_packet,
+    fn a_rejected_packet_keeps_the_thumbnails_before_it() {
+        let (good, bad) = fixture_packets_and_a_rejected_one(2);
+        let stream = crate::test_support::ivf_of_chunks(&[&good[0], &bad, &good[1]]);
+        let send_error = get_decoded_frame_yuv(&stream, 1).err().unwrap();
+        assert!(send_error.starts_with("decode send: "), "{send_error}");
+        let failed = |indices: &[usize]| -> Vec<(usize, String)> {
+            indices.iter().map(|&i| (i, send_error.clone())).collect()
         };
-        let td: &[u8] = &[0x12, 0x00];
-        let cases: [(&str, Vec<u8>, usize, &[usize]); 4] = [
-            (
-                "[f0, TD, f1]",
-                stream_with_a_packet_that_shows_nothing(),
-                2,
-                &[2, 0, 1],
-            ),
-            (
-                "[f0+broken, TD]",
-                stream_with_a_broken_second_frame_in_the_first_packet(&[td]),
-                1,
-                &[1, 0],
-            ),
-            (
-                "[f0+broken, TD, TD]",
-                stream_with_a_broken_second_frame_in_the_first_packet(&[td, td]),
-                1,
-                &[0, 2],
-            ),
-            ("[TD, TD]", ivf_of_chunks(&[td, td]), 0, &[1]),
+        let cases: [(&[usize], &[usize], &[usize]); 6] = [
+            (&[0, 1], &[0], &[1]),       // the rejected index last
+            (&[1, 0, 2], &[0], &[1, 2]), // in the middle
+            (&[1], &[], &[1]),           // a batch of one, failing
+            (&[2, 1], &[], &[1, 2]),     // the rejected index first
+            (&[2], &[], &[2]),           // only an index behind it
+            (&[0, 0], &[0], &[]),        // ends before it: never reaches it
         ];
-        for (name, stream, pictures, request) in cases {
-            match get_thumbnails(&stream, request, 40, &no_cancel()) {
-                Ok(thumbs) => {
-                    let mut want: Vec<usize> =
-                        request.iter().copied().filter(|&i| i < pictures).collect();
-                    want.sort_unstable();
-                    assert_eq!(
-                        thumbs.iter().map(|t| t.frame_index).collect::<Vec<_>>(),
-                        want,
-                        "{name}"
-                    );
-                    for thumb in &thumbs {
-                        let clean =
-                            get_thumbnails(AV1_IVF_FIXTURE, &[thumb.frame_index], 40, &no_cancel())
-                                .unwrap();
-                        assert_eq!(
-                            thumb.data_url, clean[0].data_url,
-                            "{name} frame {}",
-                            thumb.frame_index
-                        );
-                    }
-                }
-                Err(GetThumbnailsError::Other(message)) => assert!(!message.is_empty(), "{name}"),
-                Err(e) => panic!("{name}: {e:?}"),
+        for (request, thumbs, fails) in cases {
+            let batch = get_thumbnails(&stream, request, 40, &no_cancel()).unwrap();
+            assert_eq!(
+                outcome(batch),
+                (thumbs.to_vec(), failed(fails)),
+                "{request:?}"
+            );
+        }
+    }
+
+    /// #755: a packet holding only a temporal delimiter shows nothing, so the stream has fewer
+    /// pictures than packets. An index past the last picture is a failure with
+    /// `get_decoded_frame_yuv`'s message for that index, instead of being left out -- with the
+    /// delimiter at the start, in the middle and at the end, and with only delimiters. Index ==
+    /// picture count is the first such index; index == packet count is still out of range.
+    #[test]
+    fn an_index_no_picture_answers_is_a_failure_not_left_out() {
+        let (good, _) = fixture_packets_and_a_rejected_one(2);
+        let (f0, f1) = (&good[0][..], &good[1][..]);
+        let streams: [(&str, Vec<&[u8]>); 4] = [
+            ("[TD, f0, f1]", vec![TD, f0, f1]),
+            ("[f0, TD, f1]", vec![f0, TD, f1]),
+            ("[f0, f1, TD]", vec![f0, f1, TD]),
+            ("[TD, TD]", vec![TD, TD]),
+        ];
+        for (name, chunks) in streams {
+            let stream = crate::test_support::ivf_of_chunks(&chunks);
+            let pictures = chunks.iter().filter(|c| c.len() > TD.len()).count();
+            let packets = chunks.len();
+            let request: Vec<usize> = (0..packets).rev().collect();
+            let (thumbs, fails) =
+                outcome(get_thumbnails(&stream, &request, 40, &no_cancel()).unwrap());
+            assert_eq!(thumbs, (0..pictures).collect::<Vec<_>>(), "{name}");
+            let want: Vec<(usize, String)> = (pictures..packets)
+                .map(|i| {
+                    (
+                        i,
+                        format!("decoder produced only {pictures} frame(s), needed index {i}"),
+                    )
+                })
+                .collect();
+            assert_eq!(fails, want, "{name}");
+            for (index, message) in &fails {
+                assert_eq!(
+                    &get_decoded_frame_yuv(&stream, *index).err().unwrap(),
+                    message
+                );
+            }
+            // A batch of one at index == picture count.
+            let (thumbs, fails) =
+                outcome(get_thumbnails(&stream, &[pictures], 40, &no_cancel()).unwrap());
+            assert!(thumbs.is_empty(), "{name}");
+            assert_eq!(fails.len(), usize::from(pictures < packets), "{name}");
+            assert_eq!(
+                other_message(get_thumbnails(&stream, &[0, packets], 40, &no_cancel())),
+                format!("frame_index {packets} out of range (stream has {packets} frames)"),
+                "{name}"
+            );
+        }
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
+
+        /// Property over streams made of the fixture's first `pictures` frames with temporal
+        /// delimiter packets inserted anywhere, optionally a packet the decoder rejects, and
+        /// any request within the packet count: every requested index is answered exactly once,
+        /// in index order; a thumbnail is the clean fixture's frame; a failure carries exactly
+        /// the error `get_decoded_frame_yuv` gives for that index; and the thumbnails are
+        /// exactly the requested indices below the first one without a picture.
+        #[test]
+        fn proptest_every_index_is_a_true_thumbnail_or_the_single_frame_error(
+            pictures in 1usize..=3,
+            delimiters in proptest::collection::vec(0usize..=3, 0..=3),
+            rejected_at in proptest::option::of(0usize..=3),
+            picks in proptest::collection::vec(0usize..64, 0..=5),
+        ) {
+            let (good, bad) = fixture_packets_and_a_rejected_one(pictures);
+            let mut chunks: Vec<&[u8]> = good.iter().map(|g| &g[..]).collect();
+            for &at in &delimiters {
+                chunks.insert(at.min(chunks.len()), TD);
+            }
+            if let Some(at) = rejected_at {
+                chunks.insert(at.min(chunks.len()), &bad);
+            }
+            let stream = crate::test_support::ivf_of_chunks(&chunks);
+            let request: Vec<usize> = picks.iter().map(|p| p % chunks.len()).collect();
+
+            let (thumbs, fails) =
+                outcome(get_thumbnails(&stream, &request, 40, &no_cancel()).unwrap());
+            let mut wanted = request.clone();
+            wanted.sort_unstable();
+            wanted.dedup();
+            let answered: Vec<usize> =
+                thumbs.iter().copied().chain(fails.iter().map(|f| f.0)).collect();
+            proptest::prop_assert_eq!(&answered, &wanted);
+            for (index, message) in &fails {
+                proptest::prop_assert_eq!(
+                    &get_decoded_frame_yuv(&stream, *index).err().unwrap(),
+                    message
+                );
+            }
+            for &index in &thumbs {
+                proptest::prop_assert!(get_decoded_frame_yuv(&stream, index).is_ok());
             }
         }
     }
@@ -1146,7 +1317,9 @@ mod tests {
             other => panic!("{:?}", other.err()),
         }
         assert!(check_thumbnail_height(114, 136, 3434).is_ok());
-        let thumbs = get_thumbnails(tall, &[0, 1], 57, &no_cancel()).unwrap();
+        let thumbs = get_thumbnails(tall, &[0, 1], 57, &no_cancel())
+            .unwrap()
+            .all_ok();
         assert_eq!(
             thumbs
                 .iter()
@@ -1301,7 +1474,9 @@ mod tests {
                 (Some(120), Some(90))
             );
             assert_eq!(item["success"], true);
-            let direct = get_thumbnails(AV1_IVF_FIXTURE, &[index], 120, &no_cancel()).unwrap();
+            let direct = get_thumbnails(AV1_IVF_FIXTURE, &[index], 120, &no_cancel())
+                .unwrap()
+                .all_ok();
             assert_eq!(item["thumbnail_data"], direct[0].data_url.as_str());
         }
         assert_eq!(
@@ -1342,25 +1517,28 @@ mod tests {
         }
     }
 
-    /// Thumbnails: a batch that needs a picture behind the broken frame fails with the decode
-    /// error instead of leaving that index out (the #755 symptom for this stream); a batch
-    /// that ends at frame 0 never reads the error and is the clean fixture's thumbnail. The
-    /// command reports the error as `FRAME_NOT_FOUND` with the cause in the message.
+    /// Thumbnails: an index behind the broken frame is a failure with the decode error instead
+    /// of being left out (the #755 symptom for this stream), and frame 0, decoded before it,
+    /// keeps its thumbnail (#756); a batch that ends at frame 0 never reads the error. The
+    /// command answers with one item per index: frame 0's thumbnail, then a `success: false`
+    /// item with the cause.
     #[test]
     fn get_thumbnails_reports_a_decode_error_instead_of_dropping_the_index() {
         use crate::test_support::BROKEN_FRAME_ERROR;
-        let clean = get_thumbnails(AV1_IVF_FIXTURE, &[0], 40, &no_cancel()).unwrap();
         for stream in broken_streams().iter().skip(1) {
-            for batch in [&[0, 1][..], &[1], &[1, 0, 1]] {
-                assert_eq!(
-                    other_message(get_thumbnails(stream, batch, 40, &no_cancel())),
-                    BROKEN_FRAME_ERROR,
-                    "{batch:?}"
-                );
+            for (batch, thumbs, fails) in [
+                (&[0, 1][..], &[0][..], &[1][..]),
+                (&[1], &[], &[1]),
+                (&[1, 0, 1], &[0], &[1]),
+                (&[0, 0], &[0], &[]),
+            ] {
+                let got = outcome(get_thumbnails(stream, batch, 40, &no_cancel()).unwrap());
+                let want: Vec<(usize, String)> = fails
+                    .iter()
+                    .map(|&i| (i, BROKEN_FRAME_ERROR.to_string()))
+                    .collect();
+                assert_eq!(got, (thumbs.to_vec(), want), "{batch:?}");
             }
-            let only0 = get_thumbnails(stream, &[0, 0], 40, &no_cancel()).unwrap();
-            assert_eq!(only0.len(), 1);
-            assert_eq!(only0[0].data_url, clean[0].data_url);
         }
 
         let core = Core::new();
@@ -1370,12 +1548,92 @@ mod tests {
             &Request {
                 id: 822,
                 method: "get_thumbnails".to_string(),
+                params: serde_json::json!({"stream": "A", "frame_indices": [1, 0]}),
+            },
+        );
+        assert!(response.ok, "{response:?}");
+        let items = response.result.unwrap();
+        let items = items.as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["frame_index"], 0);
+        assert_eq!(items[0]["success"], true);
+        assert_eq!(
+            items[1],
+            serde_json::json!({
+                "frame_index": 1,
+                "thumbnail_data": "",
+                "width": 0,
+                "height": 0,
+                "success": false,
+                "error": BROKEN_FRAME_ERROR,
+            })
+        );
+    }
+
+    /// The fields of `BridgeThumbnailResult` in `frontend/services/bridge/stream.ts`, each with
+    /// whether it is optional.
+    fn bridge_thumbnail_fields() -> Vec<(String, bool)> {
+        let source = include_str!("../../../frontend/services/bridge/stream.ts");
+        let start = source
+            .find("export interface BridgeThumbnailResult ")
+            .expect("BridgeThumbnailResult in stream.ts");
+        let body = &source[start..];
+        let body = &body[body.find('{').unwrap() + 1..body.find("\n}").unwrap()];
+        let mut fields: Vec<(String, bool)> = body
+            .lines()
+            .map(str::trim)
+            .filter(|l| !(l.starts_with("/*") || l.starts_with('*') || l.starts_with("//")))
+            .filter_map(|l| l.split_once(':'))
+            .map(|(name, _)| match name.strip_suffix('?') {
+                Some(name) => (name.to_string(), true),
+                None => (name.to_string(), false),
+            })
+            .collect();
+        fields.sort();
+        fields
+    }
+
+    /// Contract with the frontend: a thumbnail item has exactly the interface's required
+    /// fields, and a failed item has those plus every optional one (`error`) -- a field added
+    /// or renamed on one side only fails here.
+    #[test]
+    fn thumbnail_items_match_the_frontends_bridge_thumbnail_result() {
+        let fields = bridge_thumbnail_fields();
+        let required: Vec<&str> = fields
+            .iter()
+            .filter(|(_, optional)| !optional)
+            .map(|(name, _)| name.as_str())
+            .collect();
+        let all: Vec<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(
+            all,
+            [
+                "error",
+                "frame_index",
+                "height",
+                "success",
+                "thumbnail_data",
+                "width"
+            ]
+        );
+
+        let core = Core::new();
+        open_fixture_bytes(&core, "A", &broken_streams()[1]);
+        let response = crate::dispatch(
+            &core,
+            &Request {
+                id: 756,
+                method: "get_thumbnails".to_string(),
                 params: serde_json::json!({"stream": "A", "frame_indices": [0, 1]}),
             },
         );
-        assert!(!response.ok);
-        let error = response.error.unwrap();
-        assert_eq!(error.code, WireErrorCode::FrameNotFound);
-        assert_eq!(error.message, BROKEN_FRAME_ERROR);
+        let items = response.result.unwrap();
+        let keys = |item: &serde_json::Value| -> Vec<String> {
+            let mut keys: Vec<String> = item.as_object().unwrap().keys().cloned().collect();
+            keys.sort();
+            keys
+        };
+        assert_eq!(keys(&items[0]), required);
+        assert_eq!(keys(&items[1]), all);
     }
 }

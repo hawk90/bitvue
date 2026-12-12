@@ -17,7 +17,7 @@ use bitvue_av1_codec::advanced_features::{
     RestorationUnit, SuperResolutionData,
 };
 use bitvue_av1_codec::frame_header_full::{
-    find_frame_header_payload, parse_frame_header_full, RefFrameState,
+    find_frame_header_payloads, parse_frame_header_full, thread_ref_state_before,
 };
 use serde_json::{json, Value};
 
@@ -42,16 +42,19 @@ pub fn get_av1_features(data: &[u8], frame_index: usize) -> Result<Value, String
         .map(|(_, seq)| seq)
         .ok_or_else(|| "no sequence header found in the first few frames".to_string())?;
 
-    let mut ref_state = RefFrameState::new();
+    // A packet (temporal unit) can carry a hidden frame before the one it shows (spec 7.5: one
+    // shown frame per temporal unit). The packet stands for its last frame, parsed with the
+    // state every earlier frame header left, the earlier frames of the same packet included
+    // (#773); the `deblocking` module's recipe.
+    let mut ref_state =
+        thread_ref_state_before(&frames, &seq, frame_index).map_err(|e| e.to_string())?;
     let mut header = None;
-    for frame in frames.iter().take(frame_index + 1) {
-        let payload = find_frame_header_payload(&frame.data)
-            .ok_or_else(|| "frame has no Frame/FrameHeader OBU".to_string())?;
+    for payload in find_frame_header_payloads(&frames[frame_index].data) {
         header = Some(
             parse_frame_header_full(&payload, &seq, &mut ref_state).map_err(|e| e.to_string())?,
         );
     }
-    let header = header.expect("frame_index < frames.len() guarantees at least one iteration");
+    let header = header.ok_or_else(|| "frame has no Frame/FrameHeader OBU".to_string())?;
 
     let cdef = extract_cdef_data(&header);
     let loop_restoration = extract_loop_restoration_data(&header);
@@ -299,15 +302,6 @@ mod tests {
             .collect()
     }
 
-    /// The packets the differential tests compare: every packet up to (not including) the first
-    /// one that carries several frame headers. Past that point the command's output is the
-    /// subject of a reported bug candidate (it reads only the first header of each packet), so
-    /// the tests neither pin the current output there nor fail on it.
-    fn single_header_prefix(data: &[u8]) -> usize {
-        let counts = headers_per_packet(data);
-        counts.iter().position(|&n| n != 1).unwrap_or(counts.len())
-    }
-
     /// Independent oracle: the header of the shown (last) frame of packet `index`, with the
     /// reference state threaded through every frame header of every earlier packet -- the
     /// `deblocking` module's recipe, built from the parser crate directly.
@@ -412,16 +406,16 @@ mod tests {
 
     // ---- differential ----------------------------------------------------------------------
 
-    /// Differential vs the parser crate: on every packet of the single-header prefix of every
-    /// AV1 fixture (all packets of `globalmotion`, `lossless_tiled`, `palette_114x136`; frame 0
-    /// of the rest), each of the four sections equals the shown frame header's own fields.
+    /// Differential vs the parser crate: on every packet of every AV1 fixture -- packets with one
+    /// frame header, with several (a hidden ARF then the shown frame) and `show_existing_frame`
+    /// packets alike -- each of the four sections equals the packet's shown (last) frame header,
+    /// parsed with every earlier header's state (#773).
     #[test]
     fn differential_every_section_matches_the_parsed_frame_header() {
         let mut compared = 0;
+        let mut multi_header = 0;
         for (name, data) in AV1_FIXTURES {
-            let prefix = single_header_prefix(data);
-            assert!(prefix >= 1, "{name}: frame 0 carries one header");
-            for index in 0..prefix {
+            for (index, &headers) in headers_per_packet(data).iter().enumerate() {
                 let v = features(data, index);
                 assert_eq!(v["frame_index"], index, "{name}");
                 assert_matches_header(
@@ -430,10 +424,18 @@ mod tests {
                     &shown_frame_header(data, index),
                 );
                 compared += 1;
+                multi_header += usize::from(headers > 1);
             }
         }
-        // globalmotion 30 + lossless_tiled 3 + palette 2 + frame 0 of the other 11.
-        assert_eq!(compared, 30 + 3 + 2 + 11);
+        // Every packet of the 14 fixtures; the run covers the several-headers class too.
+        assert_eq!(
+            compared,
+            AV1_FIXTURES
+                .iter()
+                .map(|(_, d)| packets(d).len())
+                .sum::<usize>()
+        );
+        assert!(multi_header > 0);
     }
 
     /// Differential vs the parser crate over a long run of inter frames: every packet of
@@ -449,6 +451,106 @@ mod tests {
             &shown_frame_header(GLOBALMOTION, 29),
         );
         assert!(!v["cdef"].is_null() && !v["loop_restoration"].is_null());
+    }
+
+    /// Regression (#773), values from the issue's dav1d comparison: packet 1 of `filmgrain`
+    /// carries a hidden ARF before its shown frame, and the shown frame has grain (seed 11206);
+    /// packets 2 and 4 hold one header each, and their seeds depend on the reference state the
+    /// whole of packet 1 left. `superres_random` packet 1 is denominator 10 at coded width 282.
+    #[test]
+    fn regression_a_packet_shows_its_last_frame_and_later_packets_see_every_earlier_header() {
+        let counts = headers_per_packet(FILMGRAIN);
+        assert!(counts[1] > 1, "{counts:?}");
+        assert_eq!((counts[2], counts[4]), (1, 1), "{counts:?}");
+        for (index, seed) in [(1, 11206), (2, 7825), (4, 4444)] {
+            let fg = &features(FILMGRAIN, index)["film_grain"];
+            assert_eq!(fg["enabled"], true, "#{index}: {fg}");
+            assert_eq!(fg["seed"], seed, "#{index}");
+        }
+        assert!(headers_per_packet(SUPERRES_RANDOM)[1] > 1);
+        let v = features(SUPERRES_RANDOM, 1);
+        assert_eq!(v["super_resolution"]["scale_denominator"], 10);
+        assert_eq!(v["cdef"]["width"], 282);
+    }
+
+    /// The byte offset of the last Frame/FrameHeader OBU of `packet`.
+    fn last_header_offset(packet: &[u8]) -> usize {
+        use bitvue_av1_codec::obu::{ObuIterator, ObuType};
+        let mut iter = ObuIterator::new(packet);
+        let mut last = None;
+        while let Some(Ok(found)) = iter.next_obu_with_offset() {
+            if matches!(
+                found.obu.header.obu_type,
+                ObuType::Frame | ObuType::FrameHeader
+            ) {
+                last = Some(found.offset);
+            }
+        }
+        last.expect("a packet with a frame header")
+    }
+
+    /// Metamorphic (#773): splitting every packet that carries several frame headers into
+    /// "everything before its last header" and "its last header" leaves the decode order of
+    /// the headers unchanged, so each shown frame keeps its values at its new index, and the
+    /// hidden part answers with the hidden frame's own header (the first-header reading the
+    /// bug used to show for the whole packet).
+    #[test]
+    fn metamorphic_splitting_off_the_hidden_frames_keeps_every_shown_frame() {
+        for (name, data) in [
+            ("filmgrain", FILMGRAIN),
+            ("superres_random", SUPERRES_RANDOM),
+            ("av1_test", AV1_IVF_FIXTURE),
+        ] {
+            let all = packets(data);
+            let mut chunks: Vec<&[u8]> = Vec::new();
+            let mut moved = Vec::new(); // (original index, index after the split)
+            let mut hidden = Vec::new(); // index of a hidden-only packet after the split
+            for (index, packet) in all.iter().enumerate().take(24) {
+                let payloads =
+                    bitvue_av1_codec::frame_header_full::find_frame_header_payloads(&packet.data);
+                if payloads.len() > 1 {
+                    let cut = last_header_offset(&packet.data);
+                    hidden.push(chunks.len());
+                    chunks.push(&packet.data[..cut]);
+                    chunks.push(&packet.data[cut..]);
+                } else {
+                    chunks.push(&packet.data);
+                }
+                moved.push((index, chunks.len() - 1));
+            }
+            assert!(!hidden.is_empty(), "{name}: has a several-header packet");
+            let split = crate::test_support::ivf_of_chunks(&chunks);
+            for (before, after) in moved {
+                let mut original = features(data, before);
+                original["frame_index"] = json!(after);
+                assert_eq!(features(&split, after), original, "{name} #{before}");
+            }
+            for index in hidden {
+                assert_matches_header(
+                    &format!("{name} hidden #{index}"),
+                    &features(&split, index),
+                    &shown_frame_header(&split, index),
+                );
+            }
+        }
+    }
+
+    /// Equivalence class: a `show_existing_frame` packet appended after a key frame is its own
+    /// index and answers with its own header (a shown key frame with every tool at its default:
+    /// every section null), not with the key frame it shows; the key frame is unchanged.
+    #[test]
+    fn a_show_existing_frame_packet_answers_with_its_own_header() {
+        let all = packets(LOSSLESS_TILED);
+        let stream = crate::test_support::ivf_of_chunks(&[
+            &all[0].data,
+            crate::test_support::SHOW_EXISTING_SLOT_0,
+        ]);
+        assert_eq!(features(&stream, 0), features(LOSSLESS_TILED, 0));
+        let shown = shown_frame_header(&stream, 1);
+        assert!(shown.show_existing_frame);
+        let v = features(&stream, 1);
+        assert_eq!(v["frame_index"], 1);
+        assert_matches_header("show_existing", &v, &shown);
     }
 
     // ---- oracle from the encoder settings (test_data/README.md) ------------------------------
@@ -688,19 +790,22 @@ mod tests {
     }
 
     /// Error injection: a packet with no frame header (temporal delimiter only) fails its own
-    /// index and every later one (the scan passes through it), while earlier frames stay Ok.
+    /// index and every later one (the scan passes through it, and says so as the shared
+    /// `thread_ref_state_before`'s invalid-data error), while earlier frames stay Ok.
     #[test]
     fn error_injection_a_packet_without_a_frame_header_breaks_the_scan_from_there() {
         let all = packets(GLOBALMOTION);
         let stream =
             crate::test_support::ivf_of_chunks(&[&all[0].data, &[0x12, 0x00], &all[1].data]);
         assert_eq!(features(&stream, 0), features(GLOBALMOTION, 0));
-        for index in [1, 2] {
-            assert_eq!(
-                get_av1_features(&stream, index).unwrap_err(),
-                "frame has no Frame/FrameHeader OBU"
-            );
-        }
+        assert_eq!(
+            get_av1_features(&stream, 1).unwrap_err(),
+            "frame has no Frame/FrameHeader OBU"
+        );
+        assert_eq!(
+            get_av1_features(&stream, 2).unwrap_err(),
+            "Invalid data: frame has no Frame/FrameHeader OBU"
+        );
     }
 
     /// Error injection: a sequence header followed by a one-byte frame header (a key frame cut

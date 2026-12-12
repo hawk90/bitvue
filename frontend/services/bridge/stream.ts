@@ -92,13 +92,16 @@ export interface BridgeTimeline {
 
 /** Mirrors `get_thumbnails`'s JSON array response (`bitvue-sidecar`'s `decode_bridge` module).
  *  `thumbnail_data` is a real `data:image/png;base64,...` URL -- feeds directly into an
- *  `<img src>`, no frontend-side decoding needed. */
+ *  `<img src>`, no frontend-side decoding needed. One item per requested index: an index the
+ *  decoder failed on or never produced a picture for has `success` false, an empty
+ *  `thumbnail_data`, a 0 size and `error`. */
 export interface BridgeThumbnailResult {
   frame_index: number;
   thumbnail_data: string;
   width: number;
   height: number;
   success: boolean;
+  error?: string;
 }
 
 export async function openStream(
