@@ -30,7 +30,9 @@ use bitvue_av1_codec::frame_header::parse_frame_header_basic;
 use bitvue_av1_codec::ivf::parse_ivf_packets;
 use bitvue_av1_codec::parse_obu_syntax;
 use bitvue_av1_codec::sequence::SequenceHeader;
-use bitvue_av1_codec::{shown_header, HeaderEvent, PacketHeaders, RefSlotTypes};
+use bitvue_av1_codec::{
+    shown_header, HeaderEvent, PacketHeaders, PictureId, PictureTracker, RefSlotTypes,
+};
 use bitvue_engine::event::{Category, Diagnostic, Severity};
 use bitvue_engine::frame_identity::{FrameMetadata, TimelineMapper};
 use bitvue_engine::timeline::TimelineBase;
@@ -487,7 +489,9 @@ fn index_ivf_av1(
     let mut headers = FrameHeaders::new(
         bitvue_av1_codec::overlay_extraction::find_sequence_header(&frames).map(|(_, seq)| seq),
     );
-    let mut slots = ReferenceSlots::default();
+    // The pictures each unit's shown frame references; translated into frames once every packet
+    // is read (a picture is the frame that *shows* it, which can come later, #953).
+    let mut ref_pictures = Vec::with_capacity(frames.len());
 
     for (frame_index, frame) in frames.iter().enumerate() {
         if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
@@ -496,20 +500,29 @@ fn index_ivf_av1(
         let chunk_size = 12u64 + frame.size as u64;
         let frame_start = offset;
 
-        // `parse` advances `slots` past every frame the packet codes, taking the shown frame's
-        // `ref_frame_idx` from the DPB state as it stood BEFORE that frame was decoded (spec
+        // `parse` advances the DPB slots past every frame the packet codes, taking the shown
+        // frame's `ref_frame_idx` from the slots as they stood BEFORE that frame was decoded (spec
         // 7.20's reference frame update process happens only after the current frame is done).
-        let parsed = headers.parse(
-            stream,
-            frame_index,
-            &frame.data,
-            &mut slots,
-            &mut diagnostics,
-        );
+        let parsed = headers.parse(stream, frame_index, &frame.data, &mut diagnostics);
         let unit = frame_unit(stream, frame_index, frame, frame_start, chunk_size, &parsed);
 
         units.push(unit);
+        ref_pictures.push(parsed.ref_pictures);
         offset += chunk_size;
+    }
+
+    // Only the full parser's slot translation is reported (a specific-looking wrong frame index
+    // is worse than none). A reference to a picture shown as this same frame (an overlay frame's
+    // hidden ALTREF, a hidden frame re-coded at its own order hint) is not another frame.
+    let display = headers.pictures.display_frames();
+    for (frame_index, (unit, pictures)) in units.iter_mut().zip(ref_pictures).enumerate() {
+        unit.ref_frames = pictures.map(|pictures| {
+            pictures
+                .into_iter()
+                .map(|p| display.frame_of(p))
+                .filter(|&f| f != frame_index)
+                .collect()
+        });
     }
 
     Ok(Some((header, units, diagnostics)))
@@ -522,9 +535,9 @@ struct ParsedFrame {
     frame_type: Option<bitvue_engine::FrameType>,
     /// `base_q_idx` of the shown frame; only the full parser's value is trusted (#444).
     qp_avg: Option<u8>,
-    /// The frame indices the shown frame references; only translated from the full parser's
-    /// slot numbers.
-    ref_frames: Option<Vec<usize>>,
+    /// The pictures the shown frame references, LAST..ALTREF, leaving out empty slots; only from
+    /// the full parser's slot numbers.
+    ref_pictures: Option<Vec<PictureId>>,
 }
 
 impl ParsedFrame {
@@ -532,7 +545,7 @@ impl ParsedFrame {
         Self {
             frame_type: None,
             qp_avg: None,
-            ref_frames: None,
+            ref_pictures: None,
         }
     }
 }
@@ -554,6 +567,8 @@ impl ParsedFrame {
 /// safe to translate.
 struct FrameHeaders {
     packets: PacketHeaders,
+    /// The picture each DPB slot holds and the picture each packet shows (#953).
+    pictures: PictureTracker,
     /// The frame type each reference slot holds, so a `show_existing_frame` packet can say what
     /// type of picture it shows.
     slot_types: RefSlotTypes,
@@ -569,6 +584,7 @@ impl FrameHeaders {
     fn new(seq_header: Option<SequenceHeader>) -> Self {
         Self {
             packets: PacketHeaders::new(),
+            pictures: PictureTracker::new(seq_header.as_ref().is_some_and(|s| s.enable_order_hint)),
             slot_types: RefSlotTypes::default(),
             // The full parser needs the sequence header.
             reliable: seq_header.is_some(),
@@ -577,13 +593,12 @@ impl FrameHeaders {
 
     /// Parses the frame headers found in `chunk` and pushes a diagnostic for every way that went
     /// wrong (no frame OBU, no parser could read it, the full parser failed so references are
-    /// dropped from here on). `slots` is advanced past every frame the packet codes.
+    /// dropped from here on). The DPB slots are advanced past every frame the packet codes.
     fn parse(
         &mut self,
         stream: StreamId,
         frame_index: usize,
         chunk: &[u8],
-        slots: &mut ReferenceSlots,
         diagnostics: &mut Vec<bitvue_engine::Event>,
     ) -> ParsedFrame {
         let read = if self.reliable {
@@ -599,12 +614,12 @@ impl FrameHeaders {
                     "No frame OBU found in this IVF chunk".to_string(),
                 ));
             }
-            return self.report(frame_index, headers, slots);
+            return self.report(headers);
         }
 
         // The full parser could not be used for this packet: the approximate one still types the
         // frame (but its slot numbers, QP and so on are not trusted).
-        slots.forget();
+        self.pictures.lose_packet();
         self.slot_types.forget();
         let found_obu = find_frame_obu(chunk);
         let header = found_obu
@@ -644,45 +659,23 @@ impl FrameHeaders {
         ParsedFrame {
             frame_type: header.map(|fh| fh.frame_type),
             qp_avg: None,
-            ref_frames: None,
+            ref_pictures: None,
         }
     }
 
-    /// What a packet whose frame headers all read shows, advancing `slots` and the type tracker
-    /// past it.
-    fn report(
-        &mut self,
-        frame_index: usize,
-        headers: &[bitvue_av1_codec::FrameHeader],
-        slots: &mut ReferenceSlots,
-    ) -> ParsedFrame {
+    /// What a packet whose frame headers all read shows, advancing the DPB slots and the type
+    /// tracker past it.
+    fn report(&mut self, headers: &[bitvue_av1_codec::FrameHeader]) -> ParsedFrame {
+        // The references of the shown frame come from the slots as they stood when *it* was
+        // decoded, i.e. after the hidden frames before it in this packet refreshed theirs.
+        let ref_pictures = self
+            .pictures
+            .packet(headers)
+            .map(|refs| refs.pictures.into_iter().flatten().collect());
         if headers.is_empty() {
             return ParsedFrame::unknown();
         }
         let shown = shown_header(headers);
-
-        // The frame references of the shown frame come from the slots as they stood when *it* was
-        // decoded, i.e. after the hidden frames before it in this packet refreshed theirs.
-        let mut ref_frames = None;
-        for header in headers {
-            if header.show_existing_frame {
-                continue;
-            }
-            if shown.is_some_and(|s| std::ptr::eq(s, header)) {
-                ref_frames = header.ref_frame_idx.map(|idx| {
-                    // A slot refreshed by a hidden frame of this same packet is not another unit.
-                    slots
-                        .frames_of(&idx)
-                        .into_iter()
-                        .filter(|&f| f != frame_index)
-                        .collect()
-                });
-            }
-            match header.refresh_frame_flags {
-                Some(flags) => slots.refresh(flags, frame_index),
-                None => slots.forget(),
-            }
-        }
 
         // The picture's type: for a repeated frame (`show_existing_frame`) the header carries
         // none, it is what the named slot holds.
@@ -709,13 +702,6 @@ impl FrameHeaders {
                 None
             }
         };
-        // Showing a key frame again refreshes every slot with it (spec 7.21).
-        if picture_type == Some(bitvue_engine::FrameType::Key) {
-            if let [HeaderEvent::ShowExisting { slot }] = events.as_deref().unwrap_or(&[]) {
-                slots.refresh_all_from(*slot);
-            }
-        }
-
         let repeats_a_frame = headers.iter().any(|h| h.show_existing_frame);
         let frame_type = if repeats_a_frame {
             picture_type
@@ -726,45 +712,8 @@ impl FrameHeaders {
         ParsedFrame {
             frame_type,
             qp_avg: shown.and_then(|h| h.base_q_idx),
-            ref_frames,
+            ref_pictures,
         }
-    }
-}
-
-/// Which absolute frame index each of the eight DPB slots holds right now, updated after each
-/// frame via its `refresh_frame_flags` (spec 7.20). Deliberately not added to `RefFrameState`
-/// itself (which only tracks per-slot `order_hint`, for a different need) to avoid touching that
-/// struct's 5 existing `bitvue-sidecar` callers.
-#[derive(Default)]
-struct ReferenceSlots([Option<usize>; 8]);
-
-impl ReferenceSlots {
-    /// The frame indices the given slots hold, leaving out empty slots.
-    fn frames_of(&self, ref_frame_idx: &[u8; 7]) -> Vec<usize> {
-        ref_frame_idx
-            .iter()
-            .filter_map(|&slot| self.0[slot as usize])
-            .collect()
-    }
-
-    /// Makes `frame_index` the content of every slot `refresh_flags` selects.
-    fn refresh(&mut self, refresh_flags: u8, frame_index: usize) {
-        for (i, slot) in self.0.iter_mut().enumerate() {
-            if (refresh_flags >> i) & 1 == 1 {
-                *slot = Some(frame_index);
-            }
-        }
-    }
-
-    /// Showing a key frame again refreshes every slot with it: they all take what `slot` holds.
-    fn refresh_all_from(&mut self, slot: u8) {
-        let held = self.0.get(slot as usize).copied().flatten();
-        self.0 = [held; 8];
-    }
-
-    /// Drops everything known (a header could not be read, so a refresh may have been missed).
-    fn forget(&mut self) {
-        self.0 = [None; 8];
     }
 }
 
@@ -820,10 +769,9 @@ fn frame_unit(
         "Frame {frame_index} @ 0x{frame_start:08X} ({} bytes)",
         frame.size
     ));
-    // Only the full parser's slot translation and quantiser are reported (a specific-looking
-    // wrong frame index or QP is worse than none; `parse_frame_header_basic` reads `base_q_idx`
-    // wrongly on nearly every frame, #444).
-    unit.ref_frames = parsed.ref_frames.clone();
+    // Only the full parser's quantiser is reported (a specific-looking wrong QP is worse than
+    // none; `parse_frame_header_basic` reads `base_q_idx` wrongly on nearly every frame, #444).
+    // `ref_frames` is filled in once the whole stream is read (`index_ivf_av1`).
     unit.qp_avg = parsed.qp_avg;
     unit
 }

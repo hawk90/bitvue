@@ -8,11 +8,10 @@
 //! frame `analysis_session::analyzed_frame` decodes for the packet. Every header is parsed with
 //! the state every earlier header left, the earlier frames of the same packet included.
 //!
-//! Showing a key frame again also refreshes every slot with it (spec 7.21,
-//! `refresh_frame_flags = allFrames`): the parser does it to its reference state (#943), this
-//! module to its slots.
-
-use std::rc::Rc;
+//! The slots are followed by `bitvue_av1_codec::PictureTracker`, the one slot tracker the indexer
+//! uses too (#953): showing a key frame again refreshes every slot with it (spec 7.21,
+//! `refresh_frame_flags = allFrames`), as the parser does to its reference state (#943), and a
+//! picture's frame is the frame that *shows* it ([`displayed_frame_in_stream`]).
 
 use bitvue_av1_codec::frame_header::FrameHeader;
 use bitvue_av1_codec::frame_header_full::{
@@ -20,6 +19,7 @@ use bitvue_av1_codec::frame_header_full::{
 };
 use bitvue_av1_codec::ivf::IvfFrame;
 use bitvue_av1_codec::sequence::SequenceHeader;
+use bitvue_av1_codec::{DisplayFrames, Picture, PictureId, PictureTracker};
 use bitvue_engine::FrameType;
 
 /// What one reference slot holds: the frame a header wrote there.
@@ -31,25 +31,29 @@ pub(crate) struct SlotFrame {
     pub(crate) frame_type: FrameType,
 }
 
+impl From<&Picture> for SlotFrame {
+    fn from(picture: &Picture) -> Self {
+        Self {
+            packet_index: picture.decoded_in,
+            order_hint: picture.order_hint,
+            frame_type: picture.frame_type,
+        }
+    }
+}
+
 /// A coded frame (never a `show_existing_frame` header).
 #[derive(Debug)]
 pub(crate) struct DecodedFrame {
     pub(crate) header: FrameHeader,
-    /// The packet whose header coded it.
+    /// The packet whose header coded it (what the FFmpeg oracle tests below check; the commands
+    /// name frames by the packet that shows them).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) packet_index: usize,
     /// The slots as they stood when the frame was decoded, which its `ref_frame_idx` names;
     /// `None` for a slot no earlier frame wrote.
     pub(crate) slots_at_decode: [Option<SlotFrame>; 8],
-}
-
-impl DecodedFrame {
-    fn slot_frame(&self) -> SlotFrame {
-        SlotFrame {
-            packet_index: self.packet_index,
-            order_hint: self.header.order_hint,
-            frame_type: self.header.frame_type,
-        }
-    }
+    /// The same slots as `PictureTracker` pictures, to find the frame that shows each.
+    pub(crate) slot_pictures: [Option<PictureId>; 8],
 }
 
 /// The frame packet `frame_index` displays (see the module doc). Errors: a packet up to
@@ -59,43 +63,19 @@ pub(crate) fn displayed_frame(
     frames: &[IvfFrame],
     seq: &SequenceHeader,
     frame_index: usize,
-) -> Result<Rc<DecodedFrame>, String> {
-    let mut ref_state = RefFrameState::new();
-    let mut slots: [Option<Rc<DecodedFrame>>; 8] = Default::default();
-    let mut displayed = None;
-    for (index, frame) in frames.iter().enumerate().take(frame_index + 1) {
-        let payloads = find_frame_header_payloads(&frame.data);
-        if payloads.is_empty() {
-            return Err(if index == frame_index {
-                "frame has no Frame/FrameHeader OBU".to_string()
-            } else {
-                "Invalid data: frame has no Frame/FrameHeader OBU".to_string()
-            });
-        }
-        for payload in payloads {
-            let header = parse_frame_header_full(&payload, seq, &mut ref_state)
-                .map_err(|e| e.to_string())?;
-            displayed = Some(if header.show_existing_frame {
-                show_existing(&header, &mut slots)
-            } else {
-                let refresh = header.refresh_frame_flags.unwrap_or(0);
-                let frame = Rc::new(DecodedFrame {
-                    header,
-                    packet_index: index,
-                    slots_at_decode: std::array::from_fn(|i| {
-                        slots[i].as_ref().map(|f| f.slot_frame())
-                    }),
-                });
-                for (i, slot) in slots.iter_mut().enumerate() {
-                    if refresh >> i & 1 == 1 {
-                        *slot = Some(Rc::clone(&frame));
-                    }
-                }
-                Ok(frame)
-            });
-        }
-    }
-    displayed.expect("the target packet has a header")
+) -> Result<DecodedFrame, String> {
+    walk(frames, seq, frame_index, false).map(|(frame, _)| frame)
+}
+
+/// [`displayed_frame`], and the frame each picture is shown as. The packets after `frame_index`
+/// are read too (a hidden picture is shown by a later packet), up to the first that does not
+/// read: the pictures it would show fall back to the packet that decoded them.
+pub(crate) fn displayed_frame_in_stream(
+    frames: &[IvfFrame],
+    seq: &SequenceHeader,
+    frame_index: usize,
+) -> Result<(DecodedFrame, DisplayFrames), String> {
+    walk(frames, seq, frame_index, true).map(|(frame, tracker)| (frame, tracker.display_frames()))
 }
 
 /// The header of the frame packet `frame_index` displays (see [`displayed_frame`]).
@@ -104,27 +84,75 @@ pub(crate) fn displayed_header(
     seq: &SequenceHeader,
     frame_index: usize,
 ) -> Result<FrameHeader, String> {
-    let frame = displayed_frame(frames, seq, frame_index)?;
-    Ok(Rc::try_unwrap(frame).map_or_else(|shared| shared.header.clone(), |owned| owned.header))
+    displayed_frame(frames, seq, frame_index).map(|frame| frame.header)
 }
 
-/// The frame a `show_existing_frame` header shows: slot `frame_to_show_map_idx`'s, or an error
-/// when no earlier frame filled the slot (only reported when this is the packet asked for). Its
-/// film grain is the slot's, which is what `load_grain_params(frame_to_show_map_idx)` gives (the
-/// parser's own reading of the header, kept equal by refreshing both together). Showing a key
-/// frame refreshes every slot with it (the parser refreshed its own state reading the header).
-fn show_existing(
-    header: &FrameHeader,
-    slots: &mut [Option<Rc<DecodedFrame>>; 8],
-) -> Result<Rc<DecodedFrame>, String> {
-    let slot = usize::from(header.frame_to_show_map_idx.unwrap_or(0) & 7);
-    let held = slots[slot].clone().ok_or_else(|| {
-        format!("show_existing_frame shows reference slot {slot}, which no earlier frame filled")
-    })?;
-    if held.header.frame_type == FrameType::Key {
-        *slots = std::array::from_fn(|_| Some(Rc::clone(&held)));
+/// The frame headers of one packet, in order.
+fn read_packet(
+    frame: &IvfFrame,
+    seq: &SequenceHeader,
+    ref_state: &mut RefFrameState,
+    is_target: bool,
+) -> Result<Vec<FrameHeader>, String> {
+    let payloads = find_frame_header_payloads(&frame.data);
+    if payloads.is_empty() {
+        return Err(if is_target {
+            "frame has no Frame/FrameHeader OBU".to_string()
+        } else {
+            "Invalid data: frame has no Frame/FrameHeader OBU".to_string()
+        });
     }
-    Ok(held)
+    payloads
+        .iter()
+        .map(|payload| parse_frame_header_full(payload, seq, ref_state).map_err(|e| e.to_string()))
+        .collect()
+}
+
+/// Reads the packets up to `frame_index` (all of them with `to_end`) into a `PictureTracker` and
+/// gives the frame packet `frame_index` displays: its last header's picture.
+fn walk(
+    frames: &[IvfFrame],
+    seq: &SequenceHeader,
+    frame_index: usize,
+    to_end: bool,
+) -> Result<(DecodedFrame, PictureTracker), String> {
+    let mut ref_state = RefFrameState::new();
+    let mut tracker = PictureTracker::new(seq.enable_order_hint);
+    // The header of each picture up to the target (later ones are not asked for).
+    let mut headers: Vec<FrameHeader> = Vec::new();
+    let mut target = None;
+    for (index, frame) in frames.iter().enumerate() {
+        if index > frame_index && !to_end {
+            break;
+        }
+        let packet = match read_packet(frame, seq, &mut ref_state, index == frame_index) {
+            Ok(packet) => packet,
+            Err(_) if index > frame_index => break,
+            Err(e) => return Err(e),
+        };
+        tracker.packet(&packet);
+        let last = packet.last().expect("a packet read has a header");
+        if index == frame_index {
+            target = Some(tracker.last()[index].ok_or_else(|| {
+                let slot = last.frame_to_show_map_idx.unwrap_or(0) & 7;
+                format!("show_existing_frame shows reference slot {slot}, which no earlier frame filled")
+            })?);
+        }
+        if index <= frame_index {
+            headers.extend(packet.into_iter().filter(|h| !h.show_existing_frame));
+        }
+    }
+    let id = target.expect("frame_index is below frames.len(), so the target packet was read");
+    let picture = tracker.pictures()[id];
+    let frame = DecodedFrame {
+        header: headers.swap_remove(id),
+        packet_index: picture.decoded_in,
+        slots_at_decode: picture
+            .slots_at_decode
+            .map(|slot| slot.map(|p| SlotFrame::from(&tracker.pictures()[p]))),
+        slot_pictures: picture.slots_at_decode,
+    };
+    Ok((frame, tracker))
 }
 
 #[cfg(test)]
@@ -176,7 +204,7 @@ mod tests {
             .1
     }
 
-    fn displayed(data: &[u8], index: usize) -> Result<Rc<DecodedFrame>, String> {
+    fn displayed(data: &[u8], index: usize) -> Result<DecodedFrame, String> {
         let frames = packets(data);
         displayed_frame(&frames, &sequence(&frames), index)
     }
@@ -565,10 +593,9 @@ mod tests {
         assert!(displayed(&stream, 1).is_err());
     }
 
-    /// `displayed_header` hands back the shown frame's header whether or not a slot still shares
-    /// it (`Rc::try_unwrap` either way).
+    /// `displayed_header` hands back the shown frame's header.
     #[test]
-    fn displayed_header_is_the_frames_header_shared_or_not() {
+    fn displayed_header_is_the_frames_header() {
         let frames = packets(FILMGRAIN);
         let seq = sequence(&frames);
         for index in 0..frames.len() {
@@ -578,11 +605,5 @@ mod tests {
                 "#{index}"
             );
         }
-        // Packet 9's frame refreshes no slot (refresh_frame_flags 0): owned, not shared.
-        assert_eq!(
-            Rc::strong_count(&displayed(FILMGRAIN, 9).unwrap()),
-            1,
-            "nothing else holds it"
-        );
     }
 }

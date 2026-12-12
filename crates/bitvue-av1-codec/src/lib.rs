@@ -38,6 +38,7 @@ pub mod obu;
 pub mod overlay_extraction;
 pub mod packet_headers;
 pub mod ref_slot_types;
+pub mod reference_pictures;
 pub mod sequence;
 pub mod symbol;
 pub mod syntax_parser;
@@ -71,6 +72,7 @@ pub use overlay_extraction::{
 };
 pub use packet_headers::{shown_header, PacketHeaders};
 pub use ref_slot_types::{HeaderEvent, RefSlotTypes};
+pub use reference_pictures::{DisplayFrames, Picture, PictureId, PictureTracker, ShownReferences};
 pub use sequence::{parse_sequence_header, Av1Profile, ColorConfig, SequenceHeader};
 pub use symbol::{update_cdf, ArithmeticDecoder, CdfContext, PartitionCdf, SymbolDecoder};
 pub use syntax_parser::{

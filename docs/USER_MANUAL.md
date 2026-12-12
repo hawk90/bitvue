@@ -65,13 +65,16 @@ With the sample clip, a healthy screen looks like this:
 | Play button and speed (`1x`) | Present in the toolbar (playback itself is listed in [Features not yet verified](#10-features-not-yet-verified)) |
 
 When the current frame is a P frame, **reference arrows** are drawn in the filmstrip. Lines run from the current frame to
-the frames it references, labelled `REF0`, `REF1`, ... (sample clip, frame 3: `REF0` to `REF5` point to frame 0, `REF6`
-points to frame 1). The referenced thumbnails get a solid orange outline (no glow or blinking, #946). Hovering over a thumbnail shows a tooltip with the frame number, type, `Size`, `PTS`, `Temporal` and
+the frames it references, labelled `REF0` (LAST) to `REF6` (ALTREF); references to the same frame share one line
+(`REF2,REF3,REF5`). A reference points to the frame that *shows* the referenced picture, which can be a later frame:
+the sample clip decodes the pictures of frames 11, 5 and 2 hidden in packet 1, before frame 1 (sample clip, frame 3:
+`REF0` points to frame 2, `REF1` to frame 1, `REF2`, `REF3` and `REF5` to frame 0, `REF4` to frame 5, `REF6` to frame
+11, #953). The referenced thumbnails get a solid orange outline (no glow or blinking, #946). Hovering over a thumbnail shows a tooltip with the frame number, type, `Size`, `PTS`, `Temporal` and
 `References`. The type is a small badge (text, tinted fill and outline in the frame-type colour of the current theme); the
 same badge is used in Syntax Detail `Type:` and Selection Info (#611).
 The filmstrip opens 210px tall, enough for the deepest AV1 reference stack (7 lines) at the default window size (1280x800)
 and above. On a window shorter than 700px it opens at 30% of the window height so the player keeps its room, and the
-deepest lines can sit below its lower edge (900x600, sample clip frame 6: two of four lines fully visible); scroll the
+deepest lines can sit below its lower edge (900x600, sample clip frame 6: five of its seven lines visible); scroll the
 filmstrip down or drag its lower edge (#698).
 
 ## 4. Filmstrip views
@@ -157,7 +160,7 @@ Below it a drop-down switches the lower panel between four views:
 | Tab | Content |
 |---|---|
 | `FRAME` | `Frame:` (number), `Type:` (I/P badge, same colours as the filmstrip) and the OBU tree (`obu_0`, ...). Expand the tree to see syntax elements |
-| `REFS` | The references of the current frame as an `L0` list (sample clip, frame 3: `L0`, `6 references`, rows such as `[3] #0 POC -3` where `#0` is the referenced frame; the type letter has the filmstrip colour of that frame, #707). On frame 0 it shows only a "no data" icon |
+| `REFS` | The references of the current frame as an `L0` list (earlier order hint) and an `L1` list (same or later), one row per reference: `[slot] #frame type POC delta`, where `#frame` is the frame that shows the referenced picture (#953) and the type letter has the filmstrip colour of that frame (#707). Sample clip, frame 3: `L0`, `5 references`, `[3] #2 P POC -1`, `[4] #1 P POC -2` and three `[0] #0 I POC -3`; `L1`: `[2] #5 P POC +2`, `[1] #11 P POC +8`. On frame 0 it shows only a "no data" icon |
 | `STATS` | Statistics of the current frame, starting with `Current Frame`: `Index`, `Type`, `Size`, `Temporal ID`, then `Frame Type Distribution` and `Intra / Inter Ratio` pies and a `Frame Sizes` bar per frame (the current frame white, the light theme black). Types use the filmstrip colours (I red, P green, B blue, #707) |
 | `SEARCH` | Find a frame by type, number or PTS. The box reads `Search frames…` (fits the 900x600 sidebar; the full hint is its tooltip) and the `Search Tips:` below list what to type |
 
@@ -176,7 +179,7 @@ Below it a drop-down switches the lower panel between four views:
 | Panel | Content | Expected value (sample clip, frame 3) |
 |---|---|---|
 | `INFO` | File path, total frames, current frame, type, size | `Frames: 12`, `Current Frame: 3`, `Frame Type: P`. The path is one line; when it does not fit, its start is cut (`…1_aomenc_testsrc2.ivf`) and the full path is in the tooltip. In a narrow panel (1280x800: about 190 px) the path sits on its own line under `File:` (#716) |
-| `DETAILS` | `Temporal Layer`, `Display Order`, `Coding Order`, `References` | `0`, `3`, `3`, and the seven references (`1, 1, 0, 0, 1, 0, 1` with the current sidecar, matching the filmstrip arrows `REF2,REF3,REF5` to frame 0 and `REF0,REF1,REF4,REF6` to frame 1). In a narrow panel the list sits on one line under `References:` (#716) |
+| `DETAILS` | `Temporal Layer`, `Display Order`, `Coding Order`, `References` | `0`, `3`, `3`, and the seven references LAST to ALTREF, `2, 1, 0, 0, 5, 0, 11`: the frames that show the referenced pictures, matching the filmstrip arrows (#953). In a narrow panel the list sits on one line under `References:` (#716) |
 | `STATS` | Count of each frame type (`Frame Types`), `Total`, `Keyframes`, `Avg Size` | Sample clip: 1 I frame and 11 P frames, `Total: 12`, `Keyframes: 1` (the application currently shows `I: 4`, see [Known issues](#known-issues)) |
 | `BITRATE` | Size of every frame as a bar, along a time axis (see below) | Sample clip: 12 bars, the first two (3.7 KB, 6.0 KB) clearly taller than the rest |
 | `DIAGNOSTICS` | Errors, warnings and notes found in the stream (`All`, errors, warnings, info) | No problems: all `0` and a check mark. The four filter buttons fit the 1280x800 panel; a narrower panel wraps them (#716) |

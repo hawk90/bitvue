@@ -330,11 +330,12 @@ fn index_stream_ref_frames_are_real_frame_indices_not_raw_dpb_slot_numbers() {
          slot numbers"
     );
 
-    // A frame can only reference a picture that was already decoded before it (real frame
-    // indices are always strictly less than the referencing frame's own index) -- true for every
-    // frame's ref_frames in the whole stream, not just frames 40/80, and is exactly the kind of
-    // invariant that raw DPB slot numbers (always in [0,7] regardless of frame_index) would
-    // violate for any frame past index 7.
+    // This fixture is low-delay (no hidden frame is shown later), so every reference is a frame
+    // strictly before the referencing one -- true for every frame's ref_frames in the whole
+    // stream, not just frames 40/80, and exactly the kind of invariant that raw DPB slot numbers
+    // (always in [0,7] regardless of frame_index) would violate for any frame past index 7. (A
+    // clip with hidden frames legitimately references later frames, the ones that show them,
+    // #953.)
     for (i, unit) in units.iter().enumerate() {
         if let Some(refs) = &unit.ref_frames {
             for &r in refs {
