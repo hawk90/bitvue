@@ -1566,6 +1566,8 @@ items:
       - frontend/hooks/useAv1Features.ts::useAv1Features
       - crates/bitvue-sidecar/src/av1_features.rs::get_av1_features_end_to_end_returns_real_cdef_data
       - crates/bitvue-av1-codec/src/advanced_features.rs::extract_cdef_data
+      - crates/bitvue-av1-codec/src/overlay_extraction/cdef_oracle_test.rs
+      - crates/bitvue-sidecar/src/av1_features.rs::oracle_aomenc_packet_1_blocks_match_dav1d
     competitors:
       vqa: 'yes'
       vqp: 'no'
@@ -1580,9 +1582,9 @@ items:
       - COMPETITOR_FEATURE_MATRIX.md §1 AV1
       - VQA_PARITY_SPEC_V3.md §4.4
       - DEVELOPMENT_PHASES.md §Phase 4
-    notes: 'F6 reachable for AV1 and fed by get_av1_features. Doc said per-SB CDEF strength + 8-direction arrows; code: extract_cdef_data
-      fills every 8x8 block with the frame-level cdef_y_primary_strength and direction 0 (per-SB cdef_idx/direction need tile
-      decoding), so per-block data is not real.'
+    notes: 'F6 and the AV1 Features CDEF map show each 8x8 block''s real cdef_idx (64x64 unit) and skip from the tile parse,
+      mapped to the header''s strength sets; matches an instrumented dav1d block for block on every decodable AV1 clip (#983).
+      Per-block direction/variance (and the variance-adjusted luma strength) need pre-CDEF pixels and are not shown (#987).'
   - id: OVL-008
     title: AV1 loop-restoration overlay
     area: overlay
