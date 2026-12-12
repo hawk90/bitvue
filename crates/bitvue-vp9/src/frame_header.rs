@@ -697,74 +697,57 @@ fn parse_segmentation(reader: &mut BitReader, header: &mut FrameHeader) -> Resul
     Ok(())
 }
 
-fn parse_tile_info(reader: &mut BitReader, header: &mut FrameHeader) -> Result<()> {
-    // SECURITY: Limit tile count to prevent DoS via excessive tile allocation
-    const MAX_TILE_LOG2: u8 = 6; // Max 64 tiles in either dimension
+/// MIN_TILE_WIDTH_B64 (spec 3): narrowest tile column, in 64x64 superblocks.
+const MIN_TILE_WIDTH_B64: u32 = 4;
+/// MAX_TILE_WIDTH_B64 (spec 3): widest tile column, in 64x64 superblocks.
+const MAX_TILE_WIDTH_B64: u32 = 64;
 
-    // Calculate max tile cols log2 based on frame width
-    let sb64_cols = header.width.div_ceil(64);
-    let mut max_log2 = 0u8;
+/// Sb64Cols (spec 7.2 compute_image_size): `MiCols = (FrameWidth + 7) >> 3`,
+/// `Sb64Cols = (MiCols + 7) >> 3`.
+fn sb64_cols(frame_width: u32) -> u32 {
+    (frame_width.div_ceil(8) + 7) >> 3
+}
 
-    // SECURITY: Add explicit iteration limit for defense in depth
-    // Loop naturally bounded by max_log2 < 32 (max 32 iterations)
-    const MAX_LOG2_ITERATIONS: u8 = 32;
-    let mut log2_iterations = 0;
+/// calc_min_log2_tile_cols (spec 9.3): smallest log2 tile count whose columns are at most
+/// MAX_TILE_WIDTH_B64 wide.
+fn calc_min_log2_tile_cols(sb64_cols: u32) -> u8 {
+    let mut min_log2 = 0u8;
+    // sb64_cols <= 2^29 for a u32 width, so the shift stays below 2^35 in u64.
+    while (u64::from(MAX_TILE_WIDTH_B64) << min_log2) < u64::from(sb64_cols) {
+        min_log2 += 1;
+    }
+    min_log2
+}
 
-    // Safely calculate max log2 with overflow protection
-    while max_log2 < 32 && (sb64_cols >> max_log2) > 1 {
-        if log2_iterations >= MAX_LOG2_ITERATIONS {
-            return Err(Vp9Error::InvalidData(
-                "Max log2 calculation exceeded iteration limit".to_string(),
-            ));
-        }
-        log2_iterations += 1;
+/// calc_max_log2_tile_cols (spec 9.3): largest log2 tile count whose columns are at least
+/// MIN_TILE_WIDTH_B64 wide.
+fn calc_max_log2_tile_cols(sb64_cols: u32) -> u8 {
+    let mut max_log2 = 1u8;
+    while max_log2 < 32 && (sb64_cols >> max_log2) >= MIN_TILE_WIDTH_B64 {
         max_log2 += 1;
     }
+    max_log2 - 1
+}
 
-    // Apply absolute maximum to prevent excessive tiles
-    max_log2 = max_log2.min(MAX_TILE_LOG2);
+/// tile_info() (spec 6.2.14): `tile_cols_log2` starts at minLog2TileCols and reads
+/// `increment_tile_cols_log2` while below maxLog2TileCols; `tile_rows_log2` is f(1) plus an
+/// optional `increment_tile_rows_log2` f(1).
+fn parse_tile_info(reader: &mut BitReader, header: &mut FrameHeader) -> Result<()> {
+    let sb64 = sb64_cols(header.width);
+    let max_log2 = calc_max_log2_tile_cols(sb64);
 
-    // tile_cols_log2
-    header.tile_cols_log2 = 0;
-
-    // SECURITY: Add explicit iteration limit for defense in depth
-    // Loop naturally bounded by max_log2 <= MAX_TILE_LOG2 (max 6 iterations)
-    const MAX_TILE_LOOP_ITERATIONS: u8 = 10;
-    let mut tile_loop_iterations = 0;
-
+    header.tile_cols_log2 = calc_min_log2_tile_cols(sb64);
     while header.tile_cols_log2 < max_log2 {
-        if tile_loop_iterations >= MAX_TILE_LOOP_ITERATIONS {
-            return Err(Vp9Error::InvalidData(
-                "Tile columns loop exceeded iteration limit".to_string(),
-            ));
-        }
-        tile_loop_iterations += 1;
-
-        let increment = reader.read_literal(1)? != 0;
-        if increment {
-            header.tile_cols_log2 = header.tile_cols_log2.saturating_add(1);
-            if header.tile_cols_log2 >= MAX_TILE_LOG2 {
-                break; // Prevent excessive tiles
-            }
-        } else {
+        if reader.read_literal(1)? == 0 {
             break;
         }
+        header.tile_cols_log2 += 1;
     }
 
-    // tile_rows_log2
-    let tile_rows_increment = reader.read_literal(1)? != 0;
-    header.tile_rows_log2 = if tile_rows_increment {
-        let rows_log2 = reader.read_literal(1)? as u8 + 1;
-        if rows_log2 > MAX_TILE_LOG2 {
-            return Err(Vp9Error::InvalidData(format!(
-                "Tile rows log2 {} exceeds maximum {}",
-                rows_log2, MAX_TILE_LOG2
-            )));
-        }
-        rows_log2
-    } else {
-        0
-    };
+    header.tile_rows_log2 = reader.read_literal(1)? as u8;
+    if header.tile_rows_log2 == 1 {
+        header.tile_rows_log2 += reader.read_literal(1)? as u8;
+    }
 
     Ok(())
 }
