@@ -129,6 +129,15 @@ impl AlignmentEngine {
         let mut pairs = Vec::new();
         let mut b_used = vec![false; b_frames.len()];
 
+        // A frame without a PTS cannot be matched; it is still a gap so that every frame of
+        // both streams appears in exactly one pair.
+        let a_without_pts: Vec<usize> = (0..a_count)
+            .filter(|&i| stream_a.get_pts(i).is_none())
+            .collect();
+        let b_without_pts: Vec<usize> = (0..b_count)
+            .filter(|&i| stream_b.get_pts(i).is_none())
+            .collect();
+
         // Match each frame in A to nearest in B within threshold
         for &(a_idx, a_pts) in &a_frames {
             let mut best_match: Option<(usize, usize, u64, i64)> = None; // (b_frames_idx, b_idx, b_pts, delta)
@@ -169,16 +178,29 @@ impl AlignmentEngine {
             }
         }
 
-        // Add unmatched B frames as gaps
-        for (b_frames_idx, &(b_idx, _)) in b_frames.iter().enumerate() {
-            if !b_used[b_frames_idx] {
-                pairs.push(FramePair {
-                    stream_a_idx: None,
-                    stream_b_idx: Some(b_idx),
-                    pts_delta: None,
-                    has_gap: true,
-                });
-            }
+        for a_idx in a_without_pts {
+            pairs.push(FramePair {
+                stream_a_idx: Some(a_idx),
+                stream_b_idx: None,
+                pts_delta: None,
+                has_gap: true,
+            });
+        }
+
+        // Add unmatched B frames (and B frames without a PTS) as gaps
+        let unmatched_b = b_frames
+            .iter()
+            .zip(&b_used)
+            .filter(|(_, &used)| !used)
+            .map(|(&(b_idx, _), _)| b_idx)
+            .chain(b_without_pts);
+        for b_idx in unmatched_b {
+            pairs.push(FramePair {
+                stream_a_idx: None,
+                stream_b_idx: Some(b_idx),
+                pts_delta: None,
+                has_gap: true,
+            });
         }
 
         // Determine if exact or nearest
