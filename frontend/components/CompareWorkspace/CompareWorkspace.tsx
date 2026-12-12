@@ -70,6 +70,7 @@ function CompareWorkspace({
     getAlignedFrame,
     findFirstDiffFrame,
     isScanningDiff,
+    error,
   } = useCompare();
 
   const [showDiff, setShowDiff] = useState(workspace?.diff_enabled ?? false);
@@ -155,7 +156,15 @@ function CompareWorkspace({
   }, [findFirstDiffFrame, handleFrameChangeA]);
 
   if (!workspace) {
-    return null;
+    // A failed create leaves no workspace: say why rather than render nothing (#899).
+    return error ? (
+      <div className="compare-workspace">
+        <div className="compare-warning" role="alert">
+          <span className="warning-icon">⚠</span>
+          Compare workspace could not be created: {error}
+        </div>
+      </div>
+    ) : null;
   }
 
   const currentFrameAData = framesA[currentFrameA] || null;
@@ -283,6 +292,14 @@ function CompareWorkspace({
           </button>
         </div>
       </div>
+
+      {/* Failed sync mode / offset / aligned-frame call -- same banner (#899) */}
+      {error && (
+        <div className="compare-warning" role="alert">
+          <span className="warning-icon">⚠</span>
+          Compare error: {error}
+        </div>
+      )}
 
       {/* Find First Diff failure -- same banner as the resolution warning below (#895) */}
       {diffScanError && (

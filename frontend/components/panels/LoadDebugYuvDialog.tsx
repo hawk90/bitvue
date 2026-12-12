@@ -47,6 +47,12 @@ const YUV_FORMAT_SUBSAMPLING: Record<YuvFormat, ChromaSubsampling> = {
 
 const BITDEPTH_OPTIONS = [8, 10, 12, 16];
 
+/** Largest width/height the dialog takes, typed or detected from the file name (#899). */
+export const MAX_YUV_DIMENSION = 16384;
+
+const clampDimension = (raw: string) =>
+  Math.min(MAX_YUV_DIMENSION, Math.max(1, parseInt(raw, 10) || 1));
+
 /** Try to extract WxH, format and bitdepth from a filename. */
 export function autoDetect(path: string): {
   width: number;
@@ -56,9 +62,15 @@ export function autoDetect(path: string): {
 } {
   const name = path.split(/[\\/]/).pop() ?? "";
 
-  // Resolution: 1920x1080 or 1920_1080, 3 to 5 digits each (the inputs go up to 16384). Digit
-  // boundaries on both sides, so "16384x8640" is not read as "6384x8640" (#896).
-  const resMatch = name.match(/(?<!\d)(\d{3,5})[x_](\d{3,5})(?!\d)/i);
+  // Resolution: 1920x1080 or 1920_1080, 3 to 5 digits each. Digit boundaries on both sides, so
+  // "16384x8640" is not read as "6384x8640" (#896); a pair over MAX_YUV_DIMENSION is skipped
+  // for the next one, as the inputs could not hold it (#899).
+  const resMatch =
+    [...name.matchAll(/(?<!\d)(\d{3,5})[x_](\d{3,5})(?!\d)/gi)].find(
+      (m) =>
+        parseInt(m[1], 10) <= MAX_YUV_DIMENSION &&
+        parseInt(m[2], 10) <= MAX_YUV_DIMENSION,
+    ) ?? null;
   const width = resMatch ? parseInt(resMatch[1], 10) : 1920;
   const height = resMatch ? parseInt(resMatch[2], 10) : 1080;
 
@@ -126,22 +138,18 @@ export const LoadDebugYuvDialog = memo(function LoadDebugYuvDialog({
           <input
             type="number"
             min={1}
-            max={16384}
+            max={MAX_YUV_DIMENSION}
             value={width}
-            onChange={(e) =>
-              setWidth(Math.max(1, parseInt(e.target.value, 10) || 1))
-            }
+            onChange={(e) => setWidth(clampDimension(e.target.value))}
             aria-label="Width"
           />
           <span style={{ color: "#666" }}>×</span>
           <input
             type="number"
             min={1}
-            max={16384}
+            max={MAX_YUV_DIMENSION}
             value={height}
-            onChange={(e) =>
-              setHeight(Math.max(1, parseInt(e.target.value, 10) || 1))
-            }
+            onChange={(e) => setHeight(clampDimension(e.target.value))}
             aria-label="Height"
           />
         </div>

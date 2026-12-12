@@ -50,13 +50,40 @@ describe("LRUCache capacity boundaries", () => {
     expect(evicted).toEqual([["a", 1]]);
   });
 
-  it("maxSize 1: re-setting the one key updates it without evicting", () => {
+  it("maxSize 1: re-setting the one key keeps it, and hands the old value to onEvict (#899)", () => {
     const { cache, evicted } = countCache(1);
     cache.set("a", 1);
     cache.set("a", 2);
     expect(cache.get("a")).toBe(2);
     expect(cache.size).toBe(1);
+    expect(evicted).toEqual([["a", 1]]);
+  });
+
+  it("re-setting a key to the same value is not a replacement (#899)", () => {
+    const { cache, evicted } = countCache(3);
+    const obj = { n: 1 };
+    const objCache = new LRUCache<string, { n: number }>({
+      maxSize: 3,
+      onEvict: (k, v) => evicted.push([k, v.n]),
+    });
+    objCache.set("o", obj);
+    objCache.set("o", obj);
+    cache.set("a", 1);
+    cache.set("a", 1);
     expect(evicted).toEqual([]);
+    objCache.set("o", { n: 1 }); // equal contents, a different object: replaced
+    expect(evicted).toEqual([["o", 1]]);
+  });
+
+  it("onEvict for a replaced value sees the new value already in place (#899)", () => {
+    const seen: Array<number | undefined> = [];
+    const cache: LRUCache<string, number> = new LRUCache<string, number>({
+      maxSize: 2,
+      onEvict: (k) => seen.push(cache.values()[cache.keys().indexOf(k)]),
+    });
+    cache.set("a", 1);
+    cache.set("a", 2);
+    expect(seen).toEqual([2]);
   });
 
   it("exactly maxSize entries fit; one more evicts the least recently used", () => {
@@ -96,7 +123,11 @@ describe("LRUCache recency", () => {
     cache.set("b", 2);
     cache.set("a", 10);
     cache.set("c", 3);
-    expect(evicted.map(([k]) => k)).toEqual(["b"]);
+    // ["a", 1] is the replaced value (#899); "b" is the eviction.
+    expect(evicted).toEqual([
+      ["a", 1],
+      ["b", 2],
+    ]);
     expect(cache.get("a")).toBe(10);
   });
 
@@ -247,13 +278,14 @@ describe("LRUCache memory limit", () => {
     const { cache, evicted } = memCache(10);
     cache.set("a", 3);
     cache.set("b", 3);
+    // Every re-set also reports the replaced value of "a" first (#899).
     cache.set("a", 6); // 9 <= 10: fits
-    expect(evicted).toEqual([]);
+    expect(evicted).toEqual(["a"]);
     cache.set("a", 8); // 11 > 10: the least recently used ("b") goes
-    expect(evicted).toEqual(["b"]);
+    expect(evicted).toEqual(["a", "a", "b"]);
     expect(cache.memoryUsage).toBe(8);
     cache.set("a", 50); // larger than the whole limit: "a" itself goes
-    expect(evicted).toEqual(["b", "a"]);
+    expect(evicted).toEqual(["a", "a", "b", "a", "a"]);
     expect(cache.memoryUsage).toBe(0);
     expect(cache.size).toBe(0);
   });
@@ -281,6 +313,7 @@ describe("LRUCache property: matches a recency-list model (seeded)", () => {
       const op = randInt(rand, 0, 3);
       if (op === 0) {
         const v = randInt(rand, 0, 1000);
+        if (values.has(key) && values.get(key) !== v) modelEvicted.push(key);
         order = order.filter((k) => k !== key);
         order.push(key);
         values.set(key, v);
@@ -339,6 +372,8 @@ describe("LRUCache property: memory accounting matches a model (seeded, #897)", 
       const op = randInt(rand, 0, 4);
       if (op <= 1) {
         const v = randInt(rand, 0, 15);
+        const old = order.find(([k]) => k === key);
+        if (old && old[1] !== v) modelEvicted.push(key);
         order = order.filter(([k]) => k !== key);
         order.push([key, v]);
         evictModel();
@@ -433,6 +468,21 @@ describe("FrameDataCache", () => {
     c.set(0, { frameIndex: 0, width: 1, height: 1 });
     c.clear();
     expect(c.getStats()).toEqual({ size: 0, memoryUsage: 0 });
+  });
+
+  it("re-setting a frame revokes the blob: URL it replaced, not the one it keeps (#899)", () => {
+    const revoke = vi.fn();
+    const original = URL.revokeObjectURL;
+    URL.revokeObjectURL = revoke;
+    const c = createFrameDataCache(10, 100);
+    c.set(0, { frameIndex: 0, width: 1, height: 1, thumbnailUrl: "blob:old" });
+    c.set(0, { frameIndex: 0, width: 1, height: 1, thumbnailUrl: "blob:new" });
+    expect(revoke.mock.calls).toEqual([["blob:old"]]);
+    // Same URL again (a new entry object around it): still in use, not revoked.
+    c.set(0, { frameIndex: 0, width: 2, height: 2, thumbnailUrl: "blob:new" });
+    expect(revoke.mock.calls).toEqual([["blob:old"]]);
+    expect(c.get(0)?.thumbnailUrl).toBe("blob:new");
+    URL.revokeObjectURL = original;
   });
 
   it("clear revokes the blob: thumbnail URLs it held (#897)", () => {

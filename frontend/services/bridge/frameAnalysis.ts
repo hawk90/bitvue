@@ -227,10 +227,19 @@ export async function getFrameAnalysis(
 ): Promise<FrameAnalysisData> {
   const wire = await requireBridge().getFrameAnalysis(frameIndex);
   const { qp_bytes, qp_grid, ...rest } = wire;
-  return {
-    ...rest,
-    qp_grid: qp_grid && { ...qp_grid, qp: decodeQpBytes(qp_bytes) },
-  };
+  if (!qp_grid) return rest;
+  const qp = decodeQpBytes(qp_bytes);
+  // The sidecar serializes a `Vec<i16>` sized grid_w * grid_h (QPGrid::new), so its
+  // `filter_map(as_i64)` never drops a value; a different count is a broken response, and the
+  // renderers would index past the end or draw a shifted grid (#899).
+  const expected = qp_grid.grid_w * qp_grid.grid_h;
+  if (qp.length !== expected) {
+    throw new Error(
+      `get_frame_analysis: qp_bytes has ${qp.length} values but qp_grid is ` +
+        `${qp_grid.grid_w}x${qp_grid.grid_h} (${expected} blocks)`,
+    );
+  }
+  return { ...rest, qp_grid: { ...qp_grid, qp } };
 }
 
 /** What `get_hrd_info` returns (`bitvue-sidecar`'s `hrd_info.rs`): the AV1 decoder model of stream A

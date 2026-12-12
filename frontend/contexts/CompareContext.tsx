@@ -59,6 +59,9 @@ interface CompareContextType {
   // Compare workspace state
   workspace: CompareWorkspaceSummary | null;
   isLoading: boolean;
+  /** Last failed workspace call (create, sync mode, offset, aligned-frame lookup), shown by
+   *  CompareWorkspace (#899). Create/sync/offset clear it when they start; findFirstDiffFrame
+   *  returns its failure instead of setting this. */
   error: string | null;
 
   // CMP-04: true while findFirstDiffFrame's frame-by-frame scan is in flight (can take real
@@ -144,6 +147,7 @@ export function CompareProvider({ children }: { children: ReactNode }) {
 
   const setSyncMode = useCallback(
     async (mode: SyncMode) => {
+      setError(null);
       try {
         await bridgeSetSyncMode(mode);
         if (workspace) {
@@ -159,6 +163,7 @@ export function CompareProvider({ children }: { children: ReactNode }) {
 
   const setManualOffset = useCallback(
     async (offset: number) => {
+      setError(null);
       try {
         await bridgeSetManualOffset(offset);
         if (workspace) {
@@ -173,6 +178,7 @@ export function CompareProvider({ children }: { children: ReactNode }) {
   );
 
   const resetOffset = useCallback(async () => {
+    setError(null);
     try {
       await bridgeResetOffset();
       if (workspace) {
@@ -200,7 +206,6 @@ export function CompareProvider({ children }: { children: ReactNode }) {
 
   const findFirstDiffFrame = useCallback(async () => {
     setIsScanningDiff(true);
-    setError(null);
     try {
       const result = await findFirstDiffFrameAb();
       return {
@@ -209,8 +214,9 @@ export function CompareProvider({ children }: { children: ReactNode }) {
         error: null,
       };
     } catch (err) {
+      // Returned, not put in `error`: CompareWorkspace shows it in its own banner (#895), and
+      // `error` would show the same failure a second time (#899).
       const message = toMessage(err);
-      setError(message);
       console.error("Failed to find first diff frame:", err);
       return { frameIndex: null, totalChecked: 0, error: message };
     } finally {
