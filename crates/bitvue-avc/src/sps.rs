@@ -414,7 +414,15 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
     }
 
     let log2_max_frame_num_minus4 = read_log2_minus4(&mut reader, "log2_max_frame_num_minus4")?;
-    let pic_order_cnt_type = reader.read_ue()? as u8;
+    // pic_order_cnt_type: 0..=2 (7.4.2.1.1). Checked before the cut to u8, which turned 258 into 2.
+    let pic_order_cnt_type = reader.read_ue()?;
+    if pic_order_cnt_type > 2 {
+        return Err(AvcError::InvalidSps(format!(
+            "pic_order_cnt_type {} exceeds maximum 2",
+            pic_order_cnt_type
+        )));
+    }
+    let pic_order_cnt_type = pic_order_cnt_type as u8;
 
     let mut log2_max_pic_order_cnt_lsb_minus4 = 0u8;
     let mut delta_pic_order_always_zero_flag = false;

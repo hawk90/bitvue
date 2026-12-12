@@ -78,6 +78,7 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `hevc_x265_sps_ext_64x64.hevc` | `hevc_x265_hrd_vui_64x64.hevc` with every SPS tail rewritten by `scripts/hevc_sps_vui_tail.py`: bitstream_restriction(), sps_range_extension(), sps_multilayer_extension(), sps_scc_extension() with palette predictor initializers, sps_extension_4bits 0b1010 and extension data. Header-syntax oracle only: the range / SCC flags change how the slice data would decode (#924; `x265_clip_oracle_test.rs`) | commands below |
 | `av1_aomenc_33x1_420.ivf`, `_422.ivf`, `_444.ivf` and the same three for `1x17` and `1x1` | aomenc 3.15.3, one frame of `testsrc2` scaled to one pixel tall, wide or both, per chroma layout (profile 0, 2, 1): chroma plane sizes that coincide with another layout's (33x1 4:2:0 is 4:2:2's size, 1x17 4:2:2 is 4:4:4's), so the label must be dav1d's `pixel_layout` (#842; `bitvue-decode/tests/odd_dimensions_test.rs`) | commands below |
 | `avc_x264_34x18_422.h264`, `avc_x264_33x17_444.h264`, `avc_x264_34x18_420_10bit.h264` | FFmpeg 9.1 libx264 (x264 0.165), 3 frames of `testsrc2` scaled down, 4:2:2, odd-sized 4:4:4 and 10-bit 4:2:0: pictures the FFmpeg decoder converts to 4:2:0 8-bit, whose rows are padded (#844; `bitvue-decode/tests/ffmpeg_test.rs`) | commands below |
+| `avc_x264_mmco5_poc0_64x32.h264`, `avc_x264_mmco5_poc2_64x32.h264` | FFmpeg 9.1 libx264 (x264 0.165), 64x32 `testsrc2`, CAVLC, two slices per picture; `scripts/avc_insert_mmco5.py` adds memory_management_control_operation 5 to P pictures (type 0: picture 10 of I P B B ..., 30 frames; type 2: pictures 3 and 9 of 15 P-only frames) and renumbers frame_num / pic_order_cnt_lsb after them. POC oracle only: later slices still reference pictures the mmco 5 removed (#860; `bitvue-avc` `poc_test.rs`) | commands below |
 | `vp9_libvpx_4160x16_tiles.ivf` | FFmpeg 9.1 libvpx-vp9 (libvpx 1.17.0), 4160x16, 2 frames of `testsrc2`, `-tile-columns 6`: `Sb64Cols` 65 gives `minLog2TileCols` 1 and `maxLog2TileCols` 4, so `tile_cols_log2` 4 is three increment bits and no terminating 0 (#848; `bitvue-vp9` `header_oracle_test.rs`) | commands below |
 | `vp9_libvpx_576x32_resize.ivf` | libvpx 1.17.0 through `scripts/vp9_resize_enc.c`, 6 frames of `testsrc2`, no hidden frames: 3 at 576x32 (`tile_cols_log2` 1), then `vpx_codec_enc_config_set` to 288x16, which the 4th frame (inter) codes with `found_ref` 0 0 0 and the 5th and 6th take from slot 0 (`found_ref[0]` 1) (#849; `bitvue-vp9` `header_oracle_test.rs`) | commands below |
 | `jpegxs_svt_64x32_422_10bit.jxs` | SVT-JPEG-XS 0.11 (`ee54e70`), 2 codestreams of `testsrc2`, 64x32 4:2:2 10-bit, 3 bpp: Ppih 0x4A44, Nlx 5, Nly 2, Hsl 4, Lcod 768 (#853; `bitvue-jpegxs` `codestream_test.rs`) | commands below |
@@ -367,6 +368,24 @@ enc() { # <WxH> <pix_fmt> <output>
 }
 enc 34x18 yuv422p avc_x264_34x18_422.h264; enc 33x17 yuv444p avc_x264_33x17_444.h264
 enc 34x18 yuv420p10le avc_x264_34x18_420_10bit.h264
+```
+
+`avc_x264_mmco5_poc0_64x32.h264`, `avc_x264_mmco5_poc2_64x32.h264` (FFmpeg 9.1, libx264 0.165; #860). SHA-256: `poc0`
+`374879996b1d112f6e7ade9ae90a2f6fbfbcd1fb1a3b14c9981eb12d3e26d9c2`, `poc2`
+`7d37b66240e1a6f94aa2ba71c5fdb0114f471d40f31a2f247733aba73904b064`. The script reads bit positions from
+`ffmpeg -bsf:v trace_headers`. FFmpeg's `-debug pict` slice POCs agree with H.264 8.2.1 except on the mmco 5 pictures
+(it prints the counts they are decoded with, not the 0 they keep) and, for POC type 0, after them: FFmpeg does not
+apply the 8.2.1.1 reset of prevPicOrderCntMsb / prevPicOrderCntLsb; the tests use the spec values.
+
+```bash
+x264enc() { # <duration> <x264 params> <output>
+  ffmpeg -y -f lavfi -i "testsrc2=s=64x32:r=30:d=$1" -pix_fmt yuv420p -c:v libx264 \
+    -x264-params "${2}:cabac=0:slices=2:keyint=100:scenecut=0" -f h264 "$3"
+}
+x264enc 1 bframes=2:b-pyramid=none src_t0.h264
+python3 scripts/avc_insert_mmco5.py src_t0.h264 avc_x264_mmco5_poc0_64x32.h264 10
+x264enc 0.5 bframes=0 src_t2.h264
+python3 scripts/avc_insert_mmco5.py src_t2.h264 avc_x264_mmco5_poc2_64x32.h264 3 9
 ```
 
 `vp9_libvpx_*.ivf` (FFmpeg 9.1, libvpx 1.17.0). Expected header fields in `header_oracle_test.rs` are
