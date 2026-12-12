@@ -191,6 +191,50 @@ fn selection_histogram_is_served_from_the_cache() {
 }
 
 #[test]
+fn histogram_puts_infinities_in_the_edge_bins() {
+    // #883: an infinite value made the bin width infinite and every edge NaN, so no value was
+    // counted. The range is taken over the finite values; an infinity is still a measurement
+    // (PSNR of identical frames), so -inf goes to the first bin and +inf to the last. NaN is
+    // not a measurement and stays out of every bin (#876).
+    let h = MetricsHistogram::new(
+        MetricType::PsnrY,
+        vec![f32::NEG_INFINITY, 0.0, 10.0, f32::INFINITY, f32::NAN],
+        2,
+    );
+    assert_eq!(h.range, (0.0, 10.0));
+    assert_eq!(
+        h.bins.iter().map(|b| b.count).collect::<Vec<_>>(),
+        vec![2, 2]
+    );
+    assert_eq!((h.bins[0].start, h.bins[1].end), (0.0, 10.0));
+    assert_eq!(h.get_bin(f32::NEG_INFINITY).unwrap().start, 0.0);
+    assert_eq!(h.get_bin(f32::INFINITY).unwrap().start, 5.0);
+    assert!(h.get_bin(f32::NAN).is_none());
+    // Finite values outside the range still have no bin.
+    assert!(h.get_bin(10.5).is_none());
+    // Only infinities: the finite range is empty, so it is (0, 0) like an empty input.
+    let inf = MetricsHistogram::new(MetricType::PsnrY, vec![f32::INFINITY; 3], 3);
+    assert_eq!(inf.range, (0.0, 0.0));
+    assert_eq!(
+        inf.bins.iter().map(|b| b.count).collect::<Vec<_>>(),
+        vec![0, 0, 3]
+    );
+}
+
+#[test]
+fn worst_frames_cache_follows_max_count() {
+    // #883: the cached list ignored max_count.
+    let mut p = panel(&[50.0, 10.0, 40.0, 20.0, 30.0]);
+    assert_eq!(p.get_worst_frames(1).unwrap().frame_indices, vec![1]);
+    assert_eq!(p.get_worst_frames(3).unwrap().frame_indices, vec![1, 3, 4]);
+    assert_eq!(p.get_worst_frames(3).unwrap().max_count, 3);
+    assert_eq!(
+        p.get_worst_frames(0).unwrap().frame_indices,
+        Vec::<usize>::new()
+    );
+}
+
+#[test]
 fn reference_context_progress_and_series() {
     let mut ctx = ReferenceComparisonContext::new("a".into(), "b".into(), 2, 2, 8, "420".into(), 0);
     assert_eq!(ctx.progress(), 0.0);
@@ -285,6 +329,10 @@ proptest! {
         values in prop_oneof![
             proptest::collection::vec(-1000.0f32..1000.0, 1..60),
             proptest::collection::vec(-1e9f32..1e9, 1..60),
+            proptest::collection::vec(
+                prop_oneof![8 => -1000.0f32..1000.0, 1 => Just(f32::INFINITY), 1 => Just(f32::NEG_INFINITY)],
+                1..60,
+            ),
         ],
         bins in 1usize..12,
     ) {

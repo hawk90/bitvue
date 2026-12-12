@@ -875,3 +875,18 @@ fn evict_lru_diff_drops_emptied_pair_entries() {
     assert_eq!(m.diff_cache_map.len(), 1);
     assert!(m.diff_cache_map.values().all(|keys| keys.len() == 1));
 }
+
+#[test]
+fn adding_the_same_diff_heatmap_twice_tracks_it_once() {
+    // #883: the pair map got the key once per call.
+    let mut m = CompareCacheManager::new();
+    let k1 = m.add_diff_heatmap_cache(1, 2, "abs".into(), "pts".into(), 64, 1000);
+    let k2 = m.add_diff_heatmap_cache(1, 2, "abs".into(), "pts".into(), 64, 1000);
+    assert_eq!(k1, k2);
+    assert_eq!(m.diff_entries_for_pair(1, 2), vec![&k1]);
+    m.add_diff_heatmap_cache(1, 2, "signed".into(), "pts".into(), 64, 1000);
+    assert_eq!(m.diff_entries_for_pair(1, 2).len(), 2);
+    // Evicting it leaves nothing behind.
+    m.evict_lru_diff(usize::MAX);
+    assert!(m.diff_cache_map.is_empty());
+}

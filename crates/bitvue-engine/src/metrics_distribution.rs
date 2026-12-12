@@ -230,9 +230,15 @@ impl MetricsHistogram {
             };
         }
 
-        let min = values.iter().copied().fold(f32::INFINITY, f32::min);
-        let max = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-        let range = (min, max);
+        // The range covers the finite values only: equal-width bins over an infinite range
+        // have no finite edges. Infinities are counted in the edge bins (see `bin_index`).
+        let finite = values.iter().copied().filter(|v| v.is_finite());
+        let range = finite
+            .clone()
+            .fold(None, |acc: Option<(f32, f32)>, v| {
+                Some(acc.map_or((v, v), |(lo, hi)| (lo.min(v), hi.max(v))))
+            })
+            .unwrap_or((0.0, 0.0));
         let total_count = values.len();
 
         let mut counts = vec![0usize; bin_count];
@@ -290,8 +296,15 @@ fn bin_edges(range: (f32, f32), bin_count: usize, i: usize) -> (f64, f64) {
 }
 
 /// The bin holding `value`: bins are `[start, end)`, except that the last one also holds
-/// `range.1`. `None` for NaN and values outside `range`.
+/// `range.1`. `-inf` is in the first bin and `+inf` in the last (an infinity is a measurement,
+/// e.g. the PSNR of identical frames). `None` for NaN and finite values outside `range`.
 fn bin_index(range: (f32, f32), bin_count: usize, value: f32) -> Option<usize> {
+    if value == f32::NEG_INFINITY {
+        return (bin_count > 0).then_some(0);
+    }
+    if value == f32::INFINITY {
+        return bin_count.checked_sub(1);
+    }
     let v = f64::from(value);
     (0..bin_count).find(|&i| {
         let (start, end) = bin_edges(range, bin_count, i);
@@ -551,7 +564,11 @@ impl MetricsDistributionPanel {
     ///
     /// Per T5-2 deliverable: "Worst frames list"
     pub fn get_worst_frames(&mut self, max_count: usize) -> Option<&WorstFrames> {
-        if self.cached_worst_frames.is_none() {
+        if self
+            .cached_worst_frames
+            .as_ref()
+            .is_none_or(|w| w.max_count != max_count)
+        {
             if let Some(series) = self.series.get(&self.current_metric) {
                 let worst = WorstFrames::new(self.current_metric, series, max_count);
                 self.cached_worst_frames = Some(worst);
