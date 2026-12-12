@@ -135,4 +135,154 @@ fn ivf_frame_longer_than_u32_max_is_an_error() {
     assert_eq!(writer.frame_count(), 1);
 }
 
+// ---------------------------------------------------------------------------------------------
+// #888: sample tables that a few bytes expand without bound
+// ---------------------------------------------------------------------------------------------
+
+/// The per-track sample limit (`MAX_TOTAL_SAMPLES`, as `extract_*_samples` enforce it).
+const MAX_SAMPLES: u32 = 100_000;
+
+/// `stsz` in fixed-size mode lists no sizes: 20 bytes ask for up to 10M entries. Several such
+/// boxes in one track used to add up (30 boxes of 600 bytes: 1.2 GB, past the test allocator's
+/// 1 GiB cap). They now count against one per-track total.
+#[test]
+fn repeated_fixed_size_stsz_boxes_count_against_one_total() {
+    let fixed = |count: u32| full(b"stsz", 0, &be32(&[1, count]));
+    let err = mp4::parse_mp4(&movie_with_stbl(&vec![fixed(10_000_000); 30])).unwrap_err();
+    assert!(err.to_string().contains("exceeds maximum"), "{err}");
+
+    let half = MAX_SAMPLES / 2;
+    let info = mp4::parse_mp4(&movie_with_stbl(&[fixed(half), fixed(half)])).unwrap();
+    assert_eq!(info.sample_sizes.len(), MAX_SAMPLES as usize);
+    let err = mp4::parse_mp4(&movie_with_stbl(&[fixed(half), fixed(half + 1)])).unwrap_err();
+    assert!(err.to_string().contains("exceeds maximum"), "{err}");
+}
+
+/// `stts` runs: each box was limited to 100 000 samples but boxes added up (20 boxes of 98 bytes:
+/// 2M durations and 2M timestamps).
+#[test]
+fn repeated_stts_boxes_count_against_one_total() {
+    let stts = |runs: &[(u32, u32)]| {
+        let mut p = be32(&[runs.len() as u32]);
+        for &(n, d) in runs {
+            p.extend_from_slice(&be32(&[n, d]));
+        }
+        full(b"stts", 0, &p)
+    };
+    let full_box = stts(&[(MAX_SAMPLES, 1)]);
+    let err = mp4::parse_mp4(&movie_with_stbl(&vec![full_box.clone(); 20])).unwrap_err();
+    assert!(err.to_string().contains("exceeds maximum"), "{err}");
+
+    let info = mp4::parse_mp4(&movie_with_stbl(std::slice::from_ref(&full_box))).unwrap();
+    assert_eq!(info.sample_durations.len(), MAX_SAMPLES as usize);
+    assert!(mp4::parse_mp4(&movie_with_stbl(&[full_box, stts(&[(1, 1)])])).is_err());
+}
+
+/// One `stts` entry may cover the whole track: a constant frame rate stream of 12 000 frames
+/// (200 s at 60 fps, which ffmpeg writes as a single entry) used to fail with "Sample count per
+/// entry 12000 exceeds maximum 10000".
+#[test]
+fn one_stts_entry_may_cover_a_long_track() {
+    let stts = full(b"stts", 0, &be32(&[1, 12_000, 1500]));
+    let file = movie_with_stbl(&[stsd(b"avc1"), stts, full(b"stsz", 0, &be32(&[4, 12_000]))]);
+    let info = mp4::parse_mp4(&file).unwrap();
+    assert_eq!(info.sample_durations.len(), 12_000);
+    assert_eq!(info.timestamps.last(), Some(&(11_999 * 1500)));
+}
+
+/// Timestamps are computed once per track, not appended again for every `stbl` box (2000 empty
+/// `stbl` boxes after a full one used to append 2000 copies: 1.6 GB of timestamps).
+#[test]
+fn repeated_stbl_boxes_do_not_duplicate_timestamps() {
+    let stts = full(b"stts", 0, &be32(&[1, MAX_SAMPLES, 1]));
+    let ctts = full(b"ctts", 0, &be32(&[1, MAX_SAMPLES, 2]));
+    let mut minf = bx(b"stbl", &[stts, ctts].concat());
+    for _ in 0..2000 {
+        minf.extend_from_slice(&bx(b"stbl", &[]));
+    }
+    let file = bx(b"moov", &bx(b"trak", &bx(b"mdia", &bx(b"minf", &minf))));
+    let info = mp4::parse_mp4(&file).unwrap();
+    assert_eq!(info.timestamps.len(), MAX_SAMPLES as usize);
+    assert_eq!(info.presentation_timestamps.len(), MAX_SAMPLES as usize);
+    assert_eq!(info.presentation_timestamps[7], 9);
+}
+
+/// Each `trak` has its own sample limit, and all tracks used to be kept until the end of the
+/// `moov`: 3000 tracks of 70 bytes, each with 100 000 fixed-size samples and durations, held
+/// 3000 x 1.6 MB (4.8 GB). Only the track that is returned is kept now.
+#[test]
+fn many_tracks_do_not_multiply_the_sample_limit() {
+    let trak = |handler: &[u8; 4]| {
+        let mut hdlr = vec![0; 4];
+        hdlr.extend_from_slice(handler);
+        let stbl = bx(
+            b"stbl",
+            &[
+                full(b"stsz", 0, &be32(&[1, MAX_SAMPLES])),
+                full(b"stts", 0, &be32(&[1, MAX_SAMPLES, 1])),
+            ]
+            .concat(),
+        );
+        bx(
+            b"trak",
+            &bx(
+                b"mdia",
+                &[full(b"hdlr", 0, &hdlr), bx(b"minf", &stbl)].concat(),
+            ),
+        )
+    };
+    let mut traks = Vec::new();
+    for _ in 0..3000 {
+        traks.extend_from_slice(&trak(b"soun"));
+    }
+    traks.extend_from_slice(&trak(b"vide"));
+    let info = mp4::parse_mp4(&bx(b"moov", &traks)).unwrap();
+    assert_eq!(info.handler_type.as_deref(), Some("vide"));
+    assert_eq!(info.sample_sizes.len(), MAX_SAMPLES as usize);
+}
+
+/// Holding one track at a time keeps the choice it replaced: the first video track, else the
+/// first track without a handler, else the first track.
+#[test]
+fn track_choice_is_unchanged_by_holding_one_track() {
+    let trak = |handler: Option<&[u8; 4]>, size: u32| {
+        let stbl = bx(b"stbl", &stsz(&[size]));
+        let mut mdia = Vec::new();
+        if let Some(h) = handler {
+            let mut hdlr = vec![0; 4];
+            hdlr.extend_from_slice(h);
+            mdia.extend_from_slice(&full(b"hdlr", 0, &hdlr));
+        }
+        mdia.extend_from_slice(&bx(b"minf", &stbl));
+        bx(b"trak", &bx(b"mdia", &mdia))
+    };
+    for (tracks, expected) in [
+        (vec![trak(Some(b"vide"), 11), trak(Some(b"vide"), 22)], 11),
+        (
+            vec![
+                trak(Some(b"soun"), 11),
+                trak(Some(b"vide"), 22),
+                trak(Some(b"vide"), 33),
+            ],
+            22,
+        ),
+        (
+            vec![trak(Some(b"soun"), 11), trak(None, 22), trak(None, 33)],
+            22,
+        ),
+        (
+            vec![
+                trak(None, 11),
+                trak(Some(b"soun"), 22),
+                trak(Some(b"vide"), 33),
+            ],
+            33,
+        ),
+        (vec![trak(Some(b"soun"), 11), trak(Some(b"text"), 22)], 11),
+    ] {
+        let info = mp4::parse_mp4(&bx(b"moov", &tracks.concat())).unwrap();
+        assert_eq!(info.sample_sizes, [expected]);
+    }
+}
+
 bitvue_test_alloc::install!();

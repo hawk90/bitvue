@@ -454,7 +454,16 @@ fn parse_moov(
         .checked_add(header.data_size())
         .ok_or_else(|| BitvueError::InvalidData("MP4 child box end offset overflow".to_string()))?;
 
-    let mut tracks: Vec<Mp4Info> = Vec::new();
+    // Keep one track: the first video track; failing that a track without a handler box (minimal
+    // files), then the first track of any kind so that the codec check can name what was found.
+    // Only the best track so far is held: each track may expand to the per-track sample limit, so
+    // keeping every track multiplied that limit by the track count (#888).
+    let rank = |t: &Mp4Info| match t.handler_type.as_deref() {
+        Some("vide") => 0,
+        None => 1,
+        Some(_) => 2,
+    };
+    let mut chosen: Option<Mp4Info> = None;
 
     // Parse child boxes
     while cursor.position() < box_end {
@@ -471,7 +480,9 @@ fn parse_moov(
                 // Track box: parsed on its own so that one track's tables never mix with another's
                 let mut track = Mp4Info::default();
                 parse_trak(cursor, &child_header, &mut track, data, child_depth)?;
-                tracks.push(track);
+                if chosen.as_ref().is_none_or(|c| rank(&track) < rank(c)) {
+                    chosen = Some(track);
+                }
             }
             b"mvex" => {
                 // Movie extends: per-track defaults for the fragments that follow
@@ -485,15 +496,7 @@ fn parse_moov(
         cursor.seek(SeekFrom::Start(child_end))?;
     }
 
-    // Keep one track: the first video track; failing that a track without a handler box (minimal
-    // files), then the first track of any kind so that the codec check can name what was found.
-    let chosen = tracks
-        .iter()
-        .position(|t| t.handler_type.as_deref() == Some("vide"))
-        .or_else(|| tracks.iter().position(|t| t.handler_type.is_none()))
-        .or(if tracks.is_empty() { None } else { Some(0) });
-    if let Some(index) = chosen {
-        let track = tracks.swap_remove(index);
+    if let Some(track) = chosen {
         let (brand, compatible_brands) = (
             info.brand.take(),
             std::mem::take(&mut info.compatible_brands),
@@ -549,7 +552,7 @@ fn parse_trak(
         cursor.seek(SeekFrom::Start(child_end))?;
     }
 
-    Ok(())
+    derive_sample_tables(info)
 }
 
 /// Parse mdia (Media) box
@@ -715,6 +718,13 @@ fn parse_stbl(
         cursor.seek(SeekFrom::Start(child_end))?;
     }
 
+    // The per-sample offsets and timestamps derived from these tables are computed once for the
+    // whole track, in `parse_trak`: a track may hold several `stbl` boxes (#888).
+    Ok(())
+}
+
+/// Per-sample file offsets, DTS and PTS from the track's sample tables.
+fn derive_sample_tables(info: &mut Mp4Info) -> Result<(), BitvueError> {
     // Per-sample file offsets from chunk offsets + stsc + sizes
     resolve_sample_offsets(info)?;
 
@@ -723,7 +733,6 @@ fn parse_stbl(
 
     // Calculate presentation timestamps (PTS = DTS + composition_offset)
     calculate_presentation_timestamps(info);
-
     Ok(())
 }
 
@@ -914,18 +923,20 @@ fn parse_stsz(
     let sample_size = read_u32(cursor)?;
     let sample_count = read_u32(cursor)?;
 
-    // Validate sample count to prevent DoS
-    if sample_count > MAX_ENTRY_COUNT {
+    // In fixed-size mode 20 bytes ask for `sample_count` entries, so the count is bounded by the
+    // per-track sample limit, across every `stsz` box of the track (#888).
+    let total = info
+        .sample_sizes
+        .len()
+        .saturating_add(sample_count as usize);
+    if total > MAX_TOTAL_SAMPLES {
         return Err(BitvueError::InvalidData(format!(
             "Sample count {} exceeds maximum {}",
-            sample_count, MAX_ENTRY_COUNT
+            total, MAX_TOTAL_SAMPLES
         )));
     }
 
-    // Pre-allocate based on sample count
-    info.sample_count = sample_count as usize;
     info.sample_sizes.reserve(sample_count as usize);
-
     if sample_size == 0 {
         // Variable sample sizes
         for _ in 0..sample_count {
@@ -934,10 +945,9 @@ fn parse_stsz(
         }
     } else {
         // Fixed sample size - still need to fill the vector
-        for _ in 0..sample_count {
-            info.sample_sizes.push(sample_size);
-        }
+        info.sample_sizes.resize(total, sample_size);
     }
+    info.sample_count = info.sample_sizes.len();
 
     Ok(())
 }
@@ -982,43 +992,24 @@ fn parse_stts(
         )));
     }
 
-    // Track total samples across all entries to prevent unbounded expansion
-    let mut total_samples: usize = 0;
-
-    // SECURITY: Limit samples per entry to prevent malicious inner loops
-    const MAX_SAMPLES_PER_ENTRY: u32 = 10_000;
-
     for _ in 0..entry_count {
         let sample_count = read_u32(cursor)?;
-
-        // Validate individual sample_count to prevent excessive loops
-        if sample_count > MAX_SAMPLES_PER_ENTRY {
-            return Err(BitvueError::InvalidData(format!(
-                "Sample count per entry {} exceeds maximum {}",
-                sample_count, MAX_SAMPLES_PER_ENTRY
-            )));
-        }
-
         let sample_delta = read_u32(cursor)?;
 
-        // Use checked arithmetic to prevent overflow/wraparound bypass
-        total_samples = total_samples
-            .checked_add(sample_count as usize)
-            .ok_or_else(|| {
-                BitvueError::InvalidData("Sample count overflow - malicious MP4 file".to_string())
-            })?;
-
-        if total_samples > MAX_TOTAL_SAMPLES {
+        // An entry is a run length: one entry may rightly cover the whole track (a constant frame
+        // rate), so there is no cap per entry, but the running total across every `stts` box of
+        // the track is bounded by the per-track sample limit (#888).
+        let total = info
+            .sample_durations
+            .len()
+            .saturating_add(sample_count as usize);
+        if total > MAX_TOTAL_SAMPLES {
             return Err(BitvueError::InvalidData(format!(
                 "Total sample count {} exceeds maximum allowed {}",
-                total_samples, MAX_TOTAL_SAMPLES
+                total, MAX_TOTAL_SAMPLES
             )));
         }
-
-        // Expand the durations for each sample
-        for _ in 0..sample_count {
-            info.sample_durations.push(sample_delta);
-        }
+        info.sample_durations.resize(total, sample_delta);
     }
 
     Ok(())
@@ -1952,11 +1943,12 @@ mod box_tests {
         let (r, i) = run(&stts(&[(2, 100), (3, 50)]), parse_stts);
         r.unwrap();
         assert_eq!(i.sample_durations, vec![100, 100, 50, 50, 50]);
-        let (r, _) = run(&stts(&[(10_001, 1)]), parse_stts);
-        invalid(r, "per entry");
-        let (r, i) = run(&stts(&[(10_000, 1)]), parse_stts);
+        // one entry may cover the whole track (#888): no cap per entry, only on the total
+        let (r, i) = run(&stts(&[(MAX_TOTAL_SAMPLES as u32, 1)]), parse_stts);
         r.unwrap();
-        assert_eq!(i.sample_durations.len(), 10_000);
+        assert_eq!(i.sample_durations.len(), MAX_TOTAL_SAMPLES);
+        let (r, _) = run(&stts(&[(MAX_TOTAL_SAMPLES as u32 + 1, 1)]), parse_stts);
+        invalid(r, "Total sample count");
         let ten: Vec<(u32, u32)> = vec![(10_000, 1); 11];
         let (r, _) = run(&stts(&ten), parse_stts);
         invalid(r, "Total sample count");
@@ -2117,8 +2109,12 @@ mod box_tests {
                 String::from_utf8_lossy(name)
             );
         }
-        let (r, _) = run(&full(b"stsz", 0, &be(&[0, MAX_ENTRY_COUNT])), parse_stsz);
+        // stsz is bounded by the per-track sample limit (#888)
+        let at = MAX_TOTAL_SAMPLES as u32;
+        let (r, _) = run(&full(b"stsz", 0, &be(&[0, at])), parse_stsz);
         assert!(!r.unwrap_err().to_string().contains("exceeds maximum"));
+        let (r, _) = run(&full(b"stsz", 0, &be(&[0, at + 1])), parse_stsz);
+        assert!(r.unwrap_err().to_string().contains("exceeds maximum"));
 
         // sample table limits in the extractor: exactly MAX_TOTAL_SAMPLES samples / MAX_SAMPLE_SIZE bytes pass the check
         let wrap = |stbl: Vec<u8>| {
