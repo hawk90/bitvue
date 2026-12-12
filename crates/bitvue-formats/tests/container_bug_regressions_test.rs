@@ -51,7 +51,11 @@ fn mkv_block_timestamps_saturate_instead_of_overflowing() {
     ] {
         let data = mkv_cluster_with_timecode(cluster, &[(rel, b"f")]);
         let info = mkv::parse_mkv(&data).unwrap();
-        assert_eq!(info.timestamps, [expected], "cluster {cluster} + {rel}");
+        assert_eq!(
+            info.timestamps,
+            [Some(expected)],
+            "cluster {cluster} + {rel}"
+        );
     }
 }
 
@@ -77,7 +81,7 @@ fn ts_pes_header_split_over_two_packets_keeps_its_pts() {
         let mut av1 = data.clone();
         av1[TS..2 * TS].copy_from_slice(&pmt_packet(&[(0x06, VIDEO_PID)]));
         let info = ts::parse_ts(&av1).unwrap();
-        assert_eq!(info.timestamps, [pts], "split at {split}");
+        assert_eq!(info.timestamps, [Some(pts)], "split at {split}");
         assert_eq!(info.samples, [es.to_vec()]);
     }
 }
@@ -98,7 +102,7 @@ fn ts_av1_pes_without_payload_gives_no_sample() {
     data.extend_from_slice(&pes_packets(VIDEO_PID, 12000, b""));
     let info = ts::parse_ts(&data).unwrap();
     assert_eq!(info.samples, [b"tu-1".to_vec(), b"tu-3".to_vec()]);
-    assert_eq!(info.timestamps, [3000, 9000]);
+    assert_eq!(info.timestamps, [Some(3000), Some(9000)]);
     assert_eq!(info.sample_count, 2);
     assert_eq!(
         ts::extract_av1_samples(&data).unwrap(),
@@ -139,8 +143,8 @@ fn ivf_frame_longer_than_u32_max_is_an_error() {
 // #888: sample tables that a few bytes expand without bound
 // ---------------------------------------------------------------------------------------------
 
-/// The per-track sample limit (`MAX_TOTAL_SAMPLES`, as `extract_*_samples` enforce it).
-const MAX_SAMPLES: u32 = 100_000;
+/// The per-track sample limit (`MAX_SAMPLES_PER_TRACK`, as `extract_*_samples` enforce it).
+const MAX_SAMPLES: u32 = bitvue_formats::MAX_SAMPLES_PER_TRACK as u32;
 
 /// `stsz` in fixed-size mode lists no sizes: 20 bytes ask for up to 10M entries. Several such
 /// boxes in one track used to add up (30 boxes of 600 bytes: 1.2 GB, past the test allocator's
@@ -209,7 +213,8 @@ fn repeated_stbl_boxes_do_not_duplicate_timestamps() {
 
 /// Each `trak` has its own sample limit, and all tracks used to be kept until the end of the
 /// `moov`: 3000 tracks of 70 bytes, each with 100 000 fixed-size samples and durations, held
-/// 3000 x 1.6 MB (4.8 GB). Only the track that is returned is kept now.
+/// 3000 x 1.6 MB (4.8 GB). Only the track that is returned is kept now. At the 1 000 000 limit
+/// 80 tracks are enough: kept, they would hold 80 x 16 MB, past the 1 GiB test allocator cap.
 #[test]
 fn many_tracks_do_not_multiply_the_sample_limit() {
     let trak = |handler: &[u8; 4]| {
@@ -232,7 +237,7 @@ fn many_tracks_do_not_multiply_the_sample_limit() {
         )
     };
     let mut traks = Vec::new();
-    for _ in 0..3000 {
+    for _ in 0..80 {
         traks.extend_from_slice(&trak(b"soun"));
     }
     traks.extend_from_slice(&trak(b"vide"));

@@ -1,5 +1,5 @@
 //! The production branches no other test took (#577), one synthesized input each, plus the
-//! error-injection cases: resource budget limits, giant declared sizes, nesting.
+//! error-injection cases: giant declared sizes, nesting.
 //!
 //! Left uncovered because no input reaches them:
 //! - `container.rs` `buffer.len() >= 5` false: files under 8 bytes return `Unknown` before it.
@@ -16,7 +16,6 @@
 mod common;
 
 use bitvue_formats::container::{detect_from_magic_bytes, ContainerFormat};
-use bitvue_formats::resource_budget::{AllocationError, ResourceBudget};
 use bitvue_formats::{mkv, mp4, ts};
 use common::*;
 
@@ -89,7 +88,7 @@ fn mkv_segment_running_past_the_end_of_the_file_keeps_its_blocks() {
 
     let info = mkv::parse_mkv(&data).unwrap();
     assert_eq!(info.samples, vec![b"one".to_vec(), b"two".to_vec()]);
-    assert_eq!(info.timestamps, vec![10, 15]);
+    assert_eq!(info.timestamps, vec![Some(10), Some(15)]);
     assert_eq!(mkv::extract_av1_samples(&data).unwrap().len(), 2);
 }
 
@@ -352,74 +351,6 @@ fn mp4_deeply_nested_boxes_do_not_recurse() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// resource_budget.rs
-// ---------------------------------------------------------------------------------------------
-
-/// `resource_budget.rs` `new > MAX_CUMULATIVE_ALLOCATION`: `record_allocation` drops an update
-/// that would cross the cumulative limit instead of wrapping or saturating past it.
-#[test]
-fn recording_past_the_cumulative_limit_is_dropped() {
-    let max = ResourceBudget::max_cumulative_allocation();
-    let budget = ResourceBudget::new();
-    budget.record_allocation(max + 1);
-    assert_eq!(budget.current_allocation(), 0);
-    budget.record_allocation(u64::MAX);
-    assert_eq!(budget.current_allocation(), 0);
-
-    budget.record_allocation(max); // exactly at the limit: kept
-    assert_eq!(budget.current_allocation(), max);
-    budget.record_allocation(1);
-    assert_eq!(budget.current_allocation(), max);
-    assert_eq!(
-        budget.check_allocation(1),
-        Err(AllocationError::CumulativeAllocationExceeded {
-            current: max,
-            requested: 1,
-            max_allowed: max,
-        })
-    );
-    assert!(budget.check_allocation(0).is_ok());
-}
-
-#[test]
-fn budget_single_and_vector_limits_at_their_boundaries() {
-    let single = ResourceBudget::max_single_allocation();
-    let budget = ResourceBudget::default();
-    assert!(budget.check_allocation(single).is_ok());
-    assert!(matches!(
-        budget.check_allocation(single + 1),
-        Err(AllocationError::SingleAllocationTooLarge { requested, .. }) if requested == single + 1
-    ));
-    // u64 element count overflow in `count * size_of::<T>()`
-    assert_eq!(
-        budget.check_vec_allocation::<u64>(usize::MAX),
-        Err(AllocationError::SingleAllocationTooLarge {
-            requested: u64::MAX,
-            max_allowed: single,
-        })
-    );
-    assert!(budget
-        .check_vec_allocation::<u32>(single as usize / 4)
-        .is_ok());
-    assert!(budget
-        .check_vec_allocation::<u32>(single as usize / 4 + 1)
-        .is_err());
-    // record_vec_allocation saturates the byte count, then is dropped as over the limit
-    budget.record_vec_allocation::<u64>(usize::MAX);
-    assert_eq!(budget.current_allocation(), 0);
-    let v: Vec<u16> = budget.allocate_vec(8).unwrap();
-    assert!(v.capacity() >= 8);
-    assert_eq!(budget.current_allocation(), 16);
-    // clones share the counter
-    let other = budget.clone();
-    other.allocate(4).unwrap();
-    assert_eq!(budget.current_allocation(), 20);
-    // the messages name both numbers
-    let msg = budget.check_allocation(single + 1).unwrap_err().to_string();
-    assert!(msg.contains(&(single + 1).to_string()) && msg.contains(&single.to_string()));
-}
-
-// ---------------------------------------------------------------------------------------------
 // ts.rs
 // ---------------------------------------------------------------------------------------------
 
@@ -458,7 +389,7 @@ fn ts_pes_with_a_bad_start_code_is_dropped() {
 
     let info = ts::parse_ts(&data).unwrap();
     assert_eq!(info.samples, vec![b"first".to_vec(), b"last".to_vec()]);
-    assert_eq!(info.timestamps, vec![0, 9000]);
+    assert_eq!(info.timestamps, vec![Some(0), Some(9000)]);
     assert_eq!(info.sample_count, 2);
 }
 

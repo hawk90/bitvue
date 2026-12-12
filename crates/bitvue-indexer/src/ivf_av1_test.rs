@@ -200,7 +200,55 @@ fn corrupted_clips_are_pinned() {
     // Re-recorded for #554: frames whose corrupted header reads as intra-only or switch are now
     // labelled "IO"/"SW" instead of "I". Mapping those two labels back to "I" reproduces the
     // previous value 3740497106734397439, so nothing else about the indexing changed.
-    assert_eq!(corruption_sweep(CLIP, 1..=60).0, 5729142033021658462);
+    // Re-recorded for #928: 8 of the 60 seeds flip a packet size field. Seeds 1, 47 and 50 make it
+    // exceed the IVF limit, which failed the whole index and now keeps the packets before it;
+    // seeds 7, 33, 38, 39 and 51 cut the packet short, now reported as a Container warning.
+    // Folding those three as the old error and leaving out the Container warning reproduces the
+    // previous value 5729142033021658462.
+    assert_eq!(corruption_sweep(CLIP, 1..=60).0, 11776498152616465024);
+}
+
+/// #928: a clip cut inside its last payload, and one with a garbage packet size after its last
+/// packet, index every whole packet (the same units as the whole clip's) and report the cut
+/// once, as a Container warning at the byte where it starts.
+#[test]
+fn a_cut_or_garbage_packet_size_keeps_the_earlier_units_and_warns_once() {
+    let (_, whole, _) = index_ivf_av1(CLIP, StreamId::A, &AtomicBool::new(false))
+        .unwrap()
+        .unwrap();
+    let last_start = *payload_starts(CLIP).last().unwrap() - 12;
+    let mut garbage = CLIP.to_vec();
+    garbage.extend(u32::MAX.to_le_bytes());
+    garbage.extend([0; 8]);
+    for (what, data, kept, at) in [
+        ("cut", &CLIP[..CLIP.len() - 1], whole.len() - 1, last_start),
+        ("garbage", &garbage[..], whole.len(), CLIP.len()),
+    ] {
+        let (_, units, diagnostics) = index_ivf_av1(data, StreamId::A, &AtomicBool::new(false))
+            .unwrap()
+            .unwrap();
+        assert_eq!(units.len(), kept, "{what}");
+        for (a, b) in units.iter().zip(&whole) {
+            assert_eq!(format!("{a:?}"), format!("{b:?}"), "{what}");
+        }
+        let [bitvue_engine::Event::DiagnosticAdded { diagnostic: d }] = &diagnostics[..] else {
+            panic!("{what}: {diagnostics:?}");
+        };
+        assert_eq!(d.severity, Severity::Warn, "{what}");
+        assert_eq!(
+            d.category,
+            bitvue_engine::event::Category::Container,
+            "{what}"
+        );
+        assert_eq!(d.offset_bytes, at as u64, "{what}");
+        assert_eq!(d.frame_index, None, "{what}");
+        assert!(
+            d.message
+                .starts_with(&format!("IVF packet {kept} at byte {at}: ")),
+            "{what}: {}",
+            d.message
+        );
+    }
 }
 
 #[test]

@@ -213,13 +213,16 @@ fn test_parse_av1_ivf_detection() {
     assert!(is_ivf(&ivf));
     assert_eq!(counts(&ivf), (3, 0));
 
-    // a header that claims header_size 0 reads "DKIF" as the first frame size and is rejected
+    // a header that claims header_size 0 reads "DKIF" as the first frame size, a garbage size
+    // that ends the packet list before any packet (#928)
     let mut bad = ivf.clone();
     bad[6..8].copy_from_slice(&0u16.to_le_bytes());
-    assert!(parse_av1(&bad)
-        .unwrap_err()
-        .to_string()
-        .contains("exceeds maximum allowed size"));
+    assert_eq!(counts(&bad), (0, 0));
+    // a garbage size after the packets keeps them
+    let mut garbage = ivf.clone();
+    garbage.extend(u32::MAX.to_le_bytes());
+    garbage.extend([0xAA; 8]);
+    assert_eq!(counts(&garbage), (3, 0));
 }
 
 #[test]
@@ -1103,17 +1106,9 @@ fn test_parse_av1_with_multiple_frame_headers() {
         pos += 1;
     }
 
-    let result = parse_av1(&data[..pos]);
-    // May fail on partial data - just check it doesn't panic
-    assert!(
-        result
-            .as_ref()
-            .unwrap_err()
-            .to_string()
-            .contains("exceeds maximum allowed size"),
-        "{:?}",
-        result
-    );
+    // header_size 0: "DKIF" is read as a garbage first packet size, which ends the packet list
+    // before any packet (#928), so no OBU is read.
+    assert_eq!(counts(&data[..pos]), (0, 0));
 }
 
 #[test]
@@ -1417,17 +1412,9 @@ fn test_parse_av1_with_corrupted_obu_chain() {
     // Add corrupted OBU data (invalid size fields, etc.)
     data[32..100].fill(0xFF);
 
-    let result = parse_av1(&data);
-    // Should handle corruption gracefully
-    assert!(
-        result
-            .as_ref()
-            .unwrap_err()
-            .to_string()
-            .contains("exceeds maximum allowed size"),
-        "{:?}",
-        result
-    );
+    // The first packet size is 0xFFFFFFFF, a garbage size that ends the packet list before any
+    // packet (#928).
+    assert_eq!(counts(&data), (0, 0));
 }
 
 #[test]

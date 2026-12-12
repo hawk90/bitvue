@@ -278,6 +278,66 @@ fn a_refused_packet_is_the_error_of_a_whole_stream_decode() {
     }
 }
 
+/// #928: the clip cut inside its last payload, and with a garbage packet size after its last
+/// packet. `decode_ivf_report` decodes every whole packet (pictures identical to the clean
+/// decode's) and lists the cut as one failure at its packet index, without a timestamp; it used
+/// to fail the whole call. `decode_all` stays all-or-nothing and names the packet.
+#[test]
+fn a_cut_or_garbage_packet_size_is_one_failure_after_the_whole_packets() {
+    let full = ivf("av1_aomenc_testsrc2.ivf");
+    let n = packets(&full).len();
+    let clean = Av1Decoder::new().unwrap().decode_all(&full).unwrap();
+    let mut garbage = full.clone();
+    garbage.extend(0xF000_0000u32.to_le_bytes());
+    garbage.extend([0u8; 20]);
+    for (what, data, cut_packet, needle) in [
+        (
+            "cut",
+            &full[..full.len() - 1],
+            n - 1,
+            "payload bytes, packet dropped",
+        ),
+        ("garbage", &garbage[..], n, "exceeds the maximum"),
+    ] {
+        let report = Av1Decoder::new().unwrap().decode_ivf_report(data).unwrap();
+        let [failure] = &report.failures[..] else {
+            panic!("{what}: {:?}", report.failures);
+        };
+        assert_eq!(
+            (failure.packet, failure.timestamp),
+            (Some(cut_packet), None)
+        );
+        assert!(
+            failure.error.to_string().contains(needle),
+            "{what}: {}",
+            failure.error
+        );
+        assert_eq!(
+            report.frames.len(),
+            cut_packet,
+            "{what}: one picture per whole packet"
+        );
+        for (got, want) in report.frames.iter().zip(&clean) {
+            assert_eq!(got.y_plane, want.y_plane, "{what}");
+        }
+        let err = Av1Decoder::new()
+            .unwrap()
+            .decode_all(data)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.starts_with(&format!(
+                "Decode failed: packet {cut_packet}: Decode failed: IVF packet {cut_packet} at byte "
+            )),
+            "{what}: {err}"
+        );
+        assert!(
+            err.ends_with(&format!("({cut_packet} frame(s) decoded, 1 failure(s))")),
+            "{what}: {err}"
+        );
+    }
+}
+
 #[test]
 fn decode_from_file_reads_a_file_below_the_working_directory_and_refuses_others() {
     // tests run with the crate directory as working directory

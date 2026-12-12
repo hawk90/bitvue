@@ -1,9 +1,7 @@
 //! Display stream information about a video file
 
 use anyhow::{Context, Result};
-use bitvue_av1_codec::{
-    parse_ivf_frames, parse_ivf_header, parse_sequence_header, ObuIterator, ObuType,
-};
+use bitvue_av1_codec::{parse_ivf_header, parse_sequence_header, ObuIterator, ObuType};
 use bitvue_formats::container::{detect_container_format, ContainerFormat};
 use bitvue_formats::mp4::parse_mp4;
 use std::path::PathBuf;
@@ -59,7 +57,7 @@ fn print_ivf_info(data: &[u8]) {
             println!("Frames (header): {}", header.frame_count);
 
             // Count actual frames parsed
-            if let Ok((_hdr, frames)) = parse_ivf_frames(data) {
+            if let Ok((_hdr, frames, _)) = super::read_ivf_packets(data, "IVF") {
                 println!("Frames (parsed): {}", frames.len());
 
                 // Try to extract sequence header info from AV1 OBUs
