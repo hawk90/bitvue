@@ -128,6 +128,13 @@ pub struct BlockMetricsGrid {
 }
 
 impl BlockMetricsGrid {
+    /// A grid of zeros covering the frame with `block_size`-pixel blocks, the last row and
+    /// column partial.
+    ///
+    /// # Panics
+    ///
+    /// When [`Self::try_new`] gives `None`: `block_size` 0, or more blocks than `u32` counts.
+    /// Use `try_new` for a size that comes from input.
     pub fn new(
         display_idx: usize,
         frame_width: u32,
@@ -135,11 +142,33 @@ impl BlockMetricsGrid {
         block_size: u32,
         metric_type: BlockMetricType,
     ) -> Self {
+        Self::try_new(
+            display_idx,
+            frame_width,
+            frame_height,
+            block_size,
+            metric_type,
+        )
+        .expect("BlockMetricsGrid: block_size must be >= 1 and the block count must fit in u32")
+    }
+
+    /// [`Self::new`], or `None` for a block size of 0 (it used to panic dividing by zero) or a
+    /// block count past `u32::MAX` (#884). A 0x0 frame is a valid grid with no block.
+    pub fn try_new(
+        display_idx: usize,
+        frame_width: u32,
+        frame_height: u32,
+        block_size: u32,
+        metric_type: BlockMetricType,
+    ) -> Option<Self> {
+        if block_size == 0 {
+            return None;
+        }
         let width_blocks = frame_width.div_ceil(block_size);
         let height_blocks = frame_height.div_ceil(block_size);
-        let total_blocks = (width_blocks * height_blocks) as usize;
+        let total_blocks = width_blocks.checked_mul(height_blocks)? as usize;
 
-        Self {
+        Some(Self {
             display_idx,
             block_size,
             width_blocks,
@@ -148,7 +177,7 @@ impl BlockMetricsGrid {
             frame_height,
             metric_type,
             values: vec![0.0; total_blocks],
-        }
+        })
     }
 
     /// Get value at block position
@@ -185,7 +214,7 @@ impl BlockMetricsGrid {
 
     /// Total number of blocks
     pub fn total_blocks(&self) -> usize {
-        (self.width_blocks * self.height_blocks) as usize
+        self.width_blocks as usize * self.height_blocks as usize
     }
 
     /// Get block position from pixel coordinates
@@ -195,10 +224,10 @@ impl BlockMetricsGrid {
 
     /// Get pixel range for a block
     pub fn block_to_pixel_range(&self, block_x: u32, block_y: u32) -> (u32, u32, u32, u32) {
-        let x0 = block_x * self.block_size;
-        let y0 = block_y * self.block_size;
-        let x1 = ((block_x + 1) * self.block_size).min(self.frame_width);
-        let y1 = ((block_y + 1) * self.block_size).min(self.frame_height);
+        let x0 = block_x.saturating_mul(self.block_size);
+        let y0 = block_y.saturating_mul(self.block_size);
+        let x1 = (block_x.saturating_add(1).saturating_mul(self.block_size)).min(self.frame_width);
+        let y1 = (block_y.saturating_add(1).saturating_mul(self.block_size)).min(self.frame_height);
         (x0, y0, x1, y1)
     }
 }
@@ -318,14 +347,38 @@ impl Default for BlockMetricsCalculator {
     }
 }
 
+/// Deepest sample any supported codec has; a PSNR peak needs 1..=16 bits (#884).
+pub const MAX_METRIC_BIT_DEPTH: u8 = 16;
+
+/// Peak sample value `2^bit_depth - 1`, `None` outside `1..=MAX_METRIC_BIT_DEPTH`: 0 gives a
+/// peak of 0 (PSNR -inf), and from 32 on the shift overflowed (a panic in debug builds, a
+/// peak of 0 in release).
+pub(crate) fn peak_for_bit_depth(bit_depth: u8) -> Option<f32> {
+    (1..=MAX_METRIC_BIT_DEPTH)
+        .contains(&bit_depth)
+        .then(|| ((1u32 << bit_depth) - 1) as f32)
+}
+
 impl BlockMetricsCalculator {
+    /// # Panics
+    ///
+    /// When [`Self::try_new`] gives `None`. Use `try_new` for a bit depth that comes from a
+    /// stream.
     pub fn new(block_size: u32, bit_depth: u8) -> Self {
-        let max_value = ((1u32 << bit_depth) - 1) as f32;
-        Self {
+        Self::try_new(block_size, bit_depth)
+            .expect("BlockMetricsCalculator: block_size must be >= 1 and bit_depth 1..=16")
+    }
+
+    /// `None` for a block size of 0 or a bit depth outside `1..=MAX_METRIC_BIT_DEPTH` (#884).
+    pub fn try_new(block_size: u32, bit_depth: u8) -> Option<Self> {
+        if block_size == 0 {
+            return None;
+        }
+        Some(Self {
             block_size,
             bit_depth,
-            max_value,
-        }
+            max_value: peak_for_bit_depth(bit_depth)?,
+        })
     }
 
     /// Calculate PSNR for a block (given pixel slices)
