@@ -593,3 +593,146 @@ mod edge_case_tests {
         assert_eq!(cache.max_memory, 512);
     }
 }
+
+// ============================================================================
+// Change detection lives in validate(), not read_range (#824)
+// ============================================================================
+
+#[cfg(test)]
+mod change_detection_tests {
+    use super::*;
+
+    fn pattern(len: usize) -> Vec<u8> {
+        (0..len).map(|i| (i * 13 + 7) as u8).collect()
+    }
+
+    fn cache_of(bytes: &[u8]) -> (TempDir, PathBuf, ByteCache) {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("clip.ivf");
+        fs::write(&path, bytes).unwrap();
+        let cache = ByteCache::new(&path, 4, 16).unwrap();
+        (dir, path, cache)
+    }
+
+    fn file_modified(result: Result<()>) -> (u64, u64) {
+        match result {
+            Err(BitvueError::FileModified {
+                old_size, new_size, ..
+            }) => (old_size, new_size),
+            other => panic!("expected FileModified, got {other:?}"),
+        }
+    }
+
+    /// `read_range`'s only failure is `InvalidRange`: boundary table over offset/len around the
+    /// end of a 10-byte mapping and at the `u64` limit.
+    #[test]
+    fn read_range_fails_only_on_an_invalid_range() {
+        let bytes = pattern(10);
+        let (_dir, _path, cache) = cache_of(&bytes);
+        for (offset, len) in [(0u64, 10usize), (0, 0), (9, 1), (10, 0), (3, 7)] {
+            let got = cache.read_range(offset, len).unwrap();
+            assert_eq!(got, &bytes[offset as usize..offset as usize + len]);
+        }
+        for (offset, len) in [
+            (0u64, 11usize),
+            (10, 1),
+            (11, 0),
+            (1, 10),
+            (u64::MAX, 1),
+            (u64::MAX, 0),
+            (1, usize::MAX),
+        ] {
+            match cache.read_range(offset, len) {
+                Err(BitvueError::InvalidRange {
+                    offset: o,
+                    length: l,
+                }) => assert_eq!((o, l), (offset, len)),
+                other => panic!("({offset}, {len}): expected InvalidRange, got {other:?}"),
+            }
+        }
+    }
+
+    /// A file grown on disk after mapping: `read_range` does not notice (it never did -- the
+    /// removed check compared the mapping's length with itself) and keeps serving the mapped
+    /// bytes; `validate()` reports the new size.
+    #[test]
+    fn a_grown_file_is_seen_by_validate_not_by_read_range() {
+        let bytes = pattern(10);
+        let (_dir, path, cache) = cache_of(&bytes);
+        cache.validate().unwrap();
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(&[0xAA, 0xBB])
+            .unwrap();
+        assert_eq!(cache.read_range(0, 10).unwrap(), bytes.as_slice());
+        assert_eq!(cache.len(), 10);
+        assert_eq!(file_modified(cache.validate()), (10, 12));
+    }
+
+    /// A file truncated on disk (to one byte short, and to empty) is reported by `validate()`.
+    /// The mapping is not read afterwards: pages past the new end could fault.
+    #[cfg(unix)]
+    #[test]
+    fn a_truncated_file_is_reported_by_validate() {
+        for new_len in [9u64, 1, 0] {
+            let (_dir, path, cache) = cache_of(&pattern(10));
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_len(new_len)
+                .unwrap();
+            assert_eq!(file_modified(cache.validate()), (10, new_len), "len {new_len}");
+        }
+    }
+
+    /// Windows refuses to truncate a file while a mapped view of it is open
+    /// (`ERROR_USER_MAPPED_FILE`, 1224), so the truncation case above cannot happen there: the
+    /// file and the mapping stay as they were and `validate()` still passes.
+    #[cfg(windows)]
+    #[test]
+    fn a_mapped_file_cannot_be_truncated_on_windows() {
+        const ERROR_USER_MAPPED_FILE: i32 = 1224;
+        for new_len in [9u64, 1, 0] {
+            let bytes = pattern(10);
+            let (_dir, path, cache) = cache_of(&bytes);
+            let err = fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_len(new_len)
+                .unwrap_err();
+            assert_eq!(err.raw_os_error(), Some(ERROR_USER_MAPPED_FILE), "len {new_len}");
+            cache.validate().unwrap();
+            assert_eq!(cache.read_range(0, 10).unwrap(), bytes.as_slice());
+        }
+    }
+
+    /// A file replaced (rename over the path) by one of a different size is reported; a deleted
+    /// file is an I/O error; a same-size replacement is not detected -- `validate()` compares
+    /// sizes only, which its doc states.
+    #[test]
+    fn a_replaced_or_deleted_file_is_reported_by_validate() {
+        let (dir, path, cache) = cache_of(&pattern(10));
+        let other = dir.path().join("new.ivf");
+        fs::write(&other, pattern(11)).unwrap();
+        fs::rename(&other, &path).unwrap();
+        assert_eq!(file_modified(cache.validate()), (10, 11));
+
+        let (dir, path, cache) = cache_of(&pattern(10));
+        let other = dir.path().join("same.ivf");
+        fs::write(&other, [0u8; 10]).unwrap();
+        fs::rename(&other, &path).unwrap();
+        cache.validate().unwrap();
+        assert_eq!(cache.read_range(0, 10).unwrap(), pattern(10).as_slice());
+
+        let (_dir, path, cache) = cache_of(&pattern(10));
+        fs::remove_file(&path).unwrap();
+        assert!(matches!(
+            cache.validate(),
+            Err(BitvueError::IoError { path: p, .. }) if p == path
+        ));
+    }
+}

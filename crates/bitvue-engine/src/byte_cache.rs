@@ -19,7 +19,9 @@ use std::sync::Arc;
 /// - LRU cache for segment deduplication
 /// - 256KB segments (tunable)
 /// - 256MB memory budget (tunable)
-/// - TOCTOU protection: stores original file size for validation
+/// - No change detection on reads: the mapping's length is fixed when it is made, so
+///   `read_range` cannot notice a file replaced or truncated on disk. Call [`ByteCache::validate`]
+///   (an `fs::metadata` size check) where that matters.
 ///
 /// Usage:
 /// ```no_run
@@ -33,9 +35,6 @@ use std::sync::Arc;
 pub struct ByteCache {
     /// Memory-mapped file (read-only)
     mmap: Arc<Mmap>,
-
-    /// Original file size at creation time (for TOCTOU detection)
-    original_size: u64,
 
     /// Segment size in bytes (default: 256KB)
     segment_size: usize,
@@ -108,15 +107,11 @@ impl ByteCache {
             return Err(BitvueError::InvalidFile("File is empty".to_string()));
         }
 
-        // Store original size for TOCTOU detection
-        let original_size = mmap.len() as u64;
-
         let num_segments = (max_memory / segment_size).max(1);
         let cache = RwLock::new(LruCache::new(NonZeroUsize::new(num_segments).unwrap()));
 
         Ok(Self {
             mmap: Arc::new(mmap),
-            original_size,
             segment_size,
             cache,
             max_memory,
@@ -134,21 +129,14 @@ impl ByteCache {
     /// Slice of bytes from the mmap. The slice is valid as long as ByteCache exists.
     ///
     /// # Errors
-    /// Returns error if:
-    /// - Range is out of bounds
-    /// - File was modified on disk (TOCTOU protection)
+    /// Returns [`BitvueError::InvalidRange`] if `offset + len` overflows or passes the end of the
+    /// mapping -- the only failure. A range inside `0..len()` (e.g. the whole file,
+    /// `read_range(0, len() as usize)`) always succeeds.
+    ///
+    /// This does not detect a file modified on disk after mapping: the mapping's length never
+    /// changes, so there is nothing to compare against here. Use [`ByteCache::validate`] for that
+    /// (it re-reads the size via `fs::metadata`); `read_range` deliberately does no per-read stat.
     pub fn read_range(&self, offset: u64, len: usize) -> Result<&[u8]> {
-        // TOCTOU protection: verify mmap size hasn't changed
-        // This detects if the file was replaced/truncated after mapping
-        let current_size = self.mmap.len() as u64;
-        if current_size != self.original_size {
-            return Err(BitvueError::FileModified {
-                path: self.file_path.clone(),
-                old_size: self.original_size,
-                new_size: current_size,
-            });
-        }
-
         // Bounds check
         let end_offset = offset
             .checked_add(len as u64)
@@ -209,6 +197,9 @@ impl ByteCache {
     }
 
     /// Validate that the file hasn't been modified on disk
+    ///
+    /// The only change detection `ByteCache` has: compares the file's current size on disk
+    /// (`fs::metadata`) with the mapping's length. A same-size in-place rewrite is not detected.
     ///
     /// # Errors
     /// Returns error if:

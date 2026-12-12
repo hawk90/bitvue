@@ -75,7 +75,7 @@ fn decoded_luma(core: &Core, stream: StreamId, frame_index: usize) -> Result<Vec
     let full_len = byte_cache.len() as usize;
     let data = byte_cache
         .read_range(0, full_len)
-        .map_err(|e| e.to_string())?;
+        .expect("reading a whole mapped file cannot fail");
 
     let frame = decode_bridge::get_decoded_frame_yuv(data, frame_index)?;
     let y_bytes = &frame.bytes[..frame.descriptor.y_len];
@@ -1176,6 +1176,54 @@ mod tests {
                 assert_eq!(aligned(&slot, i), expected, "offset {k} frame {i}");
             }
         }
+    }
+
+    /// #758 on the wire: an index that does not fit `i32` is not truncated onto a real frame,
+    /// an extreme offset neither panics nor wraps, and a negative offset leaves the A frames it
+    /// pushes before the start without a partner (null / FRAME_NOT_FOUND / skipped by the scan)
+    /// instead of pairing them all with B frame 0.
+    #[test]
+    fn offsets_and_indices_past_i32_have_no_partner_on_the_wire() {
+        let core = Core::new();
+        let slot = fresh_compare_state();
+        let stream = first_frames(6);
+        workspace_of(&core, &slot, &stream, &stream);
+        let none = serde_json::json!({"stream_b_frame_idx": null, "quality": null});
+        assert_eq!(aligned(&slot, usize::MAX), none);
+        assert_eq!(aligned(&slot, (1usize << 32) + 1), none);
+
+        for offset in [i32::MAX, i32::MIN] {
+            set_offset(&slot, offset);
+            for i in [0usize, 1, 5] {
+                assert_eq!(aligned(&slot, i), none, "offset {offset} frame {i}");
+            }
+            assert_eq!(
+                failure(diff(&core, &slot, 1, "abs")),
+                (WireErrorCode::FrameNotFound, NO_ALIGNED.to_string())
+            );
+            assert_eq!(
+                first_diff(&core, &slot).result.unwrap(),
+                serde_json::json!({"frame_index": null, "total_checked": 0})
+            );
+        }
+
+        set_offset(&slot, -2);
+        assert_eq!(aligned(&slot, 0), none);
+        assert_eq!(aligned(&slot, 1), none);
+        assert_eq!(
+            aligned(&slot, 2),
+            serde_json::json!({"stream_b_frame_idx": 0, "quality": "Exact"})
+        );
+        assert_eq!(
+            failure(diff(&core, &slot, 1, "abs")),
+            (WireErrorCode::FrameNotFound, NO_ALIGNED.to_string())
+        );
+        // A0 and A1 are skipped, so the first frame compared is A2 against B0 -- different
+        // pictures of the same clip -- and only that one frame was checked.
+        assert_eq!(
+            first_diff(&core, &slot).result.unwrap(),
+            serde_json::json!({"frame_index": 2, "total_checked": 1})
+        );
     }
 
     /// Independent oracle for the half-res heatmap: decode both frames, average each 2x2 block

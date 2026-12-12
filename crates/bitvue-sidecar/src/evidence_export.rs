@@ -150,6 +150,42 @@ mod tests {
     use super::*;
     use bitvue_engine::Core;
 
+    /// #752 through the command: two exports into one folder right after each other (very
+    /// likely the same second) answer with two different bundle paths, both on disk, the
+    /// second one's `files_created` exactly its own directory's files.
+    #[test]
+    fn two_exports_into_one_folder_answer_with_two_bundles() {
+        let core = Core::new();
+        let dir = tempfile::tempdir().unwrap();
+        let call = |id: u32| {
+            let response = export_evidence_bundle_command(
+                &core,
+                &Request {
+                    id,
+                    method: "export_evidence_bundle".to_string(),
+                    params: serde_json::json!({
+                        "output_dir": dir.path().to_string_lossy(),
+                        "workspace": "player",
+                        "mode": "normal",
+                        "order_type": "display",
+                    }),
+                },
+            );
+            assert!(response.ok, "{response:?}");
+            response.result.unwrap()
+        };
+        let (first, second) = (call(1), call(2));
+        let (a, b) = (
+            first["bundle_path"].as_str().unwrap(),
+            second["bundle_path"].as_str().unwrap(),
+        );
+        assert_ne!(a, b);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+        let files = second["files_created"].as_array().unwrap().len();
+        assert_eq!(std::fs::read_dir(b).unwrap().count(), files);
+        assert_eq!(std::fs::read_dir(a).unwrap().count(), files);
+    }
+
     #[test]
     fn export_evidence_bundle_writes_real_files_to_a_temp_dir() {
         let core = Core::new();

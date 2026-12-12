@@ -140,10 +140,7 @@ pub fn get_hrd_info_command(
         Err(response) => return response,
     };
 
-    let data = match crate::command_support::read_all(&byte_cache, request.id) {
-        Ok(bytes) => bytes,
-        Err(response) => return response,
-    };
+    let data = crate::command_support::read_all(&byte_cache);
 
     match get_hrd_info(data) {
         Ok(value) => Response::success(request.id, value),

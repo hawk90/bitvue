@@ -86,10 +86,7 @@ pub fn get_decoded_frame_yuv(
     // why (a close+reopen of the *same* path still needs to invalidate the old session).
     let byte_cache_identity = std::sync::Arc::as_ptr(&byte_cache) as usize;
 
-    let data = match crate::command_support::read_all(&byte_cache, request.id) {
-        Ok(bytes) => bytes,
-        Err(response) => return single_control_frame(response),
-    };
+    let data = crate::command_support::read_all(&byte_cache);
 
     match decode_sessions.get_decoded_frame_yuv(
         stream,

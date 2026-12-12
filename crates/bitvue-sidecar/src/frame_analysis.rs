@@ -297,10 +297,7 @@ pub fn get_frame_analysis_command(
         Err(response) => return single_control_frame(response),
     };
 
-    let data = match crate::command_support::read_all(&byte_cache, request.id) {
-        Ok(bytes) => bytes,
-        Err(response) => return single_control_frame(response),
-    };
+    let data = crate::command_support::read_all(&byte_cache);
 
     let mut value = match get_frame_analysis(data, params.frame_index) {
         Ok(value) => value,

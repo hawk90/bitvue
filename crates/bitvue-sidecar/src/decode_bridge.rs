@@ -398,10 +398,7 @@ pub fn get_thumbnails_command(
         Err(response) => return response,
     };
 
-    let data = match crate::command_support::read_all(&byte_cache, request.id) {
-        Ok(bytes) => bytes,
-        Err(response) => return response,
-    };
+    let data = crate::command_support::read_all(&byte_cache);
 
     let target_width = params.target_width.unwrap_or(DEFAULT_THUMBNAIL_WIDTH);
     match get_thumbnails(data, &params.frame_indices, target_width, cancel_flag) {

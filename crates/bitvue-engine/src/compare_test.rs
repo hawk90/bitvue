@@ -563,12 +563,10 @@ mod edge_case_tests {
         // Assert
         assert_eq!(workspace.manual_offset(), -5);
 
-        // Try to get aligned frame with negative offset
-        // Frame 0 - 5 = -5, which should be clamped to 0
-        let result = workspace.get_aligned_frame(0);
-
-        // Assert - Should still find frame 0
-        assert!(result.is_some());
+        // Frame 0 - 5 = -5 falls before the first frame: no partner, not clamped to 0 (#758)
+        assert_eq!(workspace.get_aligned_frame(0), None);
+        assert_eq!(workspace.get_aligned_frame(4), None);
+        assert_eq!(workspace.get_aligned_frame(5).map(|(b, _)| b), Some(0));
     }
 
     #[test]
@@ -588,3 +586,162 @@ mod edge_case_tests {
     }
 }
 
+
+// ============================================================================
+// get_aligned_frame index arithmetic (#758)
+// ============================================================================
+
+#[cfg(test)]
+mod aligned_frame_offset_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// `n` frames, ~30fps PTS starting at 1000.
+    fn frames(n: usize) -> FrameIndexMap {
+        let metadata: Vec<FrameMetadata> = (0..n)
+            .map(|i| FrameMetadata {
+                pts: Some(1000 + i as u64 * 33),
+                dts: Some(i as u64 * 33),
+            })
+            .collect();
+        FrameIndexMap::new(&metadata)
+    }
+
+    fn workspace(a: usize, b: usize, offset: i32) -> CompareWorkspace {
+        let mut workspace = CompareWorkspace::new(frames(a), frames(b), (64, 64), (64, 64));
+        workspace.set_manual_offset(offset);
+        workspace
+    }
+
+    /// Exact model: A and B share PTS, so A frame `i` pairs with B frame `i` while both exist.
+    /// With an offset, A frame `a` takes the partner of A frame `a + offset`, computed in
+    /// unbounded integers; outside `0..min(a_len, b_len)` there is no partner.
+    fn model(a_len: usize, b_len: usize, offset: i32, a: usize) -> Option<usize> {
+        let target = a as i128 + offset as i128;
+        (0..a_len.min(b_len) as i128)
+            .contains(&target)
+            .then_some(target as usize)
+    }
+
+    fn partner(workspace: &CompareWorkspace, a: usize) -> Option<usize> {
+        workspace.get_aligned_frame(a).map(|(b, quality)| {
+            assert_eq!(quality, AlignmentQuality::Exact, "identical PTS pair exactly");
+            b
+        })
+    }
+
+    /// Indices that do not fit in `i32` are not truncated: `usize::MAX` used to wrap to -1 and
+    /// clamp to B frame 0, and `2^32 + 1` used to become frame 1.
+    #[test]
+    fn huge_indices_have_no_partner_instead_of_wrapping() {
+        let ws = workspace(10, 10, 0);
+        assert_eq!(partner(&ws, usize::MAX), None);
+        assert_eq!(partner(&ws, usize::MAX - 1), None);
+        #[cfg(target_pointer_width = "64")]
+        {
+            assert_eq!(partner(&ws, (1usize << 32) + 1), None);
+            assert_eq!(partner(&ws, 1usize << 32), None);
+            assert_eq!(partner(&ws, (1usize << 31) + 3), None);
+        }
+        let ws = workspace(10, 10, -1);
+        assert_eq!(partner(&ws, usize::MAX), None);
+    }
+
+    /// Offset addition does not overflow: `i32::MAX` used to panic ("attempt to add with
+    /// overflow") in debug builds and wrap in release.
+    #[test]
+    fn extreme_offsets_do_not_overflow() {
+        for a in [0usize, 1, 2, 9, 10, i32::MAX as usize, usize::MAX] {
+            assert_eq!(partner(&workspace(10, 10, i32::MAX), a), None, "MAX a={a}");
+            assert_eq!(partner(&workspace(10, 10, i32::MIN), a), None, "MIN a={a}");
+        }
+        // i32::MIN + a lands back inside the stream only when a is large enough.
+        let back = (i32::MIN as i64).unsigned_abs() as usize;
+        let ws = workspace(10, 10, i32::MIN);
+        assert_eq!(partner(&ws, back), Some(0));
+        assert_eq!(partner(&ws, back + 9), Some(9));
+        assert_eq!(partner(&ws, back + 10), None);
+        assert_eq!(partner(&ws, back - 1), None);
+    }
+
+    /// A negative offset pushing the A frame before the start leaves it without a partner
+    /// (consistent with debug-YUV's "before the reference" handling, #760/#761), instead of
+    /// pairing every such frame with B frame 0.
+    #[test]
+    fn negative_offset_frames_before_the_start_have_no_partner() {
+        let ws = workspace(10, 10, -5);
+        for a in 0..5 {
+            assert_eq!(partner(&ws, a), None, "a={a}");
+        }
+        for a in 5..15 {
+            assert_eq!(partner(&ws, a), Some(a - 5), "a={a}");
+        }
+        assert_eq!(partner(&ws, 15), None);
+    }
+
+    /// Boundary table: partner exactly at B's first frame, last frame, one past the last, and
+    /// one before the first, for offsets 0 and +-1; B shorter than A, longer than A, equal.
+    #[test]
+    fn partner_boundaries_at_the_first_and_last_frame() {
+        for (a_len, b_len) in [(10usize, 10usize), (10, 6), (6, 10), (1, 1)] {
+            let last = a_len.min(b_len) - 1;
+            for offset in [-1i32, 0, 1] {
+                let ws = workspace(a_len, b_len, offset);
+                // The A index whose shifted index is 0 / last / last+1 / -1 (when it is >= 0).
+                for (target, expected) in [
+                    (0i64, Some(0usize)),
+                    (last as i64, Some(last)),
+                    (last as i64 + 1, None),
+                    (-1, None),
+                ] {
+                    let a = target - offset as i64;
+                    if a < 0 {
+                        continue;
+                    }
+                    assert_eq!(
+                        partner(&ws, a as usize),
+                        expected,
+                        "a_len={a_len} b_len={b_len} offset={offset} target={target}"
+                    );
+                }
+                assert_eq!(partner(&ws, a_len), model(a_len, b_len, offset, a_len));
+                assert_eq!(partner(&ws, a_len - 1), model(a_len, b_len, offset, a_len - 1));
+            }
+        }
+    }
+
+    /// Equivalence classes over the shifted index `a + offset`: negative, in range, past the
+    /// end of the shorter stream, past `usize::MAX`.
+    #[test]
+    fn equivalence_classes_of_the_shifted_index() {
+        let ws = workspace(8, 5, 3);
+        assert_eq!(partner(&ws, 0), Some(3)); // in range
+        assert_eq!(partner(&ws, 1), Some(4)); // last B frame
+        assert_eq!(partner(&ws, 2), None); // past B, A still has frames
+        assert_eq!(partner(&ws, usize::MAX - 2), None); // exactly usize::MAX
+        assert_eq!(partner(&ws, usize::MAX), None); // past usize::MAX
+        let ws = workspace(8, 5, -3);
+        assert_eq!(partner(&ws, 2), None); // negative
+        assert_eq!(partner(&ws, 3), Some(0));
+    }
+
+    proptest! {
+        /// `get_aligned_frame` equals the exact unbounded-integer model for arbitrary offsets
+        /// and indices, including ones near `usize::MAX` and the `i32` limits.
+        #[test]
+        fn get_aligned_frame_matches_the_exact_model(
+            a_len in 1usize..24,
+            b_len in 1usize..24,
+            offset in prop_oneof![-40i32..40, any::<i32>(), Just(i32::MIN), Just(i32::MAX)],
+            a in prop_oneof![
+                0usize..64,
+                any::<usize>(),
+                (0usize..64).prop_map(|k| usize::MAX - k),
+                (0usize..64).prop_map(|k| (i32::MAX as usize).wrapping_add(k)),
+            ],
+        ) {
+            let ws = workspace(a_len, b_len, offset);
+            prop_assert_eq!(partner(&ws, a), model(a_len, b_len, offset, a));
+        }
+    }
+}

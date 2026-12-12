@@ -46,11 +46,12 @@ pub fn stream_byte_cache(
     cache.ok_or_else(|| wire_failure(request_id, WireErrorCode::NotFound, "stream not open"))
 }
 
-/// The whole stream's bytes, or the engine-error reply (`read_range` failure).
-pub fn read_all(cache: &ByteCache, request_id: u32) -> Result<&[u8], Response> {
+/// The whole stream's bytes. Infallible: `read_range`'s only failure is a range past the end of
+/// the mapping, and `0..len()` never is (#824 -- there is no on-read change detection to fail).
+pub fn read_all(cache: &ByteCache) -> &[u8] {
     cache
         .read_range(0, cache.len() as usize)
-        .map_err(|err| engine_error_response(request_id, &err))
+        .expect("reading a whole mapped file cannot fail")
 }
 
 pub fn parse_stream_id(request_id: u32, s: &str) -> Result<StreamId, Response> {
@@ -421,7 +422,7 @@ mod tests {
         let bytes = crate::test_support::ivf_of_chunks(&[b"abc", b"de"]);
         crate::test_support::open_fixture_bytes(&core, "A", &bytes);
         let cache = stream_byte_cache(&core, StreamId::A, 8).unwrap();
-        assert_eq!(read_all(&cache, 8).unwrap(), bytes.as_slice());
+        assert_eq!(read_all(&cache), bytes.as_slice());
         assert!(stream_byte_cache(&core, StreamId::B, 8).is_err());
     }
 
@@ -1226,7 +1227,7 @@ mod tests {
             let mut file = tempfile::NamedTempFile::new().unwrap();
             file.write_all(&bytes).unwrap();
             let cache = ByteCache::new(file.path(), 4, 8).unwrap();
-            assert_eq!(read_all(&cache, 1).unwrap(), bytes.as_slice(), "len {len}");
+            assert_eq!(read_all(&cache), bytes.as_slice(), "len {len}");
         }
     }
 
@@ -1256,12 +1257,12 @@ mod tests {
             (code, message.as_str()),
             (WireErrorCode::NotFound, "stream not open")
         );
-        assert_eq!(read_all(&held, 1).unwrap(), first.as_slice());
+        assert_eq!(read_all(&held), first.as_slice());
 
         let second = crate::test_support::ivf_of_chunks(&[b"second", b"!"]);
         crate::test_support::open_fixture_bytes(&core, "B", &second);
         let cache = stream_byte_cache(&core, StreamId::B, 3).unwrap();
-        assert_eq!(read_all(&cache, 3).unwrap(), second.as_slice());
+        assert_eq!(read_all(&cache), second.as_slice());
         assert!(!Arc::ptr_eq(&cache, &held));
     }
 }
