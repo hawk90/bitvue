@@ -65,11 +65,14 @@ With the sample clip, a healthy screen looks like this:
 | Play button and speed (`1x`) | Present in the toolbar (playback itself is listed in [Features not yet verified](#10-features-not-yet-verified)) |
 
 When the current frame is a P frame, **reference arrows** are drawn in the filmstrip. Lines run from the current frame to
-the frames it references, labelled `REF0` (LAST) to `REF6` (ALTREF); references to the same frame share one line
-(`REF2,REF3,REF5`). A reference points to the frame that *shows* the referenced picture, which can be a later frame:
-the sample clip decodes the pictures of frames 11, 5 and 2 hidden in packet 1, before frame 1 (sample clip, frame 3:
-`REF0` points to frame 2, `REF1` to frame 1, `REF2`, `REF3` and `REF5` to frame 0, `REF4` to frame 5, `REF6` to frame
-11, #953). The referenced thumbnails get a solid orange outline (no glow or blinking, #946). Hovering over a thumbnail shows a tooltip with the frame number, type, `Size`, `PTS`, `Temporal` and
+the frames it references, labelled `REF0` (LAST) to `REF6` (ALTREF). A reference points to the frame that *shows* the
+referenced picture, which can be a later frame: the sample clip decodes the pictures of frames 11, 5 and 2 hidden in
+packet 1, before frame 1 (sample clip, frame 3: `REF0` points to frame 2, `REF1` to frame 1, `REF2`, `REF3` and `REF5`
+to frame 0, `REF4` to frame 5, `REF6` to frame 11, #953). References to the same frame share one line and one label
+with the prefix once (`REF2,3,5`). Labels never cover each other: each sits on its own line, moved along it away from
+the others; one that does not fit is cut with `…` or left out, and hovering a label shows the full slot list
+(`Frame 3 → frame 0: REF2, REF3, REF5`). At 900x600 the lowest label can sit half below the filmstrip's lower edge (see
+the next paragraph) (#981). The referenced thumbnails get a solid orange outline (no glow or blinking, #946). Hovering over a thumbnail shows a tooltip with the frame number, type, `Size`, `PTS`, `Temporal` and
 `References`. The type is a small badge (text, tinted fill and outline in the frame-type colour of the current theme); the
 same badge is used in Syntax Detail `Type:` and Selection Info (#611).
 The filmstrip opens 210px tall, enough for the deepest AV1 reference stack (7 lines) at the default window size (1280x800)
