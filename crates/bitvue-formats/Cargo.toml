@@ -14,3 +14,4 @@ bitvue-test-alloc = { path = "../bitvue-test-alloc" }
 tempfile = "3.27.0"
 bitvue-hevc = { path = "../bitvue-hevc" }
 bitvue-avc = { path = "../bitvue-avc" }
+proptest = "1.12.0"

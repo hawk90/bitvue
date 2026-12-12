@@ -439,6 +439,7 @@ dependencies = [
  "bitvue-engine",
  "bitvue-hevc",
  "bitvue-test-alloc",
+ "proptest",
  "tempfile",
  "thiserror",
 ]
