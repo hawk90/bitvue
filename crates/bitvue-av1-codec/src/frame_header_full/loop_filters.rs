@@ -100,6 +100,10 @@ pub(super) fn parse_cdef_params(
     }
     let damping = (reader.read_bits(2)? + 3) as u8;
     let cdef_bits = reader.read_bits(2)?;
+    // Spec 5.9.19 reads the UV strengths only when `NumPlanes > 1`. A monochrome
+    // frame has one plane, so reading them shifts the rest of the header by 6
+    // bits per strength set (#886).
+    let has_chroma = !seq.color_config.mono_chrome;
     let mut y_primary_strength = 0u8;
     let mut y_secondary_strength = 0u8;
     let mut uv_primary_strength = 0u8;
@@ -110,8 +114,13 @@ pub(super) fn parse_cdef_params(
         if y_sec == 3 {
             y_sec += 1;
         }
-        let uv_pri = reader.read_bits(4)? as u8;
-        let mut uv_sec = reader.read_bits(2)? as u8;
+        let (uv_pri, mut uv_sec) = if has_chroma {
+            let pri = reader.read_bits(4)? as u8;
+            let sec = reader.read_bits(2)? as u8;
+            (pri, sec)
+        } else {
+            (0u8, 0u8)
+        };
         if uv_sec == 3 {
             uv_sec += 1;
         }
@@ -484,6 +493,28 @@ mod tests {
             assert_eq!(
                 (info.uv_primary_strength, info.uv_secondary_strength),
                 (4, 2)
+            );
+        }
+    }
+
+    #[test]
+    fn cdef_in_a_monochrome_frame_reads_only_the_y_strengths() {
+        let mut seq = base_seq();
+        seq.color_config.mono_chrome = true;
+        for cdef_bits in 0..=3u32 {
+            let mut b = Bits::new();
+            b.put(2, 2).put(cdef_bits, 2); // damping 5
+            for i in 0..(1u32 << cdef_bits) {
+                b.put(if i == 0 { 9 } else { 15 }, 4).put(if i == 0 { 1 } else { 2 }, 2);
+            }
+            let data = b.bytes();
+            let mut r = BitReader::new(&data);
+            let info = parse_cdef_params(&mut r, &seq, false, false).unwrap();
+            assert_eq!(r.position(), b.len(), "cdef_bits={cdef_bits}");
+            assert_eq!((info.y_primary_strength, info.y_secondary_strength), (9, 1));
+            assert_eq!(
+                (info.uv_primary_strength, info.uv_secondary_strength),
+                (0, 0)
             );
         }
     }
