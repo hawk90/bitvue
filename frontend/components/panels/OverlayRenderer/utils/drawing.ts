@@ -116,8 +116,100 @@ export function drawFrameTypeIndicator(
   ctx.fillText(frameType, width - 50, 27);
 }
 
+const LEGEND_FONT = "11px sans-serif";
+const LEGEND_MARGIN = 10; // gap between the legend box and the canvas edge
+const LEGEND_PAD = 10; // inner padding of the box
+const LEGEND_SWATCH_W = 16;
+const LEGEND_SWATCH_H = 12;
+const LEGEND_TEXT_GAP = 6; // swatch -> label
+const LEGEND_ITEM_GAP = 12; // label -> next swatch
+const LEGEND_ROW_H = 18;
+
+export interface LegendCell {
+  label: string;
+  color: string;
+  /** Swatch left edge; the label starts at `x + 22`. */
+  x: number;
+  /** Row top; the swatch spans `y .. y + 12`, the label baseline is `y + 10`. */
+  y: number;
+}
+
+export interface LegendLayout {
+  box: { x: number; y: number; width: number; height: number };
+  cells: LegendCell[];
+}
+
 /**
- * Draw legend for overlay
+ * Place legend items by their measured label widths (#710). Items flow left to right and wrap
+ * when a row would get wider than the canvas; the box sits in the bottom-right corner and never
+ * starts left of the canvas. A label too long for a row of its own is cut with an ellipsis.
+ */
+export function layoutLegend(
+  measure: (text: string) => number,
+  items: LegendItem[],
+  width: number,
+  height: number,
+): LegendLayout {
+  const swatchAndGap = LEGEND_SWATCH_W + LEGEND_TEXT_GAP;
+  const maxRowW = Math.max(0, width - 2 * LEGEND_MARGIN - 2 * LEGEND_PAD);
+  const maxLabelW = Math.max(0, maxRowW - swatchAndGap);
+
+  const rows: { label: string; color: string; x: number }[][] = [[]];
+  const rowW: number[] = [0];
+  for (const item of items) {
+    const { label, width: labelW } = fitLabel(measure, item.label, maxLabelW);
+    const itemW = swatchAndGap + labelW;
+    const r = rows.length - 1;
+    const needed = rowW[r] === 0 ? itemW : rowW[r] + LEGEND_ITEM_GAP + itemW;
+    if (rowW[r] > 0 && needed > maxRowW) {
+      rows.push([{ label, color: item.color, x: 0 }]);
+      rowW.push(itemW);
+    } else {
+      const x = rowW[r] === 0 ? 0 : rowW[r] + LEGEND_ITEM_GAP;
+      rows[r].push({ label, color: item.color, x });
+      rowW[r] = needed;
+    }
+  }
+
+  const boxW = Math.max(...rowW) + 2 * LEGEND_PAD;
+  const boxH =
+    rows.length * LEGEND_ROW_H +
+    2 * LEGEND_PAD -
+    (LEGEND_ROW_H - LEGEND_SWATCH_H);
+  const boxX = Math.max(0, width - boxW - LEGEND_MARGIN);
+  const boxY = Math.max(0, height - boxH - LEGEND_MARGIN);
+  const cells: LegendCell[] = [];
+  rows.forEach((row, r) =>
+    row.forEach((c) =>
+      cells.push({
+        label: c.label,
+        color: c.color,
+        x: boxX + LEGEND_PAD + c.x,
+        y: boxY + LEGEND_PAD + r * LEGEND_ROW_H,
+      }),
+    ),
+  );
+  return { box: { x: boxX, y: boxY, width: boxW, height: boxH }, cells };
+}
+
+/** The label, or its longest prefix + ellipsis that fits `maxW`, with its measured width. */
+function fitLabel(
+  measure: (text: string) => number,
+  label: string,
+  maxW: number,
+): { label: string; width: number } {
+  const full = measure(label);
+  if (full <= maxW) return { label, width: full };
+  for (let n = label.length - 1; n > 0; n--) {
+    const cut = label.slice(0, n) + "\u2026";
+    const w = measure(cut);
+    if (w <= maxW) return { label: cut, width: w };
+  }
+  return { label: "\u2026", width: measure("\u2026") };
+}
+
+/**
+ * Draw legend for overlay (bottom-right; see `layoutLegend`).
  */
 export function drawLegend(
   ctx: CanvasRenderingContext2D,
@@ -125,24 +217,30 @@ export function drawLegend(
   width: number,
   height: number,
 ): void {
-  const legendWidth = items.length * 80 + 20;
-  const legendHeight = 30;
-  const x = width - legendWidth - 10;
-  const y = height - legendHeight - 10;
+  if (items.length === 0) return;
+  ctx.font = LEGEND_FONT;
+  const { box, cells } = layoutLegend(
+    (t) => ctx.measureText(t).width,
+    items,
+    width,
+    height,
+  );
 
   ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
-  ctx.fillRect(x, y, legendWidth, legendHeight);
+  ctx.fillRect(box.x, box.y, box.width, box.height);
 
-  items.forEach((item, idx) => {
-    const itemX = x + 10 + idx * 80;
-
-    ctx.fillStyle = item.color;
-    ctx.fillRect(itemX, y + 10, 16, 12);
-
-    ctx.fillStyle = getCssVar("--text-bright") || "#fff";
-    ctx.font = "11px sans-serif";
-    ctx.fillText(item.label, itemX + 22, y + 20);
-  });
+  const textColor = getCssVar("--text-bright") || "#fff";
+  for (const cell of cells) {
+    ctx.fillStyle = cell.color;
+    ctx.fillRect(cell.x, cell.y, LEGEND_SWATCH_W, LEGEND_SWATCH_H);
+    ctx.fillStyle = textColor;
+    ctx.font = LEGEND_FONT;
+    ctx.fillText(
+      cell.label,
+      cell.x + LEGEND_SWATCH_W + LEGEND_TEXT_GAP,
+      cell.y + 10,
+    );
+  }
 }
 
 export interface NoDataNoticeStyle {
