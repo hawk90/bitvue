@@ -20,31 +20,17 @@ import {
   type DiffMode,
 } from "../../services/electronBridgeService";
 import { useBridgeQuery } from "../../hooks/useBridgeQuery";
+import {
+  diffColor,
+  diffLegendStops,
+  formatDiffValue,
+} from "../../utils/diffColor";
 import "./DiffOverlay.css";
 
 interface DiffOverlayProps {
   frameA: FrameInfo;
   frameB: FrameInfo;
   mode: DiffMode;
-}
-
-function lerp(a: number, b: number, t: number) {
-  return a + (b - a) * Math.max(0, Math.min(1, t));
-}
-
-function diffColor(delta: number, maxDelta: number): string {
-  if (maxDelta === 0) return "rgba(0,100,200,0.25)";
-  const t = Math.abs(delta) / maxDelta;
-  // Blue (low diff) → yellow → red (high diff)
-  if (t < 0.5) {
-    const r = Math.round(lerp(0, 255, t * 2));
-    const g = Math.round(lerp(100, 220, t * 2));
-    return `rgba(${r},${g},20,${0.3 + t * 0.5})`;
-  } else {
-    const r = 255;
-    const g = Math.round(lerp(220, 0, (t - 0.5) * 2));
-    return `rgba(${r},${g},0,${0.55 + (t - 0.5) * 0.45})`;
-  }
 }
 
 function DiffOverlay({ frameA, frameB, mode }: DiffOverlayProps) {
@@ -172,6 +158,11 @@ function DiffOverlay({ frameA, frameB, mode }: DiffOverlayProps) {
     ));
   }, [diffBlocks]);
 
+  const legendStops = useMemo(
+    () => diffLegendStops(diffBlocks.maxDelta),
+    [diffBlocks.maxDelta],
+  );
+
   const sourceLabel =
     diffBlocks.source === "pixel"
       ? "real diff heatmap"
@@ -204,13 +195,28 @@ function DiffOverlay({ frameA, frameB, mode }: DiffOverlayProps) {
             {diffFrame.max_value.toFixed(1)}
           </span>
         )}
-        <span className="diff-legend">
-          <span className="legend-item">
-            <span className="legend-color diff-none"></span> Low
-          </span>
-          <span className="legend-item">
-            <span className="legend-color diff-high"></span> High
-          </span>
+        {/* Stops from the map's own colour function, over the map's background (#715). The map
+            colours |difference|, so the Subtraction map's legend is the magnitude too. */}
+        <span
+          className="diff-legend"
+          role="list"
+          aria-label={`Colour scale, |difference| 0 to ${formatDiffValue(diffBlocks.maxDelta, diffBlocks.maxDelta)}`}
+        >
+          {mode === "signed" && (
+            <span className="diff-legend-caption">|Δ|</span>
+          )}
+          {legendStops.map((stop) => (
+            <span key={stop.value} className="diff-legend-stop" role="listitem">
+              <span className="diff-legend-swatch">
+                <span
+                  className="diff-legend-fill"
+                  data-testid="diff-legend-swatch"
+                  style={{ backgroundColor: stop.color }}
+                />
+              </span>
+              {formatDiffValue(stop.value, diffBlocks.maxDelta)}
+            </span>
+          ))}
         </span>
       </div>
       <div className="diff-canvas">

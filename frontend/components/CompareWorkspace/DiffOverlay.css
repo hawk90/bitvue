@@ -42,44 +42,32 @@
   font-weight: 400;
 }
 
-.legend-item {
+/* One swatch per stop, over the map's own background (`.diff-canvas`): the stop colours are
+   translucent like the map cells, so they read the same only on the same backdrop (#715). */
+.diff-overlay .diff-legend-stop {
   display: flex;
   align-items: center;
   gap: 4px;
+  font-family: "SF Mono", Monaco, Consolas, monospace;
 }
 
-.legend-color {
-  width: 12px;
+.diff-overlay .diff-legend-swatch {
+  width: 14px;
   height: 12px;
-  border-radius: 2px;
   border: 1px solid var(--border-default);
+  border-radius: 2px;
+  background: var(--bg-tertiary);
+  overflow: hidden;
 }
 
-.diff-none {
-  background: #000;
+.diff-overlay .diff-legend-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
-.diff-low {
-  background: #ff8000;
-}
-
-.diff-high {
-  background: #fff;
-}
-
-.psnr-high,
-.ssim-high {
-  background: #0f0;
-}
-
-.psnr-med,
-.ssim-med {
-  background: #ff0;
-}
-
-.psnr-low,
-.ssim-low {
-  background: #f00;
+.diff-overlay .diff-legend-caption {
+  color: var(--text-secondary);
 }
 
 .diff-canvas {
