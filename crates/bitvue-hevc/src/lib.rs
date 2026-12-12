@@ -26,6 +26,7 @@
 //! ```
 
 pub mod bitreader;
+pub mod ctu_scan;
 pub mod error;
 pub mod frames;
 pub mod hrd;
