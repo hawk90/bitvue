@@ -1934,3 +1934,67 @@ fn a_refreshed_slot_remembers_its_film_grain_and_show_existing_loads_and_copies_
     state.copy_slot_to_all(2);
     assert!(state.film_grain.iter().all(|g| *g == grain));
 }
+
+/// `decode_signed_subexp_with_ref` (spec 5.9.26) on both sides of the reference: a translation
+/// parameter (`allow_high_precision_mv = 0`: 8 magnitude bits, 2 precision bits, so `mx = 513`
+/// around `low = -256` and `PrevGmParams >> 14` is the reference) coded as subexp `0 xxx`. The
+/// expected values are worked out by hand from spec 5.9.26-5.9.28:
+/// - reference at the bottom (`r = 0`): `inverse_recenter(0, 5)` is past `2r`, so `v` itself;
+/// - reference at the top (`2r > mx`): mirrored, `mx - 1 - inverse_recenter(0, 5)`;
+/// - reference in the middle: an odd `v` steps down, an even one steps up.
+#[test]
+fn global_motion_parameters_recentre_on_either_side_of_the_previous_frames_value() {
+    let shift = 14; // WARPEDMODEL_PREC_BITS - GM_TRANS_ONLY_PREC_BITS + 1
+    let mut prev: GmParams = [GM_IDENTITY_PARAMS; 8];
+    prev[1][0] = -256 << shift; // r = 0 after `- low`
+    prev[1][1] = 256 << shift; // r = 512: 2r > mx
+    prev[2][0] = 0; // r = 256
+    prev[2][1] = 0;
+
+    let mut b = HeaderBits::default();
+    for (v0, v1) in [(5, 5), (5, 4)] {
+        b.put(1, 1).put(0, 1).put(1, 1); // is_global, !is_rot_zoom, is_translation
+        b.put(0, 1).put(v0, 3); // subexp_more_bits = 0, subexp_bits
+        b.put(0, 1).put(v1, 3);
+    }
+    for _ in 3..=7 {
+        b.put(0, 1); // is_global = 0
+    }
+    let bytes = b.bytes();
+    let mut reader = BitReader::new(&bytes);
+    let (types, params) = parse_global_motion_params(&mut reader, false, &prev).unwrap();
+    assert_eq!(reader.position(), b.bit_len(), "every bit read, no more");
+
+    assert_eq!(&types[1..3], &[GM_TYPE_TRANSLATION; 2]);
+    assert_eq!(&types[3..], &[GM_TYPE_IDENTITY; 5]);
+    assert_eq!(params[1][..2], [-251 << shift, 251 << shift]);
+    assert_eq!(params[2][..2], [-3 << shift, 2 << shift]);
+    // The rest of a translation is the identity.
+    assert_eq!(params[1][2..], GM_IDENTITY_PARAMS[2..]);
+    assert_eq!(params[3], GM_IDENTITY_PARAMS);
+}
+
+/// `show_existing_frame = 1` with `frame_id_numbers_present_flag`: `display_frame_id` follows the
+/// slot index, `idLen = additional_frame_id_length_minus_1 + delta_frame_id_length_minus_2 + 3`
+/// bits (spec 5.9.2), and the header ends right after it.
+#[test]
+fn show_existing_frame_reads_the_display_frame_id_when_frame_ids_are_present() {
+    let mut seq = base_seq();
+    seq.frame_id_numbers_present = true;
+    seq.additional_frame_id_length_minus_1 = Some(3);
+    seq.delta_frame_id_length_minus_2 = Some(2);
+    let mut b = HeaderBits::default();
+    b.put(1, 1).put(5, 3).put(0xA5, 8); // show_existing_frame, frame_to_show_map_idx, id
+    let (result, _) = parse_with(&seq, &b);
+    let h = result.unwrap();
+    assert!(h.show_existing_frame);
+    assert_eq!(h.frame_to_show_map_idx, Some(5));
+    assert_eq!(h.header_size_bits, 12);
+
+    // Cut after the first byte the 8-bit id has only 4 bits left: an error, not a guess.
+    let mut ref_state = RefFrameState::new();
+    assert!(parse_frame_header_full(&b.bytes()[..1], &seq, &mut ref_state).is_err());
+    // Without frame ids the same first byte is a whole header (show flag and slot index).
+    let (plain, _) = parse_with(&base_seq(), &b);
+    assert_eq!(plain.unwrap().header_size_bits, 4);
+}

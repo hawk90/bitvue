@@ -113,9 +113,11 @@ mod tests {
             let index = CuSpatialIndex::new(&cus, w, h, 64, 64);
             assert_eq!(index.get_cu_index(0, 0), None, "{w}x{h}");
         }
-        // a zero block size would divide by zero
-        let index = CuSpatialIndex::new(&cus, 4, 4, 0, 64);
-        assert_eq!(index.get_cu_index(0, 0), None);
+        // a zero block size (either side) would divide by zero
+        for (bw, bh) in [(0, 64), (64, 0)] {
+            let index = CuSpatialIndex::new(&cus, 4, 4, bw, bh);
+            assert_eq!(index.get_cu_index(0, 0), None, "block {bw}x{bh}");
+        }
     }
 
     #[test]

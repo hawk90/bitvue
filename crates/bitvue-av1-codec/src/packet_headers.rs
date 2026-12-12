@@ -274,4 +274,18 @@ mod tests {
         assert!(reader.read(&clip[1]).is_none());
         assert!(reader.read(&clip[0]).is_some());
     }
+
+    #[test]
+    fn a_repeated_key_frame_does_not_end_a_lost_state() {
+        // packet 2 is a `show_existing_frame`; its header reads as a shown key frame, but it
+        // refreshes nothing this parser tracks, so it must not count as the restart.
+        let clip = packets("av1_aomenc_testsrc2.ivf");
+        let mut reader = PacketHeaders::new();
+        let repeated = read_through(&mut reader, 3);
+        assert!(repeated[0].show_existing_frame && is_key(&repeated[0]));
+        reader.lose();
+        assert!(reader.read(&clip[2]).is_none());
+        assert!(reader.read(&clip[3]).is_none(), "still lost");
+        assert!(reader.read(&clip[0]).is_some());
+    }
 }

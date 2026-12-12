@@ -278,6 +278,45 @@ mod edge_cases {
         let data = [0x12, 0x00];
         assert!(parse_obu(&data, 10).is_err());
     }
+
+    /// An OBU whose extension flag is set but whose extension byte is missing. With or without a
+    /// size field the header read itself runs out of data, so the error is end-of-data at the
+    /// first byte past the input. (`parse_obu`'s later `header_bytes > slice.len()` guard is
+    /// never reached: a header the reader finished is never longer than the slice it came from.)
+    #[test]
+    fn extension_flag_without_the_extension_byte_is_end_of_data() {
+        // type=6 (frame), extension=1, has_size=1 / has_size=0
+        for first in [0x36u8, 0x34] {
+            // (data, OBUs the walk yields: the delimiter, if any, then the error)
+            for (data, walked) in [(vec![first], 1usize), (vec![0x12, 0x00, first], 2)] {
+                let offset = data.len() - 1;
+                match parse_obu(&data, offset) {
+                    Err(bitvue_engine::BitvueError::UnexpectedEof(_)) => {}
+                    other => panic!("{first:#04x} at {offset}: {other:?}"),
+                }
+                // The stream walk stops at it after the delimiter before it.
+                let obus: Vec<_> = ObuIterator::new(&data).collect();
+                assert_eq!(obus.len(), walked);
+                assert!(obus.last().unwrap().is_err());
+            }
+        }
+    }
+
+    /// The extension's id fields at their largest values: 3 bits of temporal id (7) and 2 of
+    /// spatial id (3) are read as they are. (No larger value fits in those bits, which is why the
+    /// `> 7` / `> 3` checks in `parse_obu_header` never fire.)
+    #[test]
+    fn extension_ids_at_their_largest_values() {
+        // temporal 7, spatial 3, reserved 0: 111 11 000
+        let data = [0x36, 0xF8, 0x00];
+        let (obu, len) = parse_obu(&data, 0).unwrap();
+        assert_eq!((obu.header.temporal_id, obu.header.spatial_id), (7, 3));
+        assert_eq!((obu.header.header_size, len), (2, 3));
+        // Any reserved bit set is refused.
+        for reserved in 1..8u8 {
+            assert!(parse_obu(&[0x36, 0xF8 | reserved, 0x00], 0).is_err());
+        }
+    }
 }
 
 bitvue_test_alloc::install!();
