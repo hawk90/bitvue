@@ -2,7 +2,9 @@
 
 use crate::bitreader::BitReader;
 use crate::error::{AvcError, Result};
+use crate::sps::skip_scaling_list;
 use serde::{Deserialize, Serialize};
+use std::ops::RangeInclusive;
 
 /// Picture Parameter Set.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -54,9 +56,37 @@ impl Pps {
     }
 
     /// Get initial QP.
+    ///
+    /// Saturating: `parse_pps` keeps the field in range, but the struct's fields are public and can
+    /// be set to anything, and this helper must not panic on such a value.
     pub fn initial_qp(&self) -> i32 {
-        26 + self.pic_init_qp_minus26
+        26i32.saturating_add(self.pic_init_qp_minus26)
     }
+}
+
+/// pic_init_qp_minus26 is -(26 + QpBdOffsetY)..=25 (7.4.2.2). QpBdOffsetY = 6 * bit_depth_luma_minus8
+/// comes from the SPS, which may arrive after the PPS, so the PPS is held to the widest bound:
+/// bit_depth_luma_minus8 <= 6 (7.4.2.1.1, `MAX_BIT_DEPTH_MINUS8` in sps.rs) gives QpBdOffsetY <= 36.
+/// The per-SPS bound is enforced on SliceQPY when a slice header is parsed.
+const PIC_INIT_QP_MINUS26_RANGE: RangeInclusive<i32> = -(26 + 36)..=25;
+/// pic_init_qs_minus26 (7.4.2.2).
+const PIC_INIT_QS_MINUS26_RANGE: RangeInclusive<i32> = -26..=25;
+/// chroma_qp_index_offset and second_chroma_qp_index_offset (7.4.2.2).
+const CHROMA_QP_INDEX_OFFSET_RANGE: RangeInclusive<i32> = -12..=12;
+
+/// Read an se(v) and reject it with `InvalidPps` when it falls outside `range`.
+fn read_se_in(reader: &mut BitReader, name: &str, range: RangeInclusive<i32>) -> Result<i32> {
+    let value = reader.read_se()?;
+    if !range.contains(&value) {
+        return Err(AvcError::InvalidPps(format!(
+            "{} {} outside {}..={}",
+            name,
+            value,
+            range.start(),
+            range.end()
+        )));
+    }
+    Ok(value)
 }
 
 /// Parse PPS from NAL unit payload.
@@ -127,9 +157,21 @@ pub fn parse_pps(data: &[u8]) -> Result<Pps> {
     let num_ref_idx_l1_default_active_minus1 = reader.read_ue()?;
     let weighted_pred_flag = reader.read_flag()?;
     let weighted_bipred_idc = reader.read_bits(2)? as u8;
-    let pic_init_qp_minus26 = reader.read_se()?;
-    let pic_init_qs_minus26 = reader.read_se()?;
-    let chroma_qp_index_offset = reader.read_se()?;
+    let pic_init_qp_minus26 = read_se_in(
+        &mut reader,
+        "pic_init_qp_minus26",
+        PIC_INIT_QP_MINUS26_RANGE,
+    )?;
+    let pic_init_qs_minus26 = read_se_in(
+        &mut reader,
+        "pic_init_qs_minus26",
+        PIC_INIT_QS_MINUS26_RANGE,
+    )?;
+    let chroma_qp_index_offset = read_se_in(
+        &mut reader,
+        "chroma_qp_index_offset",
+        CHROMA_QP_INDEX_OFFSET_RANGE,
+    )?;
     let deblocking_filter_control_present_flag = reader.read_flag()?;
     let constrained_intra_pred_flag = reader.read_flag()?;
     let redundant_pic_cnt_present_flag = reader.read_flag()?;
@@ -150,12 +192,16 @@ pub fn parse_pps(data: &[u8]) -> Result<Pps> {
                 let scaling_list_present_flag = reader.read_flag()?;
                 if scaling_list_present_flag {
                     let size = if i < 6 { 16 } else { 64 };
-                    skip_scaling_list(&mut reader, size)?;
+                    skip_scaling_list(&mut reader, size, AvcError::InvalidPps)?;
                 }
             }
         }
 
-        second_chroma_qp_index_offset = reader.read_se()?;
+        second_chroma_qp_index_offset = read_se_in(
+            &mut reader,
+            "second_chroma_qp_index_offset",
+            CHROMA_QP_INDEX_OFFSET_RANGE,
+        )?;
     }
 
     Ok(Pps {
@@ -179,26 +225,6 @@ pub fn parse_pps(data: &[u8]) -> Result<Pps> {
         pic_scaling_matrix_present_flag,
         second_chroma_qp_index_offset,
     })
-}
-
-/// Skip a scaling list.
-fn skip_scaling_list(reader: &mut BitReader, size: usize) -> Result<()> {
-    let mut last_scale = 8i32;
-    let mut next_scale = 8i32;
-
-    for _ in 0..size {
-        if next_scale != 0 {
-            let delta_scale = reader.read_se()?;
-            next_scale = (last_scale + delta_scale + 256) % 256;
-        }
-        last_scale = if next_scale == 0 {
-            last_scale
-        } else {
-            next_scale
-        };
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]

@@ -559,6 +559,73 @@ fn test_more_rbsp_data_with_bits() {
     assert!(reader.more_rbsp_data());
 }
 
+/// Reader over `data` advanced to absolute bit `pos`.
+fn reader_at(data: &[u8], pos: usize) -> BitReader<'_> {
+    let mut r = BitReader::new(data);
+    r.skip_bits(pos).unwrap();
+    r
+}
+
+/// Spec model: more data exists while the last 1 bit (the stop bit) is past `pos`.
+fn model_more_rbsp_data(data: &[u8], pos: usize) -> bool {
+    let last_one = (0..data.len() * 8)
+        .rev()
+        .find(|&i| data[i / 8] & (0x80 >> (i % 8)) != 0);
+    last_one.is_some_and(|i| i > pos)
+}
+
+#[test]
+fn test_more_rbsp_data_stop_bit_boundaries() {
+    // (data, pos, expected)
+    let cases: &[(&[u8], usize, bool)] = &[
+        (&[], 0, false),
+        (&[0x80], 0, false),                   // only the stop bit
+        (&[0x01], 6, true),                    // one data bit before a stop bit at bit 7
+        (&[0x01], 7, false),                   // stop bit is the last bit of the byte
+        (&[0xFF, 0x80], 7, true),              // last data bit
+        (&[0xFF, 0x80], 8, false),             // byte boundary, stop bit first in the byte
+        (&[0xA0, 0x80, 0x00, 0x00], 8, false), // trailing zero bytes after the stop bit
+        (&[0xA0, 0x80, 0x00, 0x00], 7, true),
+        (&[0x12, 0x34, 0x56, 0x80], 16, true), // absolute byte 2 >= remaining length 2
+        (&[0x12, 0x34, 0x56, 0x80], 24, false), // byte boundary on the last byte (old 1u8 << 8)
+        (&[0x00, 0x00], 0, false),             // no stop bit at all
+        (&[0x80, 0x00], 16, false),            // at the very end
+    ];
+    for &(data, pos, expected) in cases {
+        assert_eq!(
+            reader_at(data, pos).more_rbsp_data(),
+            expected,
+            "{data:02x?} @ {pos}"
+        );
+        assert_eq!(
+            model_more_rbsp_data(data, pos),
+            expected,
+            "model {data:02x?} @ {pos}"
+        );
+    }
+}
+
+#[test]
+fn test_more_rbsp_data_matches_model_everywhere() {
+    // Every position of a set of buffers, including each byte boundary.
+    let buffers: &[&[u8]] = &[
+        &[0x38, 0x40, 0x98, 0x83, 0x20, 0, 0, 0, 0, 0, 0x01],
+        &[0x00, 0x00, 0x00, 0x80],
+        &[0xFF, 0xFF, 0xFF],
+        &[0x01, 0x00, 0x01, 0x00],
+        &[0x55, 0xAA, 0x08, 0x00],
+    ];
+    for data in buffers {
+        for pos in 0..=data.len() * 8 {
+            assert_eq!(
+                reader_at(data, pos).more_rbsp_data(),
+                model_more_rbsp_data(data, pos),
+                "{data:02x?} @ {pos}"
+            );
+        }
+    }
+}
+
 // ============================================================================
 // remove_emulation_prevention_bytes Tests
 // ============================================================================

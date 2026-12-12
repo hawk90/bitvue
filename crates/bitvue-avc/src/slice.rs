@@ -147,9 +147,14 @@ pub struct SliceHeader {
 }
 
 impl SliceHeader {
-    /// Get slice QP.
+    /// Get slice QP (SliceQPY).
+    ///
+    /// Saturating: the parser rejects a SliceQPY outside -QpBdOffsetY..=51, but `SliceHeader` and
+    /// `Pps` have public fields and this helper must not panic on hand-built values.
     pub fn qp(&self, pps: &Pps) -> i32 {
-        26 + pps.pic_init_qp_minus26 + self.slice_qp_delta
+        26i32
+            .saturating_add(pps.pic_init_qp_minus26)
+            .saturating_add(self.slice_qp_delta)
     }
 
     /// Check if this is the first slice in picture.
@@ -307,6 +312,16 @@ pub fn parse_slice_header_reader(
     }
 
     let slice_qp_delta = reader.read_se()?;
+    // SliceQPY = 26 + pic_init_qp_minus26 + slice_qp_delta must lie in -QpBdOffsetY..=51 (7.4.3).
+    // i64 so a hand-built Pps with an out-of-range pic_init_qp_minus26 cannot overflow here either.
+    let slice_qp = 26 + pps.pic_init_qp_minus26 as i64 + slice_qp_delta as i64;
+    let qp_bd_offset_y = 6 * sps.bit_depth_luma_minus8 as i64;
+    if !(-qp_bd_offset_y..=51).contains(&slice_qp) {
+        return Err(AvcError::InvalidSliceHeader(format!(
+            "slice_qp_delta {} gives SliceQPY {} outside {}..=51",
+            slice_qp_delta, slice_qp, -qp_bd_offset_y
+        )));
+    }
 
     let mut sp_for_switch_flag = false;
     let mut slice_qs_delta = 0;

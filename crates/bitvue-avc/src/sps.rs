@@ -402,17 +402,18 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
             } else {
                 12
             };
-            for _ in 0..num_scaling_lists {
+            for i in 0..num_scaling_lists {
                 let scaling_list_present_flag = reader.read_flag()?;
                 if scaling_list_present_flag {
-                    // Skip scaling list
-                    skip_scaling_list(&mut reader, if num_scaling_lists <= 6 { 16 } else { 64 })?;
+                    // Lists 0..5 are 4x4 (16 entries), the rest 8x8 (64) (7.3.2.1.1).
+                    let size = if i < 6 { 16 } else { 64 };
+                    skip_scaling_list(&mut reader, size, AvcError::InvalidSps)?;
                 }
             }
         }
     }
 
-    let log2_max_frame_num_minus4 = reader.read_ue()? as u8;
+    let log2_max_frame_num_minus4 = read_log2_minus4(&mut reader, "log2_max_frame_num_minus4")?;
     let pic_order_cnt_type = reader.read_ue()? as u8;
 
     let mut log2_max_pic_order_cnt_lsb_minus4 = 0u8;
@@ -424,7 +425,8 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
 
     match pic_order_cnt_type {
         0 => {
-            log2_max_pic_order_cnt_lsb_minus4 = reader.read_ue()? as u8;
+            log2_max_pic_order_cnt_lsb_minus4 =
+                read_log2_minus4(&mut reader, "log2_max_pic_order_cnt_lsb_minus4")?;
         }
         1 => {
             delta_pic_order_always_zero_flag = reader.read_flag()?;
@@ -548,14 +550,48 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
     })
 }
 
-/// Skip a scaling list.
-fn skip_scaling_list(reader: &mut BitReader, size: usize) -> Result<()> {
+/// Upper bound of `log2_max_frame_num_minus4` and `log2_max_pic_order_cnt_lsb_minus4` (7.4.2.1.1).
+/// Both become a `+ 4` bit length for slice-header reads and a `1 <<` shift in POC derivation.
+const MAX_LOG2_MINUS4: u32 = 12;
+
+/// Read a `log2_*_minus4` ue(v) and reject values outside 0..=12 instead of truncating to u8.
+fn read_log2_minus4(reader: &mut BitReader, name: &str) -> Result<u8> {
+    let value = reader.read_ue()?;
+    if value > MAX_LOG2_MINUS4 {
+        return Err(AvcError::InvalidSps(format!(
+            "{} {} exceeds maximum {}",
+            name, value, MAX_LOG2_MINUS4
+        )));
+    }
+    Ok(value as u8)
+}
+
+/// Range of a scaling list `delta_scale` (7.4.2.1.1.1).
+const DELTA_SCALE_RANGE: std::ops::RangeInclusive<i32> = -128..=127;
+
+/// Skip a scaling_list() of `size` entries (7.3.2.1.1.1), shared by SPS and PPS.
+///
+/// `delta_scale` outside -128..=127 is reported through `invalid` (`AvcError::InvalidSps` or
+/// `AvcError::InvalidPps`): unchecked, `last_scale + delta_scale + 256` overflows i32.
+pub(crate) fn skip_scaling_list(
+    reader: &mut BitReader,
+    size: usize,
+    invalid: fn(String) -> AvcError,
+) -> Result<()> {
     let mut last_scale = 8i32;
     let mut next_scale = 8i32;
 
     for _ in 0..size {
         if next_scale != 0 {
             let delta_scale = reader.read_se()?;
+            if !DELTA_SCALE_RANGE.contains(&delta_scale) {
+                return Err(invalid(format!(
+                    "delta_scale {} outside {}..={}",
+                    delta_scale,
+                    DELTA_SCALE_RANGE.start(),
+                    DELTA_SCALE_RANGE.end()
+                )));
+            }
             next_scale = (last_scale + delta_scale + 256) % 256;
         }
         last_scale = if next_scale == 0 {

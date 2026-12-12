@@ -110,46 +110,20 @@ impl<'a> BitReader<'a> {
         self.inner.is_byte_aligned()
     }
 
-    /// Read more_rbsp_data() check - true if there's more data before trailing bits.
+    /// more_rbsp_data() (7.2): true if an rbsp_stop_one_bit lies after the current position, i.e.
+    /// the last 1 bit of the RBSP is not the next bit to read.
+    ///
+    /// Everything is counted from the current byte: `remaining_data()` starts at the byte holding
+    /// the read position, and `position() % 8` bits of that byte are already consumed.
     pub fn more_rbsp_data(&self) -> bool {
-        let pos = self.inner.position() as usize;
-        let data = self.inner.remaining_data();
-
-        if pos / 8 >= data.len() {
+        let rest = self.inner.remaining_data();
+        let consumed_in_byte = (self.inner.position() % 8) as usize;
+        let Some(last) = rest.iter().rposition(|&b| b != 0) else {
             return false;
-        }
-
-        // Find the last byte with data
-        let mut last_byte_idx = data.len() - 1;
-        while last_byte_idx > 0 && data[last_byte_idx] == 0 {
-            last_byte_idx -= 1;
-        }
-
-        // Check if we're past the stop bit
-        let current_bit_in_byte = pos % 8;
-        let current_byte = pos / 8;
-
-        if current_byte > last_byte_idx {
-            return false;
-        }
-        if current_byte < last_byte_idx {
-            return true;
-        }
-
-        // Same byte - check for stop bit
-        let remaining = 8 - current_bit_in_byte;
-
-        // If remaining is 0, we're at byte boundary with no bits left
-        if remaining == 0 {
-            return false;
-        }
-
-        let mask = (1u8 << remaining) - 1;
-        let trailing = data[last_byte_idx] & mask;
-
-        // If there's only the stop bit (10...0), no more data
-        // Otherwise, there's more data
-        trailing != (1u8 << (remaining - 1))
+        };
+        // Bit index (from the start of `rest`, MSB first) of the last 1 bit: the stop bit.
+        let stop_bit = last * 8 + 7 - rest[last].trailing_zeros() as usize;
+        stop_bit > consumed_in_byte
     }
 }
 
