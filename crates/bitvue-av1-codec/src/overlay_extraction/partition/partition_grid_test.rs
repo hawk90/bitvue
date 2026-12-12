@@ -23,14 +23,15 @@ use std::sync::{Arc, OnceLock};
 /// <clip> -o /dev/null --muxer null`. Each frame's leaves are sorted and written as
 /// `"{frame} {x} {y} {w} {h} {depth} {bp}\n"`, `depth = bl` for 128x128 superblocks and `bl - 1`
 /// for 64x64; `digest` is the FNV-1a 64 of all of them (`frame` counts decoded frames in decode
-/// order, hidden ones included). Left out: the two fuzz clips dav1d stops on, and
-/// `av1_aomenc_33x17_422.ivf`/`av1_aomenc_33x17_444.ivf`, whose frame 0 this decoder parses into
-/// a different tree than dav1d (a separate decode bug, not the grid's).
+/// order, hidden ones included). Left out: the two fuzz clips dav1d stops on. The 4:2:2 and 4:4:4
+/// clips were left out until #864 (chroma residuals not read outside 4:2:0) was fixed.
 const DAV1D_LEAVES: &[(&str, usize, usize, u64)] = &[
     ("av1_aomenc_114x136_palette.ivf", 2, 238, 0x479d977874cc7b24),
     ("av1_aomenc_194x72.ivf", 11, 1281, 0xdec0eb6fc31d4127),
     ("av1_aomenc_33x17_420.ivf", 3, 18, 0xf1649baa78f3f815),
     ("av1_aomenc_33x17_420_10bit.ivf", 3, 15, 0x55bac28aefca5628),
+    ("av1_aomenc_33x17_422.ivf", 3, 18, 0xf1649baa78f3f815),
+    ("av1_aomenc_33x17_444.ivf", 3, 18, 0xf1649baa78f3f815),
     ("av1_aomenc_decoder_model.ivf", 3, 323, 0x9c2a985e60545fce),
     (
         "av1_aomenc_decoder_model_underflow.ivf",
