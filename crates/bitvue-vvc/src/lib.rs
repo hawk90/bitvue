@@ -27,7 +27,11 @@
 //! }
 //! ```
 
+pub mod aps;
 pub mod bitreader;
+mod cabac;
+mod cabac_tables;
+mod ctu;
 pub mod error;
 pub mod nal;
 pub mod overlay_extraction;

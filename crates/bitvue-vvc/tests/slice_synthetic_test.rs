@@ -744,6 +744,7 @@ fn parsed_slices(sc: &Scenario) -> Vec<SliceHeader> {
     let ps = ParameterSets {
         sps: [(0, parse_sps(&units[0].payload).unwrap())].into(),
         pps: [(0, parse_pps(&units[1].payload).unwrap())].into(),
+        ..Default::default()
     };
     let start = units
         .iter()
