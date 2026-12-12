@@ -1663,3 +1663,38 @@ fn the_lossless_tiled_and_skip_mode_palette_clips_decode_symbol_for_symbol_like_
         ],
     );
 }
+
+/// Monochrome clips (#886) decode symbol for symbol like dav1d. `cdef_params()` codes the chroma
+/// strengths only when there are chroma planes; reading them anyway put every header 6 bits per
+/// strength past its end, so the tile data started in the wrong place (every frame of the 33x17
+/// clip, every frame after the first of the loop-restoration one). Between them the clips have
+/// a hidden frame, `delta_lf_present`, `cdef_bits = 1` and `SgrProj` loop restoration.
+#[test]
+fn monochrome_clips_decode_symbol_for_symbol_like_dav1d() {
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_33x17_mono.ivf"),
+        &[
+            (2_592, 0xd372_4f4b_f42c_77fe),
+            (42, 0xa270_205f_2564_5fc7),
+            (8, 0x4624_3bd0_45fb_e297),
+        ],
+    );
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_256x144_mono.ivf"),
+        &[
+            (14_280, 0x525f_1024_821b_ee4b),
+            (4_717, 0x20f7_3002_62a7_65df),
+            (3_843, 0xc6fd_869c_2136_a9f6),
+            (3_497, 0x7974_fefe_311f_d453),
+            (35, 0xbd50_ea0b_4217_1865),
+        ],
+    );
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_352x288_mono_lr.ivf"),
+        &[
+            (32_437, 0x94db_9488_b3dd_e471),
+            (7_122, 0x7046_2e97_c77d_b097),
+            (4_593, 0xe64d_d9c4_7c4a_c1d9),
+        ],
+    );
+}

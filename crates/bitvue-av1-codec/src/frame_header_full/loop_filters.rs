@@ -110,11 +110,17 @@ pub(super) fn parse_cdef_params(
         if y_sec == 3 {
             y_sec += 1;
         }
-        let uv_pri = reader.read_bits(4)? as u8;
-        let mut uv_sec = reader.read_bits(2)? as u8;
-        if uv_sec == 3 {
-            uv_sec += 1;
-        }
+        // Spec 5.9.19: the chroma strengths are coded only when there are chroma planes.
+        let (uv_pri, uv_sec) = if seq.color_config.num_planes > 1 {
+            let uv_pri = reader.read_bits(4)? as u8;
+            let mut uv_sec = reader.read_bits(2)? as u8;
+            if uv_sec == 3 {
+                uv_sec += 1;
+            }
+            (uv_pri, uv_sec)
+        } else {
+            (0, 0)
+        };
         if i == 0 {
             y_primary_strength = y_pri;
             y_secondary_strength = y_sec;
@@ -484,6 +490,37 @@ mod tests {
             assert_eq!(
                 (info.uv_primary_strength, info.uv_secondary_strength),
                 (4, 2)
+            );
+        }
+    }
+
+    /// Spec 5.9.19: with one plane (`mono_chrome`) each strength set is only the 6 luma bits;
+    /// the chroma strengths are not coded and stay 0 (#886).
+    #[test]
+    fn a_monochrome_sequence_reads_only_the_luma_strengths() {
+        let mut seq = base_seq();
+        seq.color_config.mono_chrome = true;
+        seq.color_config.num_planes = 1;
+        for cdef_bits in 0..=3u32 {
+            let mut b = Bits::new();
+            b.put(1, 2).put(cdef_bits, 2); // damping 4
+            for i in 0..(1u32 << cdef_bits) {
+                let (yp, ys) = if i == 0 { (11, 3) } else { (5, 1) };
+                b.put(yp, 4).put(ys, 2);
+            }
+            b.put(0b1111_1111, 8); // whatever follows: must stay unread
+            let data = b.bytes();
+            let mut r = BitReader::new(&data);
+            let info = parse_cdef_params(&mut r, &seq, false, false).unwrap();
+            assert_eq!(r.position(), b.len() - 8, "cdef_bits={cdef_bits}");
+            assert_eq!((info.damping, info.bits as u32), (4, cdef_bits));
+            assert_eq!(
+                (info.y_primary_strength, info.y_secondary_strength),
+                (11, 4)
+            );
+            assert_eq!(
+                (info.uv_primary_strength, info.uv_secondary_strength),
+                (0, 0)
             );
         }
     }
