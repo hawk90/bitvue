@@ -59,6 +59,9 @@ interface CompareContextType {
   // Compare workspace state
   workspace: CompareWorkspaceSummary | null;
   isLoading: boolean;
+  /** Last failed call on an open workspace (sync mode, offset, aligned-frame lookup), shown by
+   *  CompareWorkspace (#899). Create/sync/offset clear it when they start; createWorkspace and
+   *  findFirstDiffFrame return their failure instead of setting this. */
   error: string | null;
 
   // CMP-04: true while findFirstDiffFrame's frame-by-frame scan is in flight (can take real
@@ -73,7 +76,10 @@ interface CompareContextType {
   currentFrameB: number;
 
   // Actions
-  createWorkspace: () => Promise<void>;
+  /** Resolves `null` once the workspace exists, or the failure message -- never rejects. The
+   *  failure is not put in `error` (no workspace is on screen to show it): the caller reports it
+   *  (useAppFileOperations shows it above the main view, #899). */
+  createWorkspace: () => Promise<string | null>;
   closeWorkspace: () => void;
   setFrameA: (index: number) => void;
   setFrameB: (index: number) => void;
@@ -84,10 +90,12 @@ interface CompareContextType {
     streamAIdx: number,
   ) => Promise<{ bIdx: number | null; quality: AlignmentQuality | null }>;
   /** PARITY_CHECKLIST.md CMP-04. Returns the first stream A frame index with a real pixel
-   *  difference against its aligned B frame, or `null` if none was found. */
+   *  difference against its aligned B frame, or `null` if none was found. A scan that failed
+   *  has `error` set (and `frameIndex: null`), so it is not mistaken for "no difference" (#895). */
   findFirstDiffFrame: () => Promise<{
     frameIndex: number | null;
     totalChecked: number;
+    error: string | null;
   }>;
 }
 
@@ -116,9 +124,10 @@ export function CompareProvider({ children }: { children: ReactNode }) {
       setFramesB(loadedFramesB);
       setCurrentFrameA(0);
       setCurrentFrameB(0);
+      return null;
     } catch (err) {
-      setError(toMessage(err));
       console.error("Failed to create compare workspace:", err);
+      return toMessage(err);
     } finally {
       setIsLoading(false);
     }
@@ -142,6 +151,7 @@ export function CompareProvider({ children }: { children: ReactNode }) {
 
   const setSyncMode = useCallback(
     async (mode: SyncMode) => {
+      setError(null);
       try {
         await bridgeSetSyncMode(mode);
         if (workspace) {
@@ -157,6 +167,7 @@ export function CompareProvider({ children }: { children: ReactNode }) {
 
   const setManualOffset = useCallback(
     async (offset: number) => {
+      setError(null);
       try {
         await bridgeSetManualOffset(offset);
         if (workspace) {
@@ -171,6 +182,7 @@ export function CompareProvider({ children }: { children: ReactNode }) {
   );
 
   const resetOffset = useCallback(async () => {
+    setError(null);
     try {
       await bridgeResetOffset();
       if (workspace) {
@@ -198,17 +210,19 @@ export function CompareProvider({ children }: { children: ReactNode }) {
 
   const findFirstDiffFrame = useCallback(async () => {
     setIsScanningDiff(true);
-    setError(null);
     try {
       const result = await findFirstDiffFrameAb();
       return {
         frameIndex: result.frame_index,
         totalChecked: result.total_checked,
+        error: null,
       };
     } catch (err) {
-      setError(toMessage(err));
+      // Returned, not put in `error`: CompareWorkspace shows it in its own banner (#895), and
+      // `error` would show the same failure a second time (#899).
+      const message = toMessage(err);
       console.error("Failed to find first diff frame:", err);
-      return { frameIndex: null, totalChecked: 0 };
+      return { frameIndex: null, totalChecked: 0, error: message };
     } finally {
       setIsScanningDiff(false);
     }

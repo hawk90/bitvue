@@ -117,6 +117,73 @@ describe("getFrameAnalysis — qp_bytes", () => {
   );
 });
 
+describe("getFrameAnalysis — malformed qp_bytes (#896)", () => {
+  // bitvue-sidecar's get_frame_analysis_command writes `i16::to_le_bytes` per value, so a
+  // well-formed qp_bytes always has an even length.
+  it.each([1, 3, 257])(
+    "an odd length (%i bytes) rejects with a clear error instead of a RangeError",
+    async (n) => {
+      installBridge({
+        getFrameAnalysis: vi
+          .fn()
+          .mockResolvedValue(wire([0], new Uint8Array(n))),
+      });
+      const err = await getFrameAnalysis(0).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect(err).not.toBeInstanceOf(RangeError);
+      expect((err as Error).message).toMatch(
+        new RegExp(`qp_bytes.*${n} bytes.*2 bytes`),
+      );
+    },
+  );
+
+  it("an odd length is not an error when there is no qp_grid to decode", async () => {
+    installBridge({
+      getFrameAnalysis: vi
+        .fn()
+        .mockResolvedValue(wire(null, new Uint8Array(3))),
+    });
+    expect((await getFrameAnalysis(0)).qp_grid).toBeUndefined();
+  });
+});
+
+describe("getFrameAnalysis — qp count must match the grid (#899)", () => {
+  // grid_w=4 x grid_h=1 in every case; the renderers index qp[by*grid_w+bx], so a short qp
+  // would read `undefined` and a long one would draw a shifted grid.
+  const grid4 = (bytes: Uint8Array): FrameAnalysisWireResult =>
+    wire([0, 0, 0, 0], bytes);
+
+  it.each([
+    [0, "empty"],
+    [3, "one short"],
+    [5, "one extra"],
+    [8, "twice"],
+  ])("%i values for a 4x1 grid (%s) rejects naming both counts", async (n) => {
+    installBridge({
+      getFrameAnalysis: vi
+        .fn()
+        .mockResolvedValue(grid4(i16le(new Array<number>(n).fill(7)))),
+    });
+    const err = await getFrameAnalysis(0).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toMatch(
+      new RegExp(`qp_bytes.*${n} values.*4x1.*4`),
+    );
+  });
+
+  it("a 2D grid checks grid_w * grid_h, not grid_w alone", async () => {
+    const w = wire([1, 2, 3], i16le([1, 2, 3, 4, 5, 6]));
+    w.qp_grid = { ...w.qp_grid!, grid_w: 3, grid_h: 2 };
+    installBridge({ getFrameAnalysis: vi.fn().mockResolvedValue(w) });
+    expect((await getFrameAnalysis(0)).qp_grid?.qp).toEqual([1, 2, 3, 4, 5, 6]);
+
+    const short = wire([1, 2, 3], i16le([1, 2, 3]));
+    short.qp_grid = { ...short.qp_grid!, grid_w: 3, grid_h: 2 };
+    installBridge({ getFrameAnalysis: vi.fn().mockResolvedValue(short) });
+    await expect(getFrameAnalysis(0)).rejects.toThrow(/3 values.*3x2.*6/);
+  });
+});
+
 describe("frame analysis calls — sidecar errors and a missing bridge", () => {
   const calls = [
     ["getFrameAnalysis", () => getFrameAnalysis(9999)],

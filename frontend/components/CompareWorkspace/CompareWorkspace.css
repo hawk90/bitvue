@@ -143,6 +143,24 @@
   font-size: 16px;
 }
 
+/* App-level open-failure banner (App.tsx, #899): message takes the row, close button at the end */
+.compare-warning-message {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.compare-warning-dismiss {
+  flex: none;
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
 /* Content */
 .compare-content {
   display: flex;

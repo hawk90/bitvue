@@ -8,11 +8,58 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@/test/test-utils";
 import {
   LoadDebugYuvDialog,
+  MAX_YUV_DIMENSION,
   autoDetect,
 } from "@/components/panels/LoadDebugYuvDialog";
 import { rawYuvFrameBytes } from "@/utils/yuv/planeDims";
 
 describe("autoDetect — fallbacks and token classes", () => {
+  it.each([
+    ["clip_16384x8640.yuv", 16384, 8640],
+    ["clip_10240_4320.yuv", 10240, 4320],
+    ["clip_7680x4320.yuv", 7680, 4320],
+  ])("%s -> %ix%i, 5-digit sizes not cut (#896)", (path, w, h) => {
+    expect(autoDetect(path)).toMatchObject({ width: w, height: h });
+  });
+
+  it.each([
+    ["a 6-digit run is not a size", "id_123456x1080.yuv"],
+    ["digits glued after the height are not a size", "clip_1920x1080000.yuv"],
+  ])("%s (#896)", (_n, path) => {
+    expect(autoDetect(path)).toMatchObject({ width: 1920, height: 1080 });
+  });
+
+  it.each([
+    ["width over the input limit", "clip_99999x1080.yuv"],
+    ["height over the input limit", "clip_1920x16385.yuv"],
+    ["both over, '_' separator", "clip_20000_20000.yuv"],
+  ])("%s is not a size (#899)", (_n, path) => {
+    expect(autoDetect(path)).toMatchObject({ width: 1920, height: 1080 });
+  });
+
+  it("a size past an out-of-range one is still found (#899)", () => {
+    expect(autoDetect("take_99999x99999_1280x720_10bit.yuv")).toMatchObject({
+      width: 1280,
+      height: 720,
+      bitdepth: 10,
+    });
+  });
+
+  it("the limit itself is a size (#899)", () => {
+    expect(MAX_YUV_DIMENSION).toBe(16384);
+    expect(autoDetect("c_16384x16384.yuv")).toMatchObject({
+      width: MAX_YUV_DIMENSION,
+      height: MAX_YUV_DIMENSION,
+    });
+  });
+
+  it("a size after a longer digit run is still found", () => {
+    expect(autoDetect("take123456_1280x720.yuv")).toMatchObject({
+      width: 1280,
+      height: 720,
+    });
+  });
+
   it("no hints at all: 1920x1080 I420 8-bit", () => {
     expect(autoDetect("/data/reference.yuv")).toEqual({
       width: 1920,
@@ -108,6 +155,34 @@ describe("LoadDebugYuvDialog", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Load" }));
     expect(onConfirm.mock.calls[0][0].width).toBe(expected);
+  });
+
+  it.each([
+    ["16385", MAX_YUV_DIMENSION],
+    ["99999", MAX_YUV_DIMENSION],
+    ["1e9", 1],
+  ])("width %j over the input max is sent as %i (#899)", (raw, expected) => {
+    const { onConfirm } = mount("/c/ref_1280x720.yuv");
+    fireEvent.change(screen.getByLabelText("Width"), {
+      target: { value: raw },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    expect(onConfirm.mock.calls[0][0].width).toBe(expected);
+  });
+
+  it("height is capped at the input max too, and both inputs show that max (#899)", () => {
+    const { onConfirm } = mount("/c/ref_1280x720.yuv");
+    for (const label of ["Width", "Height"]) {
+      expect(screen.getByLabelText(label)).toHaveAttribute(
+        "max",
+        String(MAX_YUV_DIMENSION),
+      );
+    }
+    fireEvent.change(screen.getByLabelText("Height"), {
+      target: { value: "20000" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    expect(onConfirm.mock.calls[0][0].height).toBe(MAX_YUV_DIMENSION);
   });
 
   it("height is clamped the same way", () => {

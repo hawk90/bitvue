@@ -69,13 +69,15 @@ export function VvcInverseMapRenderer({
 
   const { grid_w, grid_h, qp } = qpGrid;
 
-  // Compute average and std dev for normalization
+  // Compute average and std dev for normalization. -1 marks a missing block (as in
+  // QPMapRenderer): it is left out of both and not drawn (#896).
+  const present = qp.filter((v) => v !== -1);
   let sum = 0;
-  for (const v of qp) sum += v;
-  const avgQp = qp.length > 0 ? sum / qp.length : 32;
+  for (const v of present) sum += v;
+  const avgQp = present.length > 0 ? sum / present.length : 32;
   let variance = 0;
-  for (const v of qp) variance += (v - avgQp) ** 2;
-  const stdDev = Math.sqrt(variance / (qp.length || 1)) || 1;
+  for (const v of present) variance += (v - avgQp) ** 2;
+  const stdDev = Math.sqrt(variance / (present.length || 1)) || 1;
 
   const cellW = width / grid_w;
   const cellH = height / grid_h;
@@ -83,6 +85,7 @@ export function VvcInverseMapRenderer({
   for (let row = 0; row < grid_h; row++) {
     for (let col = 0; col < grid_w; col++) {
       const idx = row * grid_w + col;
+      if (qp[idx] === -1) continue;
       const blockQp = qp[idx] ?? avgQp;
       // LMCS typically brightens low-QP (high quality) blocks
       // Positive norm = block is below average QP = positive luma shift

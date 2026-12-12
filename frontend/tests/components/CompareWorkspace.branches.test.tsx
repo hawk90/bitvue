@@ -144,7 +144,10 @@ function Harness({
     />
   );
 }
-const harness: { create?: () => Promise<void>; error?: string | null } = {};
+const harness: {
+  create?: () => Promise<string | null>;
+  error?: string | null;
+} = {};
 
 async function mount(
   ws: CompareWorkspaceSummary | Error,
@@ -164,10 +167,11 @@ async function mount(
       <Harness framesA={framesA} onFrameChangeA={onFrameChangeA} />
     </CompareProvider>,
   );
+  let created: string | null = null;
   await act(async () => {
-    await harness.create!();
+    created = await harness.create!();
   });
-  return { ...utils, onFrameChangeA };
+  return { ...utils, onFrameChangeA, created };
 }
 
 beforeEach(() => {
@@ -182,21 +186,34 @@ beforeEach(() => {
 });
 
 describe("CompareWorkspace — loading", () => {
-  it("renders nothing and exposes the error when creating the workspace fails", async () => {
+  it("no workspace and no error renders nothing", () => {
+    const { container } = render(
+      <CompareProvider>
+        <Harness framesA={FRAMES_A} onFrameChangeA={vi.fn()} />
+      </CompareProvider>,
+    );
+    expect(container.querySelector(".compare-workspace")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("creating the workspace fails: returns the message for the caller, renders nothing (#899)", async () => {
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    const { container } = await mount(
+    const { container, created } = await mount(
       new Error(
         "bitvue-sidecar request failed [NO_STREAM]: stream B is not open",
       ),
     );
-    expect(container.querySelector(".compare-workspace")).toBeNull();
-    expect(harness.error).toBe(
+    expect(created).toBe(
       "bitvue-sidecar request failed [NO_STREAM]: stream B is not open",
     );
+    // not put in `error` too: useAppFileOperations shows it once, above the main view
+    expect(harness.error).toBeNull();
+    expect(container.querySelector(".compare-workspace")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
     errSpy.mockRestore();
   });
 
-  it("renders nothing when loading stream B's frames fails", async () => {
+  it("loading stream B's frames fails: returned the same way (#899)", async () => {
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     bridge.createCompareWorkspace.mockResolvedValue(summary());
     bridge.getFramesChunk.mockRejectedValue(new Error("index not ready"));
@@ -205,12 +222,19 @@ describe("CompareWorkspace — loading", () => {
         <Harness framesA={FRAMES_A} onFrameChangeA={vi.fn()} />
       </CompareProvider>,
     );
+    let created: string | null = null;
     await act(async () => {
-      await harness.create!();
+      created = await harness.create!();
     });
+    expect(created).toBe("index not ready");
+    expect(harness.error).toBeNull();
     expect(container.querySelector(".compare-workspace")).toBeNull();
-    expect(harness.error).toBe("index not ready");
     errSpy.mockRestore();
+  });
+
+  it("a workspace that is created resolves null", async () => {
+    const { created } = await mount(summary());
+    expect(created).toBeNull();
   });
 });
 
@@ -335,6 +359,29 @@ describe("CompareWorkspace — sync when stream A's frame changes", () => {
     });
     expect(screen.getByTestId("player-B").textContent).toContain("current=0");
     expect(harness.error).toBe("no alignment");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Compare error: no alignment",
+    );
+    errSpy.mockRestore();
+  });
+
+  it("a refused sync mode is shown, and the next sync change that works clears it (#899)", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    await mount(summary());
+    expect(screen.queryByRole("alert")).toBeNull();
+    bridge.setSyncMode.mockRejectedValueOnce(new Error("no stream B"));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Sync:/ }));
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Compare error: no stream B",
+    );
+    expect(screen.getByText("Sync: Off")).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Sync:/ }));
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(harness.error).toBeNull();
     errSpy.mockRestore();
   });
 });
@@ -375,6 +422,15 @@ describe("CompareWorkspace — manual offset", () => {
     expect(bridge.setManualOffset).toHaveBeenCalledWith(4);
     expect(container.querySelector(".offset-value")!.textContent).toBe("+3");
     expect(harness.error).toBe("offset out of range");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Compare error: offset out of range",
+    );
+    // a Reset that works clears it (#899)
+    bridge.setManualOffset.mockResolvedValue({});
+    await act(async () => {
+      fireEvent.click(screen.getByTitle("Reset offset to 0"));
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
     errSpy.mockRestore();
   });
 });
@@ -406,6 +462,37 @@ describe("CompareWorkspace — find first diff", () => {
       screen.getByText("No differences found (3 frames checked)"),
     ).toBeInTheDocument();
     expect(onFrameChangeA).not.toHaveBeenCalled();
+  });
+
+  it("a failed scan says it failed instead of 'No differences found' (#895)", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    bridge.findFirstDiffFrameAb.mockRejectedValueOnce(
+      new Error("decode failed at frame 2"),
+    );
+    const { onFrameChangeA } = await mount(summary());
+    await act(async () => {
+      fireEvent.click(screen.getByText("Find First Diff"));
+    });
+    expect(screen.queryByText(/No differences found/)).toBeNull();
+    // one banner, not the same failure twice (#899)
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Find First Diff failed: decode failed at frame 2",
+    );
+    expect(onFrameChangeA).not.toHaveBeenCalled();
+
+    // a later scan that works replaces the failure
+    bridge.findFirstDiffFrameAb.mockResolvedValueOnce({
+      frame_index: null,
+      total_checked: 3,
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText("Find First Diff"));
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      screen.getByText("No differences found (3 frames checked)"),
+    ).toBeInTheDocument();
+    errSpy.mockRestore();
   });
 
   it("the button is disabled and reads Scanning… while the scan runs", async () => {

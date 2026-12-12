@@ -393,6 +393,80 @@ function partition(
   } as unknown as FrameInfo["partition_grid"];
 }
 
+describe("VVC QP-proxy renderers skip missing QP (-1) like QPMapRenderer (#896)", () => {
+  // 30x10 canvas, 3x1 grid: cells are 10x10 at x = 0, 10, 20, y = 0
+  const cells = (f: ReturnType<typeof run>) =>
+    f.rects.filter((r) => r.y === 0 && r.w === 10 && r.h === 10);
+
+  it("ALF: qp [30, 30, -1] -> both real CTUs applied, the missing one not drawn", () => {
+    const f = run(
+      VvcAdaptiveFilterRenderer,
+      frameWith({ qp_grid: qpGrid([30, 30, -1], 3, 1) }),
+      30,
+      10,
+    );
+    expect(cells(f).map((r) => [r.x, r.fill])).toEqual([
+      [0, "rgba(68,136,255,0.40)"],
+      [10, "rgba(68,136,255,0.40)"],
+    ]);
+  });
+
+  it("ALF: the average leaves -1 out (20 is below the 30 average of 20 and 40)", () => {
+    const f = run(
+      VvcAdaptiveFilterRenderer,
+      frameWith({ qp_grid: qpGrid([20, 40, -1, -1], 4, 1) }),
+      40,
+      10,
+    );
+    expect(cells(f).map((r) => r.fill)).toEqual([
+      "rgba(68,136,255,0.40)",
+      "rgba(136,136,136,0.15)",
+    ]);
+  });
+
+  it("ALF: an all-missing grid draws no cell, only the legend and note", () => {
+    const f = run(
+      VvcAdaptiveFilterRenderer,
+      frameWith({ qp_grid: qpGrid([-1, -1, -1], 3, 1) }),
+      30,
+      10,
+    );
+    expect(cells(f)).toEqual([]);
+    expect(f.texts).toHaveLength(3);
+  });
+
+  it("LMCS: qp [27, 27, -1] -> two neutral cells, the missing one not drawn", () => {
+    const f = run(
+      VvcInverseMapRenderer,
+      frameWith({ qp_grid: qpGrid([27, 27, -1], 3, 1) }),
+      30,
+      10,
+    );
+    expect(cells(f).map((r) => [r.x, r.fill])).toEqual([
+      [0, "rgba(136,136,136,0.55)"],
+      [10, "rgba(136,136,136,0.55)"],
+    ]);
+  });
+
+  it("LMCS: -1 does not widen the spread (10/50 around 30 stay symmetric)", () => {
+    const withMissing = run(
+      VvcInverseMapRenderer,
+      frameWith({ qp_grid: qpGrid([10, 50, -1], 3, 1) }),
+      30,
+      10,
+    );
+    const without = run(
+      VvcInverseMapRenderer,
+      frameWith({ qp_grid: qpGrid([10, 50], 2, 1) }),
+      20,
+      10,
+    );
+    expect(cells(withMissing).map((r) => r.fill)).toEqual(
+      cells(without).map((r) => r.fill),
+    );
+  });
+});
+
 describe("VvcDualTreeRenderer", () => {
   it("without a partition grid it says so", () => {
     expect(run(VvcDualTreeRenderer, frameWith({})).texts).toEqual([

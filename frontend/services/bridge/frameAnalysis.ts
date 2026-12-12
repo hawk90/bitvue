@@ -203,6 +203,14 @@ export interface ResidualAnalysisWireResult {
  *  view over the same buffer -- structured-clone IPC doesn't guarantee `qp_bytes.byteOffset` is
  *  even, and an unaligned `Int16Array` view would throw. */
 function decodeQpBytes(bytes: Uint8Array): number[] {
+  // bitvue-sidecar writes `i16::to_le_bytes` per value (frame_analysis.rs's
+  // get_frame_analysis_command), so an odd length is a broken response, not a shorter grid (#896).
+  if (bytes.byteLength % 2 !== 0) {
+    throw new Error(
+      `get_frame_analysis: qp_bytes has ${bytes.byteLength} bytes, not a whole number of ` +
+        `little-endian i16 values (2 bytes each)`,
+    );
+  }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const qp: number[] = new Array(bytes.byteLength / 2);
   for (let i = 0; i < qp.length; i++) {
@@ -219,10 +227,19 @@ export async function getFrameAnalysis(
 ): Promise<FrameAnalysisData> {
   const wire = await requireBridge().getFrameAnalysis(frameIndex);
   const { qp_bytes, qp_grid, ...rest } = wire;
-  return {
-    ...rest,
-    qp_grid: qp_grid && { ...qp_grid, qp: decodeQpBytes(qp_bytes) },
-  };
+  if (!qp_grid) return rest;
+  const qp = decodeQpBytes(qp_bytes);
+  // The sidecar serializes a `Vec<i16>` sized grid_w * grid_h (QPGrid::new), so its
+  // `filter_map(as_i64)` never drops a value; a different count is a broken response, and the
+  // renderers would index past the end or draw a shifted grid (#899).
+  const expected = qp_grid.grid_w * qp_grid.grid_h;
+  if (qp.length !== expected) {
+    throw new Error(
+      `get_frame_analysis: qp_bytes has ${qp.length} values but qp_grid is ` +
+        `${qp_grid.grid_w}x${qp_grid.grid_h} (${expected} blocks)`,
+    );
+  }
+  return { ...rest, qp_grid: { ...qp_grid, qp } };
 }
 
 /** What `get_hrd_info` returns (`bitvue-sidecar`'s `hrd_info.rs`): the AV1 decoder model of stream A

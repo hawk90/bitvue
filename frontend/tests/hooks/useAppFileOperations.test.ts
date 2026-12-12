@@ -41,6 +41,17 @@ vi.mock("@/contexts/CompareContext", () => ({
   }),
 }));
 
+// Only `info` is observed (the "created successfully" line, #899); the rest stay silent.
+const { logInfo } = vi.hoisted(() => ({ logInfo: vi.fn() }));
+vi.mock("@/utils/logger", () => ({
+  createLogger: () => ({
+    info: logInfo,
+    debug: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+  }),
+}));
+
 const { openStream, closeStream, selectFrame, showOpenDialog, indexStream } =
   vi.hoisted(() => ({
     openStream: vi.fn(),
@@ -381,12 +392,47 @@ describe("useAppFileOperations", () => {
 
     it("creates the compare workspace when B opens and indexes cleanly", async () => {
       indexStream.mockResolvedValue([{ type: "ModelUpdated", stream: "B" }]);
+      mockCreateWorkspace.mockResolvedValue(null);
 
       const result = await openAThenB("/tmp/b.ivf", { success: true });
 
       expect(openStream).toHaveBeenLastCalledWith("B", "/tmp/b.ivf");
       expect(indexStream).toHaveBeenCalledWith("B");
       expect(mockCreateWorkspace).toHaveBeenCalledTimes(1);
+      expect(result.current.openError).toBeNull();
+      expect(logInfo).toHaveBeenCalledWith(
+        expect.stringMatching(/Compare workspace created successfully/),
+      );
+    });
+
+    it("a failed workspace creation is shown, not logged as created (#899)", async () => {
+      indexStream.mockResolvedValue([{ type: "ModelUpdated", stream: "B" }]);
+      mockCreateWorkspace.mockResolvedValue(
+        "bitvue-sidecar request failed [NO_STREAM]: stream B is not open",
+      );
+
+      const result = await openAThenB("/tmp/b.ivf", { success: true });
+
+      expect(mockCreateWorkspace).toHaveBeenCalledTimes(1);
+      expect(result.current.openError).toBe(
+        "Could not compare with /tmp/b.ivf: bitvue-sidecar request failed [NO_STREAM]: stream B is not open",
+      );
+      expect(logInfo).not.toHaveBeenCalledWith(
+        expect.stringMatching(/created successfully/),
+      );
+    });
+
+    it("the next dependent open clears the previous failure when it starts (#899)", async () => {
+      indexStream.mockResolvedValue([{ type: "ModelUpdated", stream: "B" }]);
+      mockCreateWorkspace.mockResolvedValueOnce("boom");
+      const result = await openAThenB("/tmp/b.ivf", { success: true });
+      expect(result.current.openError).toMatch(/boom/);
+
+      // The dialog is cancelled this time: the old failure is gone all the same.
+      showOpenDialog.mockResolvedValueOnce(null);
+      await act(async () => {
+        await result.current.handleOpenDependentFile();
+      });
       expect(result.current.openError).toBeNull();
     });
   });

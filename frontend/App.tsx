@@ -426,6 +426,7 @@ function AppContent() {
   const {
     fileInfo,
     openError,
+    setOpenError,
     handleOpenFile,
     openFileAtPath,
     handleCloseFile,
@@ -649,6 +650,25 @@ function AppContent() {
               onShowShortcuts={() => setShowShortcuts(true)}
               onModeChange={setMode}
             />
+          )}
+
+          {/* Open failures while a stream is already on screen (opening B for a compare:
+              open, index or workspace creation, #899) -- the welcome screen shows openError
+              itself. Outside .app-container, whose direct div children are full height. */}
+          {openError && (compareWorkspace || fileInfo?.success) && (
+            <div className="compare-warning" role="alert">
+              <span className="warning-icon">⚠</span>
+              <span className="compare-warning-message">{openError}</span>
+              <button
+                type="button"
+                className="compare-warning-dismiss"
+                aria-label="Dismiss"
+                title="Dismiss"
+                onClick={() => setOpenError(null)}
+              >
+                ×
+              </button>
+            </div>
           )}
 
           <div className="app-container">
