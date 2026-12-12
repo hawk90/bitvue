@@ -7,7 +7,10 @@
 
 import { memo } from "react";
 import type { VisualizationMode } from "../../../contexts/ModeContext";
-import type { CodecModeEntry } from "../../../utils/codecModeRegistry";
+import {
+  type CodecModeEntry,
+  resolveModeEntry,
+} from "../../../utils/codecModeRegistry";
 
 interface ModeSelectorProps {
   currentMode: VisualizationMode;
@@ -21,9 +24,17 @@ export const ModeSelector = memo(function ModeSelector({
   onModeChange,
   availableModes,
 }: ModeSelectorProps) {
-  // Ensure the displayed value is always valid for the current list
-  const safeValue = availableModes.some((m) => m.mode === currentMode)
-    ? currentMode
+  // A legacy mode entered from the Mode menu (Residuals, AV1 Features, #979) is not in the codec's
+  // list: it gets an option of its own so the dropdown names it. Showing the list's first entry
+  // instead claimed F1 was on while another view was. Any other mode outside the list still falls
+  // back to the first entry.
+  const current = resolveModeEntry(currentMode, availableModes);
+  const extra =
+    current && !availableModes.some((m) => m.mode === current.mode)
+      ? current
+      : null;
+  const safeValue = current
+    ? current.mode
     : (availableModes[0]?.mode ?? "overview");
 
   return (
@@ -41,6 +52,11 @@ export const ModeSelector = memo(function ModeSelector({
             {entry.fKey != null ? `F${entry.fKey}` : "  "} — {entry.label}
           </option>
         ))}
+        {extra && (
+          <option key={extra.mode} value={extra.mode}>
+            {extra.label}
+          </option>
+        )}
       </select>
     </div>
   );

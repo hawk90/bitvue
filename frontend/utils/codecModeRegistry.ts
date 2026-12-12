@@ -824,3 +824,51 @@ export function getDefaultModeForCodec(
   const main = getMainModesForCodec(codec);
   return main[0]?.mode ?? "overview";
 }
+
+/**
+ * Modes that are not in any codec's list but that `ModeContext.setMode` still accepts: the Mode
+ * menu's legacy entries (Residuals, AV1 Features have views of their own; Deblocking is the old name
+ * of Loop Filter; Overview is the no-file default). They have no F-key.
+ */
+export const LEGACY_MODE_ENTRIES: readonly CodecModeEntry[] = [
+  {
+    fKey: null,
+    mode: "overview",
+    label: "Overview",
+    description: "Decoded picture, no file loaded",
+  },
+  {
+    fKey: null,
+    mode: "deblocking",
+    label: "Deblocking",
+    description: "Deblocking filter boundary strength",
+  },
+  {
+    fKey: null,
+    mode: "residuals",
+    label: "Residuals",
+    description: "Residual energy heatmap (QP-based)",
+  },
+  {
+    fKey: null,
+    mode: "av1-features",
+    label: "AV1 Features",
+    description: "CDEF, Loop Restoration, Film Grain, Super Resolution",
+  },
+];
+
+/**
+ * The entry describing `mode`: the codec's own entry, else the legacy one, else null. The Mode
+ * dropdown and the status bar both name the current mode with this, so a legacy mode entered from
+ * the Mode menu is shown by its own name instead of the codec's first mode / `overview ()` (#979).
+ */
+export function resolveModeEntry(
+  mode: VisualizationMode,
+  availableModes: readonly CodecModeEntry[],
+): CodecModeEntry | null {
+  return (
+    availableModes.find((m) => m.mode === mode) ??
+    LEGACY_MODE_ENTRIES.find((m) => m.mode === mode) ??
+    null
+  );
+}

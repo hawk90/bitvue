@@ -6,7 +6,10 @@
 
 import { memo } from "react";
 import type { VisualizationMode } from "../../../contexts/ModeContext";
-import type { CodecModeEntry } from "../../../utils/codecModeRegistry";
+import {
+  type CodecModeEntry,
+  resolveModeEntry,
+} from "../../../utils/codecModeRegistry";
 import type { AnalysisProvenance } from "../../../types/video";
 import { formatFramePosition } from "../../../utils/frameNumber";
 
@@ -61,7 +64,10 @@ export const StatusBar = memo(function StatusBar({
     analysisProvenance && analysisProvenance !== "verified"
       ? ANALYSIS_NOTICES[analysisProvenance]
       : null;
-  const currentModeData = availableModes.find((m) => m.mode === currentMode);
+  // Legacy modes from the Mode menu (Residuals, AV1 Features) are named too, without an F-key,
+  // instead of `overview ()` (#979).
+  const currentModeData = resolveModeEntry(currentMode, availableModes);
+  const modeName = currentModeData?.label.toLowerCase() ?? "overview";
 
   // Format playback speed - show decimals for values less than 1
   const formattedSpeed = Number.isInteger(playbackSpeed)
@@ -75,8 +81,9 @@ export const StatusBar = memo(function StatusBar({
       </span>
       <span className="status-section">Zoom: {Math.round(zoom * 100)}%</span>
       <span className="status-section yuv-mode-indicator">
-        {currentModeData?.label.toLowerCase() || "overview"} (
-        {currentModeData?.fKey != null ? `F${currentModeData.fKey}` : ""})
+        {currentModeData?.fKey != null
+          ? `${modeName} (F${currentModeData.fKey})`
+          : modeName}
       </span>
       {notice && (
         <span

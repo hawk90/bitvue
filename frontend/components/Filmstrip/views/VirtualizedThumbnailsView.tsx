@@ -19,8 +19,8 @@ import {
   FrameInfoBase,
 } from "../../usePreRenderedArrows";
 import { getFrameTypeColor } from "../../../types/video";
+import { ArrowLabels } from "../shared/ArrowLabels";
 import {
-  ARROW_LABEL_HALF_HEIGHT,
   THUMBNAIL_ARROW_LANES,
   arrowAreaHeight as reservedArrowAreaHeight,
   laneOffset,
@@ -244,50 +244,10 @@ function VirtualizedThumbnailsView({
                 />
               );
             })}
-            {allArrowData.map((arrow) => {
-              const isVisible = arrow.sourceFrameIndex === currentFrameIndex;
-              const opacity = isVisible ? 0.7 : 0;
-              const renderVisibility = isVisible ? "visible" : "hidden";
-              return (
-                <g
-                  key={`label-${arrow.sourceFrameIndex}-${arrow.targetFrameIndex}-${arrow.slotIndex}`}
-                  className="arrow-label"
-                >
-                  {/* The label sits ON its own line's turn point (see usePreRenderedArrows'
-                  labelY comment) -- for a long merged label ("REF0,REF1,...,REF5") spanning back
-                  to a distant target, a line's horizontal run would otherwise pass directly
-                  through the bare glyphs with nothing to occlude it, reading as a strikethrough.
-                  This background chip (same width estimate as the label's monospace char count)
-                  hides that segment behind the label instead, a standard labeled-edge technique. */}
-                  <rect
-                    x={
-                      (arrow.labelX ?? arrow.sourceX) -
-                      (arrow.label.length * 5.5 + 6) / 2
-                    }
-                    y={arrow.labelY - ARROW_LABEL_HALF_HEIGHT}
-                    width={arrow.label.length * 5.5 + 6}
-                    height={ARROW_LABEL_HALF_HEIGHT * 2}
-                    style={{ fill: "var(--bg-app)" }}
-                    opacity={isVisible ? 0.95 : 0}
-                    visibility={renderVisibility}
-                  />
-                  <text
-                    x={arrow.labelX ?? arrow.sourceX}
-                    y={arrow.labelY}
-                    fill={arrow.color}
-                    fontSize="9"
-                    fontFamily="monospace"
-                    fontWeight="600"
-                    opacity={opacity}
-                    visibility={renderVisibility}
-                    textAnchor="middle"
-                    dominantBaseline="middle"
-                  >
-                    {arrow.label}
-                  </text>
-                </g>
-              );
-            })}
+            <ArrowLabels
+              arrows={allArrowData}
+              currentFrameIndex={currentFrameIndex}
+            />
           </svg>
         )}
         {visibleFrames.map((frame) => {

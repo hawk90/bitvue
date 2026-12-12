@@ -18,6 +18,9 @@ export interface ArrowData {
   pathData: string;
   sourceX: number;
   sourceY: number;
+  /** Where the line's horizontal run ends (the target frame's center): with `sourceX` it bounds
+   *  where `arrowLabelLayout.ts` may slide this arrow's label to (#981). */
+  targetX: number;
   /** Midpoint of the line's horizontal run: the label is drawn there, breaking the line. */
   labelX: number;
   labelY: number;
@@ -317,6 +320,7 @@ export function usePreRenderedArrows({
           pathData,
           sourceX,
           sourceY,
+          targetX: targetPos.centerX,
           labelX,
           labelY,
         });
