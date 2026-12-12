@@ -462,6 +462,26 @@ pub(crate) mod tests {
             (&base, false, 2),
             (&other_idr, false, 2)
         ));
+
+        // The same picture under each condition that compares a field: two slices of one
+        // field, of one POC type 1 picture, of one IDR picture
+        assert!(!first_slice_of_new_picture(
+            &s,
+            (&bottom, false, 2),
+            (&bottom, false, 2)
+        ));
+        let mut t1 = base.clone();
+        t1.delta_pic_order_cnt = [3, -1];
+        assert!(!first_slice_of_new_picture(
+            &sps(1),
+            (&t1, false, 2),
+            (&t1, false, 2)
+        ));
+        assert!(!first_slice_of_new_picture(
+            &s,
+            (&other_idr, true, 3),
+            (&other_idr, true, 3)
+        ));
     }
 
     #[test]

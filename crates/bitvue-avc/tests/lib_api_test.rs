@@ -382,6 +382,7 @@ fn test_frame_count_with_first_mb_zero() {
         header: create_test_slice_header(0),
         poc: 0,
         frame_num: 0,
+        first_in_picture: true,
     };
 
     let slice2 = ParsedSlice {
@@ -389,6 +390,7 @@ fn test_frame_count_with_first_mb_zero() {
         header: create_test_slice_header(1),
         poc: 2,
         frame_num: 1,
+        first_in_picture: true,
     };
 
     let stream = create_test_stream(None, None, vec![slice1, slice2]);
@@ -406,10 +408,11 @@ fn test_frame_count_with_non_first_mb_slices() {
         header,
         poc: 0,
         frame_num: 0,
+        first_in_picture: false,
     };
 
     let stream = create_test_stream(None, None, vec![slice]);
-    // first_mb_in_slice != 0, so doesn't count as new frame
+    // not the first slice of a picture, so no new frame
     assert_eq!(stream.frame_count(), 0);
 }
 
@@ -430,6 +433,7 @@ fn test_idr_frames_with_non_idr() {
         header: create_test_slice_header(0),
         poc: 0,
         frame_num: 0,
+        first_in_picture: true,
     };
 
     // Use NonIdrSlice NAL unit type
@@ -799,6 +803,7 @@ fn test_multiple_slice_same_frame() {
         header: header1,
         poc: 0,
         frame_num: 0,
+        first_in_picture: false,
     };
 
     let slice2 = ParsedSlice {
@@ -806,10 +811,11 @@ fn test_multiple_slice_same_frame() {
         header: header2,
         poc: 0,
         frame_num: 0,
+        first_in_picture: true,
     };
 
     let stream = create_test_stream(None, None, vec![slice1, slice2]);
-    // Only first_mb_in_slice == 0 counts as new frame
+    // Only the first slice of a picture counts
     assert_eq!(stream.frame_count(), 1);
 }
 
@@ -976,6 +982,7 @@ fn test_idr_frames_with_single_idr() {
         header: create_test_slice_header(0),
         poc: 0,
         frame_num: 0,
+        first_in_picture: true,
     };
 
     // Use IdrSlice NAL unit type
@@ -1001,6 +1008,7 @@ fn test_idr_frames_with_multiple_idr() {
         header: create_test_slice_header(0),
         poc: 0,
         frame_num: 0,
+        first_in_picture: true,
     };
 
     let slice2 = ParsedSlice {
@@ -1008,6 +1016,7 @@ fn test_idr_frames_with_multiple_idr() {
         header: create_test_slice_header(1),
         poc: 2,
         frame_num: 1,
+        first_in_picture: true,
     };
 
     // IDR, Non-IDR, IDR
@@ -1036,6 +1045,7 @@ fn test_idr_frames_with_mixed_slices() {
         header: create_test_slice_header(0),
         poc: 0,
         frame_num: 0,
+        first_in_picture: true,
     };
 
     let slice2 = ParsedSlice {
@@ -1043,6 +1053,7 @@ fn test_idr_frames_with_mixed_slices() {
         header: create_test_slice_header(1),
         poc: 2,
         frame_num: 1,
+        first_in_picture: true,
     };
 
     let slice3 = ParsedSlice {
@@ -1050,6 +1061,7 @@ fn test_idr_frames_with_mixed_slices() {
         header: create_test_slice_header(2),
         poc: 4,
         frame_num: 2,
+        first_in_picture: true,
     };
 
     let slice4 = ParsedSlice {
@@ -1057,6 +1069,7 @@ fn test_idr_frames_with_mixed_slices() {
         header: create_test_slice_header(3),
         poc: 6,
         frame_num: 3,
+        first_in_picture: true,
     };
 
     // IDR, P, B, IDR pattern
@@ -1087,6 +1100,7 @@ fn test_idr_frames_all_non_idr() {
             header: create_test_slice_header(i as u32),
             poc: (i * 2) as i32,
             frame_num: i as u32,
+            first_in_picture: true,
         })
         .collect();
 
@@ -1113,6 +1127,7 @@ fn test_idr_frames_all_idr() {
             header: create_test_slice_header(i as u32),
             poc: (i * 2) as i32,
             frame_num: i as u32,
+            first_in_picture: true,
         })
         .collect();
 
@@ -1138,6 +1153,7 @@ fn test_idr_frames_returns_slice_references() {
         header: create_test_slice_header(0),
         poc: 0,
         frame_num: 0,
+        first_in_picture: true,
     };
 
     let nal = create_test_nal_unit(NalUnitType::IdrSlice);

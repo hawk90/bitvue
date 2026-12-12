@@ -86,6 +86,7 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `avc_x264_34x18_422.h264`, `avc_x264_33x17_444.h264`, `avc_x264_34x18_420_10bit.h264` | FFmpeg 9.1 libx264 (x264 0.165), 3 frames of `testsrc2` scaled down, 4:2:2, odd-sized 4:4:4 and 10-bit 4:2:0: pictures the FFmpeg decoder converts to 4:2:0 8-bit, whose rows are padded (#844; `bitvue-decode/tests/ffmpeg_test.rs`) | commands below |
 | `avc_x264_mmco5_poc0_64x32.h264`, `avc_x264_mmco5_poc2_64x32.h264` | FFmpeg 9.1 libx264 (x264 0.165), 64x32 `testsrc2`, CAVLC, two slices per picture; `scripts/avc_insert_mmco5.py` adds memory_management_control_operation 5 to P pictures (type 0: picture 10 of I P B B ..., 30 frames; type 2: pictures 3 and 9 of 15 P-only frames) and renumbers frame_num / pic_order_cnt_lsb after them. POC oracle only: later slices still reference pictures the mmco 5 removed (#860; `bitvue-avc` `poc_test.rs`) | commands below |
 | `avc_x264_slices4_mbaff_64x128.h264` | FFmpeg 9.1 libx264 (x264 0.165), 12 frames of `testsrc2` 64x128, 4 slices per picture, MBAFF (`interlaced`, `tff`, delta_pic_order_cnt_bottom -1), 3 B frames with B pyramid: pictures that share frame_num, frame POC oracle from FFmpeg `-debug pict` (#931; `bitvue-avc` `frames_poc_test.rs`) | commands below |
+| `avc_x264_baseline_slices4_64x64.h264`, `avc_x264_baseline_aso_64x64.h264` | x264 0.165, Baseline, 8 frames of `testsrc2` 64x64 (16 MBs), 4 slices per picture, IDR every 4, `--no-deblock`; then the same stream with the slice NAL units of each picture reordered by `scripts/avc_reorder_slices.py` (arbitrary slice order: the first_mb_in_slice 0 slice first, last, in the middle). The frames of both hold the same NAL units and POC (#937; `bitvue-avc` `frames_aso_test.rs`). FFmpeg 9.1 splits the reordered Annex B stream into 16 frames (first_mb_in_slice 0 starts a picture for it); in an MP4 with whole-picture samples it decodes pictures that keep the MB-0 slice first to the same frame MD5s | commands below |
 | `vp9_libvpx_4160x16_tiles.ivf` | FFmpeg 9.1 libvpx-vp9 (libvpx 1.17.0), 4160x16, 2 frames of `testsrc2`, `-tile-columns 6`: `Sb64Cols` 65 gives `minLog2TileCols` 1 and `maxLog2TileCols` 4, so `tile_cols_log2` 4 is three increment bits and no terminating 0 (#848; `bitvue-vp9` `header_oracle_test.rs`) | commands below |
 | `vp9_libvpx_576x32_resize.ivf` | libvpx 1.17.0 through `scripts/vp9_resize_enc.c`, 6 frames of `testsrc2`, no hidden frames: 3 at 576x32 (`tile_cols_log2` 1), then `vpx_codec_enc_config_set` to 288x16, which the 4th frame (inter) codes with `found_ref` 0 0 0 and the 5th and 6th take from slot 0 (`found_ref[0]` 1) (#849; `bitvue-vp9` `header_oracle_test.rs`) | commands below |
 | `jpegxs_svt_64x32_422_10bit.jxs` | SVT-JPEG-XS 0.11 (`ee54e70`), 2 codestreams of `testsrc2`, 64x32 4:2:2 10-bit, 3 bpp: Ppih 0x4A44, Nlx 5, Nly 2, Hsl 4, Lcod 768 (#853; `bitvue-jpegxs` `codestream_test.rs`) | commands below |
@@ -465,6 +466,25 @@ python3 scripts/avc_insert_mmco5.py src_t2.h264 avc_x264_mmco5_poc2_64x32.h264 3
 ffmpeg -y -f lavfi -i "testsrc2=s=64x128:r=30:d=0.4" -pix_fmt yuv420p -c:v libx264 \
   -x264-params "slices=4:bframes=3:b-pyramid=normal:keyint=100:scenecut=0:interlaced=1:tff=1" \
   -f h264 avc_x264_slices4_mbaff_64x128.h264
+```
+
+`avc_x264_baseline_slices4_64x64.h264`, `avc_x264_baseline_aso_64x64.h264` (FFmpeg 9.1, x264 0.165; #937). SHA-256:
+ordered `ed818c3625b97fea3316467bb594090154f6beb5c073d3d68eff57b1bcf12d59`, reordered
+`51107b0a939dbc98615f718076e8f2068fed9e0c3c48ae5966cfb5ee338fdc8c`. FFmpeg's decoder deblocks a slice as it decodes
+it, so slices out of order only decode to the same pictures without the deblocking filter; FFmpeg does not decode a
+picture whose first_mb_in_slice 0 slice is not first (both its parser and decoder start a picture there), so the MP4
+check uses orders that keep it first. Frame POCs are 0 2 4 6 0 2 4 6 (FFmpeg `-debug pict`).
+
+```bash
+ffmpeg -y -f lavfi -i "testsrc2=s=64x64:r=30:d=0.27" -pix_fmt yuv420p -f yuv4mpegpipe src.y4m
+x264 --profile baseline --slices 4 --keyint 4 --no-scenecut --no-deblock --frames 8 --quiet \
+  -o avc_x264_baseline_slices4_64x64.h264 src.y4m
+python3 scripts/avc_reorder_slices.py avc_x264_baseline_slices4_64x64.h264 avc_x264_baseline_aso_64x64.h264 \
+  0123 0321 1230 3210 0312 2013 0132 3012
+# FFmpeg check: the ordered clip in an MP4, slices reordered inside each sample, same frame MD5s
+ffmpeg -y -i avc_x264_baseline_slices4_64x64.h264 -c copy ordered.mp4
+python3 scripts/avc_reorder_slices.py ordered.mp4 aso.mp4 0123 0321 0213 0132 0312 0231 0132 0321
+ffmpeg -i ordered.mp4 -f framemd5 a.md5; ffmpeg -i aso.mp4 -f framemd5 b.md5; diff a.md5 b.md5
 ```
 
 `vp9_libvpx_*.ivf` (FFmpeg 9.1, libvpx 1.17.0). Expected header fields in `header_oracle_test.rs` are
