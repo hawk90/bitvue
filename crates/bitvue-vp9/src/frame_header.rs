@@ -562,8 +562,8 @@ fn parse_loop_filter(reader: &mut BitReader, header: &mut FrameHeader) -> Result
             for slot in &mut header.loop_filter.ref_deltas {
                 let update = reader.read_literal(1)? != 0;
                 if update {
-                    let delta = read_signed_literal(reader, 6)?;
-                    // Valid range is already enforced by 6-bit read
+                    // su(6): |delta| <= 63, so the i8 cast is exact.
+                    let delta = read_signed_literal(reader, 6)? as i8;
                     *slot = delta;
                 }
             }
@@ -573,8 +573,8 @@ fn parse_loop_filter(reader: &mut BitReader, header: &mut FrameHeader) -> Result
             for slot in &mut header.loop_filter.mode_deltas {
                 let update = reader.read_literal(1)? != 0;
                 if update {
-                    let delta = read_signed_literal(reader, 6)?;
-                    // Valid range is already enforced by 6-bit read
+                    // su(6): |delta| <= 63, so the i8 cast is exact.
+                    let delta = read_signed_literal(reader, 6)? as i8;
                     *slot = delta;
                 }
             }
@@ -609,17 +609,28 @@ fn parse_quantization(reader: &mut BitReader, header: &mut FrameHeader) -> Resul
 fn read_delta_q(reader: &mut BitReader) -> Result<i8> {
     let delta_coded = reader.read_literal(1)? != 0;
     if delta_coded {
-        read_signed_literal(reader, 4)
+        // su(4): magnitude <= 15 fits i8.
+        Ok(read_signed_literal(reader, 4)? as i8)
     } else {
         Ok(0)
     }
 }
 
-fn read_signed_literal(reader: &mut BitReader, bits: u8) -> Result<i8> {
-    let value = reader.read_literal(bits)? as i8;
+/// Read su(n): an n-bit magnitude followed by a sign bit (n <= 8, so i16 holds ±255).
+///
+/// The magnitude is read unsigned and negated in i16: as i8 an 8-bit magnitude of 128..=255
+/// turned negative and 128 with the sign bit overflowed `-(-128i8)` (#813).
+fn read_signed_literal(reader: &mut BitReader, bits: u8) -> Result<i16> {
+    debug_assert!(bits <= 8);
+    let value = reader.read_literal(bits)? as i16;
     let sign = reader.read_literal(1)? != 0;
     Ok(if sign { -value } else { value })
 }
+
+/// segmentation_feature_bits[] (VP9 spec, segmentation_params()): AltQ, AltLF, RefFrame, Skip.
+const SEGMENTATION_FEATURE_BITS: [u8; 4] = [8, 6, 2, 0];
+/// segmentation_feature_signed[]: only AltQ and AltLF carry a sign bit.
+const SEGMENTATION_FEATURE_SIGNED: [bool; 4] = [true, true, false, false];
 
 fn parse_segmentation(reader: &mut BitReader, header: &mut FrameHeader) -> Result<()> {
     // segmentation_enabled (1 bit)
@@ -669,34 +680,15 @@ fn parse_segmentation(reader: &mut BitReader, header: &mut FrameHeader) -> Resul
                 header.segmentation.feature_enabled[i][j] = enabled;
 
                 if enabled {
-                    let bits = [8, 6, 2, 0][j]; // Feature bit counts
-                    if bits > 0 {
-                        let value = read_signed_literal(reader, bits)? as i16;
-
-                        // SECURITY: Validate feature values are in reasonable ranges
-                        // Feature 0 (AltQ): 8-bit signed, but QP deltas should be reasonable
-                        // Feature 1 (Alt loop filter level): 6-bit signed, range already limited
-                        // Feature 2 (Alt reference frame): 2-bit signed, range already limited
-                        match j {
-                            0 => {
-                                // AltQ - QP delta should be in reasonable range
-                                // QP values are 0-255, so deltas should be constrained
-                                if !(-63..=63).contains(&value) {
-                                    return Err(Vp9Error::InvalidData(format!(
-                                        "Segmentation AltQ delta {} out of valid range [-63, 63]",
-                                        value
-                                    )));
-                                }
-                                header.segmentation.feature_data[i][j] = value;
-                            }
-                            1 | 2 => {
-                                // Alt loop filter level and Alt reference frame
-                                // Range already limited by bit width
-                                header.segmentation.feature_data[i][j] = value;
-                            }
-                            _ => {}
-                        }
-                    }
+                    // feature_value f(bits), then feature_sign f(1) only for signed features.
+                    // The bit width bounds the value: AltQ ±255, AltLF ±63, RefFrame 0..=3,
+                    // Skip has no value.
+                    let bits = SEGMENTATION_FEATURE_BITS[j];
+                    header.segmentation.feature_data[i][j] = if SEGMENTATION_FEATURE_SIGNED[j] {
+                        read_signed_literal(reader, bits)?
+                    } else {
+                        reader.read_literal(bits)? as i16
+                    };
                 }
             }
         }
