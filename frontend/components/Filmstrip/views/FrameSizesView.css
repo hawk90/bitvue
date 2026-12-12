@@ -147,7 +147,7 @@
 }
 
 .frame-size-bar.selected {
-  box-shadow: 0 0 8px rgb(0 122 204 / 60%);
+  box-shadow: 0 0 0 1px var(--border-focus);
   z-index: 1;
 }
 
@@ -187,7 +187,6 @@
 
 .avg-line {
   background: rgb(255 255 0 / 70%);
-  box-shadow: 0 0 2px rgb(255 255 0 / 50%);
 }
 
 .min-line {
@@ -202,19 +201,6 @@
 
 .moving-avg-line {
   background: rgb(0 150 255 / 60%);
-  box-shadow: 0 0 2px rgb(0 150 255 / 40%);
-}
-
-.metric-curve {
-  position: absolute;
-  left: 0;
-  right: 0;
-  pointer-events: none;
-  opacity: 0.3;
-}
-
-.bitrate-curve {
-  background: linear-gradient(to top, rgb(255 255 255 / 10%), transparent);
 }
 
 .metric-indicator {
@@ -227,13 +213,11 @@
 
 .qp-min {
   background: rgb(180 100 255 / 90%);
-  box-shadow: 0 0 3px rgb(180 100 255 / 60%);
   left: 2px;
 }
 
 .qp-max {
   background: rgb(255 100 0 / 90%);
-  box-shadow: 0 0 3px rgb(255 100 0 / 60%);
   right: 2px;
 }
 
@@ -501,7 +485,7 @@
 }
 
 .minimap-cell.selected {
-  box-shadow: 0 0 4px rgb(0 122 204 / 80%);
+  box-shadow: 0 0 0 1px var(--border-focus);
   z-index: 1;
 }
 
@@ -511,7 +495,6 @@
   bottom: 0;
   width: 2px;
   background: var(--accent);
-  box-shadow: 0 0 6px var(--accent);
   z-index: 10;
   pointer-events: none;
 }

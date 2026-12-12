@@ -113,7 +113,10 @@ export function ReferenceOverlay({
   ctx.fillText(`Frame Type: ${frameType}`, infoX + 10, textY + lineHeight);
 
   if (isKeyFrame) {
-    ctx.fillStyle = getCssVar("--text-secondary") || "#aaaaaa";
+    // The info box is black in both themes: --text-secondary is dark grey in the light theme
+    // (dark-on-dark, #961). Secondary lines are the tooltip text colour at reduced alpha.
+    ctx.fillStyle = getCssVar("--text-tooltip", "#fff");
+    ctx.globalAlpha = 0.7;
     ctx.fillText(
       "Key frame - no references",
       infoX + 10,
@@ -126,7 +129,8 @@ export function ReferenceOverlay({
       textY + lineHeight * 2,
     );
     if (refFrames.length > 0) {
-      ctx.fillStyle = getCssVar("--text-secondary") || "#aaaaaa";
+      ctx.fillStyle = getCssVar("--text-tooltip", "#fff");
+      ctx.globalAlpha = 0.7;
       ctx.fillText(
         `[${refFrames.join(", ")}]`,
         infoX + 10,
@@ -134,4 +138,5 @@ export function ReferenceOverlay({
       );
     }
   }
+  ctx.globalAlpha = 1;
 }

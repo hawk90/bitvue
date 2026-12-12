@@ -97,16 +97,14 @@
 
 .bpyramid-frame-circle:hover {
   transform: scale(1.5);
-  box-shadow: 0 0 6px rgb(0 212 170 / 60%);
+  box-shadow: 0 0 0 1px var(--accent);
   z-index: 10;
   border-color: rgb(255 255 255 / 50%);
 }
 
 .bpyramid-frame-circle.selected {
   border-color: var(--accent);
-  box-shadow:
-    0 0 0 2px rgb(0 212 170 / 40%),
-    0 0 6px rgb(0 212 170 / 80%);
+  box-shadow: 0 0 0 2px var(--accent);
   z-index: 5;
 }
 

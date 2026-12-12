@@ -103,7 +103,6 @@
 .coding-flow-stage-active {
   background: var(--bitvue-accent);
   border-color: var(--bitvue-accent);
-  box-shadow: 0 0 12px var(--bitvue-accent-dim);
   transform: scale(1.05);
 }
 

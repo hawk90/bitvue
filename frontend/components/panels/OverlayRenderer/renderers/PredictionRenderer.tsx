@@ -7,7 +7,7 @@
 import type { OverlayRendererProps, LegendItem } from "../types";
 import { getCssVar } from "../../../../utils/css";
 import { PREDICTION_MODE_COLORS, getPredictionModeName } from "../utils/colors";
-import { drawLegend } from "../utils/drawing";
+import { drawModeStatsBadge, drawLegend } from "../utils/drawing";
 
 export function PredictionOverlay({
   ctx,
@@ -68,16 +68,12 @@ export function PredictionOverlay({
     }))
     .slice(0, 8); // Limit to 8 items for space
 
-  // Draw stats
-  ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
-  ctx.fillRect(10, 10, 160, 50);
-  ctx.fillStyle = getCssVar("--text-tooltip", "#fff");
-  ctx.font = "12px monospace";
-  ctx.fillText(`Blocks: ${blockCount}`, 20, 28);
-  ctx.fillText(`Modes: ${uniqueModes.size}`, 20, 48);
-
-  // Draw legend
-  if (legendItems.length > 0) {
-    drawLegend(ctx, legendItems, width, height);
-  }
+  // Legend first: the stats badge is placed (or shrunk) so it never covers it (#961).
+  const legendLayout = drawLegend(ctx, legendItems, width, height);
+  drawModeStatsBadge(
+    ctx,
+    [`Blocks: ${blockCount}`, `Modes: ${uniqueModes.size}`],
+    legendLayout?.box ?? null,
+    width,
+  );
 }
