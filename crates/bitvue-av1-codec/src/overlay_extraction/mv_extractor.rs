@@ -262,6 +262,8 @@ mod tests {
             symbols: 0,
             partition_bits: 0.0,
             partition_symbols: 0.0,
+            partition: crate::tile::PartitionType::None,
+            partition_depth: 0,
         }
     }
 

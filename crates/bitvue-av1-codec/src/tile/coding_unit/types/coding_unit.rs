@@ -3,6 +3,7 @@
 use super::super::palette::PaletteInfo;
 use super::{MotionVector, PredictionMode, RefFrame, TxSize};
 use crate::symbol::ResidualBlockStats;
+use crate::tile::partition::PartitionType;
 use serde::{Deserialize, Serialize};
 
 /// Coding Unit information
@@ -103,13 +104,25 @@ pub struct CodingUnit {
 
     /// Same share, counted in symbols (fractional because a node's symbols are split by area).
     pub partition_symbols: f64,
+
+    /// The partition decision that produced this block (dav1d's `decode_b` `bp`): `None` when
+    /// the block is a `decode_partition` square (spec 5.11.4) of its own, the terminal partition
+    /// (`Horz`..`Vert4`) whose sub-block it is, or `Split` for a 4x4 quadrant of an 8x8 split
+    /// (see `tile::partition::parse::LeafOrigin`).
+    pub partition: PartitionType,
+
+    /// Depth of that decision: the `Split`s between the superblock and it (0 = the superblock's
+    /// own partition; dav1d's `bl` minus the superblock's level).
+    pub partition_depth: u8,
 }
 
 /// `{:?}` of coding units (one, or any collection of them) without each one's `bits`/`symbols`/`partition_*` cost fields.
 ///
 /// Those four are an analysis measure derived from the decoder position, not parsed syntax. The
 /// golden digests hash the `Debug` text of what the parse produced, so they leave them out:
-/// adding them left every recorded digest intact. Test support, not API.
+/// adding them left every recorded digest intact. The trailing `partition`/`partition_depth`
+/// (#762) fall in the same cut and are left out too; the partition tests pin them directly.
+/// Test support, not API.
 #[doc(hidden)]
 pub fn debug_without_cost_fields(coding_units: &impl std::fmt::Debug) -> String {
     let mut text = format!("{coding_units:?}");
@@ -117,7 +130,7 @@ pub fn debug_without_cost_fields(coding_units: &impl std::fmt::Debug) -> String 
         let end = start
             + text[start..]
                 .find(" }")
-                .expect("`partition_symbols` is the last field of CodingUnit");
+                .expect("the cost fields end the CodingUnit");
         text.replace_range(start..end, "");
     }
     // `delta_lf` (#591) is left out for the same reason; the clip that signals it asserts the
@@ -168,6 +181,8 @@ impl CodingUnit {
             symbols: 0,
             partition_bits: 0.0,
             partition_symbols: 0.0,
+            partition: PartitionType::None,
+            partition_depth: 0,
         }
     }
 
