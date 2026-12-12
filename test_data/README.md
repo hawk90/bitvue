@@ -77,6 +77,7 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `hevc_x265_hrd_vui_64x64.hevc` | x265 4.3, 64x64, 3 frames of `testsrc2`, `--hrd` with VBV, `--temporal-layers 2` and every VUI part x265 writes (SAR, overscan, full range, BT.709, chroma location, default display window), then FFmpeg `hevc_metadata` for vui_poc_proportional_to_timing_flag: hrd_parameters() with NAL HRD for two sub-layers (#924; `x265_clip_oracle_test.rs`) | commands below |
 | `hevc_x265_sps_ext_64x64.hevc` | `hevc_x265_hrd_vui_64x64.hevc` with every SPS tail rewritten by `scripts/hevc_sps_vui_tail.py`: bitstream_restriction(), sps_range_extension(), sps_multilayer_extension(), sps_scc_extension() with palette predictor initializers, sps_extension_4bits 0b1010 and extension data. Header-syntax oracle only: the range / SCC flags change how the slice data would decode (#924; `x265_clip_oracle_test.rs`) | commands below |
 | `hevc_x265_vps_hrd_64x64.hevc` | `hevc_x265_hrd_vui_64x64.hevc` with the VPS tail rewritten by `scripts/hevc_vps_hrd.py`: 4 layer sets, timing info and 4 hrd_parameters() (sub-picture NAL + VCL HRD with 2 CPBs, NAL only with 32 CPBs, neither, cprms_present_flag 0), then vps_extension_flag. Header-syntax oracle against FFmpeg `trace_headers` (#932; `bitvue-hevc` `vps_hrd_test.rs`) | commands below |
+| `hevc_x265_weighted_pred_64x64.hevc`, `hevc_x265_weighted_pred_400_64x64.hevc` | x265 4.3, 64x64, 12 frames of `testsrc2` with a fade in and out, `--weightp --weightb --ref 3 --bframes 3`, 4:2:0 and 4:0:0: P and B slices with up to 3 / 2 active references and non-default luma / chroma weights and offsets (`delta_chroma_log2_weight_denom` up to 6). Every pred_weight_table() against FFmpeg `trace_headers` (#935; `bitvue-hevc` `pred_weight_table_test.rs`) | commands below |
 | `hevc_synthetic_scc_headers.hevc` | Not encoded: VPS, SPS, PPS and three slice NAL units (I, P, B) written bit by bit by `bitvue-hevc` `scc_slice_header_test.rs` (64x64 4:4:4, SCC profile): sps_scc_extension() with sps_curr_pic_ref_enabled_flag and motion_vector_resolution_control_idc 2, pps_scc_extension() with ACT offsets and palette predictor initializers after a pps_range_extension(), slice headers with use_integer_mv_flag, slice_act_*_qp_offset at the PpsActQpOffset + offset limits, list_entry_l0 with the current picture in NumPicTotalCurr. 4 bytes of filler as slice data: header-syntax oracle against FFmpeg `trace_headers` only (#933) | commands below |
 | `hevc_synthetic_pps_multilayer.hevc` | Not encoded: VPS (vps_max_layers_minus1 3), SPS and three PPSs, each with an IDR slice, written bit by bit by `bitvue-hevc` `pps_multilayer_3d_extension_test.rs`: pps_multilayer_extension() with an inferred scaling list, three reference location offsets (each part present / absent, values at their limits), a split colour mapping table (cm_octant_depth 1, CMResLSBits 8) and an unsplit one (CMResLSBits 0), each followed by a pps_scc_extension(). 4 bytes of filler as slice data: header-syntax oracle against FFmpeg `trace_headers` only; FFmpeg does not parse pps_3d_extension(), which is tested by hand (#936) | commands below |
 | `hevc_x265_skip_wpp_sao_64x64.hevc` | 8 identical frames, CTU 16, 2 slices, WPP, SAO, P/B. Every P/B CTU is skip (x265 CSV 100 % skip); slice data offsets checked against FFmpeg trace_headers (#923; `ctu_scan_test.rs`) | commands below |
@@ -360,6 +361,24 @@ clip's HRD 3 follows one with neither NAL nor VCL HRD so both readings agree.
 
 ```bash
 python3 scripts/hevc_vps_hrd.py hevc_x265_hrd_vui_64x64.hevc hevc_x265_vps_hrd_64x64.hevc 193
+```
+
+`hevc_x265_weighted_pred_64x64.hevc`, `hevc_x265_weighted_pred_400_64x64.hevc` (FFmpeg 9.1, x265 4.3+1; #935).
+SHA-256: 4:2:0 `c1a19e5bf4ee5d71046df9154834286d0983bc01cd4891482edf4ee3a2cad218`, 4:0:0
+`65fb436cbc5bb08b629906f272044de3f07a8aaa18ceaa4e5031ffb49fe205d5`. The expected tables in the test are
+`scripts/hevc_pwt_from_trace.py` output (weights derived as in H.265 7.4.7.3).
+
+```bash
+for fmt in yuv420p:i420:weighted_pred gray:i400:weighted_pred_400; do IFS=: read pix csp name <<< "$fmt"
+  ffmpeg -y -f lavfi -i "testsrc2=s=64x64:r=30:d=0.4,fade=t=in:st=0:d=0.2,fade=t=out:st=0.2:d=0.2" \
+    -pix_fmt $pix -f rawvideo src.yuv
+  x265 --input src.yuv --input-csp $csp --input-res 64x64 --fps 30 --output hevc_x265_${name}_64x64.hevc \
+    --preset medium --weightp --weightb --ref 3 --bframes 3 --b-adapt 0 --no-info --frames 12
+done
+ffmpeg -i hevc_x265_weighted_pred_64x64.hevc -c copy -bsf:v trace_headers -f null - 2>&1 | \
+  python3 scripts/hevc_pwt_from_trace.py
+ffmpeg -i hevc_x265_weighted_pred_400_64x64.hevc -c copy -bsf:v trace_headers -f null - 2>&1 | \
+  python3 scripts/hevc_pwt_from_trace.py --mono
 ```
 
 `hevc_synthetic_scc_headers.hevc` (#933). SHA-256 `4fcbcf881f0b13053e592e53f0bf8237d05bb3015beef2266598278f7601bbf4`.

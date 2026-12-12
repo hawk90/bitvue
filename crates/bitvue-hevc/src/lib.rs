@@ -61,7 +61,7 @@ pub use pps::{
 };
 pub use scaling_list::ScalingListData;
 use serde::{Deserialize, Serialize};
-pub use slice::{SliceHeader, SliceType};
+pub use slice::{RefPicListEntry, SliceHeader, SliceType};
 pub use sps::{
     parse_sps, BitstreamRestriction, ProfileTierLevel, Sps, Sps3dExtension, SpsExtension,
     SpsRangeExtension, SpsSccExtension, VuiParameters,
