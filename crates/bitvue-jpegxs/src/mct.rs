@@ -1,93 +1,89 @@
-//! JPEG XS Multiple Component Transform (MCT) marker parser.
+//! JPEG XS colour transform: Cpih in the picture header and the CTS marker (0xFF18).
 //!
-//! The MCT marker (0xFF72) describes the inter-component decorrelation
-//! transform applied before coding. Common configurations:
-//!   - No MCT (identity)
-//!   - RCT (Reversible Colour Transform): YCgCo lossless variant
-//!   - ICT (Irreversible Colour Transform): YCbCr float coefficients
+//! JPEG XS has no separate MCT marker. The transform is Cpih (PIH): 0 none, 1 reversible colour
+//! transform (RCT), 3 star-tetrix, whose parameters are in CTS. CTS layout as SVT-JPEG-XS
+//! `ParseHeader.c` `get_cts` reads it (#853): reserved u4, Cf u4, e1 u4, e2 u4.
 
-use crate::error::Result;
+use crate::error::{JpegXsError, Result};
 
-/// MCT type.
+/// Colour transform (Cpih).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MctType {
-    /// No transform (components coded independently).
+    /// Cpih = 0.
     None,
-    /// Reversible Colour Transform (lossless — integer arithmetic).
+    /// Cpih = 1: reversible colour transform.
     Rct,
-    /// Irreversible Colour Transform (lossy — float arithmetic).
-    Ict,
-    /// Custom matrix (coefficients stored in payload).
-    Custom,
+    /// Cpih = 3: star-tetrix transform (parameters in CTS).
+    StarTetrix,
+    /// Any other Cpih.
     Unknown(u8),
 }
 
 impl From<u8> for MctType {
-    fn from(v: u8) -> Self {
-        match v & 0x0F {
+    fn from(cpih: u8) -> Self {
+        match cpih {
             0 => MctType::None,
             1 => MctType::Rct,
-            2 => MctType::Ict,
-            3 => MctType::Custom,
+            3 => MctType::StarTetrix,
             other => MctType::Unknown(other),
         }
     }
 }
 
-/// Parsed MCT marker.
-#[derive(Debug, Clone)]
-pub struct MctParams {
-    pub mct_type: MctType,
-    /// Number of input components.
-    pub num_comps_in: u8,
-    /// Number of output components.
-    pub num_comps_out: u8,
-    /// Custom matrix coefficients (row-major, only for MctType::Custom).
-    pub matrix: Vec<f32>,
+/// Star-tetrix parameters (CTS).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CtsParams {
+    /// Colour transformation type (Cf).
+    pub cf: u8,
+    /// Exponent of the first chroma component (e1).
+    pub e1: u8,
+    /// Exponent of the second chroma component (e2).
+    pub e2: u8,
 }
 
-/// Parse an MCT marker payload.
-pub fn parse_mct(data: &[u8]) -> Result<MctParams> {
-    if data.is_empty() {
-        return Ok(MctParams {
-            mct_type: MctType::None,
-            num_comps_in: 0,
-            num_comps_out: 0,
-            matrix: Vec::new(),
-        });
-    }
+/// Colour transform of a picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MctParams {
+    pub mct_type: MctType,
+    /// CTS, present with Cpih = 3.
+    pub cts: Option<CtsParams>,
+}
 
-    let mct_type = MctType::from(data[0]);
-    let num_comps_in = if data.len() > 1 {
-        (data[1] >> 4) + 1
-    } else {
-        0
+/// Parse a CTS marker payload (the bytes after Lcts).
+pub fn parse_cts(data: &[u8]) -> Result<CtsParams> {
+    let [a, b, ..] = *data else {
+        return Err(JpegXsError::UnexpectedEof(data.len()));
     };
-    let num_comps_out = if data.len() > 1 {
-        (data[1] & 0x0F) + 1
-    } else {
-        0
-    };
-
-    let mut matrix = Vec::new();
-    if mct_type == MctType::Custom && data.len() > 2 {
-        let coeff_bytes = &data[2..];
-        let n = coeff_bytes.len() / 4;
-        for i in 0..n {
-            let f = f32::from_be_bytes([
-                coeff_bytes[i * 4],
-                coeff_bytes[i * 4 + 1],
-                coeff_bytes[i * 4 + 2],
-                coeff_bytes[i * 4 + 3],
-            ]);
-            matrix.push(f);
-        }
-    }
-
-    Ok(MctParams {
-        mct_type,
-        num_comps_in,
-        num_comps_out,
-        matrix,
+    Ok(CtsParams {
+        cf: a & 0x0F,
+        e1: b >> 4,
+        e2: b & 0x0F,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cpih_values() {
+        assert_eq!(MctType::from(0), MctType::None);
+        assert_eq!(MctType::from(1), MctType::Rct);
+        assert_eq!(MctType::from(2), MctType::Unknown(2));
+        assert_eq!(MctType::from(3), MctType::StarTetrix);
+        assert_eq!(MctType::from(15), MctType::Unknown(15));
+    }
+
+    #[test]
+    fn cts() {
+        assert_eq!(
+            parse_cts(&[0xF3, 0x5A]).unwrap(),
+            CtsParams {
+                cf: 3,
+                e1: 5,
+                e2: 10
+            }
+        );
+        assert!(parse_cts(&[0x03]).is_err());
+    }
 }

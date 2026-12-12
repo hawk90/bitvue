@@ -1,8 +1,8 @@
 //! Precinct / dequant map sizes are computed with checked arithmetic and capped (#815).
 //!
 //! `extract_precinct_map` multiplied `precinct_cols * precinct_rows` in u32 and allocated one u32
-//! per precinct; the PIH carries 32-bit width/height and 16-bit slice sizes, so the count can
-//! overflow or ask for gigabytes. Oversized maps now return None.
+//! per precinct; `JpegXsFrame` fields are pub and a PIH alone (Wf/Hf 65535, Cw 1, no
+//! decomposition) asks for 8192 x 65535 precincts. Oversized maps now return None.
 
 use bitvue_jpegxs::{
     extract_dequant_map, extract_jpegxs_frames, extract_precinct_map, overlay_extraction,
@@ -27,6 +27,7 @@ fn frame(cols: u32, rows: u32) -> JpegXsFrame {
         precinct_height: 16,
         bpp_x1000: 3000,
         profile: 0,
+        level: 0,
         mct_type: "None".into(),
         nlt_present: false,
         offset: 0,
@@ -35,22 +36,29 @@ fn frame(cols: u32, rows: u32) -> JpegXsFrame {
     }
 }
 
-/// SOC, a 26-byte PIH payload in this crate's layout, EOC.
-fn codestream(width: u32, height: u32, slice_w: u16, slice_h: u16, bpp_x1000: u32) -> Vec<u8> {
-    let mut pih = vec![0u8; 26];
-    pih[0..4].copy_from_slice(&width.to_be_bytes());
-    pih[4..8].copy_from_slice(&height.to_be_bytes());
-    pih[8] = 2 << 4; // 3 components
-    pih[9..11].copy_from_slice(&slice_h.to_be_bytes());
-    pih[11..13].copy_from_slice(&slice_w.to_be_bytes());
-    pih[13] = 2 << 4; // 10-bit
-    pih[17] = (5 << 5) | (2 << 2);
-    pih[19..23].copy_from_slice(&bpp_x1000.to_be_bytes());
-    let mut out = vec![0xFF, 0x10, 0xFF, 0x51];
-    out.extend_from_slice(&((pih.len() + 2) as u16).to_be_bytes());
+/// SOC, PIH (ISO/IEC 21122-1 layout, 3 components), SLH, `slice` bytes, EOC; Lcod is the real
+/// size.
+fn codestream(pih: [u8; 24], slice: &[u8]) -> Vec<u8> {
+    let mut out = vec![0xFF, 0x10, 0xFF, 0x12, 0x00, 26];
     out.extend(pih);
+    out.extend([0xFF, 0x20, 0x00, 0x04, 0x00, 0x00]);
+    out.extend(slice);
     out.extend([0xFF, 0x11]);
+    let lcod = out.len() as u32;
+    out[6..10].copy_from_slice(&lcod.to_be_bytes());
     out
+}
+
+/// PIH payload: Wf, Hf, Cw, Hsl, Nlx, Nly (Nc 3, Lcod filled in by `codestream`).
+fn pih(width: u16, height: u16, cw: u16, hsl: u16, nlx: u8, nly: u8) -> [u8; 24] {
+    let mut p = [0u8; 24];
+    p[8..10].copy_from_slice(&width.to_be_bytes());
+    p[10..12].copy_from_slice(&height.to_be_bytes());
+    p[12..14].copy_from_slice(&cw.to_be_bytes());
+    p[14..16].copy_from_slice(&hsl.to_be_bytes());
+    p[16] = 3;
+    p[22] = (nlx << 4) | nly;
+    p
 }
 
 #[test]
@@ -98,31 +106,32 @@ fn bits_per_precinct_uses_full_width_arithmetic() {
 }
 
 #[test]
-fn codestream_with_one_pixel_slices_does_not_allocate_gigabytes() {
-    // 65536 x 65536 picture of 1x1 slices: 2^32 precincts from bytes alone.
-    let data = codestream(65536, 65536, 1, 1, 3000);
+fn codestream_with_smallest_precincts_does_not_allocate_gigabytes() {
+    // 65535 x 65535, Cw 1, no decomposition: 8-pixel x 1-line precincts, 8192 x 65535 of them.
+    let data = codestream(pih(65535, 65535, 1, 1, 0, 0), &[]);
     let frames = extract_jpegxs_frames(&data, 0).unwrap().frames;
     assert_eq!(frames.len(), 1);
     assert_eq!(
         (frames[0].precinct_cols, frames[0].precinct_rows),
-        (65536, 65536)
+        (8192, 65535)
     );
     assert!(extract_precinct_map(&frames[0]).is_none());
-    // 65535 x 65535 does not overflow u32 but is ~16 GiB of u32 entries.
-    let data = codestream(65535, 65535, 1, 1, 3000);
-    let f = &extract_jpegxs_frames(&data, 0).unwrap().frames[0];
-    assert!(extract_precinct_map(f).is_none());
 }
 
 #[test]
 fn codestream_with_real_geometry_builds_the_map() {
-    // 1920x1080, 16x16 slices -> 120 x 68.
-    let data = codestream(1920, 1080, 16, 16, 3000);
+    // 1920x1080, Cw 2 (Cs = 8 * 2 * 2^3 = 128), Nly 2: 15 x 270 precincts.
+    let data = codestream(pih(1920, 1080, 2, 8, 3, 2), &[0; 100]);
     let f = &extract_jpegxs_frames(&data, 0).unwrap().frames[0];
     let m = extract_precinct_map(f).unwrap();
-    assert_eq!((m.cols, m.rows), (120, 68));
-    assert_eq!(m.bits.len(), 120 * 68);
-    assert_eq!(m.bits[0], (3 * 1920 * 1080 / (120 * 68)) as u32);
+    assert_eq!(
+        (m.cols, m.rows, m.precinct_w, m.precinct_h),
+        (15, 270, 128, 4)
+    );
+    assert_eq!(m.bits.len(), 15 * 270);
+    // Coded size: (2 + 4 + 24 + 6 + 100 + 2) bytes * 8 bits over 4050 precincts.
+    assert_eq!(f.size, 138);
+    assert_eq!(m.bits[0], (138 * 8 / (15 * 270)) as u32);
 }
 
 #[test]
@@ -170,12 +179,8 @@ proptest! {
 
     /// Arbitrary PIH fields never panic through the extractor and overlay builders.
     #[test]
-    fn arbitrary_pih_never_panics(
-        w in any::<u32>(), h in any::<u32>(), sw in any::<u16>(), sh in any::<u16>(),
-        bpp in any::<u32>(), b17 in any::<u8>(),
-    ) {
-        let mut data = codestream(w, h, sw, sh, bpp);
-        data[4 + 2 + 17] = b17;
+    fn arbitrary_pih_never_panics(pih in any::<[u8; 24]>(), slice in proptest::collection::vec(any::<u8>(), 0..32)) {
+        let data = codestream(pih, &slice);
         if let Ok(r) = extract_jpegxs_frames(&data, 0) {
             for f in &r.frames {
                 if let Some(m) = extract_precinct_map(f) {

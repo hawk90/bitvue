@@ -51,6 +51,17 @@ pub enum InterpolationFilter {
     Switchable = 4,
 }
 
+/// literal_to_type (VP9 spec v0.6, read_interpolation_filter(); libvpx `literal_to_filter` in
+/// vp9_decodeframe.c): the coded 2-bit literal is not the filter type, literal 0 is the smooth
+/// filter and 1 the regular one (#921).
+const LITERAL_TO_TYPE: [InterpolationFilter; 4] = [
+    InterpolationFilter::EightTapSmooth,
+    InterpolationFilter::EightTap,
+    InterpolationFilter::EightTapSharp,
+    InterpolationFilter::Bilinear,
+];
+
+/// From the filter type value (the enum discriminant), not the coded literal.
 impl From<u8> for InterpolationFilter {
     fn from(value: u8) -> Self {
         match value {
@@ -259,10 +270,96 @@ impl FrameHeader {
     }
 }
 
-/// Parse VP9 frame header from data.
+/// NUM_REF_FRAMES (spec 3): reference slots.
+const NUM_REF_FRAMES: usize = 8;
+
+/// color_config() values, which persist until the next key or intra-only frame (spec 7.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct ColorConfig {
+    bit_depth: u8,
+    color_space: ColorSpace,
+    color_range: bool,
+    subsampling_x: bool,
+    subsampling_y: bool,
+}
+
+impl ColorConfig {
+    fn of(header: &FrameHeader) -> Self {
+        Self {
+            bit_depth: header.bit_depth,
+            color_space: header.color_space,
+            color_range: header.color_range,
+            subsampling_x: header.subsampling_x,
+            subsampling_y: header.subsampling_y,
+        }
+    }
+
+    fn apply(&self, header: &mut FrameHeader) {
+        header.bit_depth = self.bit_depth;
+        header.color_space = self.color_space;
+        header.color_range = self.color_range;
+        header.subsampling_x = self.subsampling_x;
+        header.subsampling_y = self.subsampling_y;
+    }
+}
+
+/// Decoder state the uncompressed header reads across frames.
+///
+/// - `RefFrameWidth[i]` / `RefFrameHeight[i]` (spec 8.10 reference frame update process): written
+///   for every slot set in `refresh_frame_flags` (all eight on a key frame), read by
+///   `frame_size_with_refs()` when `found_ref` is 1 (spec 6.2.6, 7.2).
+/// - The last `color_config()`: inter frames carry none and keep it (spec 7.2).
+///
+/// Thread one state through the frames of a stream in decode order. A header that fails to parse
+/// leaves it unchanged.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Vp9HeaderState {
+    ref_width: [u32; NUM_REF_FRAMES],
+    ref_height: [u32; NUM_REF_FRAMES],
+    /// RefBitDepth / RefSubsamplingX / RefSubsamplingY (spec 8.10), plus color space and range.
+    ref_color: [Option<ColorConfig>; NUM_REF_FRAMES],
+    color: Option<ColorConfig>,
+}
+
+impl Vp9HeaderState {
+    /// Frame size held by reference slot `slot` (0..8), `None` while no frame has written it.
+    pub fn ref_frame_size(&self, slot: usize) -> Option<(u32, u32)> {
+        let (w, h) = (*self.ref_width.get(slot)?, self.ref_height[slot]);
+        (w != 0).then_some((w, h))
+    }
+
+    /// Reference frame update process (spec 8.10), size and color parts.
+    fn update(&mut self, header: &FrameHeader, coded_color: Option<ColorConfig>) {
+        if coded_color.is_some() {
+            self.color = coded_color;
+        }
+        for slot in 0..NUM_REF_FRAMES {
+            if header.refresh_frame_flags & (1 << slot) != 0 {
+                self.ref_width[slot] = header.width;
+                self.ref_height[slot] = header.height;
+                self.ref_color[slot] = self.color;
+            }
+        }
+    }
+}
+
+/// Parse one VP9 frame header without stream state.
+///
+/// An inter frame whose size comes from a reference (`found_ref` = 1) reports 0x0, and its
+/// `tile_info()` is read for that width; use [`parse_frame_header_with_state`] to parse a stream.
 pub fn parse_frame_header(data: &[u8]) -> Result<FrameHeader> {
+    parse_frame_header_with_state(data, &mut Vp9HeaderState::default())
+}
+
+/// Parse one VP9 frame header, reading and updating `state` (see [`Vp9HeaderState`]).
+pub fn parse_frame_header_with_state(
+    data: &[u8],
+    state: &mut Vp9HeaderState,
+) -> Result<FrameHeader> {
     let mut reader = BitReader::new(data);
     let mut header = FrameHeader::default();
+    // color_config() coded by (or implied for) this frame.
+    let mut coded_color = None;
 
     // frame_marker (2 bits, must be 0b10)
     let frame_marker = reader.read_literal(2)?;
@@ -290,10 +387,16 @@ pub fn parse_frame_header(data: &[u8]) -> Result<FrameHeader> {
     let show_existing_frame = reader.read_literal(1)? != 0;
 
     if show_existing_frame {
-        // frame_to_show_map_idx (3 bits)
-        let _frame_to_show_map_idx = reader.read_literal(3)?;
-        // This frame just shows an existing reference frame
+        // frame_to_show_map_idx (3 bits): the frame shows that slot's picture and refreshes none.
+        let slot = reader.read_literal(3)? as usize;
         header.show_frame = true;
+        if let Some((w, h)) = state.ref_frame_size(slot) {
+            (header.width, header.height) = (w, h);
+            (header.render_width, header.render_height) = (w, h);
+        }
+        if let Some(color) = state.ref_color[slot] {
+            color.apply(&mut header);
+        }
         return Ok(header);
     }
 
@@ -331,6 +434,7 @@ pub fn parse_frame_header(data: &[u8]) -> Result<FrameHeader> {
 
         // Key frames refresh all reference frames
         header.refresh_frame_flags = 0xFF;
+        coded_color = Some(ColorConfig::of(&header));
     } else {
         // Inter frame
         if !header.show_frame {
@@ -363,6 +467,8 @@ pub fn parse_frame_header(data: &[u8]) -> Result<FrameHeader> {
                 header.bit_depth = 8;
             }
 
+            coded_color = Some(ColorConfig::of(&header));
+
             // refresh_frame_flags (8 bits)
             header.refresh_frame_flags = reader.read_literal(8)? as u8;
 
@@ -378,16 +484,25 @@ pub fn parse_frame_header(data: &[u8]) -> Result<FrameHeader> {
                 header.ref_frame_sign_bias[i + 1] = reader.read_literal(1)? != 0;
             }
 
-            // frame_size_with_refs
-            let found_ref = reader.read_literal(1)? != 0;
-            if !found_ref {
-                let found_ref = reader.read_literal(1)? != 0;
-                if !found_ref {
-                    let found_ref = reader.read_literal(1)? != 0;
-                    if !found_ref {
-                        parse_frame_size(&mut reader, &mut header)?;
-                    }
+            // No color_config(): keep the last one (spec 7.2).
+            if let Some(color) = state.color {
+                color.apply(&mut header);
+            }
+
+            // frame_size_with_refs (spec 6.2.6): the first found_ref[i] = 1 takes the size of
+            // slot ref_frame_idx[i]; with none set, frame_size() follows.
+            let mut found_ref = false;
+            for &slot in &header.ref_frame_idx {
+                if reader.read_literal(1)? != 0 {
+                    let slot = usize::from(slot);
+                    (header.width, header.height) = (state.ref_width[slot], state.ref_height[slot]);
+                    (header.render_width, header.render_height) = (header.width, header.height);
+                    found_ref = true;
+                    break;
                 }
+            }
+            if !found_ref {
+                parse_frame_size(&mut reader, &mut header)?;
             }
 
             parse_render_size(&mut reader, &mut header)?;
@@ -395,14 +510,14 @@ pub fn parse_frame_header(data: &[u8]) -> Result<FrameHeader> {
             // allow_high_precision_mv (1 bit)
             header.allow_high_precision_mv = reader.read_literal(1)? != 0;
 
-            // interpolation_filter
+            // read_interpolation_filter(): is_filter_switchable f(1), else
+            // raw_interpolation_filter f(2) mapped through literal_to_type.
             let is_filter_switchable = reader.read_literal(1)? != 0;
-            if is_filter_switchable {
-                header.interpolation_filter = InterpolationFilter::Switchable;
+            header.interpolation_filter = if is_filter_switchable {
+                InterpolationFilter::Switchable
             } else {
-                header.interpolation_filter =
-                    InterpolationFilter::from(reader.read_literal(2)? as u8);
-            }
+                LITERAL_TO_TYPE[reader.read_literal(2)? as usize]
+            };
         }
     }
 
@@ -439,6 +554,7 @@ pub fn parse_frame_header(data: &[u8]) -> Result<FrameHeader> {
     // reader.position() gives bits consumed; round up to the next byte boundary.
     header.uncompressed_header_bytes = reader.position().div_ceil(8) as u32;
 
+    state.update(&header, coded_color);
     Ok(header)
 }
 
@@ -697,74 +813,57 @@ fn parse_segmentation(reader: &mut BitReader, header: &mut FrameHeader) -> Resul
     Ok(())
 }
 
-fn parse_tile_info(reader: &mut BitReader, header: &mut FrameHeader) -> Result<()> {
-    // SECURITY: Limit tile count to prevent DoS via excessive tile allocation
-    const MAX_TILE_LOG2: u8 = 6; // Max 64 tiles in either dimension
+/// MIN_TILE_WIDTH_B64 (spec 3): narrowest tile column, in 64x64 superblocks.
+const MIN_TILE_WIDTH_B64: u32 = 4;
+/// MAX_TILE_WIDTH_B64 (spec 3): widest tile column, in 64x64 superblocks.
+const MAX_TILE_WIDTH_B64: u32 = 64;
 
-    // Calculate max tile cols log2 based on frame width
-    let sb64_cols = header.width.div_ceil(64);
-    let mut max_log2 = 0u8;
+/// Sb64Cols (spec 7.2 compute_image_size): `MiCols = (FrameWidth + 7) >> 3`,
+/// `Sb64Cols = (MiCols + 7) >> 3`.
+fn sb64_cols(frame_width: u32) -> u32 {
+    (frame_width.div_ceil(8) + 7) >> 3
+}
 
-    // SECURITY: Add explicit iteration limit for defense in depth
-    // Loop naturally bounded by max_log2 < 32 (max 32 iterations)
-    const MAX_LOG2_ITERATIONS: u8 = 32;
-    let mut log2_iterations = 0;
+/// calc_min_log2_tile_cols (spec 9.3): smallest log2 tile count whose columns are at most
+/// MAX_TILE_WIDTH_B64 wide.
+fn calc_min_log2_tile_cols(sb64_cols: u32) -> u8 {
+    let mut min_log2 = 0u8;
+    // sb64_cols <= 2^29 for a u32 width, so the shift stays below 2^35 in u64.
+    while (u64::from(MAX_TILE_WIDTH_B64) << min_log2) < u64::from(sb64_cols) {
+        min_log2 += 1;
+    }
+    min_log2
+}
 
-    // Safely calculate max log2 with overflow protection
-    while max_log2 < 32 && (sb64_cols >> max_log2) > 1 {
-        if log2_iterations >= MAX_LOG2_ITERATIONS {
-            return Err(Vp9Error::InvalidData(
-                "Max log2 calculation exceeded iteration limit".to_string(),
-            ));
-        }
-        log2_iterations += 1;
+/// calc_max_log2_tile_cols (spec 9.3): largest log2 tile count whose columns are at least
+/// MIN_TILE_WIDTH_B64 wide.
+fn calc_max_log2_tile_cols(sb64_cols: u32) -> u8 {
+    let mut max_log2 = 1u8;
+    while max_log2 < 32 && (sb64_cols >> max_log2) >= MIN_TILE_WIDTH_B64 {
         max_log2 += 1;
     }
+    max_log2 - 1
+}
 
-    // Apply absolute maximum to prevent excessive tiles
-    max_log2 = max_log2.min(MAX_TILE_LOG2);
+/// tile_info() (spec 6.2.14): `tile_cols_log2` starts at minLog2TileCols and reads
+/// `increment_tile_cols_log2` while below maxLog2TileCols; `tile_rows_log2` is f(1) plus an
+/// optional `increment_tile_rows_log2` f(1).
+fn parse_tile_info(reader: &mut BitReader, header: &mut FrameHeader) -> Result<()> {
+    let sb64 = sb64_cols(header.width);
+    let max_log2 = calc_max_log2_tile_cols(sb64);
 
-    // tile_cols_log2
-    header.tile_cols_log2 = 0;
-
-    // SECURITY: Add explicit iteration limit for defense in depth
-    // Loop naturally bounded by max_log2 <= MAX_TILE_LOG2 (max 6 iterations)
-    const MAX_TILE_LOOP_ITERATIONS: u8 = 10;
-    let mut tile_loop_iterations = 0;
-
+    header.tile_cols_log2 = calc_min_log2_tile_cols(sb64);
     while header.tile_cols_log2 < max_log2 {
-        if tile_loop_iterations >= MAX_TILE_LOOP_ITERATIONS {
-            return Err(Vp9Error::InvalidData(
-                "Tile columns loop exceeded iteration limit".to_string(),
-            ));
-        }
-        tile_loop_iterations += 1;
-
-        let increment = reader.read_literal(1)? != 0;
-        if increment {
-            header.tile_cols_log2 = header.tile_cols_log2.saturating_add(1);
-            if header.tile_cols_log2 >= MAX_TILE_LOG2 {
-                break; // Prevent excessive tiles
-            }
-        } else {
+        if reader.read_literal(1)? == 0 {
             break;
         }
+        header.tile_cols_log2 += 1;
     }
 
-    // tile_rows_log2
-    let tile_rows_increment = reader.read_literal(1)? != 0;
-    header.tile_rows_log2 = if tile_rows_increment {
-        let rows_log2 = reader.read_literal(1)? as u8 + 1;
-        if rows_log2 > MAX_TILE_LOG2 {
-            return Err(Vp9Error::InvalidData(format!(
-                "Tile rows log2 {} exceeds maximum {}",
-                rows_log2, MAX_TILE_LOG2
-            )));
-        }
-        rows_log2
-    } else {
-        0
-    };
+    header.tile_rows_log2 = reader.read_literal(1)? as u8;
+    if header.tile_rows_log2 == 1 {
+        header.tile_rows_log2 += reader.read_literal(1)? as u8;
+    }
 
     Ok(())
 }

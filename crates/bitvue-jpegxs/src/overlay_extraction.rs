@@ -25,10 +25,10 @@ pub struct PrecinctMap {
 
 /// Largest precinct map built (cols x rows), 2^20 entries = 4 MiB of `u32`.
 ///
-/// Memory-safety cap, not a spec limit: `precinct_cols`/`precinct_rows` come from 32-bit PIH
-/// width/height divided by 16-bit slice sizes, so a hostile header asks for up to 2^64 entries
-/// (#815). Real geometry stays far below: an 8K frame (7680x4320) split into 8x8 precincts is
-/// 518,400 entries.
+/// Memory-safety cap, not a spec limit: a PIH with 16-bit Wf/Hf, Cw = 1 and no decomposition
+/// gives 8-pixel by 1-line precincts, 8192 x 65535 of them; `JpegXsFrame` fields are pub and can
+/// hold anything (#815). Real geometry stays far below: 1920x1080 with full-width precincts of
+/// 2^2 lines is 270 entries.
 pub const MAX_PRECINCTS: u64 = 1 << 20;
 
 pub fn extract_precinct_map(frame: &JpegXsFrame) -> Option<PrecinctMap> {
@@ -67,9 +67,9 @@ pub struct DequantMap {
     pub labels: Vec<String>,
 }
 
-/// Most decomposition levels the dequant map is built for. The PIH parser yields 3-bit values
-/// (0..=7); 8 keeps one level of headroom for hand-built frames and is a 256x256 grid (65,536
-/// cells), well inside memory limits.
+/// Most decomposition levels the dequant map is built for. PIH Nlx/Nly are 4-bit (0..=15) and
+/// SVT-JPEG-XS accepts at most 5 horizontal levels; 8 is a 256x256 grid (65,536 cells), well
+/// inside memory limits.
 pub const MAX_DECOMP_LEVELS: u8 = 8;
 
 pub fn extract_dequant_map(frame: &JpegXsFrame) -> Option<DequantMap> {
@@ -234,10 +234,10 @@ pub struct MctInfo {
 
 pub fn extract_mct_info(frame: &JpegXsFrame) -> MctInfo {
     let (comp_labels, reversible) = match frame.mct_type.as_str() {
-        "Rct" => (vec!["Y".into(), "Co".into(), "Cg".into()], true),
-        "Ict" => (vec!["Y".into(), "Cb".into(), "Cr".into()], false),
+        // Cpih = 1: reversible colour transform (luma, two colour differences).
+        "Rct" => (vec!["Y".into(), "Cb".into(), "Cr".into()], true),
         _ => {
-            // No MCT or custom
+            // No transform, star-tetrix (CTS) or unknown
             (
                 (0..frame.num_comps).map(|i| format!("C{}", i)).collect(),
                 true,

@@ -1,110 +1,106 @@
-//! JPEG XS Non-Linear Transform (NLT) marker parser.
+//! JPEG XS nonlinearity marker (NLT, 0xFF16).
 //!
-//! The NLT marker (0xFF63) describes a per-component tone-mapping applied
-//! before encoding and inverted after decoding.
+//! Layout as SVT-JPEG-XS `ParseHeader.c` `get_nonlinearity` reads it (#853; FFmpeg does not parse
+//! NLT): Tnlt u8, then
 //!
-//! NLT types (ISO 21122-1 Table A.8):
-//!   0  Quadratic (QUA) — low-complexity
-//!   1  Extended Quadratic (XQUAD) — extended precision
-//!   2  Extended Exponential (XEXP) — HDR/WCG profiles
+//! | Tnlt | parameters                                   |
+//! |------|----------------------------------------------|
+//! | 1    | quadratic: sigma u1, alpha u15               |
+//! | 2    | extended: T1 u32, T2 u32, E u8               |
+//!
+//! One NLT applies to every component.
 
-use crate::error::Result;
+use crate::error::{JpegXsError, Result};
 
-/// NLT type identifier.
+/// Nonlinearity type and parameters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NltType {
-    Quadratic,
-    ExtendedQuadratic,
-    ExtendedExponential,
+    /// Tnlt = 1.
+    Quadratic { sigma: bool, alpha: u16 },
+    /// Tnlt = 2.
+    Extended { t1: u32, t2: u32, e: u8 },
+    /// Any other Tnlt.
     Unknown(u8),
 }
 
-impl From<u8> for NltType {
-    fn from(v: u8) -> Self {
-        match v {
-            0 => NltType::Quadratic,
-            1 => NltType::ExtendedQuadratic,
-            2 => NltType::ExtendedExponential,
-            other => NltType::Unknown(other),
-        }
-    }
-}
-
-/// Per-component NLT descriptor.
-#[derive(Debug, Clone)]
-pub struct NltComponent {
-    pub nlt_type: NltType,
-    /// Threshold T1 (signed, used for Quadratic and Extended variants).
-    pub t1: i32,
-    /// Threshold T2.
-    pub t2: i32,
-    /// Exponent e (used for ExtendedExponential).
-    pub e: u8,
-}
-
 /// Parsed NLT marker payload.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NltParams {
-    pub components: Vec<NltComponent>,
+    pub nlt_type: NltType,
 }
 
-/// Parse an NLT marker payload.
-pub fn parse_nlt(data: &[u8], num_comps: usize) -> Result<NltParams> {
-    let mut components = Vec::with_capacity(num_comps);
-    let mut pos = 0;
-
-    for _ in 0..num_comps {
-        if pos >= data.len() {
-            break;
+/// Parse an NLT marker payload (the bytes after Lnlt).
+pub fn parse_nlt(data: &[u8]) -> Result<NltParams> {
+    let (&tnlt, rest) = data.split_first().ok_or(JpegXsError::UnexpectedEof(0))?;
+    let nlt_type = match tnlt {
+        1 => {
+            let [a, b, ..] = *rest else {
+                return Err(JpegXsError::UnexpectedEof(data.len()));
+            };
+            let v = u16::from_be_bytes([a, b]);
+            NltType::Quadratic {
+                sigma: v >> 15 != 0,
+                alpha: v & 0x7FFF,
+            }
         }
-        let nlt_type = NltType::from(data[pos] & 0x03);
-        pos += 1;
+        2 => {
+            if rest.len() < 9 {
+                return Err(JpegXsError::UnexpectedEof(data.len()));
+            }
+            NltType::Extended {
+                t1: u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]),
+                t2: u32::from_be_bytes([rest[4], rest[5], rest[6], rest[7]]),
+                e: rest[8],
+            }
+        }
+        other => NltType::Unknown(other),
+    };
+    Ok(NltParams { nlt_type })
+}
 
-        let (t1, t2, e) = match nlt_type {
-            NltType::Quadratic => {
-                // QUA: 2× 2-byte signed thresholds
-                if pos + 4 > data.len() {
-                    break;
-                }
-                let t1 = i16::from_be_bytes([data[pos], data[pos + 1]]) as i32;
-                let t2 = i16::from_be_bytes([data[pos + 2], data[pos + 3]]) as i32;
-                pos += 4;
-                (t1, t2, 0u8)
-            }
-            NltType::ExtendedQuadratic => {
-                if pos + 8 > data.len() {
-                    break;
-                }
-                let t1 =
-                    i32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]);
-                let t2 = i32::from_be_bytes([
-                    data[pos + 4],
-                    data[pos + 5],
-                    data[pos + 6],
-                    data[pos + 7],
-                ]);
-                pos += 8;
-                (t1, t2, 0u8)
-            }
-            NltType::ExtendedExponential => {
-                if pos + 2 > data.len() {
-                    break;
-                }
-                let t1 = data[pos] as i32;
-                let e = data[pos + 1];
-                pos += 2;
-                (t1, 0, e)
-            }
-            NltType::Unknown(_) => (0, 0, 0),
-        };
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-        components.push(NltComponent {
-            nlt_type,
-            t1,
-            t2,
-            e,
-        });
+    #[test]
+    fn quadratic() {
+        let p = parse_nlt(&[1, 0x80, 0x05]).unwrap();
+        assert_eq!(
+            p.nlt_type,
+            NltType::Quadratic {
+                sigma: true,
+                alpha: 5
+            }
+        );
+        let p = parse_nlt(&[1, 0x7F, 0xFF]).unwrap();
+        assert_eq!(
+            p.nlt_type,
+            NltType::Quadratic {
+                sigma: false,
+                alpha: 0x7FFF
+            }
+        );
+        assert!(parse_nlt(&[1, 0x80]).is_err());
     }
 
-    Ok(NltParams { components })
+    #[test]
+    fn extended() {
+        let p = parse_nlt(&[2, 0, 0, 1, 0, 0x12, 0x34, 0x56, 0x78, 9]).unwrap();
+        assert_eq!(
+            p.nlt_type,
+            NltType::Extended {
+                t1: 256,
+                t2: 0x1234_5678,
+                e: 9
+            }
+        );
+        assert!(parse_nlt(&[2, 0, 0, 1, 0, 0x12, 0x34, 0x56, 0x78]).is_err());
+    }
+
+    #[test]
+    fn unknown_and_empty() {
+        assert_eq!(parse_nlt(&[0]).unwrap().nlt_type, NltType::Unknown(0));
+        assert_eq!(parse_nlt(&[3, 1]).unwrap().nlt_type, NltType::Unknown(3));
+        assert!(parse_nlt(&[]).is_err());
+    }
 }
