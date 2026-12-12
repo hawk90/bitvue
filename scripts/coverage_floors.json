@@ -1,0 +1,22 @@
+{
+  "_doc": "Per-crate production line % floors for the CI coverage job (scripts/check_coverage_floors.py, #580). Start: measured, rounded down to 0.1, minus 0.5 %p. Raise a floor when a PR raises coverage; lower one only with the reason in the PR.",
+  "_note_decode": "aarch64-measured (neon.rs, metal.rs); CI runs x86_64 (avx2.rs) - 80.0 leaves ~3 %p until the first main run's report sets it",
+  "_note_sidecar": "analysis_session cache-race branches vary per run (#834): 1 %p below the 97.1 measured",
+  "_note_local": "vvc, mpeg2-codec, mcp, decode, sidecar: from scripts/function_coverage.py on macOS, not yet a CI report",
+  "bitvue-av1-codec": 98.1,
+  "bitvue-avc": 63.1,
+  "bitvue-avs3": 23.0,
+  "bitvue-cli": 38.4,
+  "bitvue-codecs-parser": 38.4,
+  "bitvue-decode": 80.0,
+  "bitvue-engine": 88.8,
+  "bitvue-formats": 97.1,
+  "bitvue-hevc": 71.4,
+  "bitvue-jpegxs": 39.9,
+  "bitvue-mcp": 90.9,
+  "bitvue-mpeg2-codec": 15.9,
+  "bitvue-sidecar": 96.0,
+  "bitvue-vc3": 5.9,
+  "bitvue-vp9": 61.9,
+  "bitvue-vvc": 73.0
+}

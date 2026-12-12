@@ -94,6 +94,8 @@ jobs:
               - 'scripts/run_regression_suite.sh'
               - 'scripts/check_test_alloc.sh'
               - 'scripts/ci_select.py'
+              - 'scripts/check_coverage_floors.py'
+              - 'scripts/coverage_floors.json'
               - '.github/workflows/ci.yml'
               - '.github/actions/**'
             # fuzz/ is not a workspace member, so no other job compiles it; it breaks whenever a
@@ -465,7 +467,7 @@ jobs:
           CARGO_TARGET_DIR: /tmp/t
         run: |
           mkdir -p coverage
-          for CRATE in bitvue-hevc bitvue-avc bitvue-vp9 bitvue-av1-codec bitvue-avs3 bitvue-jpegxs bitvue-vc3 bitvue-codecs-parser bitvue-engine bitvue-formats bitvue-cli; do
+          for CRATE in bitvue-hevc bitvue-avc bitvue-vp9 bitvue-vvc bitvue-av1-codec bitvue-mpeg2-codec bitvue-avs3 bitvue-jpegxs bitvue-vc3 bitvue-codecs-parser bitvue-decode bitvue-engine bitvue-formats bitvue-sidecar bitvue-cli bitvue-mcp; do
             echo "=== $CRATE ==="
             cargo llvm-cov \
               --package "$CRATE" \
@@ -476,7 +478,7 @@ jobs:
       - name: Upload to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
         with:
-          files: coverage/bitvue-hevc.json,coverage/bitvue-avc.json,coverage/bitvue-vp9.json,coverage/bitvue-av1-codec.json,coverage/bitvue-avs3.json,coverage/bitvue-jpegxs.json,coverage/bitvue-vc3.json,coverage/bitvue-codecs-parser.json,coverage/bitvue-engine.json,coverage/bitvue-formats.json,coverage/bitvue-cli.json
+          files: coverage/bitvue-hevc.json,coverage/bitvue-avc.json,coverage/bitvue-vp9.json,coverage/bitvue-vvc.json,coverage/bitvue-av1-codec.json,coverage/bitvue-mpeg2-codec.json,coverage/bitvue-avs3.json,coverage/bitvue-jpegxs.json,coverage/bitvue-vc3.json,coverage/bitvue-codecs-parser.json,coverage/bitvue-decode.json,coverage/bitvue-engine.json,coverage/bitvue-formats.json,coverage/bitvue-sidecar.json,coverage/bitvue-cli.json,coverage/bitvue-mcp.json
           flags: rust
           name: rust-coverage
           # The token is required for uploads from a protected branch (main); without it the CLI
@@ -493,10 +495,10 @@ jobs:
           name: coverage-report
           path: coverage/
 
-      - name: Coverage summary
-        run: |
-          echo "## Coverage Report" >> $GITHUB_STEP_SUMMARY
-          echo "Crates measured: bitvue-hevc, bitvue-avc, bitvue-vp9, bitvue-av1-codec, bitvue-avs3, bitvue-jpegxs, bitvue-vc3, bitvue-codecs-parser, bitvue-engine, bitvue-formats, bitvue-cli" >> $GITHUB_STEP_SUMMARY
+      # Per-crate production line coverage must not drop below scripts/coverage_floors.json (#580).
+      # Reads the reports above (no extra build or test run) and writes its table to the job summary.
+      - name: Coverage floors
+        run: python3 scripts/check_coverage_floors.py coverage
 
   # ================================
   # 3. Frontend
