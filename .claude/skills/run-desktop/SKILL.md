@@ -53,8 +53,9 @@ against it, and fill in or correct the cell you checked.
 | Filmstrip / timeline | top of the window | frame types and sizes |
 | Compare A/B | `OPEN_DEPENDENT=1` | |
 
-AV1 has F1 Coding Flow ... F5 Loop Filter, F6 CDEF, F10 YUV and overlays HM/BT/EFF/PSNR; **no QP Map overlay**
-(#446). F5 is not QP. Do not assume a key's meaning: read the registry for the codec being checked.
+AV1 has F1 Coding Flow ... F5 Loop Filter, F6 CDEF, F10 YUV and overlays QP/HM/BT/EFF/PSNR. `ctrl+F1`..`F6`
+toggle the codec's info overlays in registry order, so for AV1 `ctrl+F1` is the QP Map. F5 is not QP. Do not
+assume a key's meaning: read the registry for the codec being checked.
 
 ## Gotchas
 
