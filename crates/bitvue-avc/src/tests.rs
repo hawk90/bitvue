@@ -308,6 +308,7 @@ fn test_avc_stream_methods() {
         pps_map: std::collections::HashMap::new(),
         slices: vec![],
         sei_messages: vec![],
+        partitions: vec![],
     };
 
     assert_eq!(stream.frame_count(), 0);
@@ -376,6 +377,7 @@ fn test_avc_stream_with_sps() {
         pps_map: std::collections::HashMap::new(),
         slices: vec![],
         sei_messages: vec![],
+        partitions: vec![],
     };
 
     assert!(stream.dimensions().is_some());
@@ -452,6 +454,7 @@ fn test_avc_stream_profile_string() {
             pps_map: std::collections::HashMap::new(),
             slices: vec![],
             sei_messages: vec![],
+            partitions: vec![],
         };
 
         let profile_str = stream.profile_string().unwrap();
@@ -513,6 +516,7 @@ fn test_avc_stream_level_string() {
             pps_map: std::collections::HashMap::new(),
             slices: vec![],
             sei_messages: vec![],
+            partitions: vec![],
         };
 
         let level_str = stream.level_string().unwrap();

@@ -166,6 +166,7 @@ fn create_test_stream(sps: Option<Sps>, pps: Option<Pps>, slices: Vec<ParsedSlic
         pps_map,
         slices,
         sei_messages: vec![],
+        partitions: vec![],
     }
 }
 
@@ -383,6 +384,7 @@ fn test_frame_count_with_first_mb_zero() {
         poc: 0,
         frame_num: 0,
         first_in_picture: true,
+        slice_id: None,
     };
 
     let slice2 = ParsedSlice {
@@ -391,6 +393,7 @@ fn test_frame_count_with_first_mb_zero() {
         poc: 2,
         frame_num: 1,
         first_in_picture: true,
+        slice_id: None,
     };
 
     let stream = create_test_stream(None, None, vec![slice1, slice2]);
@@ -409,6 +412,7 @@ fn test_frame_count_with_non_first_mb_slices() {
         poc: 0,
         frame_num: 0,
         first_in_picture: false,
+        slice_id: None,
     };
 
     let stream = create_test_stream(None, None, vec![slice]);
@@ -434,6 +438,7 @@ fn test_idr_frames_with_non_idr() {
         poc: 0,
         frame_num: 0,
         first_in_picture: true,
+        slice_id: None,
     };
 
     // Use NonIdrSlice NAL unit type
@@ -445,6 +450,7 @@ fn test_idr_frames_with_non_idr() {
         pps_map: HashMap::new(),
         slices: vec![slice],
         sei_messages: vec![],
+        partitions: vec![],
     };
 
     assert_eq!(stream.idr_frames().len(), 0);
@@ -621,6 +627,7 @@ fn test_stream_with_multiple_sps() {
         pps_map: HashMap::new(),
         slices: vec![],
         sei_messages: vec![],
+        partitions: vec![],
     };
 
     assert_eq!(stream.sps_map.len(), 2);
@@ -647,6 +654,7 @@ fn test_stream_with_multiple_pps() {
         pps_map,
         slices: vec![],
         sei_messages: vec![],
+        partitions: vec![],
     };
 
     assert_eq!(stream.pps_map.len(), 2);
@@ -804,6 +812,7 @@ fn test_multiple_slice_same_frame() {
         poc: 0,
         frame_num: 0,
         first_in_picture: false,
+        slice_id: None,
     };
 
     let slice2 = ParsedSlice {
@@ -812,6 +821,7 @@ fn test_multiple_slice_same_frame() {
         poc: 0,
         frame_num: 0,
         first_in_picture: true,
+        slice_id: None,
     };
 
     let stream = create_test_stream(None, None, vec![slice1, slice2]);
@@ -983,6 +993,7 @@ fn test_idr_frames_with_single_idr() {
         poc: 0,
         frame_num: 0,
         first_in_picture: true,
+        slice_id: None,
     };
 
     // Use IdrSlice NAL unit type
@@ -994,6 +1005,7 @@ fn test_idr_frames_with_single_idr() {
         pps_map: HashMap::new(),
         slices: vec![slice],
         sei_messages: vec![],
+        partitions: vec![],
     };
 
     let idr_frames = stream.idr_frames();
@@ -1009,6 +1021,7 @@ fn test_idr_frames_with_multiple_idr() {
         poc: 0,
         frame_num: 0,
         first_in_picture: true,
+        slice_id: None,
     };
 
     let slice2 = ParsedSlice {
@@ -1017,6 +1030,7 @@ fn test_idr_frames_with_multiple_idr() {
         poc: 2,
         frame_num: 1,
         first_in_picture: true,
+        slice_id: None,
     };
 
     // IDR, Non-IDR, IDR
@@ -1030,6 +1044,7 @@ fn test_idr_frames_with_multiple_idr() {
         pps_map: HashMap::new(),
         slices: vec![slice1, slice2],
         sei_messages: vec![],
+        partitions: vec![],
     };
 
     let idr_frames = stream.idr_frames();
@@ -1046,6 +1061,7 @@ fn test_idr_frames_with_mixed_slices() {
         poc: 0,
         frame_num: 0,
         first_in_picture: true,
+        slice_id: None,
     };
 
     let slice2 = ParsedSlice {
@@ -1054,6 +1070,7 @@ fn test_idr_frames_with_mixed_slices() {
         poc: 2,
         frame_num: 1,
         first_in_picture: true,
+        slice_id: None,
     };
 
     let slice3 = ParsedSlice {
@@ -1062,6 +1079,7 @@ fn test_idr_frames_with_mixed_slices() {
         poc: 4,
         frame_num: 2,
         first_in_picture: true,
+        slice_id: None,
     };
 
     let slice4 = ParsedSlice {
@@ -1070,6 +1088,7 @@ fn test_idr_frames_with_mixed_slices() {
         poc: 6,
         frame_num: 3,
         first_in_picture: true,
+        slice_id: None,
     };
 
     // IDR, P, B, IDR pattern
@@ -1084,6 +1103,7 @@ fn test_idr_frames_with_mixed_slices() {
         pps_map: HashMap::new(),
         slices: vec![slice1, slice2, slice3, slice4],
         sei_messages: vec![],
+        partitions: vec![],
     };
 
     let idr_frames = stream.idr_frames();
@@ -1101,6 +1121,7 @@ fn test_idr_frames_all_non_idr() {
             poc: (i * 2) as i32,
             frame_num: i as u32,
             first_in_picture: true,
+            slice_id: None,
         })
         .collect();
 
@@ -1114,6 +1135,7 @@ fn test_idr_frames_all_non_idr() {
         pps_map: HashMap::new(),
         slices,
         sei_messages: vec![],
+        partitions: vec![],
     };
 
     assert_eq!(stream.idr_frames().len(), 0);
@@ -1128,6 +1150,7 @@ fn test_idr_frames_all_idr() {
             poc: (i * 2) as i32,
             frame_num: i as u32,
             first_in_picture: true,
+            slice_id: None,
         })
         .collect();
 
@@ -1141,6 +1164,7 @@ fn test_idr_frames_all_idr() {
         pps_map: HashMap::new(),
         slices,
         sei_messages: vec![],
+        partitions: vec![],
     };
 
     assert_eq!(stream.idr_frames().len(), 3);
@@ -1154,6 +1178,7 @@ fn test_idr_frames_returns_slice_references() {
         poc: 0,
         frame_num: 0,
         first_in_picture: true,
+        slice_id: None,
     };
 
     let nal = create_test_nal_unit(NalUnitType::IdrSlice);
@@ -1164,6 +1189,7 @@ fn test_idr_frames_returns_slice_references() {
         pps_map: HashMap::new(),
         slices: vec![slice],
         sei_messages: vec![],
+        partitions: vec![],
     };
 
     let idr_frames = stream.idr_frames();

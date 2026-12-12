@@ -3,7 +3,7 @@
 use crate::bitreader::BitReader;
 use crate::nal::{NalUnit, NalUnitType};
 use crate::pps::Pps;
-use crate::slice::{parse_slice_header_reader, SliceType};
+use crate::slice::{parse_partition_a_header_reader, parse_slice_header_reader, SliceType};
 use crate::sps::Sps;
 use bitvue_engine::BitvueError;
 use std::collections::HashMap;
@@ -31,16 +31,24 @@ pub(super) fn parse_slice_macroblocks(
     let nal_type = nal.header.nal_unit_type;
     let nal_ref_idc = nal.header.nal_ref_idc;
 
-    // Parse the real slice header to get slice type, QP, and entropy mode.
+    // Parse the real slice header to get slice type, QP, and entropy mode. A slice data
+    // partition A has slice_id after it (7.3.2.9.1), and its macroblock layers leave the
+    // residual to partitions B and C (category 3 and 4 syntax elements, 7.2).
+    let partition_a = nal_type == NalUnitType::SliceDataA;
     let mut reader = BitReader::new(&nal.payload);
-    let header =
-        match parse_slice_header_reader(&mut reader, sps_map, pps_map, nal_type, nal_ref_idc) {
-            Ok(h) => h,
-            Err(_) => {
-                // Fall back to dimension-based scaffold
-                return Ok(build_scaffold_mbs(nal_type, fallback_sps, fallback_qp));
-            }
-        };
+    let parsed = if partition_a {
+        parse_partition_a_header_reader(&mut reader, sps_map, pps_map, nal_ref_idc).map(|(h, _)| h)
+    } else {
+        parse_slice_header_reader(&mut reader, sps_map, pps_map, nal_type, nal_ref_idc)
+    };
+    let header = match parsed {
+        Ok(h) => h,
+        Err(_) => {
+            // Fall back to dimension-based scaffold
+            return Ok(build_scaffold_mbs(nal_type, fallback_sps, fallback_qp));
+        }
+    };
+    let residual_in_nal = !partition_a;
 
     let pps = match pps_map.get(&header.pic_parameter_set_id) {
         Some(p) => p,
@@ -192,7 +200,7 @@ pub(super) fn parse_slice_macroblocks(
                 ref_idx_l1: None,
             });
             mb_addr += 1;
-            if !try_skip_cavlc_residuals(&mut reader) {
+            if !try_skip_cavlc_residuals(&mut reader, residual_in_nal) {
                 break;
             }
             continue;
@@ -251,7 +259,7 @@ pub(super) fn parse_slice_macroblocks(
                 ref_idx_l1: None,
             });
             mb_addr += 1;
-            if !try_skip_cavlc_residuals(&mut reader) {
+            if !try_skip_cavlc_residuals(&mut reader, residual_in_nal) {
                 break;
             }
             continue;
@@ -344,7 +352,7 @@ pub(super) fn parse_slice_macroblocks(
                 ref_idx_l1: None,
             });
             mb_addr += 1;
-            if !try_skip_cavlc_residuals(&mut reader) {
+            if !try_skip_cavlc_residuals(&mut reader, residual_in_nal) {
                 break;
             }
             continue;

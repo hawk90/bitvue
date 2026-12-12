@@ -236,10 +236,13 @@ impl AvcFrameType {
 /// ([`crate::ParsedSlice::poc`], H.264 8.2.1). A slice starts a new frame when
 /// [`crate::ParsedSlice::first_in_picture`] says so: the 7.4.1.2.4 rule [`parse_avc`] derives
 /// POC with, so slices of a picture in arbitrary order stay together and redundant slices
-/// (redundant_pic_cnt > 0) stay in the frame of their primary picture. A slice whose header does
-/// not parse (and a slice data partition) joins the current frame unless IdrPicFlag changes,
-/// and the first parsed slice after such units joins their frame. An access unit delimiter ends
-/// the frame. Slices of auxiliary coded pictures
+/// (redundant_pic_cnt > 0) stay in the frame of their primary picture. A slice data partition A
+/// carries the slice header (7.3.2.9.1) and is a slice like the others; partitions B and C
+/// (7.3.2.9.2, 7.3.2.9.3) always join the current frame, the one of their partition A. A slice
+/// whose header does not parse joins the current frame unless IdrPicFlag changes, and the first
+/// parsed slice after such units (or after partitions B, C whose partition A is cut off before
+/// the data) joins their frame unless IdrPicFlag changes. An access unit delimiter ends the
+/// frame. Slices of auxiliary coded pictures
 /// (nal_unit_type 19) and slice extensions (20, 21: other layers or views) are not part of the
 /// primary coded picture and are left out.
 pub fn extract_annex_b_frames(data: &[u8]) -> Result<Vec<AvcFrame>, BitvueError> {
@@ -275,11 +278,18 @@ pub fn extract_annex_b_frames(data: &[u8]) -> Result<Vec<AvcFrame>, BitvueError>
         if is_primary_picture_vcl(nal_type) {
             let is_idr = nal_type == NalUnitType::IdrSlice;
             let slice = slice_of_unit[unit_index];
+            // Partitions B and C follow the partition A of their slice in its access unit
+            // (7.4.1.2.5): they never start a picture.
+            let partition_bc =
+                matches!(nal_type, NalUnitType::SliceDataB | NalUnitType::SliceDataC);
 
             let new_frame = match (&current, slice) {
                 (None, _) => true,
-                // A frame of unparsed units so far takes the first parsed slice after them
-                (Some(frame), Some(s)) => frame.first_slice.is_some() && s.first_in_picture,
+                (Some(frame), Some(s)) if frame.first_slice.is_some() => s.first_in_picture,
+                // A frame of unparsed units so far takes the first parsed slice after them,
+                // unless IdrPicFlag differs (7.4.1.2.4; partitions B and C have IdrPicFlag 0)
+                (Some(frame), Some(_)) => frame.is_idr != is_idr,
+                (Some(_), None) if partition_bc => false,
                 // Without a header only IdrPicFlag (the NAL unit type) is known
                 (Some(frame), None) => frame.is_idr != is_idr,
             };

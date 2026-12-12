@@ -55,7 +55,10 @@ pub use overlay_extraction::{
 };
 pub use pps::{parse_pps, Pps};
 pub use sei::{parse_sei, SeiMessage, SeiPayloadType};
-pub use slice::{parse_slice_header, SliceHeader, SliceType};
+pub use slice::{
+    parse_partition_a_header, parse_partition_bc_header, parse_partition_slice_id,
+    parse_slice_header, PartitionHeader, SliceHeader, SliceType,
+};
 pub use sps::{parse_sps, ChromaFormat, ProfileIdc, Sps};
 
 use serde::{Deserialize, Serialize};
@@ -74,6 +77,9 @@ pub struct AvcStream {
     pub slices: Vec<ParsedSlice>,
     /// SEI messages.
     pub sei_messages: Vec<SeiMessage>,
+    /// Slice data partitions B and C (nal_unit_type 3, 4) whose slice_id parses.
+    #[serde(default)]
+    pub partitions: Vec<ParsedPartition>,
 }
 
 /// A parsed slice with its header and associated metadata.
@@ -96,6 +102,26 @@ pub struct ParsedSlice {
     /// first_mb_in_slice 0. A redundant slice (redundant_pic_cnt > 0) never is.
     #[serde(default)]
     pub first_in_picture: bool,
+    /// slice_id of a slice data partition A (nal_unit_type 2, 7.3.2.9.1); None for a slice
+    /// without partitioning (nal_unit_type 1, 5).
+    #[serde(default)]
+    pub slice_id: Option<u32>,
+}
+
+/// A slice data partition B or C (nal_unit_type 3, 4; 7.3.2.9.2, 7.3.2.9.3). It belongs to the
+/// slice whose partition A has the same slice_id, colour_plane_id and redundant_pic_cnt in the
+/// same access unit (7.4.2.8, 7.4.1.2.5).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ParsedPartition {
+    /// Index of the NAL unit of this partition.
+    pub nal_index: usize,
+    /// slice_id, the first syntax element of the partition: read without parameter sets.
+    pub slice_id: u32,
+    /// The partition A of the same slice (an index in [`AvcStream::slices`]) and this
+    /// partition's header, read with that partition A's SPS and PPS. None when no partition A
+    /// of the access unit so far matches (it was lost, its header did not parse, or the
+    /// partition comes before it).
+    pub partition_a: Option<(usize, PartitionHeader)>,
 }
 
 impl AvcStream {
@@ -196,14 +222,20 @@ pub fn parse_avc(data: &[u8]) -> Result<AvcStream> {
     let mut pps_map = HashMap::new();
     let mut slices = Vec::new();
     let mut sei_messages = Vec::new();
+    let mut partitions = Vec::new();
 
     // POC state (8.2.1) and the picture the last slice belonged to: its first slice header,
     // IdrPicFlag, nal_ref_idc and POC.
     let mut poc_state = poc::PocState::default();
     let mut current_picture: Option<CurrentPicture> = None;
+    // The partitions A of the current access unit (indices in `slices`), for the partitions
+    // B and C after them.
+    let mut access_unit_partitions_a: Vec<usize> = Vec::new();
 
     for (nal_index, nal) in nal_units.iter().enumerate() {
-        match nal.header.nal_unit_type {
+        let nal_type = nal.header.nal_unit_type;
+        let ref_idc = nal.header.nal_ref_idc;
+        match nal_type {
             NalUnitType::Sps => {
                 if let Ok(sps) = sps::parse_sps(&nal.payload) {
                     sps_map.insert(sps.seq_parameter_set_id, sps);
@@ -221,18 +253,22 @@ pub fn parse_avc(data: &[u8]) -> Result<AvcStream> {
             }
             // An access unit delimiter starts a new access unit (7.4.1.2.3): the next primary
             // slice starts a new picture.
-            NalUnitType::Aud => current_picture = None,
-            NalUnitType::IdrSlice | NalUnitType::NonIdrSlice => {
-                // Parse slice header
-                if let Ok(header) = slice::parse_slice_header(
-                    &nal.payload,
-                    &sps_map,
-                    &pps_map,
-                    nal.header.nal_unit_type,
-                    nal.header.nal_ref_idc,
-                ) {
-                    let is_idr = nal.header.nal_unit_type == NalUnitType::IdrSlice;
-                    let ref_idc = nal.header.nal_ref_idc;
+            NalUnitType::Aud => {
+                current_picture = None;
+                access_unit_partitions_a.clear();
+            }
+            // A slice: without partitioning (7.3.2.8), or partition A, which holds the slice
+            // header followed by slice_id (7.3.2.9.1).
+            NalUnitType::IdrSlice | NalUnitType::NonIdrSlice | NalUnitType::SliceDataA => {
+                let parsed = if nal_type == NalUnitType::SliceDataA {
+                    slice::parse_partition_a_header(&nal.payload, &sps_map, &pps_map, ref_idc)
+                        .map(|(header, id)| (header, Some(id)))
+                } else {
+                    slice::parse_slice_header(&nal.payload, &sps_map, &pps_map, nal_type, ref_idc)
+                        .map(|header| (header, None))
+                };
+                if let Ok((header, slice_id)) = parsed {
+                    let is_idr = nal_type == NalUnitType::IdrSlice;
                     let sps = pps_map
                         .get(&header.pic_parameter_set_id)
                         .and_then(|pps| sps_map.get(&pps.seq_parameter_set_id));
@@ -244,13 +280,36 @@ pub fn parse_avc(data: &[u8]) -> Result<AvcStream> {
                         &mut poc_state,
                         &mut current_picture,
                     );
-
+                    if first_in_picture {
+                        access_unit_partitions_a.clear();
+                    }
+                    if slice_id.is_some() {
+                        access_unit_partitions_a.push(slices.len());
+                    }
                     slices.push(ParsedSlice {
                         nal_index,
-                        header: header.clone(),
-                        poc,
                         frame_num: header.frame_num,
+                        header,
+                        poc,
                         first_in_picture,
+                        slice_id,
+                    });
+                }
+            }
+            NalUnitType::SliceDataB | NalUnitType::SliceDataC => {
+                if let Ok(slice_id) = slice::parse_partition_slice_id(&nal.payload) {
+                    let partition_a = find_partition_a(
+                        &nal.payload,
+                        slice_id,
+                        &access_unit_partitions_a,
+                        &slices,
+                        &sps_map,
+                        &pps_map,
+                    );
+                    partitions.push(ParsedPartition {
+                        nal_index,
+                        slice_id,
+                        partition_a,
                     });
                 }
             }
@@ -264,6 +323,34 @@ pub fn parse_avc(data: &[u8]) -> Result<AvcStream> {
         pps_map,
         slices,
         sei_messages,
+        partitions,
+    })
+}
+
+/// The partition A of a partition B or C with `slice_id` among the partitions A of the access
+/// unit (`candidates`, indices in `slices`), latest first: the one whose slice_id,
+/// colour_plane_id and redundant_pic_cnt the partition repeats, its header read with that
+/// partition A's parameter sets (7.3.2.9.2: colour_plane_id and redundant_pic_cnt are present
+/// by the SPS and PPS flags).
+fn find_partition_a(
+    payload: &[u8],
+    slice_id: u32,
+    candidates: &[usize],
+    slices: &[ParsedSlice],
+    sps_map: &HashMap<u8, Sps>,
+    pps_map: &HashMap<u8, Pps>,
+) -> Option<(usize, PartitionHeader)> {
+    candidates.iter().rev().find_map(|&index| {
+        let a = &slices[index];
+        if a.slice_id != Some(slice_id) {
+            return None;
+        }
+        let pps = pps_map.get(&a.header.pic_parameter_set_id)?;
+        let sps = sps_map.get(&pps.seq_parameter_set_id)?;
+        let header = slice::parse_partition_bc_header(payload, sps, pps).ok()?;
+        (header.colour_plane_id == a.header.colour_plane_id
+            && header.redundant_pic_cnt == a.header.redundant_pic_cnt)
+            .then_some((index, header))
     })
 }
 
@@ -369,7 +456,7 @@ pub fn parse_avc_quick(data: &[u8]) -> Result<AvcQuickInfo> {
                 info.idr_count += 1;
                 info.frame_count += 1;
             }
-            NalUnitType::NonIdrSlice => {
+            NalUnitType::NonIdrSlice | NalUnitType::SliceDataA => {
                 info.frame_count += 1;
             }
             _ => {}

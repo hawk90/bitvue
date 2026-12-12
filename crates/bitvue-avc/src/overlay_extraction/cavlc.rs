@@ -24,7 +24,10 @@ pub(super) static CBP_INTER: [u8; 48] = [
 /// elements, so the advance is exact.  CBP≠0 requires reading coeff_token VLC
 /// tables (H.264 Table 9-5) and level/zero/run-before VLCs — full CAVLC
 /// residual skip is deferred (returns false so caller falls back to scaffold).
-pub(super) fn try_skip_cavlc_residuals(reader: &mut BitReader) -> bool {
+///
+/// `residual_in_nal` is false in a slice data partition A: coded_block_pattern and mb_qp_delta
+/// are in it, the residual blocks are in partitions B and C (7.3.2.9.1, category 3 and 4).
+pub(super) fn try_skip_cavlc_residuals(reader: &mut BitReader, residual_in_nal: bool) -> bool {
     // coded_block_pattern: exp-Golomb (UE) coded
     let cbp_idx = match reader.read_ue() {
         Ok(v) => v,
@@ -46,6 +49,9 @@ pub(super) fn try_skip_cavlc_residuals(reader: &mut BitReader) -> bool {
     // mb_qp_delta is present whenever CBP != 0 (SE coded)
     if reader.read_se().is_err() {
         return false;
+    }
+    if !residual_in_nal {
+        return true;
     }
 
     // Attempt to skip each coded luma 4×4 block
