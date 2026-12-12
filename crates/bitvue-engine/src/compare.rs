@@ -140,11 +140,14 @@ impl CompareWorkspace {
 
     /// Get aligned frame for stream A index
     ///
-    /// Takes manual offset into account.
+    /// Takes manual offset into account: the partner is the alignment pair of A frame
+    /// `stream_a_idx + manual_offset`, computed exactly (no truncation, no overflow). When that
+    /// index falls before the first frame (negative) or past the last aligned frame, the A frame
+    /// has no partner (`None`) -- it is not clamped onto frame 0.
     /// Returns (stream_b_idx, confidence_level)
     pub fn get_aligned_frame(&self, stream_a_idx: usize) -> Option<(usize, AlignmentQuality)> {
-        // Apply manual offset
-        let adjusted_a_idx = (stream_a_idx as i32 + self.manual_offset).max(0) as usize;
+        // Apply manual offset; `None` when the shifted index is negative or exceeds `usize`.
+        let adjusted_a_idx = stream_a_idx.checked_add_signed(self.manual_offset as isize)?;
 
         // Look up alignment
         if let Some(pair) = self.alignment.get_pair_for_a(adjusted_a_idx) {
