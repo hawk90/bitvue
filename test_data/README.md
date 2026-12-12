@@ -77,6 +77,7 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `hevc_x265_hrd_vui_64x64.hevc` | x265 4.3, 64x64, 3 frames of `testsrc2`, `--hrd` with VBV, `--temporal-layers 2` and every VUI part x265 writes (SAR, overscan, full range, BT.709, chroma location, default display window), then FFmpeg `hevc_metadata` for vui_poc_proportional_to_timing_flag: hrd_parameters() with NAL HRD for two sub-layers (#924; `x265_clip_oracle_test.rs`) | commands below |
 | `hevc_x265_sps_ext_64x64.hevc` | `hevc_x265_hrd_vui_64x64.hevc` with every SPS tail rewritten by `scripts/hevc_sps_vui_tail.py`: bitstream_restriction(), sps_range_extension(), sps_multilayer_extension(), sps_scc_extension() with palette predictor initializers, sps_extension_4bits 0b1010 and extension data. Header-syntax oracle only: the range / SCC flags change how the slice data would decode (#924; `x265_clip_oracle_test.rs`) | commands below |
 | `hevc_x265_vps_hrd_64x64.hevc` | `hevc_x265_hrd_vui_64x64.hevc` with the VPS tail rewritten by `scripts/hevc_vps_hrd.py`: 4 layer sets, timing info and 4 hrd_parameters() (sub-picture NAL + VCL HRD with 2 CPBs, NAL only with 32 CPBs, neither, cprms_present_flag 0), then vps_extension_flag. Header-syntax oracle against FFmpeg `trace_headers` (#932; `bitvue-hevc` `vps_hrd_test.rs`) | commands below |
+| `hevc_synthetic_scc_headers.hevc` | Not encoded: VPS, SPS, PPS and three slice NAL units (I, P, B) written bit by bit by `bitvue-hevc` `scc_slice_header_test.rs` (64x64 4:4:4, SCC profile): sps_scc_extension() with sps_curr_pic_ref_enabled_flag and motion_vector_resolution_control_idc 2, pps_scc_extension() with ACT offsets and palette predictor initializers after a pps_range_extension(), slice headers with use_integer_mv_flag, slice_act_*_qp_offset at the PpsActQpOffset + offset limits, list_entry_l0 with the current picture in NumPicTotalCurr. 4 bytes of filler as slice data: header-syntax oracle against FFmpeg `trace_headers` only (#933) | commands below |
 | `hevc_x265_skip_wpp_sao_64x64.hevc` | 8 identical frames, CTU 16, 2 slices, WPP, SAO, P/B. Every P/B CTU is skip (x265 CSV 100 % skip); slice data offsets checked against FFmpeg trace_headers (#923; `ctu_scan_test.rs`) | commands below |
 | `hevc_x265_skip_corner_lossless_64x64.hevc` | Static picture with a 6x6 box moving only inside the last 16x16 CTU, lossless (cu_transquant_bypass), no WPP. CTUs 0..14 of each P frame are skip by construction (#923; `ctu_scan_test.rs`) | commands below |
 | `av1_aomenc_33x1_420.ivf`, `_422.ivf`, `_444.ivf` and the same three for `1x17` and `1x1` | aomenc 3.15.3, one frame of `testsrc2` scaled to one pixel tall, wide or both, per chroma layout (profile 0, 2, 1): chroma plane sizes that coincide with another layout's (33x1 4:2:0 is 4:2:2's size, 1x17 4:2:2 is 4:4:4's), so the label must be dav1d's `pixel_layout` (#842; `bitvue-decode/tests/odd_dimensions_test.rs`) | commands below |
@@ -358,6 +359,16 @@ clip's HRD 3 follows one with neither NAL nor VCL HRD so both readings agree.
 
 ```bash
 python3 scripts/hevc_vps_hrd.py hevc_x265_hrd_vui_64x64.hevc hevc_x265_vps_hrd_64x64.hevc 193
+```
+
+`hevc_synthetic_scc_headers.hevc` (#933). SHA-256 `4fcbcf881f0b13053e592e53f0bf8237d05bb3015beef2266598278f7601bbf4`.
+x265 4.3 has no SCC encoder, so the stream comes from the test's own bit writer; the test asserts the file equals
+what the builder writes. Expected values are `ffmpeg -i hevc_synthetic_scc_headers.hevc -c copy -bsf:v trace_headers
+-f null -` output.
+
+```bash
+BITVUE_WRITE_SCC_HEADERS=$PWD/test_data/hevc_synthetic_scc_headers.hevc \
+  cargo test -p bitvue-hevc --test scc_slice_header_test synthetic_scc_stream_matches_ffmpeg
 ```
 
 `hevc_x265_skip_wpp_sao_64x64.hevc`, `hevc_x265_skip_corner_lossless_64x64.hevc` (FFmpeg 9.1, x265 4.3; #923). SHA-256:

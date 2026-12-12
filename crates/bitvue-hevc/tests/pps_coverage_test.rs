@@ -64,6 +64,7 @@ fn test_pps_create_minimal() {
         pps_3d_extension_flag: false,
         pps_scc_extension_flag: false,
         chroma_qp_offset_list_enabled_flag: false,
+        scc: None,
     };
 
     assert_eq!(pps.pps_pic_parameter_set_id, 0);
@@ -372,6 +373,7 @@ fn test_pps_extensions() {
         pps_3d_extension_flag: true,
         pps_scc_extension_flag: true,
         chroma_qp_offset_list_enabled_flag: false,
+        scc: None,
         ..Pps::default()
     };
     assert!(pps.slice_segment_header_extension_present_flag);

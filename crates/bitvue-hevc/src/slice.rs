@@ -150,7 +150,8 @@ pub struct SliceHeader {
     pub pred_weight_table: Option<PredWeightTable>,
     /// Five minus max num merge cand.
     pub five_minus_max_num_merge_cand: u8,
-    /// Use integer MV flag.
+    /// use_integer_mv_flag: read when motion_vector_resolution_control_idc is 2, else inferred
+    /// equal to it (7.4.7.1).
     pub use_integer_mv_flag: bool,
     /// Slice QP delta.
     pub slice_qp_delta: i8,
@@ -158,6 +159,16 @@ pub struct SliceHeader {
     pub slice_cb_qp_offset: i8,
     /// Slice CR QP offset.
     pub slice_cr_qp_offset: i8,
+    /// slice_act_y_qp_offset (pps_slice_act_qp_offsets_present_flag); PpsActQpOffsetY plus it is
+    /// in -12..=12. 0 when absent.
+    #[serde(default)]
+    pub slice_act_y_qp_offset: i8,
+    /// slice_act_cb_qp_offset, like slice_act_y_qp_offset.
+    #[serde(default)]
+    pub slice_act_cb_qp_offset: i8,
+    /// slice_act_cr_qp_offset, like slice_act_y_qp_offset.
+    #[serde(default)]
+    pub slice_act_cr_qp_offset: i8,
     /// CU chroma QP offset enabled.
     pub cu_chroma_qp_offset_enabled_flag: bool,
     /// Deblocking filter override flag.
@@ -233,6 +244,9 @@ impl Default for SliceHeader {
             slice_qp_delta: 0,
             slice_cb_qp_offset: 0,
             slice_cr_qp_offset: 0,
+            slice_act_y_qp_offset: 0,
+            slice_act_cb_qp_offset: 0,
+            slice_act_cr_qp_offset: 0,
             cu_chroma_qp_offset_enabled_flag: false,
             deblocking_filter_override_flag: false,
             slice_deblocking_filter_disabled_flag: false,
@@ -456,6 +470,14 @@ fn parse_header_fields(
 
         if !nal_type.is_idr() {
             parse_ref_pic_set_fields(reader, &mut header, sps)?;
+        }
+        // NumPicTotalCurr (7-55) counts the current picture when it can be a reference
+        if pps
+            .scc
+            .as_ref()
+            .is_some_and(|e| e.pps_curr_pic_ref_enabled_flag)
+        {
+            header.num_pic_total_curr += 1;
         }
 
         // SAO flags
@@ -719,6 +741,19 @@ fn parse_inter_fields(
     // five_minus_max_num_merge_cand: MaxNumMergeCand 1..=5
     header.five_minus_max_num_merge_cand =
         read_ue_at_most(reader, "five_minus_max_num_merge_cand", 4)? as u8;
+
+    // use_integer_mv_flag: coded when motion_vector_resolution_control_idc is 2, else equal to
+    // it (7.4.7.1)
+    let mv_resolution = sps
+        .sps_extension
+        .scc
+        .as_ref()
+        .map_or(0, |scc| scc.motion_vector_resolution_control_idc);
+    header.use_integer_mv_flag = if mv_resolution == 2 {
+        reader.read_bit()?
+    } else {
+        mv_resolution != 0
+    };
     Ok(())
 }
 
@@ -854,6 +889,22 @@ fn parse_qp_and_filter_fields(
     if pps.pps_slice_chroma_qp_offsets_present_flag {
         header.slice_cb_qp_offset = read_se_in(reader, "slice_cb_qp_offset", -12, 12)? as i8;
         header.slice_cr_qp_offset = read_se_in(reader, "slice_cr_qp_offset", -12, 12)? as i8;
+    }
+    if let Some(scc) = pps
+        .scc
+        .as_ref()
+        .filter(|e| e.pps_slice_act_qp_offsets_present_flag)
+    {
+        // PpsActQpOffsetX + slice_act_x_qp_offset: -12..=12 (7.4.7.1)
+        let mut act = |name: &str, pps_offset: i32| -> Result<i8> {
+            Ok(read_se_in(reader, name, -12 - pps_offset, 12 - pps_offset)? as i8)
+        };
+        header.slice_act_y_qp_offset =
+            act("slice_act_y_qp_offset", scc.pps_act_y_qp_offset_plus5 - 5)?;
+        header.slice_act_cb_qp_offset =
+            act("slice_act_cb_qp_offset", scc.pps_act_cb_qp_offset_plus5 - 5)?;
+        header.slice_act_cr_qp_offset =
+            act("slice_act_cr_qp_offset", scc.pps_act_cr_qp_offset_plus3 - 3)?;
     }
     if pps.chroma_qp_offset_list_enabled_flag {
         header.cu_chroma_qp_offset_enabled_flag = reader.read_bit()?;
