@@ -521,6 +521,46 @@ fn sps_full_4x4_list_has_exactly_sixteen_entries() {
 }
 
 // ---------------------------------------------------------------------------
+// #839: more_rbsp_data
+// ---------------------------------------------------------------------------
+
+#[test]
+fn pps_minimal_input_from_proptest_does_not_panic() {
+    // Shrunk proptest input: more_rbsp_data was called on a byte boundary of the last byte.
+    let _ = parse_pps(&[56, 64, 152, 131, 32, 0, 0, 0, 0, 0, 1]);
+}
+
+#[test]
+fn pps_tail_fields_read_when_past_half_of_the_payload() {
+    // 2-byte core + 2-byte tail: the reader is at absolute byte 2 with 2 bytes left, which the
+    // old absolute-vs-relative comparison took as "no more data", dropping the tail fields.
+    let lists = vec![None; 8];
+    let data = pps_rbsp(Some(&lists), true, 3);
+    assert_eq!(data.len(), 4, "{data:02x?}");
+    let pps = parse_pps(&data).unwrap();
+    assert!(pps.transform_8x8_mode_flag);
+    assert!(pps.pic_scaling_matrix_present_flag);
+    assert_eq!(pps.second_chroma_qp_index_offset, 3);
+}
+
+#[test]
+fn pps_without_tail_keeps_defaults() {
+    // Core syntax ends exactly on a byte boundary, followed by the 0x80 stop byte.
+    let data = pps_rbsp(None, false, 0);
+    assert_eq!(*data.last().unwrap(), 0x80);
+    let pps = parse_pps(&data).unwrap();
+    assert!(!pps.transform_8x8_mode_flag);
+    assert_eq!(
+        pps.second_chroma_qp_index_offset,
+        pps.chroma_qp_index_offset
+    );
+    // Same with trailing zero bytes (cabac_zero_word-like padding).
+    let mut padded = data.clone();
+    padded.extend([0, 0]);
+    assert!(!parse_pps(&padded).unwrap().transform_8x8_mode_flag);
+}
+
+// ---------------------------------------------------------------------------
 // Existing clips: the new checks must not drop any real parameter set
 // ---------------------------------------------------------------------------
 
@@ -566,8 +606,17 @@ proptest! {
             prop_assert!(sps.log2_max_frame_num_minus4 <= 12);
             prop_assert!(sps.log2_max_pic_order_cnt_lsb_minus4 <= 12);
         }
-        // parse_pps on raw bytes is left out: BitReader::more_rbsp_data has its own u8 shift
-        // overflow when the reader sits on a byte boundary (separate bug, not in this range check).
+        let _ = parse_pps(&data);
+    }
+
+    /// more_rbsp_data at every position of arbitrary bytes agrees with the stop-bit model (#839).
+    #[test]
+    fn more_rbsp_data_matches_model(data in proptest::collection::vec(any::<u8>(), 0..12), pos in 0usize..=96) {
+        let pos = pos.min(data.len() * 8);
+        let mut r = bitvue_avc::BitReader::new(&data);
+        r.skip_bits(pos).unwrap();
+        let last_one = (0..data.len() * 8).rev().find(|&i| data[i / 8] & (0x80 >> (i % 8)) != 0);
+        prop_assert_eq!(r.more_rbsp_data(), last_one.is_some_and(|i| i > pos));
     }
 
     /// Arbitrary stream bodies behind a valid start code: parse_avc (SPS -> slice -> POC) never panics.
