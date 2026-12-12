@@ -6,6 +6,14 @@ use crate::symbol::SymbolDecoder;
 use crate::tile::{FrameCodingParams, MiRect, TileContext};
 use bitvue_engine::Result;
 
+#[cfg(test)]
+thread_local! {
+    /// Puts the #866 bug back for the current thread: `force_integer_mv` no longer turns
+    /// `motion_mode` into `use_obmc`. Only for the test that shows `Provenance::Verified` does not
+    /// notice it (`oracle_test::verified_does_not_see_the_866_desync`).
+    pub(crate) static REINTRODUCE_866: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// `motion_mode` / OBMC symbols of a single-ref block. Returns whether the block is `WARPED_CAUSAL`.
 pub(super) fn read_motion_mode_info(
     decoder: &mut SymbolDecoder,
@@ -58,8 +66,11 @@ pub(super) fn read_motion_mode_info(
         // (dav1d `allow_warp`). `allow_warped_motion` is read independently of
         // `force_integer_mv`, so a screen-content frame can have both set (#866). `NumSamples`
         // is non-zero exactly when an edge neighbour uses the same single reference.
+        let integer_mv = inter_mode_flags.force_integer_mv;
+        #[cfg(test)]
+        let integer_mv = integer_mv && !REINTRODUCE_866.with(std::cell::Cell::get);
         let allow_warp = inter_mode_flags.allow_warped_motion
-            && !inter_mode_flags.force_integer_mv
+            && !integer_mv
             && !inter_mode_flags.ref_scaled[cu.ref_frames[0] as usize]
             && tile_ctx.has_matching_edge_ref(
                 x4,

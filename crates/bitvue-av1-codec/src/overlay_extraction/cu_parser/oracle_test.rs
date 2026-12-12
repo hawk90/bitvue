@@ -1,6 +1,7 @@
 //! Symbol-for-symbol comparisons against recorded dav1d traces.
 
 use super::test_support::*;
+use crate::overlay_extraction::DecodeOutcome;
 
 /// Ground truth from a dav1d 1.5.1 build with `DEBUG_BLOCK_INFO` enabled (single-threaded,
 /// decoding `test_data/av1_test.ivf`): the arithmetic decoder's `rng` right after each
@@ -270,6 +271,21 @@ fn decode_fixture_traces(count: usize) -> Vec<Vec<(u32, i32, usize)>> {
 
 /// [`decode_fixture_traces`] for any IVF.
 fn decode_traces(ivf: &[u8], count: usize) -> Vec<Vec<(u32, i32, usize)>> {
+    decode_outcomes_and_traces(ivf, count)
+        .into_iter()
+        .map(|(_, trace)| trace)
+        .collect()
+}
+
+/// `(rng, cnt, dif)` after every symbol of one frame.
+type SymbolTrace = Vec<(u32, i32, usize)>;
+
+/// One frame's dav1d oracle: symbol count and FNV-1a digest of its trace.
+type FrameOracle = (usize, u64);
+
+/// [`decode_traces`] plus each frame's [`DecodeOutcome`] (what
+/// `Provenance::Verified` is judged from).
+fn decode_outcomes_and_traces(ivf: &[u8], count: usize) -> Vec<(DecodeOutcome, SymbolTrace)> {
     let (_hdr, frames) = crate::ivf::parse_ivf_frames(ivf).unwrap();
     let seq_bytes = find_seq_header_bytes(&frames).expect("stream has a sequence header");
     let seq = crate::parse_sequence_header(
@@ -293,8 +309,13 @@ fn decode_traces(ivf: &[u8], count: usize) -> Vec<Vec<(u32, i32, usize)>> {
                 return traces;
             }
             let obu_data = [seq_bytes.as_slice(), unit.as_slice()].concat();
-            state.decode_next(&obu_data, &seq).unwrap();
-            traces.push(state.last_trace.clone());
+            let frame = state.decode_next(&obu_data, &seq).unwrap();
+            let outcome = frame
+                .decoded
+                .as_ref()
+                .map(|d| d.outcome)
+                .unwrap_or_default();
+            traces.push((outcome, state.last_trace.clone()));
         }
         // A unit without a frame (a `show_existing_frame` header) still updates the state.
         if units.is_empty() {
@@ -349,19 +370,9 @@ fn first_five_frames_decode_symbol_for_symbol_like_dav1d() {
 fn assert_clip_decodes_like_dav1d(clip: &[u8], oracle: &[(usize, u64)]) {
     let traces = decode_traces(clip, oracle.len());
     assert_eq!(traces.len(), oracle.len());
-    let matches = |trace: &[(u32, i32, usize)], &(symbols, digest): &(usize, u64)| {
-        let mut hash = 0xcbf2_9ce4_8422_2325u64;
-        for (rng, cnt, dif) in trace {
-            for byte in format!("{rng} {cnt} {dif}\n").bytes() {
-                hash ^= u64::from(byte);
-                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-            }
-        }
-        trace.len() == symbols && hash == digest
-    };
     for (frame, (trace, expected)) in traces.iter().zip(oracle).enumerate() {
         assert!(
-            matches(trace, expected),
+            trace_matches(trace, expected),
             "frame {frame} diverges from dav1d ({} symbols, expected {})",
             trace.len(),
             expected.0
@@ -1697,4 +1708,134 @@ fn monochrome_clips_decode_symbol_for_symbol_like_dav1d() {
             (4_593, 0xe64d_d9c4_7c4a_c1d9),
         ],
     );
+}
+
+/// The other coding-tool clips of `tests/tool_fixtures.rs` (#871): every frame of each, hidden ones
+/// included, decodes symbol for symbol like dav1d. That test only knows `Provenance::Verified`,
+/// which a desynchronised decode of a small tile can still reach; this pins the frames it lists
+/// to the reference decoder.
+#[test]
+fn the_tool_fixture_clips_decode_symbol_for_symbol_like_dav1d() {
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_segmentation_palette.ivf"),
+        &[
+            (19_230, 0xd9cf_ad6a_ee71_b2c6),
+            (9_110, 0xd4ce_2f98_857c_fc3a),
+            (4_505, 0x7eb0_3763_60c1_50b1),
+            (3_593, 0x0c89_05d5_cf0d_8743),
+            (3_630, 0xd1bc_e163_5f0b_f9f9),
+            (3_839, 0xccf0_4e6e_0ca0_da63),
+            (3_359, 0x12b5_6297_590d_30e1),
+            (3_548, 0xaf02_00af_a435_e52c),
+        ],
+    );
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_svtav1_intrabc_allowed.ivf"),
+        &[
+            (2_157, 0x40f1_af4b_f92e_fbb6),
+            (47, 0x28b1_507f_4ee6_fdb1),
+            (51, 0x4723_225f_7d64_5e74),
+        ],
+    );
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_intrabc_glyphs.ivf"),
+        &[
+            (23_917, 0x8866_116a_683d_98b0),
+            (23_917, 0x8866_116a_683d_98b0),
+        ],
+    );
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_lossless_testsrc2.ivf"),
+        &[
+            (22_144, 0xdaa4_f77c_ec0e_089a),
+            (38_207, 0xe9f7_23dd_6149_8d97),
+            (33_996, 0x5757_2c05_55c1_17b6),
+        ],
+    );
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_decoder_model.ivf"),
+        &[
+            (17_200, 0x0b87_147c_7e13_be7a),
+            (3_959, 0x6e6e_1bee_3bb9_ed82),
+            (3_173, 0x1e6b_99e3_0a29_897f),
+        ],
+    );
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_delta_lf.ivf"),
+        &[
+            (16_683, 0xb9f0_b3d1_1590_f964),
+            (9_349, 0x3ac5_8ac5_f442_6005),
+            (4_853, 0x7d15_1c5a_9f17_86ef),
+            (4_105, 0xd793_1566_1f45_4385),
+            (4_142, 0x39ba_c4ce_45df_dd57),
+            (53, 0xee38_1f86_3672_aa08),
+            (6_014, 0xf868_c9fd_a8a4_e928),
+        ],
+    );
+}
+
+/// Whether `trace` is `oracle`'s symbol count and FNV-1a digest of `"{rng} {cnt} {dif}\n"` lines.
+fn trace_matches(trace: &[(u32, i32, usize)], &(symbols, digest): &(usize, u64)) -> bool {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for (rng, cnt, dif) in trace {
+        for byte in format!("{rng} {cnt} {dif}\n").bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    trace.len() == symbols && hash == digest
+}
+
+/// `Provenance::Verified` (every superblock decoded, every tile's padding where spec 8.2.4 puts
+/// it) cannot tell the #866 desync apart from the right decode (#871). With the bug put back,
+/// these inter frames read the 3-symbol `motion_mode` where dav1d reads the `use_obmc` boolean.
+/// Both decode to SIMPLE with the same renormalisation shift, so on these 2-3 byte tiles the same
+/// bits are consumed and the tile still ends where it must: every frame stays `Verified` while its
+/// decoder state no longer matches dav1d's. Only the symbol-for-symbol comparison catches it.
+#[test]
+fn verified_does_not_see_the_866_desync() {
+    use crate::tile::coding_unit::motion_mode::REINTRODUCE_866;
+    // (clip, dav1d oracle per frame, frames the bug desynchronises)
+    let clips: [(&[u8], &[FrameOracle], &[usize]); 2] = [
+        (
+            include_bytes!("../../../../../test_data/av1_aomenc_skipmode_palette.ivf"),
+            &[
+                (2_713, 0x9d12_07b0_cdbc_e12c),
+                (39, 0x906b_24d6_3a8f_bf00),
+                (39, 0xbeb8_6a28_0af6_7561),
+                (39, 0xe749_519c_5909_72d4),
+                (8, 0x9cb0_d6e8_5800_4725),
+                (39, 0x515a_f397_7c21_9905),
+                (39, 0x6cc1_820b_4695_be52),
+                (39, 0xea57_66bf_5813_f02d),
+            ],
+            &[1, 2, 3, 5, 6, 7],
+        ),
+        (
+            include_bytes!("../../../../../test_data/av1_aomenc_lossless_tiled.ivf"),
+            &[
+                (4_126, 0xca96_255a_9c6a_3de4),
+                (39, 0x906b_24d6_3a8f_bf00),
+                (39, 0x906b_24d6_3a8f_bf00),
+            ],
+            &[1, 2],
+        ),
+    ];
+    REINTRODUCE_866.with(|on| on.set(true));
+    let decoded: Vec<_> = clips
+        .iter()
+        .map(|(clip, oracle, _)| decode_outcomes_and_traces(clip, oracle.len()))
+        .collect();
+    REINTRODUCE_866.with(|on| on.set(false));
+    for ((_, oracle, desynced), frames) in clips.iter().zip(&decoded) {
+        assert_eq!(frames.len(), oracle.len());
+        for (i, ((outcome, trace), expected)) in frames.iter().zip(oracle.iter()).enumerate() {
+            assert!(outcome.is_verified(), "frame {i}: {outcome:?}");
+            assert_eq!(
+                !trace_matches(trace, expected),
+                desynced.contains(&i),
+                "frame {i}: diverges from dav1d exactly on the frames #866 affects"
+            );
+        }
+    }
 }
