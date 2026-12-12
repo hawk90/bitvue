@@ -87,20 +87,7 @@ pub struct YuvFileParams {
 impl YuvFileParams {
     /// Calculate frame size in bytes
     pub fn frame_size_bytes(&self) -> usize {
-        let width = self.width as usize;
-        let height = self.height as usize;
-        let bytes_per_sample = self.bit_depth.bytes_per_sample();
-
-        let y_size = width * height * bytes_per_sample;
-
-        let uv_size = match self.chroma_subsampling {
-            ChromaSubsampling::Yuv420 => (width / 2) * (height / 2) * bytes_per_sample,
-            ChromaSubsampling::Yuv422 => (width / 2) * height * bytes_per_sample,
-            ChromaSubsampling::Yuv444 => width * height * bytes_per_sample,
-            ChromaSubsampling::Mono => 0,
-        };
-
-        y_size + 2 * uv_size
+        self.y_plane_size() + 2 * self.uv_plane_size()
     }
 
     /// Calculate Y plane size in bytes
@@ -110,15 +97,24 @@ impl YuvFileParams {
 
     /// Calculate UV plane size in bytes
     pub fn uv_plane_size(&self) -> usize {
-        let width = self.width as usize;
-        let height = self.height as usize;
-        let bytes_per_sample = self.bit_depth.bytes_per_sample();
+        let (w, h) = self.chroma_plane_dims();
+        w * h * self.bit_depth.bytes_per_sample()
+    }
 
+    /// Width and height of each chroma plane, rounded up on a subsampled axis as FFmpeg and
+    /// Y4M lay them out (#757); `(0, 0)` without chroma.
+    pub fn chroma_plane_dims(&self) -> (usize, usize) {
+        self.chroma_format()
+            .plane_dims(self.width as usize, self.height as usize)
+    }
+
+    fn chroma_format(&self) -> crate::decoder::ChromaFormat {
+        use crate::decoder::ChromaFormat;
         match self.chroma_subsampling {
-            ChromaSubsampling::Yuv420 => (width / 2) * (height / 2) * bytes_per_sample,
-            ChromaSubsampling::Yuv422 => (width / 2) * height * bytes_per_sample,
-            ChromaSubsampling::Yuv444 => width * height * bytes_per_sample,
-            ChromaSubsampling::Mono => 0,
+            ChromaSubsampling::Yuv420 => ChromaFormat::Yuv420,
+            ChromaSubsampling::Yuv422 => ChromaFormat::Yuv422,
+            ChromaSubsampling::Yuv444 => ChromaFormat::Yuv444,
+            ChromaSubsampling::Mono => ChromaFormat::Monochrome,
         }
     }
 }
@@ -359,21 +355,9 @@ impl YuvLoader {
             y_plane: y_plane.into_boxed_slice().into(),
             y_stride: self.params.width as usize,
             u_plane: u_plane.map(|v| v.into_boxed_slice().into()),
-            u_stride: match self.params.chroma_subsampling {
-                ChromaSubsampling::Yuv420 | ChromaSubsampling::Yuv422 => {
-                    (self.params.width / 2) as usize
-                }
-                ChromaSubsampling::Yuv444 => self.params.width as usize,
-                ChromaSubsampling::Mono => 0,
-            },
+            u_stride: self.params.chroma_plane_dims().0,
             v_plane: v_plane.map(|v| v.into_boxed_slice().into()),
-            v_stride: match self.params.chroma_subsampling {
-                ChromaSubsampling::Yuv420 | ChromaSubsampling::Yuv422 => {
-                    (self.params.width / 2) as usize
-                }
-                ChromaSubsampling::Yuv444 => self.params.width as usize,
-                ChromaSubsampling::Mono => 0,
-            },
+            v_stride: self.params.chroma_plane_dims().0,
             timestamp: self.current_frame as i64,
             frame_type: None, // a raw YUV file carries no frame type
             qp_avg: None,

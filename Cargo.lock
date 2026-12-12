@@ -406,6 +406,7 @@ dependencies = [
  "ffmpeg-next",
  "image",
  "pkg-config",
+ "proptest",
  "rayon",
  "tempfile",
  "thiserror",

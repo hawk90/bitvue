@@ -76,7 +76,7 @@ impl YuvConversionStrategy for NeonStrategy {
     ) -> ConversionResult<()> {
         // Validate inputs - YUV422 has half horizontal chroma resolution
         let y_expected = width * height;
-        let uv_expected = (width / 2) * height;
+        let uv_expected = width.div_ceil(2) * height;
         let rgb_expected = width * height * 3;
 
         if y_plane.len() < y_expected {
@@ -207,7 +207,7 @@ unsafe fn yuv420_to_rgb_neon_impl(
     height: usize,
     rgb: &mut [u8],
 ) {
-    let uv_width = width / 2;
+    let uv_width = width.div_ceil(2); // an odd last column has its own chroma sample (#757)
 
     // Coefficients for BT.601 color space (fixed-point arithmetic with /128)
     // R = Y + 181/128 * V
@@ -377,7 +377,7 @@ unsafe fn yuv422_to_rgb_neon_impl(
     height: usize,
     rgb: &mut [u8],
 ) {
-    let uv_width = width / 2;
+    let uv_width = width.div_ceil(2); // an odd last column has its own chroma sample (#757)
 
     // Coefficients for BT.601 color space (fixed-point arithmetic with /128)
     let v_coeff: int16x8_t = vdupq_n_s16(181);
@@ -700,7 +700,7 @@ unsafe fn yuv420_to_rgb_neon_impl_nbit(
     rgb: &mut [u8],
     shift: i32,
 ) {
-    let uv_width = width / 2;
+    let uv_width = width.div_ceil(2); // an odd last column has its own chroma sample (#757)
 
     // Coefficients for BT.601 color space (fixed-point arithmetic with /128)
     let _v_coeff: int16x8_t = vdupq_n_s16(181);
@@ -821,7 +821,7 @@ unsafe fn yuv422_to_rgb_neon_impl_nbit(
     rgb: &mut [u8],
     shift: i32,
 ) {
-    let uv_width = width / 2;
+    let uv_width = width.div_ceil(2); // an odd last column has its own chroma sample (#757)
 
     for y in 0..height {
         let y_row_start = y * width;

@@ -87,6 +87,19 @@ pub enum ChromaFormat {
 }
 
 impl ChromaFormat {
+    /// Width and height of each chroma plane of a `width` x `height` picture; `(0, 0)` for
+    /// monochrome. A subsampled axis rounds up, so the last chroma column and row cover an odd
+    /// last luma column and row: AV1's `(w + ss_x) >> ss_x`, dav1d's, FFmpeg's and Y4M's
+    /// layout (#757).
+    pub fn plane_dims(self, width: usize, height: usize) -> (usize, usize) {
+        match self {
+            Self::Yuv420 => (width.div_ceil(2), height.div_ceil(2)),
+            Self::Yuv422 => (width.div_ceil(2), height),
+            Self::Yuv444 => (width, height),
+            Self::Monochrome => (0, 0),
+        }
+    }
+
     /// Detect chroma format from plane dimensions
     pub fn from_frame_data(
         width: u32,
@@ -107,16 +120,14 @@ impl ChromaFormat {
                 if uv_size == y_size {
                     Self::Yuv444
                 } else {
-                    // Use checked arithmetic to prevent overflow on large dimensions
-                    // For 4:2:2: UV plane is (width/2) * height * bytes_per_sample
-                    // For 4:2:0: UV plane is (width/2) * (height/2) * bytes_per_sample
-                    let expected_422 = (width / 2)
-                        .checked_mul(height)
-                        .and_then(|v| v.checked_mul(bytes_per_sample));
-
-                    let expected_420 = (width / 2)
-                        .checked_mul(height / 2)
-                        .and_then(|v| v.checked_mul(bytes_per_sample));
+                    // Checked arithmetic: no overflow on large dimensions.
+                    let expected = |format: Self| {
+                        let (w, h) = format.plane_dims(width, height);
+                        w.checked_mul(h)
+                            .and_then(|v| v.checked_mul(bytes_per_sample))
+                    };
+                    let expected_422 = expected(Self::Yuv422);
+                    let expected_420 = expected(Self::Yuv420);
 
                     if let Some(expected) = expected_422 {
                         if uv_size == expected {
@@ -484,16 +495,13 @@ impl Av1Decoder {
             Option<Vec<u8>>,
             usize,
         ) = if picture.pixel_layout() != dav1d::PixelLayout::I400 {
-            let chroma_width = match picture.pixel_layout() {
-                dav1d::PixelLayout::I420 | dav1d::PixelLayout::I422 => width as usize / 2,
-                dav1d::PixelLayout::I444 => width as usize,
-                dav1d::PixelLayout::I400 => 0,
+            let layout = match picture.pixel_layout() {
+                dav1d::PixelLayout::I420 => ChromaFormat::Yuv420,
+                dav1d::PixelLayout::I422 => ChromaFormat::Yuv422,
+                dav1d::PixelLayout::I444 => ChromaFormat::Yuv444,
+                dav1d::PixelLayout::I400 => ChromaFormat::Monochrome,
             };
-            let chroma_height = match picture.pixel_layout() {
-                dav1d::PixelLayout::I420 => height as usize / 2,
-                dav1d::PixelLayout::I422 | dav1d::PixelLayout::I444 => height as usize,
-                dav1d::PixelLayout::I400 => 0,
-            };
+            let (chroma_width, chroma_height) = layout.plane_dims(width as usize, height as usize);
 
             // Extract U plane references
             let u_plane_ref = picture.plane(PlanarImageComponent::U);
@@ -1097,18 +1105,14 @@ pub fn validate_frame(frame: &DecodedFrame) -> Result<()> {
     // Validate U/V planes if present
     if let (Some(u_plane), Some(v_plane)) = (&frame.u_plane, &frame.v_plane) {
         // Check common chroma subsampling formats with overflow protection
-        let size_420 = (frame.width as usize / 2)
-            .checked_mul(frame.height as usize / 2)
-            .and_then(|v| v.checked_mul(bytes_per_sample))
-            .ok_or_else(|| {
-                DecodeError::Decode("YUV 4:2:0 size calculation overflow".to_string())
-            })?;
-        let size_422 = (frame.width as usize / 2)
-            .checked_mul(frame.height as usize)
-            .and_then(|v| v.checked_mul(bytes_per_sample))
-            .ok_or_else(|| {
-                DecodeError::Decode("YUV 4:2:2 size calculation overflow".to_string())
-            })?;
+        let chroma_size = |format: ChromaFormat, name: &str| {
+            let (w, h) = format.plane_dims(frame.width as usize, frame.height as usize);
+            w.checked_mul(h)
+                .and_then(|v| v.checked_mul(bytes_per_sample))
+                .ok_or_else(|| DecodeError::Decode(format!("YUV {name} size calculation overflow")))
+        };
+        let size_420 = chroma_size(ChromaFormat::Yuv420, "4:2:0")?;
+        let size_422 = chroma_size(ChromaFormat::Yuv422, "4:2:2")?;
         let size_444 = (frame.width as usize)
             .checked_mul(frame.height as usize)
             .and_then(|v| v.checked_mul(bytes_per_sample))

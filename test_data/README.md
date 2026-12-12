@@ -53,6 +53,7 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `av1_fuzz_dav1d_frame_thread_hang.ivf` | 16 KB IVF of corrupt frames from an `av1_decode` fuzz timeout (unminimized). With dav1d frame threading on, repeated decodes of it hang in `dav1d_get_picture`; `Av1Decoder` sets `max_frame_delay = 1` (`crates/bitvue-decode/tests/fuzz_regression_test.rs`) | produced by the fuzzer: `cargo +nightly fuzz run -s none av1_decode` (timeout artifact) |
 | `av1_aomenc_194x72.ivf` | aomenc 3.15.2, 194x72, 11 frames (10 shown + 1 hidden) of `testsrc2`: a width that is not a multiple of 8 (`oracle_test.rs`) | commands below |
 | `av1_aomenc_114x136_palette.ivf` | aomenc 3.15.2, 114x136, 2 frames of `testsrc2`, palette on and most other tools off: blocks reaching past the right edge (`oracle_test.rs`) | commands below |
+| `av1_aomenc_33x17_420.ivf`, `_422.ivf`, `_444.ivf`, `_420_10bit.ivf` | aomenc, 33x17 (odd width and height), 3 frames of `testsrc2` scaled down, one per chroma layout (profile 0, 2, 1) and a 10-bit 4:2:0: chroma planes rounded up to 17x9 / 17x17 (#757; `bitvue-decode/tests/odd_dimensions_test.rs`, sidecar `decode_bridge`, CLI `decode_golden.rs`) | commands below |
 | `av1_aomenc_segmentation_palette.ivf` | aomenc, 128x128, 8 frames of `testsrc2`, `--aq-mode=1`: segmentation on every frame (78 key-frame blocks outside segment 0) and 63 palette blocks on the key frame (`tests/tool_fixtures.rs`) | commands below |
 | `av1_aomenc_skipmode_palette.ivf` | aomenc, 128x128, 8 frames of a 4x4 tiling of a 32x32 `testsrc2` crop, `--tune-content=screen`: 8 palette blocks on the key frame, `skip_mode_present` on frame 4 with 4 skip-mode blocks (`tests/tool_fixtures.rs`) | commands below |
 | `av1_svtav1_intrabc_allowed.ivf` | SVT-AV1 4.2.0, 128x128, 3 frames of the same tiling, `--scm 1 --enable-intrabc 1`: the key frame sets `allow_intrabc` (no block uses it; the copy itself is covered by `av1_aomenc_intrabc_glyphs.ivf`) (`tests/tool_fixtures.rs`) | commands below |
@@ -109,6 +110,19 @@ aomenc src.y4m --ivf -o av1_aomenc_filmgrain_luma.ivf --limit=10 --cpu-used=6 --
 ```bash
 ffmpeg -y -f lavfi -i "testsrc2=size=194x72:rate=30:duration=1" -pix_fmt yuv420p -f yuv4mpegpipe src.y4m
 aomenc src.y4m --ivf -o av1_aomenc_194x72.ivf --limit=10 --cpu-used=6 --end-usage=q --cq-level=30
+```
+
+`av1_aomenc_33x17_*.ivf` (FFmpeg 9.1, aomenc 3.15.3; `testsrc2` only renders even sizes, hence the `scale`). The tests
+compare the decoded planes with the FNV-1a 64 of `dav1d -i <clip> -o out.yuv` (dav1d 1.5.5):
+`420` `0xe4a04bfb2e16678f`, `422` `0x87fda2e739497663`, `444` `0x2920548bfafa2781`, `420_10bit` `0x36b260b7942e84e2`.
+
+```bash
+enc() { # <pix_fmt> <profile> <bit depth> <suffix>
+  ffmpeg -y -f lavfi -i "testsrc2=s=64x32:r=30:d=0.1,scale=33:17" -pix_fmt "$1" -strict -1 -f yuv4mpegpipe src.y4m
+  aomenc -q --cpu-used=8 --profile=$2 --bit-depth=$3 --input-bit-depth=$3 --limit=3 --lag-in-frames=0 \
+    --end-usage=q --cq-level=30 --ivf -o "av1_aomenc_33x17_$4.ivf" src.y4m
+}
+enc yuv420p 0 8 420; enc yuv422p 2 8 422; enc yuv444p 1 8 444; enc yuv420p10le 0 10 420_10bit
 ```
 
 `av1_aomenc_114x136_palette.ivf`:

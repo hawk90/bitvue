@@ -160,7 +160,7 @@ FUTURE IMPLEMENTATION PLAN:
                    if (x >= width || y >= height) return;
 
                    uint y_idx = y * width + x;
-                   uint uv_idx = (y / 2) * (width / 2) + (x / 2);
+                   uint uv_idx = (y / 2) * ((width + 1) / 2) + (x / 2);
 
                    float Y = y_plane[y_idx];
                    float U = u_plane[uv_idx] - {YUV_CHROMA_OFFSET};

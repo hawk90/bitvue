@@ -45,7 +45,8 @@ impl YuvConversionStrategy for ScalarStrategy {
 
         // Process in 2x2 blocks for better cache locality and reduced UV lookups
         // YUV420 has 1 UV sample per 2x2 Y samples
-        let uv_width = width / 2;
+        // rounded up: an odd last column has its own chroma sample (#757)
+        let uv_width = width.div_ceil(2);
 
         for block_y in (0..height).step_by(2) {
             for block_x in (0..width).step_by(2) {
@@ -96,7 +97,7 @@ impl YuvConversionStrategy for ScalarStrategy {
     ) -> ConversionResult<()> {
         // Validate inputs - YUV422 has half horizontal chroma resolution
         let y_expected = width * height;
-        let uv_expected = (width / 2) * height;
+        let uv_expected = width.div_ceil(2) * height;
         let rgb_expected = width * height * 3;
 
         if y_plane.len() < y_expected {
@@ -135,7 +136,7 @@ impl YuvConversionStrategy for ScalarStrategy {
         for y in 0..height {
             for x in 0..width {
                 let y_idx = y * width + x;
-                let uv_idx = y * (width / 2) + (x / 2);
+                let uv_idx = y * width.div_ceil(2) + (x / 2);
 
                 let y_val = read_sample(y_plane, y_idx, bit_depth);
                 let u_val = read_sample(u_plane, uv_idx, bit_depth);

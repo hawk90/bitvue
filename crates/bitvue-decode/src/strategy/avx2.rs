@@ -29,8 +29,8 @@ impl Subsampling {
     #[inline]
     fn chroma_index(self, x: usize, y: usize, width: usize) -> usize {
         match self {
-            Self::Yuv420 => (y / 2) * (width / 2) + x / 2,
-            Self::Yuv422 => y * (width / 2) + x / 2,
+            Self::Yuv420 => (y / 2) * width.div_ceil(2) + x / 2,
+            Self::Yuv422 => y * width.div_ceil(2) + x / 2,
             Self::Yuv444 => y * width + x,
         }
     }
@@ -38,8 +38,8 @@ impl Subsampling {
     /// Chroma samples the scalar code requires for a `width` x `height` picture.
     fn chroma_len(self, width: usize, height: usize) -> Option<usize> {
         match self {
-            Self::Yuv420 => (width / 2).checked_mul(height / 2),
-            Self::Yuv422 => (width / 2).checked_mul(height),
+            Self::Yuv420 => width.div_ceil(2).checked_mul(height.div_ceil(2)),
+            Self::Yuv422 => width.div_ceil(2).checked_mul(height),
             Self::Yuv444 => width.checked_mul(height),
         }
     }
@@ -379,8 +379,8 @@ mod tests {
                     let bytes = if depth > 8 { 2 } else { 1 };
                     for layout in 0..3 {
                         let chroma = match layout {
-                            0 => (width / 2) * (height / 2),
-                            1 => (width / 2) * height,
+                            0 => width.div_ceil(2) * height.div_ceil(2),
+                            1 => width.div_ceil(2) * height,
                             _ => width * height,
                         };
                         let y = noise(&mut seed, width * height * bytes);
@@ -416,8 +416,8 @@ mod tests {
         for width in [8usize, 16, 17, 40] {
             let height = 3;
             let y = noise(&mut seed, width * height);
-            let u = noise(&mut seed, (width / 2) * (height / 2));
-            let v = noise(&mut seed, (width / 2) * (height / 2));
+            let u = noise(&mut seed, width.div_ceil(2) * height.div_ceil(2));
+            let v = noise(&mut seed, width.div_ceil(2) * height.div_ceil(2));
             let mut want = vec![0u8; width * height * 3];
             let mut got = vec![0u8; width * height * 3];
             scalar

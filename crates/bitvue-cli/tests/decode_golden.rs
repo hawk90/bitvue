@@ -127,6 +127,30 @@ fn av1_yuv_dump() {
     );
 }
 
+/// An odd-sized clip (33x17, 4:2:0) dumps the same bytes as `dav1d -i <clip> -o out.yuv`:
+/// rounded-up 17x9 chroma planes, split at the right offsets (#757; the FNV-1a of dav1d's
+/// output is in test_data/README.md).
+#[test]
+fn an_odd_sized_yuv_dump_is_dav1d_s_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("o.yuv");
+    let o = Command::new(env!("CARGO_BIN_EXE_bitvue"))
+        .current_dir(workspace_root())
+        .args([
+            "decode",
+            "test_data/av1_aomenc_33x17_420.ivf",
+            "--av1",
+            "-o",
+        ])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+    let bytes = std::fs::read(&out).unwrap();
+    assert_eq!(bytes.len(), 3 * (33 * 17 + 2 * 17 * 9));
+    assert_eq!(fnv1a(&bytes, 0xcbf2_9ce4_8422_2325), 0xe4a0_4bfb_2e16_678f);
+}
+
 /// `--frames N` with `-o` must write exactly N frames (320x240 4:2:0 = 115_200 bytes each).
 #[test]
 fn yuv_dump_honours_frames_limit() {

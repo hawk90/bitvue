@@ -781,7 +781,8 @@ fn create_test_frame(width: u32, height: u32) -> DecodedFrame {
     use std::sync::Arc;
 
     let y_size = (width * height) as usize;
-    let uv_size = (width / 2 * height / 2) as usize;
+    // 4:2:0 chroma rounds up: a 1x1 picture has one chroma sample (#757)
+    let uv_size = (width.div_ceil(2) * height.div_ceil(2)) as usize;
 
     DecodedFrame {
         width,
@@ -790,9 +791,9 @@ fn create_test_frame(width: u32, height: u32) -> DecodedFrame {
         y_plane: Arc::from(vec![128u8; y_size]),
         y_stride: width as usize,
         u_plane: Some(Arc::from(vec![128u8; uv_size])),
-        u_stride: (width / 2) as usize,
+        u_stride: width.div_ceil(2) as usize,
         v_plane: Some(Arc::from(vec![128u8; uv_size])),
-        v_stride: (width / 2) as usize,
+        v_stride: width.div_ceil(2) as usize,
         timestamp: 0,
         frame_type: Some(bitvue_decode::decoder::FrameType::Key),
         qp_avg: Some(25),
