@@ -87,6 +87,19 @@ pub enum ChromaFormat {
 }
 
 impl ChromaFormat {
+    /// Width and height of each chroma plane of a `width` x `height` picture; `(0, 0)` for
+    /// monochrome. A subsampled axis rounds up, so the last chroma column and row cover an odd
+    /// last luma column and row: AV1's `(w + ss_x) >> ss_x`, dav1d's, FFmpeg's and Y4M's
+    /// layout (#757).
+    pub fn plane_dims(self, width: usize, height: usize) -> (usize, usize) {
+        match self {
+            Self::Yuv420 => (width.div_ceil(2), height.div_ceil(2)),
+            Self::Yuv422 => (width.div_ceil(2), height),
+            Self::Yuv444 => (width, height),
+            Self::Monochrome => (0, 0),
+        }
+    }
+
     /// Detect chroma format from plane dimensions
     pub fn from_frame_data(
         width: u32,
@@ -107,16 +120,14 @@ impl ChromaFormat {
                 if uv_size == y_size {
                     Self::Yuv444
                 } else {
-                    // Use checked arithmetic to prevent overflow on large dimensions
-                    // For 4:2:2: UV plane is (width/2) * height * bytes_per_sample
-                    // For 4:2:0: UV plane is (width/2) * (height/2) * bytes_per_sample
-                    let expected_422 = (width / 2)
-                        .checked_mul(height)
-                        .and_then(|v| v.checked_mul(bytes_per_sample));
-
-                    let expected_420 = (width / 2)
-                        .checked_mul(height / 2)
-                        .and_then(|v| v.checked_mul(bytes_per_sample));
+                    // Checked arithmetic: no overflow on large dimensions.
+                    let expected = |format: Self| {
+                        let (w, h) = format.plane_dims(width, height);
+                        w.checked_mul(h)
+                            .and_then(|v| v.checked_mul(bytes_per_sample))
+                    };
+                    let expected_422 = expected(Self::Yuv422);
+                    let expected_420 = expected(Self::Yuv420);
 
                     if let Some(expected) = expected_422 {
                         if uv_size == expected {
@@ -484,16 +495,13 @@ impl Av1Decoder {
             Option<Vec<u8>>,
             usize,
         ) = if picture.pixel_layout() != dav1d::PixelLayout::I400 {
-            let chroma_width = match picture.pixel_layout() {
-                dav1d::PixelLayout::I420 | dav1d::PixelLayout::I422 => width as usize / 2,
-                dav1d::PixelLayout::I444 => width as usize,
-                dav1d::PixelLayout::I400 => 0,
+            let layout = match picture.pixel_layout() {
+                dav1d::PixelLayout::I420 => ChromaFormat::Yuv420,
+                dav1d::PixelLayout::I422 => ChromaFormat::Yuv422,
+                dav1d::PixelLayout::I444 => ChromaFormat::Yuv444,
+                dav1d::PixelLayout::I400 => ChromaFormat::Monochrome,
             };
-            let chroma_height = match picture.pixel_layout() {
-                dav1d::PixelLayout::I420 => height as usize / 2,
-                dav1d::PixelLayout::I422 | dav1d::PixelLayout::I444 => height as usize,
-                dav1d::PixelLayout::I400 => 0,
-            };
+            let (chroma_width, chroma_height) = layout.plane_dims(width as usize, height as usize);
 
             // Extract U plane references
             let u_plane_ref = picture.plane(PlanarImageComponent::U);
@@ -582,11 +590,15 @@ impl Av1Decoder {
     }
 
     /// Decodes all frames from data (supports IVF container or raw OBU)
+    ///
+    /// All or nothing for an IVF stream: a packet the decoder refuses or whose picture fails is
+    /// the error, naming the packet and its cause (#843). [`Self::decode_ivf_report`] keeps every
+    /// picture that did decode along with each failure.
     pub fn decode_all(&mut self, data: &[u8]) -> Result<Vec<DecodedFrame>> {
         // Check if it's IVF format and extract frame data
         if data.len() >= 4 && &data[0..4] == b"DKIF" {
             // IVF container - extract frames and decode each separately
-            self.decode_ivf(data)
+            self.decode_ivf_report(data)?.into_frames()
         } else {
             // Raw OBU data
             self.send_data(data, 0)?;
@@ -685,7 +697,9 @@ impl Av1Decoder {
 
         // Decode frames in streaming fashion - read and process frame by frame
         match format {
-            VideoFormat::Ivf => self.decode_ivf_streaming(&mut reader, file_size as usize),
+            VideoFormat::Ivf => self
+                .decode_ivf_streaming(&mut reader, file_size as usize)?
+                .into_frames(),
             VideoFormat::AnnexB => {
                 // For Annex B, we need to load all data (no frame boundaries)
                 // Fall back to original behavior for now
@@ -780,7 +794,7 @@ impl Av1Decoder {
         &mut self,
         reader: &mut std::io::BufReader<R>,
         file_size: usize,
-    ) -> Result<Vec<DecodedFrame>> {
+    ) -> Result<DecodeReport> {
         use std::io::{Read, Seek, SeekFrom};
 
         // Parse IVF header first (32 bytes)
@@ -796,96 +810,50 @@ impl Av1Decoder {
             .read_exact(&mut header_buf)
             .map_err(|e| DecodeError::Decode(format!("Failed to read IVF header: {}", e)))?;
 
-        let (header_size, frame_count) = self.parse_ivf_header(&header_buf)?;
-        let estimated_frames = frame_count.min(MAX_FRAMES_PER_FILE);
-        let mut decoded_frames = Vec::with_capacity(estimated_frames);
+        let (header_size, _frame_count) = self.parse_ivf_header(&header_buf)?;
         let mut frame_idx = 0i64;
         let mut remaining = file_size.saturating_sub(header_size);
 
-        // Read and decode frames one at a time
-        while remaining > 0 && frame_idx < MAX_FRAMES_PER_FILE as i64 {
-            // Read frame header
-            let Some((frame_size, timestamp)) = Self::read_ivf_frame_header(reader)? else {
-                break;
+        // Read the packets one at a time, as they are decoded.
+        let packets = std::iter::from_fn(|| {
+            if remaining == 0 || frame_idx >= MAX_FRAMES_PER_FILE as i64 {
+                return None;
+            }
+            let (frame_size, timestamp) = match Self::read_ivf_frame_header(reader) {
+                Ok(Some(header)) => header,
+                Ok(None) => return None,
+                Err(e) => return Some(Err(e)),
             };
-
-            // Read frame data
             // A frame cut short is an error, as in `decode_ivf`: stopping quietly here made
             // `Ok` with the frames before the cut look like a complete decode.
-            let frame_data = Self::read_exact_frame_data(reader, frame_size, frame_idx)?;
-
-            // Decode this frame
-            if let Err(e) = self.send_data_owned(frame_data, timestamp) {
-                abseil::LOG!(
-                    WARNING,
-                    "Failed to send IVF frame {} (ts={}) to decoder: {}. Skipping frame.",
-                    frame_idx,
-                    timestamp,
-                    e
-                );
-            }
-            // Also after a failed send: EAGAIN means "take the frames out first".
-            while let Ok(frame) = self.get_frame() {
-                decoded_frames.push(frame);
-            }
-
+            let packet = Self::read_exact_frame_data(reader, frame_size, frame_idx)
+                .map(|data| (data, timestamp));
             remaining = remaining.saturating_sub(12 + frame_size);
             frame_idx += 1;
-        }
-
-        self.drain_decoder_frames(&mut decoded_frames)?;
-
-        if decoded_frames.is_empty() {
-            return Err(DecodeError::Decode(
-                "Failed to decode any frames from IVF file".to_string(),
-            ));
-        }
-
-        Ok(decoded_frames)
+            Some(packet)
+        });
+        decode_packets(self, packets)
     }
 
-    /// Decode IVF container data
-    fn decode_ivf(&mut self, data: &[u8]) -> Result<Vec<DecodedFrame>> {
-        let (header_size, frame_count) = self.parse_ivf_header(data)?;
-
-        let estimated_frames = frame_count.min(MAX_FRAMES_PER_FILE);
-        let mut decoded_frames = Vec::with_capacity(estimated_frames);
-
+    /// Decodes an IVF stream packet by packet, keeping every picture that decodes and each
+    /// packet that fails (#843): a packet the decoder refuses, a picture error after a packet,
+    /// an error of the end-of-stream drain. A failure does not stop the decode, so the pictures
+    /// before and after a corrupt packet are all kept. A broken container (header, packet
+    /// sizes) is still the error of the whole call.
+    pub fn decode_ivf_report(&mut self, data: &[u8]) -> Result<DecodeReport> {
+        let (header_size, _frame_count) = self.parse_ivf_header(data)?;
+        let mut packets = Vec::new();
         let mut offset = header_size;
-        let mut frame_idx = 0i64;
-
         while let Some((frame_header, frame_end)) =
-            self.parse_next_ivf_frame(data, offset, frame_idx)?
+            Self::parse_next_ivf_frame(data, offset, packets.len() as i64)?
         {
-            let frame_data = data[frame_header.offset..frame_end].to_vec();
-
-            if let Err(e) = self.send_data_owned(frame_data, frame_header.timestamp) {
-                abseil::LOG!(
-                    WARNING,
-                    "Failed to send IVF frame {} (ts={}) to decoder: {}. Skipping frame.",
-                    frame_idx,
-                    frame_header.timestamp,
-                    e
-                );
-            }
-            // Also after a failed send: EAGAIN means "take the frames out first".
-            while let Ok(frame) = self.get_frame() {
-                decoded_frames.push(frame);
-            }
-
-            frame_idx += 1;
+            packets.push((frame_header.offset..frame_end, frame_header.timestamp));
             offset = frame_end;
         }
-
-        self.drain_decoder_frames(&mut decoded_frames)?;
-
-        if decoded_frames.is_empty() {
-            return Err(DecodeError::Decode(
-                "Failed to decode any frames from IVF file".to_string(),
-            ));
-        }
-
-        Ok(decoded_frames)
+        let packets = packets
+            .into_iter()
+            .map(|(range, timestamp)| Ok((data[range].to_vec(), timestamp)));
+        decode_packets(self, packets)
     }
 
     /// Parse IVF header from data, returning (header_size, frame_count)
@@ -921,7 +889,6 @@ impl Av1Decoder {
     /// Returns None when end of data is reached, Some(Ok(...)) on success,
     /// Some(Err(...)) on parse error.
     fn parse_next_ivf_frame(
-        &self,
         data: &[u8],
         offset: usize,
         frame_idx: i64,
@@ -997,45 +964,15 @@ impl Av1Decoder {
     /// them -- on a stream shorter than the thread-pipeline depth, that silently drops every
     /// frame. The correct EOS pattern, per dav1d.h's own example, is to just call `get_picture()`
     /// until it returns EAGAIN, with no flush involved.
+    ///
+    /// Each picture is read through [`Self::get_frame`], so it is converted and validated like
+    /// any other. EAGAIN (`NoFrame`) ends the drain with `Ok`. Any other error (a dav1d decode
+    /// error, a picture that does not convert or validate) is returned with its cause, and the
+    /// pictures drained before it stay in `decoded_frames` (#823; it used to be logged and the
+    /// drain went on, so the result was always `Ok`). With `max_frame_delay = 1` dav1d reports a
+    /// corrupt packet from `send_data` rather than here (measured on 1872 corrupted packets).
     pub fn drain_decoder_frames(&mut self, decoded_frames: &mut Vec<DecodedFrame>) -> Result<()> {
-        // A clean stream ends this loop with EAGAIN only (measured on dav1d: clean 8-bit and
-        // 10-bit clips give just "Try again" after the last frame). Anything else, dav1d's
-        // "Invalid argument", is a real decode error of a corrupt packet: it is reported, and
-        // draining goes on because dav1d hands such an error out once and then the frames or
-        // EAGAIN behind it. A run of errors without a frame between ends the drain.
-        const MAX_CONSECUTIVE_ERRORS: u32 = 8;
-        let mut consecutive_errors = 0;
-        for _ in 0..100 {
-            match self.decoder.get_picture() {
-                Ok(picture) => {
-                    consecutive_errors = 0;
-                    match self.picture_to_frame(&picture) {
-                        Ok(frame) => decoded_frames.push(frame),
-                        Err(e) => abseil::LOG!(
-                            WARNING,
-                            "Dropped a decoded picture while draining the decoder: {}",
-                            e
-                        ),
-                    }
-                }
-                Err(e) => {
-                    let err_str = e.to_string();
-                    if err_str.contains("EAGAIN") || err_str.contains("Try again") {
-                        continue;
-                    }
-                    abseil::LOG!(
-                        WARNING,
-                        "dav1d reported a decode error while draining the decoder: {}",
-                        err_str
-                    );
-                    consecutive_errors += 1;
-                    if consecutive_errors >= MAX_CONSECUTIVE_ERRORS {
-                        break;
-                    }
-                }
-            }
-        }
-        Ok(())
+        drain_frames(|| self.get_frame(), decoded_frames)
     }
 
     /// Collect decoded frames from the decoder
@@ -1063,6 +1000,117 @@ impl Av1Decoder {
         self.ref_slots.forget();
         self.shown_type = None;
         self.shown_qp = None;
+    }
+}
+
+/// A packet whose decode failed (#843).
+#[derive(Debug)]
+pub struct PacketFailure {
+    /// Index of the packet in the stream; `None` for the end-of-stream drain.
+    pub packet: Option<usize>,
+    /// The packet's container timestamp; `None` for the end-of-stream drain.
+    pub timestamp: Option<i64>,
+    /// Why: the decoder refused the packet, or reading its pictures failed.
+    pub error: DecodeError,
+}
+
+/// What decoding a stream packet by packet gave: every picture that decoded, in output order,
+/// and every packet that failed, in stream order.
+#[derive(Debug, Default)]
+pub struct DecodeReport {
+    pub frames: Vec<DecodedFrame>,
+    pub failures: Vec<PacketFailure>,
+}
+
+impl DecodeReport {
+    /// The pictures if no packet failed. Otherwise the first failure is the error, with its
+    /// packet, its cause and how much did decode; no picture at all is an error too.
+    pub fn into_frames(self) -> Result<Vec<DecodedFrame>> {
+        if let Some(first) = self.failures.first() {
+            let at = match (first.packet, first.timestamp) {
+                (Some(packet), Some(ts)) => format!("packet {packet} (ts={ts})"),
+                _ => "end-of-stream drain".to_string(),
+            };
+            return Err(DecodeError::Decode(format!(
+                "{at}: {} ({} frame(s) decoded, {} failure(s))",
+                first.error,
+                self.frames.len(),
+                self.failures.len()
+            )));
+        }
+        if self.frames.is_empty() {
+            return Err(DecodeError::Decode(
+                "Failed to decode any frames from IVF file".to_string(),
+            ));
+        }
+        Ok(self.frames)
+    }
+}
+
+/// The two decoder calls [`decode_packets`] makes: the seam its tests script.
+trait PacketDecoder {
+    fn send_packet(&mut self, data: Vec<u8>, timestamp: i64) -> Result<()>;
+    fn next_frame(&mut self) -> Result<DecodedFrame>;
+}
+
+impl PacketDecoder for Av1Decoder {
+    fn send_packet(&mut self, data: Vec<u8>, timestamp: i64) -> Result<()> {
+        self.send_data_owned(data, timestamp)
+    }
+
+    fn next_frame(&mut self) -> Result<DecodedFrame> {
+        self.get_frame()
+    }
+}
+
+/// Feeds `packets` to `decoder` in order and reads each packet's pictures up to `NoFrame`, then
+/// drains the end of the stream (#843). A refused packet and any picture error other than
+/// `NoFrame` are recorded against their packet and decoding goes on with the next one; a
+/// packet the iterator cannot produce (a broken container) ends the call with that error.
+fn decode_packets<D: PacketDecoder>(
+    decoder: &mut D,
+    packets: impl Iterator<Item = Result<(Vec<u8>, i64)>>,
+) -> Result<DecodeReport> {
+    let mut report = DecodeReport::default();
+    for (index, packet) in packets.enumerate() {
+        let (data, timestamp) = packet?;
+        let failure = |error| PacketFailure {
+            packet: Some(index),
+            timestamp: Some(timestamp),
+            error,
+        };
+        if let Err(e) = decoder.send_packet(data, timestamp) {
+            report.failures.push(failure(e));
+        }
+        // Also after a failed send: EAGAIN means "take the frames out first".
+        if let Err(e) = drain_frames(|| decoder.next_frame(), &mut report.frames) {
+            report.failures.push(failure(e));
+        }
+    }
+    if let Err(error) = drain_frames(|| decoder.next_frame(), &mut report.frames) {
+        report.failures.push(PacketFailure {
+            packet: None,
+            timestamp: None,
+            error,
+        });
+    }
+    Ok(report)
+}
+
+/// The end-of-stream drain over `next_frame` (#823): every picture up to the first
+/// `NoFrame`, which is the end, and nothing past it. Any other error ends the drain as its
+/// result, with its cause; the pictures before it stay in `decoded_frames`. The same rule as the
+/// sidecar's `FrameFeed` (#822).
+fn drain_frames(
+    mut next_frame: impl FnMut() -> Result<DecodedFrame>,
+    decoded_frames: &mut Vec<DecodedFrame>,
+) -> Result<()> {
+    loop {
+        match next_frame() {
+            Ok(frame) => decoded_frames.push(frame),
+            Err(DecodeError::NoFrame) => return Ok(()),
+            Err(e) => return Err(e),
+        }
     }
 }
 
@@ -1097,18 +1145,14 @@ pub fn validate_frame(frame: &DecodedFrame) -> Result<()> {
     // Validate U/V planes if present
     if let (Some(u_plane), Some(v_plane)) = (&frame.u_plane, &frame.v_plane) {
         // Check common chroma subsampling formats with overflow protection
-        let size_420 = (frame.width as usize / 2)
-            .checked_mul(frame.height as usize / 2)
-            .and_then(|v| v.checked_mul(bytes_per_sample))
-            .ok_or_else(|| {
-                DecodeError::Decode("YUV 4:2:0 size calculation overflow".to_string())
-            })?;
-        let size_422 = (frame.width as usize / 2)
-            .checked_mul(frame.height as usize)
-            .and_then(|v| v.checked_mul(bytes_per_sample))
-            .ok_or_else(|| {
-                DecodeError::Decode("YUV 4:2:2 size calculation overflow".to_string())
-            })?;
+        let chroma_size = |format: ChromaFormat, name: &str| {
+            let (w, h) = format.plane_dims(frame.width as usize, frame.height as usize);
+            w.checked_mul(h)
+                .and_then(|v| v.checked_mul(bytes_per_sample))
+                .ok_or_else(|| DecodeError::Decode(format!("YUV {name} size calculation overflow")))
+        };
+        let size_420 = chroma_size(ChromaFormat::Yuv420, "4:2:0")?;
+        let size_422 = chroma_size(ChromaFormat::Yuv422, "4:2:2")?;
         let size_444 = (frame.width as usize)
             .checked_mul(frame.height as usize)
             .and_then(|v| v.checked_mul(bytes_per_sample))
@@ -1308,5 +1352,521 @@ mod tests {
         decoder.send_data_owned(packets[0].clone(), 2).unwrap();
         assert_eq!(decoder.shown_type, Some(FrameType::Key));
         assert_eq!(decoder.shown_qp, Some(14));
+    }
+
+    // ---- the end-of-stream drain (#823) ------------------------------------------------------
+
+    /// A scripted decoder for `drain_frames`: hands out `script` in order, then panics, so a
+    /// drain that asks once more after its stop is caught; counts the calls.
+    struct Script {
+        steps: std::collections::VecDeque<Result<DecodedFrame>>,
+        calls: usize,
+    }
+
+    impl Script {
+        fn new(steps: Vec<Result<DecodedFrame>>) -> Self {
+            Self {
+                steps: steps.into(),
+                calls: 0,
+            }
+        }
+
+        fn next(&mut self) -> Result<DecodedFrame> {
+            self.calls += 1;
+            self.steps
+                .pop_front()
+                .expect("the drain asked past the end of its script")
+        }
+    }
+
+    /// A 1x1 monochrome picture told apart by its timestamp.
+    fn picture(timestamp: i64) -> DecodedFrame {
+        DecodedFrame {
+            width: 1,
+            height: 1,
+            bit_depth: 8,
+            y_plane: vec![0u8].into(),
+            y_stride: 1,
+            u_plane: None,
+            u_stride: 0,
+            v_plane: None,
+            v_stride: 0,
+            timestamp,
+            frame_type: None,
+            qp_avg: None,
+            chroma_format: ChromaFormat::Monochrome,
+        }
+    }
+
+    fn drain(script: &mut Script, out: &mut Vec<DecodedFrame>) -> Result<()> {
+        drain_frames(|| script.next(), out)
+    }
+
+    fn timestamps(frames: &[DecodedFrame]) -> Vec<i64> {
+        frames.iter().map(|f| f.timestamp).collect()
+    }
+
+    /// `NoFrame` is the end: the drain stops at the first one, keeps every picture before it
+    /// and asks nothing more (dav1d's EAGAIN after the last picture; it used to keep asking,
+    /// 100 times on every clean stream).
+    #[test]
+    fn the_drain_ends_at_the_first_no_frame() {
+        for pictures in [0usize, 1, 2, 99, 100, 150] {
+            let mut steps: Vec<_> = (0..pictures as i64).map(|t| Ok(picture(t))).collect();
+            steps.push(Err(DecodeError::NoFrame));
+            // a picture after the end must not be taken
+            steps.push(Ok(picture(-1)));
+            let mut script = Script::new(steps);
+            let mut out = vec![picture(-7)]; // what the caller already holds stays first
+            drain(&mut script, &mut out).unwrap();
+            let mut expected = vec![-7];
+            expected.extend(0..pictures as i64);
+            assert_eq!(timestamps(&out), expected, "{pictures} pictures");
+            assert_eq!(script.calls, pictures + 1, "{pictures} pictures");
+        }
+    }
+
+    /// Any other error is the drain's result, with its cause: the pictures before it stay in
+    /// the output, nothing after it is asked for. Every error kind, at the start, in the middle
+    /// and after many pictures.
+    #[test]
+    fn any_other_error_ends_the_drain_with_its_cause() {
+        let errors = || {
+            [
+                DecodeError::Decode("Invalid argument".to_string()),
+                DecodeError::Init("gone".to_string()),
+                DecodeError::UnsupportedFormat,
+            ]
+        };
+        for before in [0usize, 1, 3, 120] {
+            for error in errors() {
+                let expected_message = error.to_string();
+                let mut steps: Vec<_> = (0..before as i64).map(|t| Ok(picture(t))).collect();
+                steps.push(Err(error));
+                steps.push(Ok(picture(-1)));
+                steps.push(Err(DecodeError::NoFrame));
+                let mut script = Script::new(steps);
+                let mut out = Vec::new();
+                let result = drain(&mut script, &mut out);
+                let case = format!("{expected_message} after {before}");
+                assert_eq!(
+                    result.map_err(|e| e.to_string()),
+                    Err(expected_message.clone()),
+                    "{case}"
+                );
+                assert_eq!(
+                    timestamps(&out),
+                    (0..before as i64).collect::<Vec<_>>(),
+                    "{case}"
+                );
+                assert_eq!(script.calls, before + 1, "{case}");
+            }
+        }
+    }
+
+    proptest::proptest! {
+        /// Model: a script of `n` pictures and then one stop (`NoFrame` or an error) drains to
+        /// exactly those `n` pictures, in order, with `Ok` for `NoFrame` and the error
+        /// otherwise, in `n + 1` calls.
+        #[test]
+        fn the_drain_follows_its_model(n in 0usize..300, stop in 0u8..4) {
+            let stop_with = |k: u8| match k {
+                0 => DecodeError::NoFrame,
+                1 => DecodeError::Decode("bad tile".to_string()),
+                2 => DecodeError::UnsupportedFormat,
+                _ => DecodeError::Init("x".to_string()),
+            };
+            let mut steps: Vec<_> = (0..n as i64).map(|t| Ok(picture(t))).collect();
+            steps.push(Err(stop_with(stop)));
+            let mut script = Script::new(steps);
+            let mut out = Vec::new();
+            let result = drain(&mut script, &mut out);
+            proptest::prop_assert_eq!(timestamps(&out), (0..n as i64).collect::<Vec<_>>());
+            proptest::prop_assert_eq!(script.calls, n + 1);
+            match stop {
+                0 => proptest::prop_assert!(result.is_ok()),
+                k => proptest::prop_assert_eq!(
+                    result.map_err(|e| e.to_string()),
+                    Err(stop_with(k).to_string())
+                ),
+            }
+        }
+    }
+
+    /// The real decoder: a clean clip drains to `Ok` with every picture not read yet, and a
+    /// second drain finds nothing more and is `Ok` too (EAGAIN only, nothing invented).
+    #[test]
+    fn dav1d_drains_a_clean_clip_to_ok_and_then_to_nothing() {
+        let packets = clip_packets("av1_aomenc_testsrc2.ivf");
+        for read_while_sending in [true, false] {
+            let mut decoder = Av1Decoder::new().unwrap();
+            let mut frames = Vec::new();
+            let mut sent = 0;
+            for (i, packet) in packets.iter().enumerate() {
+                // without reading, dav1d holds the next packet back: stop sending there
+                if decoder.send_data(packet, i as i64).is_err() {
+                    break;
+                }
+                sent += 1;
+                if read_while_sending {
+                    while let Ok(frame) = decoder.get_frame() {
+                        frames.push(frame);
+                    }
+                }
+            }
+            decoder.drain_decoder_frames(&mut frames).unwrap();
+            if read_while_sending {
+                assert_eq!(frames.len(), 12);
+            } else {
+                assert!(
+                    !frames.is_empty() && frames.len() <= sent,
+                    "{}",
+                    frames.len()
+                );
+            }
+            let held = frames.len();
+            decoder.drain_decoder_frames(&mut frames).unwrap();
+            assert_eq!(
+                frames.len(),
+                held,
+                "read_while_sending {read_while_sending}"
+            );
+        }
+    }
+
+    // ---- the packet loop of a whole-stream decode (#843) -------------------------------------
+
+    /// One step of what a scripted decoder hands out after a packet.
+    #[derive(Debug, Clone, Copy)]
+    enum Step {
+        /// A picture (numbered across the stream).
+        Picture,
+        /// `NoFrame`: this packet's pictures are done.
+        Done,
+        /// An error (`error_of`).
+        Fail(u8),
+    }
+
+    fn error_of(kind: u8) -> DecodeError {
+        match kind % 3 {
+            0 => DecodeError::Decode("Invalid argument".to_string()),
+            1 => DecodeError::UnsupportedFormat,
+            _ => DecodeError::Init("lost".to_string()),
+        }
+    }
+
+    /// A scripted packet: whether `send_packet` refuses it, and the steps it queues. Steps
+    /// queued after a `Done` are read later: by the next packet's loop, or by the end-of-stream
+    /// drain after the last packet.
+    #[derive(Debug, Clone)]
+    struct Scripted {
+        refused: bool,
+        steps: Vec<Step>,
+    }
+
+    struct FakeDecoder {
+        script: std::collections::VecDeque<Scripted>,
+        queued: std::collections::VecDeque<Step>,
+        pictures: i64,
+        sent: Vec<(Vec<u8>, i64)>,
+    }
+
+    impl FakeDecoder {
+        fn new(packets: &[Scripted]) -> Self {
+            Self {
+                script: packets.iter().cloned().collect(),
+                queued: Default::default(),
+                pictures: 0,
+                sent: Vec::new(),
+            }
+        }
+    }
+
+    impl PacketDecoder for FakeDecoder {
+        fn send_packet(&mut self, data: Vec<u8>, timestamp: i64) -> Result<()> {
+            self.sent.push((data, timestamp));
+            let packet = self.script.pop_front().expect("more packets than scripted");
+            self.queued.extend(packet.steps);
+            if packet.refused {
+                Err(DecodeError::Decode("refused".to_string()))
+            } else {
+                Ok(())
+            }
+        }
+
+        fn next_frame(&mut self) -> Result<DecodedFrame> {
+            match self.queued.pop_front() {
+                Some(Step::Picture) => {
+                    self.pictures += 1;
+                    Ok(picture(self.pictures - 1))
+                }
+                Some(Step::Fail(kind)) => Err(error_of(kind)),
+                Some(Step::Done) | None => Err(DecodeError::NoFrame),
+            }
+        }
+    }
+
+    /// Packets `0..n` with data `[i]` and timestamp `100 + i`.
+    fn stream(n: usize) -> impl Iterator<Item = Result<(Vec<u8>, i64)>> {
+        (0..n).map(|i| Ok((vec![i as u8], 100 + i as i64)))
+    }
+
+    fn ok(pictures: usize) -> Scripted {
+        let mut steps = vec![Step::Picture; pictures];
+        steps.push(Step::Done);
+        Scripted {
+            refused: false,
+            steps,
+        }
+    }
+
+    /// (packet, timestamp, message) of each failure.
+    fn failures(report: &DecodeReport) -> Vec<(Option<usize>, Option<i64>, String)> {
+        report
+            .failures
+            .iter()
+            .map(|f| (f.packet, f.timestamp, f.error.to_string()))
+            .collect()
+    }
+
+    /// A refused packet at the start, in the middle and at the end: it is a failure of that
+    /// packet, the pictures of every other packet (before and after) are kept, and decoding
+    /// goes on. The packets reach the decoder in order with their timestamps.
+    #[test]
+    fn a_refused_packet_is_reported_and_the_others_still_decode() {
+        for bad in [0usize, 2, 4] {
+            let mut packets: Vec<_> = (0..5).map(|_| ok(1)).collect();
+            packets[bad] = Scripted {
+                refused: true,
+                steps: vec![Step::Done],
+            };
+            let mut decoder = FakeDecoder::new(&packets);
+            let report = decode_packets(&mut decoder, stream(5)).unwrap();
+            assert_eq!(timestamps(&report.frames), vec![0, 1, 2, 3], "bad {bad}");
+            assert_eq!(
+                failures(&report),
+                vec![(
+                    Some(bad),
+                    Some(100 + bad as i64),
+                    "Decode failed: refused".to_string()
+                )],
+                "bad {bad}"
+            );
+            let sent: Vec<_> = stream(5).map(|p| p.unwrap()).collect();
+            assert_eq!(decoder.sent, sent);
+        }
+    }
+
+    /// A refused packet whose earlier pictures are still waiting (dav1d's EAGAIN): they are
+    /// read out after the refusal, not lost.
+    #[test]
+    fn pictures_waiting_behind_a_refused_send_are_still_read() {
+        let packets = [
+            ok(1),
+            Scripted {
+                refused: true,
+                steps: vec![Step::Picture, Step::Picture, Step::Done],
+            },
+            ok(1),
+        ];
+        let report = decode_packets(&mut FakeDecoder::new(&packets), stream(3)).unwrap();
+        assert_eq!(timestamps(&report.frames), vec![0, 1, 2, 3]);
+        assert_eq!(report.failures.len(), 1);
+        assert_eq!(report.failures[0].packet, Some(1));
+    }
+
+    /// A picture error at the start, in the middle and at the end of the stream, of every kind:
+    /// the pictures before it are kept, the error is that packet's with its cause, the packets
+    /// after it still decode, and what the decoder hands out after the error is read by the
+    /// next packet rather than lost.
+    #[test]
+    fn a_picture_error_is_reported_against_its_packet() {
+        for bad in [0usize, 2, 4] {
+            for kind in 0..3u8 {
+                let mut packets: Vec<_> = (0..5).map(|_| ok(1)).collect();
+                packets[bad] = Scripted {
+                    refused: false,
+                    steps: vec![Step::Picture, Step::Fail(kind), Step::Picture, Step::Done],
+                };
+                let report = decode_packets(&mut FakeDecoder::new(&packets), stream(5)).unwrap();
+                let case = format!("bad {bad} kind {kind}");
+                // the picture after the error comes out with the next read: 6 in all
+                assert_eq!(
+                    timestamps(&report.frames),
+                    (0..6).collect::<Vec<_>>(),
+                    "{case}"
+                );
+                assert_eq!(
+                    failures(&report),
+                    vec![(
+                        Some(bad),
+                        Some(100 + bad as i64),
+                        error_of(kind).to_string()
+                    )],
+                    "{case}"
+                );
+            }
+        }
+    }
+
+    /// The end-of-stream drain: its pictures are kept and its error is a failure with no packet.
+    #[test]
+    fn the_end_of_stream_drain_is_part_of_the_report() {
+        let packets = [Scripted {
+            refused: false,
+            steps: vec![Step::Picture, Step::Done, Step::Picture, Step::Fail(0)],
+        }];
+        let report = decode_packets(&mut FakeDecoder::new(&packets), stream(1)).unwrap();
+        assert_eq!(timestamps(&report.frames), vec![0, 1]);
+        assert_eq!(
+            failures(&report),
+            vec![(None, None, error_of(0).to_string())]
+        );
+        // no packets at all: the drain alone
+        let report = decode_packets(&mut FakeDecoder::new(&[]), stream(0)).unwrap();
+        assert!(report.frames.is_empty() && report.failures.is_empty());
+    }
+
+    /// A packet the container cannot give (a cut file) is the error of the whole call, after
+    /// the packets before it were sent; nothing after it is asked for.
+    #[test]
+    fn a_broken_container_ends_the_decode() {
+        let packets = [ok(1), ok(1)];
+        let mut decoder = FakeDecoder::new(&packets);
+        let cut = stream(1).chain(std::iter::once(Err(DecodeError::Decode(
+            "Incomplete frame data".to_string(),
+        ))));
+        let err = decode_packets(&mut decoder, cut).unwrap_err();
+        assert_eq!(err.to_string(), "Decode failed: Incomplete frame data");
+        assert_eq!(decoder.sent.len(), 1);
+    }
+
+    /// `into_frames`: all pictures when nothing failed; the first failure, named by packet and
+    /// timestamp (or as the drain), with the counts, when something did; an error for no
+    /// picture at all.
+    #[test]
+    fn into_frames_is_all_or_the_first_failure() {
+        let frames = || vec![picture(0), picture(1)];
+        let failure = |packet: Option<usize>, ts: Option<i64>, kind| PacketFailure {
+            packet,
+            timestamp: ts,
+            error: error_of(kind),
+        };
+        let clean = DecodeReport {
+            frames: frames(),
+            failures: vec![],
+        };
+        assert_eq!(timestamps(&clean.into_frames().unwrap()), vec![0, 1]);
+        let failed = DecodeReport {
+            frames: frames(),
+            failures: vec![failure(Some(3), Some(7), 0), failure(None, None, 1)],
+        };
+        assert_eq!(
+            failed.into_frames().unwrap_err().to_string(),
+            "Decode failed: packet 3 (ts=7): Decode failed: Invalid argument \
+             (2 frame(s) decoded, 2 failure(s))"
+        );
+        let drain = DecodeReport {
+            frames: vec![],
+            failures: vec![failure(None, None, 1)],
+        };
+        assert_eq!(
+            drain.into_frames().unwrap_err().to_string(),
+            "Decode failed: end-of-stream drain: Unsupported pixel format \
+             (0 frame(s) decoded, 1 failure(s))"
+        );
+        assert_eq!(
+            DecodeReport::default()
+                .into_frames()
+                .unwrap_err()
+                .to_string(),
+            "Decode failed: Failed to decode any frames from IVF file"
+        );
+    }
+
+    proptest::proptest! {
+        /// Model: for any script of packets (refused or not, 0-3 pictures, ended by `NoFrame` or
+        /// an error), the report holds every scripted picture in order and one failure per
+        /// refusal and per error, in packet order (a refusal before its packet's error).
+        #[test]
+        fn the_packet_loop_follows_its_model(
+            script in proptest::collection::vec(
+                (proptest::bool::weighted(0.2), 0usize..4, proptest::option::weighted(0.3, 0u8..3)),
+                0..40,
+            )
+        ) {
+            let packets: Vec<Scripted> = script
+                .iter()
+                .map(|&(refused, pictures, error)| {
+                    let mut steps = vec![Step::Picture; pictures];
+                    steps.push(error.map_or(Step::Done, Step::Fail));
+                    Scripted { refused, steps }
+                })
+                .collect();
+            let report =
+                decode_packets(&mut FakeDecoder::new(&packets), stream(packets.len())).unwrap();
+            let total: usize = script.iter().map(|s| s.1).sum();
+            proptest::prop_assert_eq!(timestamps(&report.frames), (0..total as i64).collect::<Vec<_>>());
+            let mut expected = Vec::new();
+            for (i, &(refused, _, error)) in script.iter().enumerate() {
+                let at = (Some(i), Some(100 + i as i64));
+                if refused {
+                    expected.push((at.0, at.1, "Decode failed: refused".to_string()));
+                }
+                if let Some(kind) = error {
+                    expected.push((at.0, at.1, error_of(kind).to_string()));
+                }
+            }
+            proptest::prop_assert_eq!(failures(&report), expected);
+        }
+    }
+
+    /// The real decoder (dav1d): packet 3 of a clean clip garbled so dav1d refuses it. The
+    /// report names packet 3, keeps the three pictures before it byte for byte, and goes on
+    /// with the packets after it; `decode_all` is that failure as its error (it used to be `Ok`
+    /// with the pictures that happened to decode). The streaming file path does the same.
+    #[test]
+    fn dav1d_reports_a_corrupt_packet_and_keeps_the_pictures_before_it() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test_data/av1_aomenc_testsrc2.ivf");
+        let clean = std::fs::read(path).unwrap();
+        let clean_frames = Av1Decoder::new().unwrap().decode_all(&clean).unwrap();
+        assert_eq!(clean_frames.len(), 12);
+        // packet 3's payload: after the 32-byte file header and three 12-byte packet headers
+        let packets = clip_packets("av1_aomenc_testsrc2.ivf");
+        let start = 32 + packets[..3].iter().map(|p| 12 + p.len()).sum::<usize>() + 12;
+        let mut corrupt = clean.clone();
+        for b in corrupt[start..start + packets[3].len()]
+            .iter_mut()
+            .skip(4)
+            .step_by(3)
+        {
+            *b ^= 0xA5;
+        }
+
+        let from_memory = Av1Decoder::new()
+            .unwrap()
+            .decode_ivf_report(&corrupt)
+            .unwrap();
+        let from_reader = Av1Decoder::new()
+            .unwrap()
+            .decode_ivf_streaming(
+                &mut std::io::BufReader::new(std::io::Cursor::new(corrupt.clone())),
+                corrupt.len(),
+            )
+            .unwrap();
+        for report in [&from_memory, &from_reader] {
+            assert_eq!(report.failures[0].packet, Some(3), "{:?}", failures(report));
+            assert!(report.frames.len() >= 3);
+            for (got, want) in report.frames[..3].iter().zip(&clean_frames) {
+                assert_eq!(got.y_plane, want.y_plane);
+                assert_eq!(got.u_plane, want.u_plane);
+            }
+        }
+        assert_eq!(failures(&from_memory), failures(&from_reader));
+        assert_eq!(from_memory.frames.len(), from_reader.frames.len());
+
+        let err = Av1Decoder::new().unwrap().decode_all(&corrupt).unwrap_err();
+        assert!(err.to_string().contains("packet 3 (ts="), "{err}");
     }
 }

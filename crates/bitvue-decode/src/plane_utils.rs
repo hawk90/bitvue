@@ -304,7 +304,8 @@ pub fn extract_y_plane(
 /// Extract U or V plane (chroma) from source data for YUV420
 ///
 /// Convenience wrapper around `extract_plane` for chroma plane extraction.
-/// Automatically halves width and height for 4:2:0 subsampling.
+/// Halves width and height for 4:2:0 subsampling, rounding up: an odd last luma column or
+/// row has its own chroma sample (#757).
 #[inline]
 pub fn extract_uv_plane_420(
     source: &[u8],
@@ -313,7 +314,7 @@ pub fn extract_uv_plane_420(
     stride: usize,
     bit_depth: u8,
 ) -> Result<Vec<u8>> {
-    let config = PlaneConfig::new(width / 2, height / 2, stride, bit_depth)?;
+    let config = PlaneConfig::new(width.div_ceil(2), height.div_ceil(2), stride, bit_depth)?;
     extract_plane(source, config)
 }
 

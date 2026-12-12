@@ -89,7 +89,8 @@ pub(super) fn do_yuv_dump(
 
         // Write Y, U, V planes
         let y_size = w * h;
-        let uv_size = (w / 2) * (h / 2);
+        // 4:2:0 chroma rounds up, as bitvue-decode extracts it (#757)
+        let uv_size = w.div_ceil(2) * h.div_ceil(2);
         let plane_sizes = [y_size, uv_size, uv_size];
 
         let mut offset = 0;
@@ -231,7 +232,7 @@ fn write_yuv_frames(
             out.write_all(b"FRAME\n")?;
         }
         let y_size = w * h;
-        let uv_size = (w / 2) * (h / 2);
+        let uv_size = w.div_ceil(2) * h.div_ceil(2);
         let mut offset = 0;
         for &plane_sz in &[y_size, uv_size, uv_size] {
             let plane = &yuv[offset..offset + plane_sz * if *src_bd > 8 { 2 } else { 1 }];

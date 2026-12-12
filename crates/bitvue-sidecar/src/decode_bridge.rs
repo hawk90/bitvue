@@ -160,13 +160,11 @@ pub(crate) fn to_wire(frame: &DecodedFrame) -> DecodedYuvFrame {
     // `bitvue_decode::plane_utils::extract_plane` always copies planes out tightly packed
     // (row length == plane width, no padding), so the *real* stride of `y_plane`/`u_plane`/
     // `v_plane`'s bytes is just the plane width -- using the stale source stride here produced
-    // a badly garbled image (each row read from the wrong offset). Matches the same
-    // width-halving `bitvue-decode::decoder::get_frame` itself uses when extracting chroma.
-    let chroma_width = match frame.chroma_format {
-        ChromaFormat::Yuv420 | ChromaFormat::Yuv422 => frame.width as usize / 2,
-        ChromaFormat::Yuv444 => frame.width as usize,
-        ChromaFormat::Monochrome => 0,
-    };
+    // a badly garbled image (each row read from the wrong offset). The width is the one
+    // `bitvue-decode` extracts chroma with, rounded up for an odd picture (#757).
+    let (chroma_width, _) = frame
+        .chroma_format
+        .plane_dims(frame.width as usize, frame.height as usize);
     let u_bytes: &[u8] = frame.u_plane.as_deref().unwrap_or(&[]);
     let v_bytes: &[u8] = frame.v_plane.as_deref().unwrap_or(&[]);
 
@@ -801,9 +799,10 @@ mod tests {
         for (format, name, x_div, y_div) in cases {
             for (width, height) in [(1u32, 1u32), (2, 2), (3, 5), (194, 72), (320, 240)] {
                 let (w, h) = (width as usize, height as usize);
+                // rounded up: an odd last column/row has its own chroma sample (#757)
                 let (cw, ch) = match x_div {
                     0 => (0, 0),
-                    _ => (w / x_div, h / y_div),
+                    _ => (w.div_ceil(x_div), h.div_ceil(y_div)),
                 };
                 let y: Arc<[u8]> = (0..w * h).map(|i| (i % 251) as u8).collect();
                 let chroma = |base: u8| -> Option<Arc<[u8]>> {
@@ -863,12 +862,19 @@ mod tests {
         }
     }
 
-    /// Fixtures of other sizes (widths that are not multiples of 8, superres, palette,
-    /// lossless, film grain): the descriptor's planes add up to exactly the bytes sent, each
-    /// plane is its stride times its height, and both chroma planes share one shape.
+    /// Fixtures of other sizes (widths that are not multiples of 8, an odd width and height,
+    /// superres, palette, lossless, film grain): the descriptor's planes add up to exactly the
+    /// bytes sent, each plane is its stride times its height, and both chroma planes share one
+    /// shape.
     #[test]
     fn the_descriptor_describes_the_bytes_for_every_fixture_shape() {
-        let fixtures: [(&str, &[u8], u32, u32); 5] = [
+        let fixtures: [(&str, &[u8], u32, u32); 6] = [
+            (
+                "33x17",
+                include_bytes!("../../../test_data/av1_aomenc_33x17_420.ivf"),
+                33,
+                17,
+            ),
             (
                 "194x72",
                 include_bytes!("../../../test_data/av1_aomenc_194x72.ivf"),
@@ -914,9 +920,10 @@ mod tests {
                 );
                 assert_eq!((desc.chroma_subsampling, desc.bit_depth), ("420", 8));
                 assert_eq!((desc.y_stride, desc.y_len), (w, w * h), "{name}[{index}]");
+                let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
                 assert_eq!(
                     (desc.u_stride, desc.u_len, desc.v_stride, desc.v_len),
-                    (w / 2, (w / 2) * (h / 2), w / 2, (w / 2) * (h / 2)),
+                    (cw, cw * ch, cw, cw * ch),
                     "{name}[{index}]"
                 );
                 assert_eq!(d.bytes.len(), desc.y_len + desc.u_len + desc.v_len);

@@ -229,8 +229,10 @@ pub trait YuvConversionStrategy: Send + Sync {
             .checked_mul(height)
             .ok_or(ConversionError::InvalidDimensions { width, height })?;
 
-        let uv_expected = (width / 2)
-            .checked_mul(height / 2)
+        // chroma rounds up: an odd last column/row has its own sample (#757)
+        let uv_expected = width
+            .div_ceil(2)
+            .checked_mul(height.div_ceil(2))
             .ok_or(ConversionError::InvalidDimensions { width, height })?;
 
         let rgb_expected = y_expected
