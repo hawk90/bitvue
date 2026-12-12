@@ -1,154 +1,79 @@
-#![allow(hidden_glob_reexports)]
-#![allow(unreachable_code)]
-#![allow(non_camel_case_types)]
-#![allow(unused_assignments)]
-#![allow(unused_parens)]
-#![allow(unused_imports)]
-#![allow(dead_code)]
-#![allow(unused_variables)]
-#![allow(unused_mut)]
-#![allow(unused_comparisons)]
-#![allow(unused_doc_comments)]
-//! MP4 AV1 Extraction Integration Tests
-//!
-//! Tests MP4 container format support for AV1 codec extraction.
+//! AV1 in MP4: an `aomenc` IVF clip from `test_data/` muxed into a single-track MP4 here, then read
+//! back through the public API (the clips these tests used to need were never in the repository).
 
+mod common;
+
+use bitvue_formats::{detect_container_format, mp4, ContainerFormat};
+use common::*;
+
+fn av1_clip_as_mp4() -> (Vec<Vec<u8>>, Vec<u8>) {
+    let frames: Vec<Vec<u8>> = ivf_frames(&fixture("av1_aomenc_testsrc2.ivf"))
+        .into_iter()
+        .map(|(_, f)| f)
+        .collect();
+    let refs: Vec<&[u8]> = frames.iter().map(Vec::as_slice).collect();
+    let mp4 = av1_mp4(&refs);
+    (frames, mp4)
+}
+
+/// Every temporal unit comes back byte for byte, borrowed from the input, in order.
 #[test]
-#[ignore = "Requires TheaterSquare_640x360.mp4 test file not in repository"]
-fn test_extract_av1_from_mp4_theater_square() {
-    use bitvue_formats::mp4;
-    use std::fs;
-
-    let data = fs::read("/Users/hawk/Workspaces/bitvue/test_data/TheaterSquare_640x360.mp4")
-        .expect("Failed to load MP4 file");
-
-    println!("MP4 file size: {} bytes", data.len());
-
-    // Verify it's an MP4 file (ftyp box)
-    assert!(data.len() > 12, "File too small to be MP4");
-    assert_eq!(&data[4..8], b"ftyp", "Missing MP4 ftyp box");
-
-    // Try to extract AV1 samples
-    let result = mp4::extract_av1_samples(&data);
-
-    match result {
-        Ok(samples) => {
-            println!(
-                "Successfully extracted {} AV1 samples from MP4",
-                samples.len()
-            );
-
-            // Verify we got some samples
-            assert!(!samples.is_empty(), "Should have at least one sample");
-
-            // Print sample info
-            for (i, sample) in samples.iter().enumerate().take(5) {
-                println!("Sample {}: {} bytes", i, sample.len());
-
-                // Verify sample has reasonable size
-                assert!(!sample.is_empty(), "Sample should not be empty");
-                assert!(
-                    sample.len() < 10_000_000,
-                    "Sample size too large: {}",
-                    sample.len()
-                );
-            }
-
-            if samples.len() > 5 {
-                println!("... and {} more samples", samples.len() - 5);
-            }
-        }
-        Err(e) => {
-            println!("Failed to extract AV1 samples: {:?}", e);
-
-            // The file might not be AV1 codec - that's okay for this test
-            // We're testing that the function works correctly
-            match e {
-                bitvue_engine::BitvueError::InvalidData(msg) if msg.contains("Not an AV1 file") => {
-                    println!("File is not AV1 codec - this is expected for test files");
-                }
-                _ => panic!("Unexpected error: {:?}", e),
-            }
-        }
+fn av1_samples_from_mp4_equal_the_ivf_frames() {
+    let (frames, data) = av1_clip_as_mp4();
+    assert!(frames.len() > 1);
+    let samples = mp4::extract_av1_samples(&data).unwrap();
+    assert_eq!(samples.len(), frames.len());
+    for (sample, frame) in samples.iter().zip(&frames) {
+        assert!(matches!(sample, std::borrow::Cow::Borrowed(_)));
+        assert_eq!(sample.as_ref(), frame.as_slice());
     }
 }
 
+/// `parse_mp4` reports the brands, the codec, and one offset and size per sample.
 #[test]
-#[ignore = "Requires TSU_640x360.mp4 test file not in repository"]
-fn test_extract_av1_from_mp4_tsu() {
-    use bitvue_formats::mp4;
-    use std::fs;
-
-    let data = fs::read("/Users/hawk/Workspaces/bitvue/test_data/TSU_640x360.mp4")
-        .expect("Failed to load MP4 file");
-
-    println!("TSU MP4 file size: {} bytes", data.len());
-
-    // Try to parse MP4 structure
-    let result = mp4::parse_mp4(&data);
-
-    match result {
-        Ok(info) => {
-            println!("MP4 info:");
-            println!("  Brand: {:?}", info.brand);
-            println!("  Compatible brands: {:?}", info.compatible_brands);
-            println!("  Codec: {:?}", info.codec);
-            println!("  Timescale: {}", info.timescale);
-            println!("  Sample count: {}", info.sample_count);
-
-            // If codec is AV1, extract samples
-            if info.codec.as_deref() == Some("av01") {
-                let samples =
-                    mp4::extract_av1_samples(&data).expect("Failed to extract AV1 samples");
-
-                println!("Extracted {} AV1 samples", samples.len());
-                assert!(!samples.is_empty(), "Should have samples");
-            }
-        }
-        Err(e) => {
-            println!("Failed to parse MP4: {:?}", e);
-        }
+fn av1_mp4_structure() {
+    let (frames, data) = av1_clip_as_mp4();
+    let info = mp4::parse_mp4(&data).unwrap();
+    assert_eq!(info.brand.as_deref(), Some("isom"));
+    assert_eq!(info.compatible_brands, ["isom", "av01"]);
+    assert_eq!(info.codec.as_deref(), Some("av01"));
+    assert_eq!(info.sample_count, frames.len());
+    let sizes: Vec<u32> = frames.iter().map(|f| f.len() as u32).collect();
+    assert_eq!(info.sample_sizes, sizes);
+    // ftyp (24 bytes) + mdat header (8), then the samples back to back
+    let mut expected = Vec::new();
+    let mut at = 32u64;
+    for s in &sizes {
+        expected.push(at);
+        at += *s as u64;
     }
+    assert_eq!(info.sample_offsets, expected);
 }
 
+/// The other extractors name the codec they found instead of returning AV1 data.
 #[test]
-#[ignore = "Requires TheaterSquare_640x360.mp4 test file not in repository"]
-fn test_mp4_av1_sample_structure() {
-    use bitvue_formats::mp4;
-    use std::fs;
-
-    let data = fs::read("/Users/hawk/Workspaces/bitvue/test_data/TheaterSquare_640x360.mp4")
-        .expect("Failed to load MP4 file");
-
-    // Parse MP4 to get structure info
-    if let Ok(info) = mp4::parse_mp4(&data) {
-        println!("MP4 structure:");
-        println!("  Brand: {:?}", info.brand);
-        println!("  Compatible brands: {:?}", info.compatible_brands);
-        println!("  Timescale: {}", info.timescale);
-
-        // Check sample info
-        if !info.sample_offsets.is_empty() {
-            println!("  First sample offset: {}", info.sample_offsets[0]);
-            println!("  First sample size: {}", info.sample_sizes[0]);
-        }
-    }
+fn avc_and_hevc_extractors_reject_av1() {
+    let (_, data) = av1_clip_as_mp4();
+    let err = mp4::extract_avc_samples(&data).unwrap_err().to_string();
+    assert!(err.contains("H.264/AVC") && err.contains("av01"), "{err}");
+    let err = mp4::extract_hevc_samples(&data).unwrap_err().to_string();
+    assert!(err.contains("H.265/HEVC") && err.contains("av01"), "{err}");
 }
 
+/// Detected as MP4 from its bytes, whatever the file is called.
 #[test]
-#[ignore = "Requires TheaterSquare_640x360.mp4 test file not in repository"]
-fn test_detect_mp4_container_format() {
-    use bitvue_formats::detect_container_format;
-    use std::path::Path;
-
-    // Test MP4 detection
-    let format = detect_container_format(Path::new(
-        "/Users/hawk/Workspaces/bitvue/test_data/TheaterSquare_640x360.mp4",
-    ))
-    .expect("Failed to detect format");
-
-    println!("Detected format: {:?}", format);
-    assert_eq!(format, bitvue_formats::ContainerFormat::MP4);
+fn av1_mp4_is_detected_as_mp4() {
+    let (_, data) = av1_clip_as_mp4();
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["clip.mp4", "clip.ivf", "clip"] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, &data).unwrap();
+        assert_eq!(
+            detect_container_format(&path).unwrap(),
+            ContainerFormat::MP4,
+            "{name}"
+        );
+    }
 }
 
 bitvue_test_alloc::install!();
