@@ -15,10 +15,11 @@ usage: function_coverage.py <crate> [--min-lines N] [--files REGEX] [--uncovered
 
 A function's span runs from its first to its last region, so it includes nested closures; llvm-cov's
 own per-function "Lines" column leaves those out. The executed/missed split is the same.
+The crate totals line counts a function as run when any of its instantiations ran.
 """
 import glob, json, os, re, subprocess, sys
 
-TEST_FILE = re.compile(r"(^|/)(tests?|test_support)\.rs$|_tests?\.rs$")
+TEST_FILE = re.compile(r"(^|/)tests/|(^|/)(tests?|test_support)\.rs$|_tests?\.rs$")
 
 
 def arg(flag, default=None):
@@ -80,8 +81,9 @@ def main():
             if not own or not path.startswith(src):
                 continue
             start, end = min(r[0] for r in own), max(r[2] for r in own)
-            e = funcs.setdefault((path, fn["name"], start), [start, end])
+            e = funcs.setdefault((path, fn["name"], start), [start, end, 0])
             e[1] = max(e[1], end)
+            e[2] = max(e[2], fn["count"])
 
     # Inline unit tests live after the first #[cfg(test)]; everything from there on is test code.
     cutoff = {}
@@ -91,7 +93,7 @@ def main():
                             len(text) + 1)
 
     rows, seen = [], set()
-    for (path, name, start), (s, e) in funcs.items():
+    for (path, name, start), (s, e, _) in funcs.items():
         if TEST_FILE.search(path) or s >= cutoff[path] or (path, s, e) in seen:
             continue
         ex = [c for ln, c in lines[path].items() if s <= ln <= e]
@@ -99,6 +101,9 @@ def main():
             continue
         seen.add((path, s, e))
         rows.append((e - s + 1, len(ex), sum(1 for c in ex if c > 0), path[len(src):], s))
+    # A function counts as run when any instantiation of it ran (the same span seen once).
+    ran = {(p, s) for (p, _, _), (s, _, n) in funcs.items() if n > 0}
+    fn_run = sum(1 for _, _, _, p, s in rows if (src + p, s) in ran)
     rows.sort(key=lambda r: -r[0])
     big = [r for r in rows if r[0] > min_lines]
     print(f"functions measured: {len(rows)}; longer than {min_lines} lines: {len(big)}")
@@ -109,6 +114,14 @@ def main():
         print(f"{span:4d} {n:5d} {100 * cov / n:5.1f}%  {path}:{s}  {sig[:80]}")
     low = [r for r in big if 100 * r[2] / r[1] < 90]
     print(f"\nlonger than {min_lines} lines and below 90% line coverage: {len(low)}")
+
+    total = [(n, c) for path in lines if not TEST_FILE.search(path)
+             for n, c in [(sum(1 for ln in lines[path] if ln < cutoff[path]),
+                           sum(1 for ln, c in lines[path].items() if ln < cutoff[path] and c > 0))]]
+    tl, tc = sum(n for n, _ in total), sum(c for _, c in total)
+    if tl and rows:
+        print(f"\n{crate}: production lines {tl}, executed {tc} ({100 * tc / tl:.1f}%); "
+              f"functions {len(rows)}, run {fn_run} ({100 * fn_run / len(rows):.1f}%)")
 
     pattern = arg("--files")
     print("\nper-file line coverage:")

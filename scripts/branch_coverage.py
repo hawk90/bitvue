@@ -6,7 +6,7 @@ usage: scripts/branch_coverage.py <crate> [--top N]
 Needs the nightly toolchain with llvm-tools (`--branch` is unstable). cargo-llvm-cov 0.7.1 reports 0%
 with the new cargo build-dir layout (test binaries under target/llvm-cov-target/debug/build/<pkg>/<hash>/out/),
 so this runs the tests through it with --no-report and calls llvm-cov directly.
-Test code is excluded: everything after a file's first `#[cfg(test)]`, and tests.rs / *_tests.rs / test_support.rs.
+Test code is excluded: everything after a file's first `#[cfg(test)]`, and tests.rs / *_tests.rs / test_support.rs / src/**/tests/.
 Leaves <target dir>/llvm-cov-target/<crate>.profdata and <crate>.bins.json for function_coverage.py.
 """
 import glob, json, os, re, subprocess, sys, time
@@ -72,7 +72,7 @@ src = f"crates/{crate}/src/"
 rows = []
 for filename, branches in merged.items():
     path = os.path.relpath(filename, root)
-    if not path.startswith(src) or re.search(r"(^|/)(tests?|test_support)\.rs$|_tests?\.rs$", path):
+    if not path.startswith(src) or re.search(r"(^|/)tests/|(^|/)(tests?|test_support)\.rs$|_tests?\.rs$", path):
         continue
     lines = open(path).read().split("\n")
     limit = next((i + 1 for i, l in enumerate(lines) if l.strip().startswith("#[cfg(test)]")), len(lines) + 1)
