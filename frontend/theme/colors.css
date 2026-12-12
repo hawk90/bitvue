@@ -167,6 +167,9 @@
   /* Text on --bg-tooltip, which is dark in both themes */
   --text-tooltip: rgb(255 255 255 / 90%);
 
+  /* Text on a solid --accent / --accent-primary fill, the same in both themes */
+  --text-on-accent: #fff;
+
   /* Link colors */
   --text-link: #75beff;
   --text-link-hover: #9dcdff;

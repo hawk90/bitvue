@@ -34,9 +34,9 @@
 .bitrate-mode-btn,
 .bitrate-reload-btn {
   padding: 2px 5px;
-  border: 1px solid var(--border-color, #374151);
+  border: 1px solid var(--border-default);
   border-radius: 4px;
-  background: var(--btn-bg, #2d3748);
+  background: var(--bg-button);
   color: var(--text-secondary, #a0aec0);
   cursor: pointer;
   font-size: 10px;
@@ -46,12 +46,12 @@
 
 .bitrate-mode-btn:hover,
 .bitrate-reload-btn:hover {
-  background: var(--btn-hover, #4a5568);
+  background: var(--bg-button-hover);
 }
 
 .bitrate-mode-btn.active {
   background: var(--accent, #3b82f6);
-  color: #fff;
+  color: var(--text-on-accent);
   border-color: var(--accent, #3b82f6);
 }
 
@@ -113,7 +113,7 @@
   position: relative;
   flex: 1;
   min-width: 0;
-  border-bottom: 1px solid var(--border-color, #374151);
+  border-bottom: 1px solid var(--border-default);
 }
 
 .bitrate-chart {
@@ -150,7 +150,7 @@
   width: 22px;
   margin-left: 2px;
   border-bottom: 1px solid transparent;
-  border-left: 1px solid var(--border-color, #374151);
+  border-left: 1px solid var(--border-default);
 }
 
 .bitrate-qp-tick {
@@ -232,8 +232,8 @@
   display: flex;
   gap: 8px;
   padding: 4px 8px;
-  background: var(--tooltip-bg, #2d3748);
-  border: 1px solid var(--border-color, #374151);
+  background: var(--bg-panel-secondary);
+  border: 1px solid var(--border-default);
   border-radius: 4px;
   font-size: 11px;
   flex-shrink: 0;
@@ -286,9 +286,9 @@
 
 .bitrate-error {
   padding: 8px;
-  background: rgb(239 68 68 / 10%);
-  border: 1px solid rgb(239 68 68 / 30%);
+  background: var(--color-error-bg);
+  border: 1px solid var(--color-error-border);
   border-radius: 4px;
-  color: #f87171;
+  color: var(--color-error-text);
   font-size: 12px;
 }
