@@ -9,7 +9,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// Overlay layer identifier
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+///
+/// The order (declaration order, then `Custom` layers by name) breaks ties between layers of
+/// equal stacking priority.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum OverlayLayer {
     /// Base decoded frame
     BaseFrame,
@@ -179,7 +182,9 @@ impl OverlayConfig {
 /// Occlusion budget manager
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OcclusionBudget {
-    /// Overlay configurations
+    /// Overlay configurations. Serialized as a list in stacking order: a `Custom(String)`
+    /// layer is not a valid JSON object key.
+    #[serde(with = "overlays_as_list")]
     overlays: HashMap<OverlayLayer, OverlayConfig>,
 
     /// Maximum number of simultaneous overlays
@@ -241,10 +246,7 @@ impl OcclusionBudget {
     /// Get visible overlays in stacking order (bottom to top)
     pub fn get_visible_stack(&self) -> Vec<&OverlayConfig> {
         let mut visible: Vec<_> = self.overlays.values().filter(|c| c.visible).collect();
-
-        // Sort by priority (deterministic order)
-        visible.sort_by_key(|c| c.priority);
-
+        visible.sort_by(|a, b| stacking_order(a, b));
         visible
     }
 
@@ -287,12 +289,15 @@ impl OcclusionBudget {
         }
     }
 
-    /// Get critical overlays (cannot be occluded)
+    /// Get critical overlays (cannot be occluded), in stacking order
     pub fn get_critical_overlays(&self) -> Vec<&OverlayConfig> {
-        self.overlays
+        let mut critical: Vec<_> = self
+            .overlays
             .values()
             .filter(|c| c.critical && c.visible)
-            .collect()
+            .collect();
+        critical.sort_by(|a, b| stacking_order(a, b));
+        critical
     }
 
     /// Update overlay priority
@@ -322,6 +327,38 @@ impl OcclusionBudget {
     /// Get visible overlay count
     pub fn visible_count(&self) -> usize {
         self.overlays.values().filter(|c| c.visible).count()
+    }
+}
+
+/// Stacking order: priority (bottom first), then layer, so that equal priorities do not
+/// depend on the map's iteration order.
+fn stacking_order(a: &OverlayConfig, b: &OverlayConfig) -> std::cmp::Ordering {
+    a.priority
+        .cmp(&b.priority)
+        .then_with(|| a.layer.cmp(&b.layer))
+}
+
+/// Serializes the overlay map as a list of configs in stacking order (each config carries its
+/// layer). On input a repeated layer keeps the last config, like `register_overlay`.
+mod overlays_as_list {
+    use super::{stacking_order, OverlayConfig, OverlayLayer};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::collections::HashMap;
+
+    pub fn serialize<S: Serializer>(
+        overlays: &HashMap<OverlayLayer, OverlayConfig>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let mut list: Vec<&OverlayConfig> = overlays.values().collect();
+        list.sort_by(|a, b| stacking_order(a, b));
+        list.serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<HashMap<OverlayLayer, OverlayConfig>, D::Error> {
+        let list = Vec::<OverlayConfig>::deserialize(deserializer)?;
+        Ok(list.into_iter().map(|c| (c.layer.clone(), c)).collect())
     }
 }
 

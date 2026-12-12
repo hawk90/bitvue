@@ -182,11 +182,15 @@ impl CompareCacheManager {
             format!("diff_heatmap_{}_{}", frame_idx_a, frame_idx_b),
         );
 
-        // Track in diff map for targeted invalidation
-        self.diff_cache_map
+        // Track in diff map for targeted invalidation (once per key: adding it again only
+        // replaces the cache entry)
+        let keys = self
+            .diff_cache_map
             .entry((frame_idx_a, frame_idx_b))
-            .or_default()
-            .push(key.clone());
+            .or_default();
+        if !keys.contains(&key) {
+            keys.push(key.clone());
+        }
 
         key
     }
@@ -413,8 +417,12 @@ impl CompareCacheManager {
                 ..
             } = &key
             {
-                if let Some(keys) = self.diff_cache_map.get_mut(&(*frame_idx_a, *frame_idx_b)) {
+                let pair = (*frame_idx_a, *frame_idx_b);
+                if let Some(keys) = self.diff_cache_map.get_mut(&pair) {
                     keys.retain(|k| k != &key);
+                    if keys.is_empty() {
+                        self.diff_cache_map.remove(&pair);
+                    }
                 }
             }
         }

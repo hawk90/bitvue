@@ -117,6 +117,124 @@ fn histogram_get_bin_edges() {
 }
 
 #[test]
+fn histogram_keeps_a_max_too_large_for_the_old_epsilon() {
+    // #876: in f32, 40000 + 0.001 == 40000, so the last bin [30000, 40000) dropped the max.
+    let h = MetricsHistogram::new(MetricType::Custom, vec![0.0, 40000.0], 4);
+    assert_eq!(
+        h.bins.iter().map(|b| b.count).collect::<Vec<_>>(),
+        vec![1, 0, 0, 1]
+    );
+    assert_eq!(h.bins[3].end, 40000.0);
+    assert_eq!(h.get_bin(40000.0).unwrap().start, 30000.0);
+    assert!(h.get_bin(40000.004).is_none());
+    // Half-open inner bins: a value on an inner edge belongs to the upper bin.
+    assert_eq!(h.get_bin(10000.0).unwrap().start, 10000.0);
+}
+
+#[test]
+fn stats_and_worst_frames_skip_nan() {
+    // #876: partial_cmp().unwrap() panicked on NaN. A NaN is not a measurement, so it is left
+    // out, like the histogram leaves it out of every bin.
+    let s = SummaryStats::calculate(vec![f32::NAN, 3.0, 1.0, -f32::NAN]).unwrap();
+    assert_eq!((s.count, s.min, s.max, s.mean), (2, 1.0, 3.0, 2.0));
+    assert!(SummaryStats::calculate(vec![f32::NAN]).is_none());
+    let w = WorstFrames::new(
+        MetricType::PsnrY,
+        &series(MetricType::PsnrY, &[30.0, f32::NAN, 20.0, 25.0]),
+        3,
+    );
+    assert_eq!(w.frame_indices, vec![2, 3, 0]);
+    assert_eq!(w.values, vec![20.0, 25.0, 30.0]);
+    assert!(!w.contains(1));
+    // Through the panel as well.
+    let mut p = panel(&[f32::NAN, 40.0]);
+    assert_eq!(p.get_stats().unwrap().count, 1);
+    assert_eq!(p.get_worst_frames(5).unwrap().frame_indices, vec![1]);
+}
+
+#[test]
+fn selection_histogram_is_served_from_the_cache() {
+    // #879: the selection histogram was compared against the full-dataset key, so it was
+    // rebuilt on every call. Changing the series data behind the panel's back (no
+    // invalidation) shows whether a call recomputed or hit the cache.
+    let mut p = panel(&[10.0, 20.0, 30.0, 40.0]);
+    p.set_selection(vec![0, 1]);
+    let first = p.get_selection_histogram().unwrap().bins.clone();
+    assert_eq!(first.iter().map(|b| b.count).sum::<usize>(), 2);
+    p.series.get_mut(&MetricType::PsnrY).unwrap().data[1].value = 11.0;
+    assert_eq!(
+        p.get_selection_histogram().unwrap().bins,
+        first,
+        "cache hit"
+    );
+    // The full-dataset histogram does not evict the selection one (and vice versa).
+    p.get_histogram();
+    assert_eq!(
+        p.get_selection_histogram().unwrap().bins,
+        first,
+        "still a hit"
+    );
+    // A real change recomputes, now with the edited value.
+    p.set_selection(vec![0, 1, 2]);
+    let after = p.get_selection_histogram().unwrap();
+    assert_eq!(after.range, (10.0, 30.0));
+    assert_eq!(after.bins.iter().map(|b| b.count).sum::<usize>(), 3);
+    // Changing bin_count directly (no invalidation) is caught by the key.
+    p.bin_count = 2;
+    assert_eq!(p.get_selection_histogram().unwrap().bins.len(), 2);
+    // Same for a directly edited selection.
+    p.selected_frames = vec![3];
+    assert_eq!(p.get_selection_histogram().unwrap().range, (40.0, 40.0));
+    // A selection with no frames in the series gives nothing, not the previous histogram.
+    p.selected_frames = vec![99];
+    assert!(p.get_selection_histogram().is_none());
+}
+
+#[test]
+fn histogram_puts_infinities_in_the_edge_bins() {
+    // #883: an infinite value made the bin width infinite and every edge NaN, so no value was
+    // counted. The range is taken over the finite values; an infinity is still a measurement
+    // (PSNR of identical frames), so -inf goes to the first bin and +inf to the last. NaN is
+    // not a measurement and stays out of every bin (#876).
+    let h = MetricsHistogram::new(
+        MetricType::PsnrY,
+        vec![f32::NEG_INFINITY, 0.0, 10.0, f32::INFINITY, f32::NAN],
+        2,
+    );
+    assert_eq!(h.range, (0.0, 10.0));
+    assert_eq!(
+        h.bins.iter().map(|b| b.count).collect::<Vec<_>>(),
+        vec![2, 2]
+    );
+    assert_eq!((h.bins[0].start, h.bins[1].end), (0.0, 10.0));
+    assert_eq!(h.get_bin(f32::NEG_INFINITY).unwrap().start, 0.0);
+    assert_eq!(h.get_bin(f32::INFINITY).unwrap().start, 5.0);
+    assert!(h.get_bin(f32::NAN).is_none());
+    // Finite values outside the range still have no bin.
+    assert!(h.get_bin(10.5).is_none());
+    // Only infinities: the finite range is empty, so it is (0, 0) like an empty input.
+    let inf = MetricsHistogram::new(MetricType::PsnrY, vec![f32::INFINITY; 3], 3);
+    assert_eq!(inf.range, (0.0, 0.0));
+    assert_eq!(
+        inf.bins.iter().map(|b| b.count).collect::<Vec<_>>(),
+        vec![0, 0, 3]
+    );
+}
+
+#[test]
+fn worst_frames_cache_follows_max_count() {
+    // #883: the cached list ignored max_count.
+    let mut p = panel(&[50.0, 10.0, 40.0, 20.0, 30.0]);
+    assert_eq!(p.get_worst_frames(1).unwrap().frame_indices, vec![1]);
+    assert_eq!(p.get_worst_frames(3).unwrap().frame_indices, vec![1, 3, 4]);
+    assert_eq!(p.get_worst_frames(3).unwrap().max_count, 3);
+    assert_eq!(
+        p.get_worst_frames(0).unwrap().frame_indices,
+        Vec::<usize>::new()
+    );
+}
+
+#[test]
 fn reference_context_progress_and_series() {
     let mut ctx = ReferenceComparisonContext::new("a".into(), "b".into(), 2, 2, 8, "420".into(), 0);
     assert_eq!(ctx.progress(), 0.0);
@@ -204,11 +322,18 @@ fn lane_normalization_and_comparison_tolerance() {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 128, failure_persistence: None, ..ProptestConfig::default() })]
 
-    /// Histogram counts add up to the number of values (for values small enough that the
-    /// `max + 0.001` end of the last bin is representable), and stats agree with a sort.
+    /// Histogram counts add up to the number of values at any magnitude, each value is in the
+    /// bin `get_bin` names, and stats agree with a sort.
     #[test]
     fn prop_histogram_and_stats(
-        values in proptest::collection::vec(-1000.0f32..1000.0, 1..60),
+        values in prop_oneof![
+            proptest::collection::vec(-1000.0f32..1000.0, 1..60),
+            proptest::collection::vec(-1e9f32..1e9, 1..60),
+            proptest::collection::vec(
+                prop_oneof![8 => -1000.0f32..1000.0, 1 => Just(f32::INFINITY), 1 => Just(f32::NEG_INFINITY)],
+                1..60,
+            ),
+        ],
         bins in 1usize..12,
     ) {
         let h = MetricsHistogram::new(MetricType::Custom, values.clone(), bins);
@@ -216,14 +341,69 @@ proptest! {
         prop_assert_eq!(h.bins.iter().map(|b| b.count).sum::<usize>(), values.len());
         let freq: f32 = h.bins.iter().map(|b| b.frequency).sum();
         prop_assert!((freq - 1.0).abs() < 1e-4);
+        for &v in &values {
+            let bin = h.get_bin(v);
+            prop_assert!(bin.is_some(), "{} not in any bin", v);
+            prop_assert!(bin.unwrap().count > 0);
+        }
         let s = SummaryStats::calculate(values.clone()).unwrap();
         let mut sorted = values.clone();
-        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        sorted.sort_by(f32::total_cmp);
         prop_assert_eq!(s.min, sorted[0]);
         prop_assert_eq!(s.max, sorted[sorted.len() - 1]);
         prop_assert!(s.min <= s.p5 && s.p5 <= s.median && s.median <= s.p95 && s.p95 <= s.max);
         // Worst frames are the smallest values, in ascending order.
         let w = WorstFrames::new(MetricType::Custom, &series(MetricType::Custom, &values), 3);
         prop_assert_eq!(&w.values[..], &sorted[..w.values.len()]);
+    }
+
+    /// Metamorphic: inserting NaNs anywhere changes neither the stats nor the worst frames.
+    #[test]
+    fn prop_nan_samples_are_ignored(
+        values in proptest::collection::vec(-1000.0f32..1000.0, 0..30),
+        nans in proptest::collection::vec((any::<usize>(), any::<bool>()), 1..5),
+    ) {
+        let mut with = values.clone();
+        for &(at, neg) in &nans {
+            with.insert(at % (with.len() + 1), if neg { -f32::NAN } else { f32::NAN });
+        }
+        prop_assert_eq!(SummaryStats::calculate(with.clone()), SummaryStats::calculate(values.clone()));
+        let w = WorstFrames::new(MetricType::Custom, &series(MetricType::Custom, &with), 4);
+        let plain = WorstFrames::new(MetricType::Custom, &series(MetricType::Custom, &values), 4);
+        prop_assert_eq!(&w.values, &plain.values);
+        prop_assert!(w.values.iter().all(|v| !v.is_nan()));
+    }
+
+    /// Model check: through any sequence of panel operations, the cached selection and full
+    /// histograms equal a fresh computation from the current state.
+    #[test]
+    fn prop_cached_histograms_match_a_fresh_computation(
+        values in proptest::collection::vec(0.0f32..100.0, 0..12),
+        ops in proptest::collection::vec((0u8..5, proptest::collection::vec(0usize..14, 0..5)), 0..20),
+    ) {
+        let mut p = panel(&values);
+        p.add_series(series(MetricType::SsimY, &values.iter().map(|v| v / 100.0).collect::<Vec<_>>()));
+        for (op, sel) in ops {
+            match op {
+                0 => p.set_selection(sel),
+                1 => p.clear_selection(),
+                2 => p.set_metric(if sel.len() % 2 == 0 { MetricType::PsnrY } else { MetricType::SsimY }),
+                3 => p.bin_count = 1 + sel.len(),
+                _ => {}
+            }
+            let metric = p.current_metric;
+            let data = p.series[&metric].clone();
+            let want_sel = if p.selected_frames.is_empty() {
+                None
+            } else {
+                let v = data.values_for_selection(&p.selected_frames);
+                (!v.is_empty()).then(|| MetricsHistogram::new(metric, v, p.bin_count))
+            };
+            let got_sel = p.get_selection_histogram().cloned();
+            prop_assert_eq!(got_sel.as_ref().map(|h| (&h.bins, h.range)), want_sel.as_ref().map(|h| (&h.bins, h.range)));
+            let want = MetricsHistogram::new(metric, data.values(), p.bin_count);
+            let got = p.get_histogram().unwrap();
+            prop_assert_eq!((&got.bins, got.range), (&want.bins, want.range));
+        }
     }
 }

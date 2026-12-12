@@ -279,7 +279,6 @@ fn stats_for_empty_and_populated_budgets() {
 
 #[test]
 fn serde_round_trip_keeps_settings() {
-    // Built-in layers only: a Custom(String) key does not serialize to a JSON object key.
     let mut b = budget_with(&[OverlayLayer::Grid, OverlayLayer::QpHeatmap]);
     b.set_max_overlays(1);
     b.set_auto_adjust_alpha(false);
@@ -294,8 +293,108 @@ fn serde_round_trip_keeps_settings() {
     assert!(close(stack[1].alpha, 0.5));
 }
 
+#[test]
+fn equal_priorities_stack_in_layer_order_every_time() {
+    // #878: MotionVectors and Custom are both 50, and the order followed HashMap iteration.
+    // Ties go by layer: built-in layers in declaration order, then Custom layers by name.
+    let layers = [
+        OverlayLayer::Custom("b".into()),
+        OverlayLayer::MotionVectors,
+        OverlayLayer::Custom("a".into()),
+        OverlayLayer::Grid,
+    ];
+    for _ in 0..50 {
+        let mut b = budget_with(&layers);
+        b.register_overlay(OverlayConfig::new(OverlayLayer::DebugInfo).with_priority(50).critical());
+        b.register_overlay(OverlayConfig::new(OverlayLayer::BaseFrame).critical());
+        let stack: Vec<OverlayLayer> = b.get_visible_stack().iter().map(|c| c.layer.clone()).collect();
+        assert_eq!(
+            stack,
+            vec![
+                OverlayLayer::BaseFrame,
+                OverlayLayer::Grid,
+                OverlayLayer::MotionVectors,
+                OverlayLayer::DebugInfo,
+                OverlayLayer::Custom("a".into()),
+                OverlayLayer::Custom("b".into()),
+            ]
+        );
+        let critical: Vec<OverlayLayer> = b
+            .get_critical_overlays()
+            .iter()
+            .map(|c| c.layer.clone())
+            .collect();
+        assert_eq!(critical, vec![OverlayLayer::BaseFrame, OverlayLayer::DebugInfo]);
+    }
+}
+
+#[test]
+fn serde_round_trip_with_custom_layers() {
+    // #878: a Custom(String) map key failed with 'key must be a string'.
+    let mut b = budget_with(&[OverlayLayer::Custom("Heat".into()), OverlayLayer::Grid]);
+    b.register_overlay(OverlayConfig::new(OverlayLayer::Custom("Zones".into())).with_priority(5));
+    b.hide_overlay(&OverlayLayer::Grid);
+    let json = serde_json::to_string(&b).unwrap();
+    // Overlays are written in stacking order, so the output does not depend on the hash seed.
+    assert_eq!(json, serde_json::to_string(&b.clone()).unwrap());
+    let back: OcclusionBudget = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.overlay_count(), 3);
+    let layers = |b: &OcclusionBudget| -> Vec<(OverlayLayer, u32, bool)> {
+        let mut all: Vec<_> = b
+            .overlays
+            .values()
+            .map(|c| (c.layer.clone(), c.priority, c.visible))
+            .collect();
+        all.sort_by(|x, y| x.0.cmp(&y.0));
+        all
+    };
+    assert_eq!(layers(&back), layers(&b));
+    // A repeated layer in the input keeps the last one, like register_overlay.
+    let dup = r#"{"overlays":[
+        {"layer":"Grid","priority":1,"alpha":0.5,"blend_mode":"Normal","visible":true,"critical":false},
+        {"layer":"Grid","priority":2,"alpha":0.5,"blend_mode":"Normal","visible":true,"critical":false}
+    ],"max_overlays":null,"auto_adjust_alpha":true}"#;
+    let back: OcclusionBudget = serde_json::from_str(dup).unwrap();
+    assert_eq!(back.overlay_count(), 1);
+    assert_eq!(back.get_overlay(&OverlayLayer::Grid).unwrap().priority, 2);
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 128, failure_persistence: None, ..ProptestConfig::default() })]
+
+    /// Stacking is a strict order on (priority, layer) and does not depend on registration order
+    /// or on the map's hash seed; a JSON round trip gives the same stack.
+    #[test]
+    fn prop_stack_order_is_total_and_survives_serde(
+        spec in proptest::collection::vec((0usize..12, 45u32..52), 0..12),
+    ) {
+        let layer = |i: usize| match i {
+            9 => OverlayLayer::Custom("x".into()),
+            10 => OverlayLayer::Custom("y".into()),
+            11 => OverlayLayer::Custom(String::new()),
+            _ => ALL_BUILTIN[i].clone(),
+        };
+        let mut fwd = OcclusionBudget::new();
+        for &(i, p) in &spec {
+            fwd.register_overlay(OverlayConfig::new(layer(i)).with_priority(p));
+        }
+        // Same final configs, registered in reverse with duplicates dropped.
+        let mut seen = std::collections::HashSet::new();
+        let mut rev = OcclusionBudget::new();
+        for &(i, p) in spec.iter().rev() {
+            if seen.insert(i) {
+                rev.register_overlay(OverlayConfig::new(layer(i)).with_priority(p));
+            }
+        }
+        let key = |b: &OcclusionBudget| -> Vec<(u32, OverlayLayer)> {
+            b.get_visible_stack().iter().map(|c| (c.priority, c.layer.clone())).collect()
+        };
+        let stack = key(&fwd);
+        prop_assert!(stack.windows(2).all(|w| w[0] < w[1]));
+        prop_assert_eq!(&stack, &key(&rev));
+        let back: OcclusionBudget = serde_json::from_str(&serde_json::to_string(&fwd).unwrap()).unwrap();
+        prop_assert_eq!(&stack, &key(&back));
+    }
 
     /// For any registration: the visible stack is priority-sorted, compositing keeps the same
     /// layers in the same order, non-critical alphas only go down (or up to the 0.1 floor),

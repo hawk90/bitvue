@@ -652,7 +652,8 @@ impl MultiFrameBlockMetrics {
 
 /// Simplified (single-window) SSIM of two equally long, non-empty sample slices: means, sample
 /// variances and covariance over the whole slice, then the usual formula with `K1 = 0.01`,
-/// `K2 = 0.03` of `max_value`. One sample gives NaN (the sample variance divides by `n - 1`).
+/// `K2 = 0.03` of `max_value`. The sample variance divides by `n - 1`; one sample has no
+/// spread, so its variances and covariance are 0 and only the luminance term is left.
 pub(crate) fn global_ssim(a: &[u8], b: &[u8], max_value: f32) -> f64 {
     let n = a.len() as f64;
     let mean_a: f64 = a.iter().map(|&x| x as f64).sum::<f64>() / n;
@@ -668,9 +669,10 @@ pub(crate) fn global_ssim(a: &[u8], b: &[u8], max_value: f32) -> f64 {
         var_b += dy * dy;
         covar += dx * dy;
     }
-    var_a /= n - 1.0;
-    var_b /= n - 1.0;
-    covar /= n - 1.0;
+    let dof = (n - 1.0).max(1.0);
+    var_a /= dof;
+    var_b /= dof;
+    covar /= dof;
 
     let c1 = (0.01 * max_value as f64).powi(2);
     let c2 = (0.03 * max_value as f64).powi(2);

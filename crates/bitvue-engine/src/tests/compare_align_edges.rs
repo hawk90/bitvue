@@ -43,6 +43,48 @@ fn pts_match_prefers_the_closer_later_candidate() {
 }
 
 #[test]
+fn pts_alignment_keeps_frames_without_a_pts_as_gaps() {
+    // #877 repro: A [0, 1, None], B [0]. A's third frame had no pair at all.
+    let a = map(&[Some(0), Some(1), None]);
+    let b = map(&[Some(0)]);
+    let e = AlignmentEngine::new(&a, &b);
+    assert_ne!(e.method, AlignmentMethod::DisplayIdx);
+    for i in 0..3 {
+        assert_eq!(
+            e.frame_pairs
+                .iter()
+                .filter(|p| p.stream_a_idx == Some(i))
+                .count(),
+            1,
+            "A {i}"
+        );
+    }
+    let missing: Vec<usize> = (0..3).filter(|&i| a.get_pts(i).is_none()).collect();
+    assert_eq!(missing.len(), 1);
+    let pair = e.get_pair_for_a(missing[0]).unwrap();
+    assert_eq!(
+        (pair.stream_b_idx, pair.pts_delta, pair.has_gap),
+        (None, None, true)
+    );
+    // The same on the B side.
+    let e = AlignmentEngine::new(&b, &a);
+    let pair = e.get_pair_for_b(missing[0]).unwrap();
+    assert_eq!((pair.stream_a_idx, pair.has_gap), (None, true));
+    assert_eq!(e.gap_count, 2);
+}
+
+#[test]
+fn a_repeated_pts_falls_back_to_display_order() {
+    // A repeated PTS makes the PTS quality Bad, so PTS alignment (and its skip of zero deltas
+    // in the gap threshold) is never reached with one.
+    let a = pts_map(&[0, 0, 1000]);
+    let b = pts_map(&[0, 1000]);
+    let e = AlignmentEngine::new(&a, &b);
+    assert_eq!(e.method, AlignmentMethod::DisplayIdx);
+    assert_eq!((e.frame_pairs.len(), e.gap_count), (3, 1));
+}
+
+#[test]
 fn display_idx_fallback_with_a_shorter_stream_a() {
     // No PTS at all: index alignment; the extra B frames are gaps without an A partner.
     let a = map(&[None, None]);
@@ -315,16 +357,13 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 128, failure_persistence: None, ..ProptestConfig::default() })]
 
     /// Every A index appears in exactly one pair and every B index in exactly one pair, a pair
-    /// is a gap exactly when one side is missing, and gap_count matches.
+    /// is a gap exactly when one side is missing, and gap_count matches. PTS may repeat or be
+    /// missing (#877: a frame without a PTS is a gap, not left out).
     #[test]
     fn prop_alignment_partitions_both_streams(
-        a in proptest::collection::btree_set(0u64..5000, 0..15),
-        b in proptest::collection::btree_set(0u64..5000, 0..15),
+        a_pts in proptest::collection::vec(proptest::option::weighted(0.8, 0u64..5000), 0..15),
+        b_pts in proptest::collection::vec(proptest::option::weighted(0.8, 0u64..5000), 0..15),
     ) {
-        // All frames carry a PTS: under PTS alignment a frame without one gets no pair at
-        // all (not even a gap), so the partition property only holds for this case.
-        let a_pts: Vec<Option<u64>> = a.iter().map(|&p| Some(p)).collect();
-        let b_pts: Vec<Option<u64>> = b.iter().map(|&p| Some(p)).collect();
         let (ma, mb) = (map(&a_pts), map(&b_pts));
         let e = AlignmentEngine::new(&ma, &mb);
         for i in 0..ma.frame_count() {
