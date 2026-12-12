@@ -101,7 +101,7 @@ export function ReferenceOverlay({
   ctx.lineWidth = 2;
   ctx.strokeRect(infoX, infoY, infoWidth, infoHeight);
 
-  ctx.fillStyle = getCssVar("--text-bright") || "#fff";
+  ctx.fillStyle = getCssVar("--text-tooltip", "#fff");
   ctx.font = "12px sans-serif";
   ctx.textAlign = "left";
   ctx.textBaseline = "top";

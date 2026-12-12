@@ -131,7 +131,7 @@ describe("drawLegend", () => {
       h: number;
       fill: string;
     }[] = [];
-    const texts: { text: string; x: number; y: number }[] = [];
+    const texts: { text: string; x: number; y: number; fill: string }[] = [];
     const ctx = {
       fillStyle: "",
       font: "",
@@ -140,7 +140,7 @@ describe("drawLegend", () => {
         rects.push({ x, y, w, h, fill: ctx.fillStyle });
       },
       fillText(text: string, x: number, y: number) {
-        texts.push({ text, x, y });
+        texts.push({ text, x, y, fill: ctx.fillStyle });
       },
     };
     return { ctx: ctx as unknown as CanvasRenderingContext2D, rects, texts };
@@ -169,6 +169,29 @@ describe("drawLegend", () => {
     drawLegend(narrow.ctx, [item("Compound")], 640, 480);
     drawLegend(wide.ctx, [item("Compound")], 640, 480);
     expect(wide.rects[0].w - narrow.rects[0].w).toBe(8 * 4);
+  });
+
+  // #949: getCssVar used to return the NAME of an unset variable, so the label colour was the
+  // string "--text-bright" (ignored by a real canvas). And --text-bright is #000 in the light
+  // theme while the box is always near-black: the labels use the tooltip text token instead.
+  it("labels fall back to white when the theme token is unset", () => {
+    const { ctx, texts } = fakeCtx();
+    drawLegend(ctx, [item("NEWMV")], 320, 240);
+    expect(texts[0].fill).toBe("#fff");
+  });
+
+  it("labels stay light on the dark box in the light theme", () => {
+    const root = document.documentElement.style;
+    root.setProperty("--text-bright", "#000");
+    root.setProperty("--text-tooltip", "rgb(255 255 255 / 90%)");
+    try {
+      const { ctx, texts } = fakeCtx();
+      drawLegend(ctx, [item("NEWMV")], 320, 240);
+      expect(texts[0].fill).toBe("rgb(255 255 255 / 90%)");
+    } finally {
+      root.removeProperty("--text-bright");
+      root.removeProperty("--text-tooltip");
+    }
   });
 
   it("no items draws nothing", () => {

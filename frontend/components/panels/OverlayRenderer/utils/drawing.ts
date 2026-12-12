@@ -229,7 +229,7 @@ export function drawLegend(
   ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
   ctx.fillRect(box.x, box.y, box.width, box.height);
 
-  const textColor = getCssVar("--text-bright") || "#fff";
+  const textColor = getCssVar("--text-tooltip", "#fff");
   for (const cell of cells) {
     ctx.fillStyle = cell.color;
     ctx.fillRect(cell.x, cell.y, LEGEND_SWATCH_W, LEGEND_SWATCH_H);

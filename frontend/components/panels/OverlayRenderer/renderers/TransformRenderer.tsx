@@ -23,7 +23,7 @@ export function TransformOverlay({
     // No transform data available - show message
     ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
     ctx.fillRect(10, 10, 260, 30);
-    ctx.fillStyle = getCssVar("--text-bright") || "#fff";
+    ctx.fillStyle = getCssVar("--text-tooltip", "#fff");
     ctx.font = "12px sans-serif";
     ctx.fillText("Transform data not available for this frame", 20, 30);
     return;
@@ -78,7 +78,7 @@ export function TransformOverlay({
   // Draw stats
   ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
   ctx.fillRect(10, 10, 160, 50);
-  ctx.fillStyle = getCssVar("--text-bright") || "#fff";
+  ctx.fillStyle = getCssVar("--text-tooltip", "#fff");
   ctx.font = "12px monospace";
   ctx.fillText(`Blocks: ${blockCount}`, 20, 28);
   ctx.fillText(`Types: ${txCounts.size}`, 20, 48);

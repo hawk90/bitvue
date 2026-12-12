@@ -12,7 +12,7 @@ import type { FrameInfo } from "@/types/video";
 
 // Mock CSS utility
 vi.mock("@/utils/css", () => ({
-  getCssVar: (variable: string) => {
+  getCssVar: (variable: string, fallback = "") => {
     const cssVars: Record<string, string> = {
       "--frame-i": "#e03131",
       "--frame-p": "#2da44e",
@@ -26,7 +26,7 @@ vi.mock("@/utils/css", () => ({
       "--color-info": "rgba(117, 190, 255, 0.4)",
       "--color-success": "rgba(137, 209, 133, 0.4)",
     };
-    return cssVars[variable] || "";
+    return cssVars[variable] || fallback;
   },
 }));
 

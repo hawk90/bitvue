@@ -5,14 +5,18 @@
  */
 
 /**
- * Get CSS variable value from document root
- * Falls back to the name itself if not found or in SSR context
+ * Get a CSS variable's value from the document root.
+ *
+ * Returns `fallback` (default `""`) when the variable is unset, empty, or there is no document,
+ * so both `getCssVar("--x", "#fff")` and `getCssVar("--x") || "#fff"` fall back. It used to return
+ * the variable NAME, which is truthy, so `||` fallbacks never applied and canvases received
+ * `"--text-bright"` as a colour (#949).
  */
-export function getCssVar(name: string): string {
-  if (typeof document === "undefined") return name;
+export function getCssVar(name: string, fallback = ""): string {
+  if (typeof document === "undefined") return fallback;
   return (
     getComputedStyle(document.documentElement).getPropertyValue(name).trim() ||
-    name
+    fallback
   );
 }
 
@@ -25,20 +29,20 @@ export function setCssVar(name: string, value: string): void {
 }
 
 /**
- * Get multiple CSS variables at once
+ * Get multiple CSS variables at once; an unset variable maps to `""` (see getCssVar).
  */
 export function getCssVars(names: string[]): Record<string, string> {
   const result: Record<string, string> = {};
   if (typeof document === "undefined") {
     names.forEach((name) => {
-      result[name] = name;
+      result[name] = "";
     });
     return result;
   }
 
   const styles = getComputedStyle(document.documentElement);
   names.forEach((name) => {
-    result[name] = styles.getPropertyValue(name).trim() || name;
+    result[name] = styles.getPropertyValue(name).trim();
   });
   return result;
 }

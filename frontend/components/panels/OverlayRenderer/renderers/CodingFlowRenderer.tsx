@@ -18,7 +18,7 @@ export function CodingFlowOverlay({
     // No partition data available - show message
     ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
     ctx.fillRect(10, 10, 240, 30);
-    ctx.fillStyle = getCssVar("--text-bright") || "#fff";
+    ctx.fillStyle = getCssVar("--text-tooltip", "#fff");
     ctx.font = "12px sans-serif";
     ctx.fillText("Partition data not available", 20, 30);
     return;
@@ -76,7 +76,7 @@ export function CodingFlowOverlay({
   // Draw block count info
   ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
   ctx.fillRect(10, 10, 140, 40);
-  ctx.fillStyle = getCssVar("--text-bright") || "#fff";
+  ctx.fillStyle = getCssVar("--text-tooltip", "#fff");
   ctx.font = "12px monospace";
   ctx.fillText(`Blocks: ${blocks.length}`, 20, 28);
   ctx.fillText(`SB: ${sb_size}px`, 20, 45);

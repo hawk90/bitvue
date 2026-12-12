@@ -37,7 +37,7 @@ export function MVFieldOverlay({
       width,
       ["No motion vectors (Intra frame)"],
       "14px sans-serif",
-      getCssVar("--text-bright") || "rgba(255, 255, 255, 0.8)",
+      getCssVar("--text-tooltip", "rgba(255, 255, 255, 0.8)"),
     );
     return;
   }
@@ -49,7 +49,7 @@ export function MVFieldOverlay({
       width,
       ["MV data not available for this frame"],
       "14px sans-serif",
-      getCssVar("--text-bright") || "rgba(255, 255, 255, 0.8)",
+      getCssVar("--text-tooltip", "rgba(255, 255, 255, 0.8)"),
     );
     return;
   }
@@ -110,6 +110,6 @@ export function MVFieldOverlay({
     width,
     [`MV vectors: ${drawnCount}`, `Stride: ${stride}`],
     "12px monospace",
-    getCssVar("--text-bright") || "#fff",
+    getCssVar("--text-tooltip", "#fff"),
   );
 }

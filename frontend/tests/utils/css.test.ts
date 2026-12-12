@@ -38,14 +38,57 @@ describe("getCssVar", () => {
     expect(value).toBe("#ff0000");
   });
 
-  it("should return variable name as fallback when not found", () => {
-    const value = getCssVar("--non-existent");
-    expect(value).toBe("--non-existent");
+  // #949: an unset variable must be falsy so `getCssVar(x) || fallback` falls back; it used to
+  // return the name itself ("--non-existent"), which canvases then took as a colour.
+  it("returns an empty string when the variable is not defined", () => {
+    expect(getCssVar("--non-existent")).toBe("");
+    expect(getCssVar("--non-existent") || "#fff").toBe("#fff");
   });
 
-  it("should return variable name when variable is empty", () => {
-    const value = getCssVar("--empty-var");
-    expect(value).toBe("--empty-var");
+  it("returns an empty string when the variable is defined but empty", () => {
+    expect(getCssVar("--empty-var")).toBe("");
+  });
+
+  it("returns an empty string for a whitespace-only value", () => {
+    document.documentElement.style.setProperty("--blank-var", "   ");
+    try {
+      expect(getCssVar("--blank-var")).toBe("");
+      expect(getCssVar("--blank-var", "red")).toBe("red");
+    } finally {
+      document.documentElement.style.removeProperty("--blank-var");
+    }
+  });
+
+  it("returns the explicit fallback only when the variable is unset", () => {
+    expect(getCssVar("--non-existent", "#123456")).toBe("#123456");
+    expect(getCssVar("--test-color", "#123456")).toBe("#ff0000");
+  });
+
+  it("trims surrounding whitespace of a set value", () => {
+    document.documentElement.style.setProperty("--padded-var", "  blue  ");
+    try {
+      expect(getCssVar("--padded-var")).toBe("blue");
+    } finally {
+      document.documentElement.style.removeProperty("--padded-var");
+    }
+  });
+
+  it("does not resolve a name that is not a custom property", () => {
+    expect(getCssVar("")).toBe("");
+    expect(getCssVar("", "x")).toBe("x");
+  });
+
+  it("returns the fallback without a document (SSR / worker)", () => {
+    const saved = globalThis.document;
+    // @ts-expect-error -- simulate a context without a DOM
+    delete globalThis.document;
+    try {
+      expect(getCssVar("--test-color")).toBe("");
+      expect(getCssVar("--test-color", "#abc")).toBe("#abc");
+      expect(getCssVars(["--test-color"])).toEqual({ "--test-color": "" });
+    } finally {
+      globalThis.document = saved;
+    }
   });
 
   it("should parse numeric CSS variables", () => {
@@ -104,10 +147,10 @@ describe("getCssVars", () => {
     });
   });
 
-  it("should return variable names as fallback for non-existent variables", () => {
+  it("maps non-existent variables to an empty string (#949)", () => {
     const result = getCssVars(["--var1", "--non-existent"]);
     expect(result["--var1"]).toBe("value1");
-    expect(result["--non-existent"]).toBe("--non-existent");
+    expect(result["--non-existent"]).toBe("");
   });
 
   it("should handle empty array", () => {
