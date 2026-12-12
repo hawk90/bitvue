@@ -412,8 +412,12 @@ pub struct MetricsDistributionPanel {
     /// Cached worst frames
     pub cached_worst_frames: Option<WorstFrames>,
 
-    /// Cache key for invalidation
+    /// Cache key for invalidation (full-dataset histogram)
     pub cache_key: Option<MetricsCacheKey>,
+
+    /// Cache key of `cached_selection_histogram`
+    #[serde(default)]
+    pub selection_cache_key: Option<MetricsCacheKey>,
 }
 
 impl MetricsDistributionPanel {
@@ -430,6 +434,7 @@ impl MetricsDistributionPanel {
             cached_selection_stats: None,
             cached_worst_frames: None,
             cache_key: None,
+            selection_cache_key: None,
         }
     }
 
@@ -495,8 +500,11 @@ impl MetricsDistributionPanel {
         let new_key =
             MetricsCacheKey::new(self.current_metric, self.bin_count, &self.selected_frames);
 
-        if self.cache_key.as_ref() != Some(&new_key) || self.cached_selection_histogram.is_none() {
+        if self.selection_cache_key.as_ref() != Some(&new_key)
+            || self.cached_selection_histogram.is_none()
+        {
             // Recalculate
+            self.cached_selection_histogram = None;
             if let Some(series) = self.series.get(&self.current_metric) {
                 let values = series.values_for_selection(&self.selected_frames);
                 if !values.is_empty() {
@@ -505,6 +513,7 @@ impl MetricsDistributionPanel {
                     self.cached_selection_histogram = Some(histogram);
                 }
             }
+            self.selection_cache_key = Some(new_key);
         }
 
         self.cached_selection_histogram.as_ref()
@@ -559,6 +568,7 @@ impl MetricsDistributionPanel {
         self.cached_selection_stats = None;
         self.cached_worst_frames = None;
         self.cache_key = None;
+        self.selection_cache_key = None;
     }
 }
 

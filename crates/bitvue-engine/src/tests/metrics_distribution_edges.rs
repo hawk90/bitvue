@@ -153,6 +153,44 @@ fn stats_and_worst_frames_skip_nan() {
 }
 
 #[test]
+fn selection_histogram_is_served_from_the_cache() {
+    // #879: the selection histogram was compared against the full-dataset key, so it was
+    // rebuilt on every call. Changing the series data behind the panel's back (no
+    // invalidation) shows whether a call recomputed or hit the cache.
+    let mut p = panel(&[10.0, 20.0, 30.0, 40.0]);
+    p.set_selection(vec![0, 1]);
+    let first = p.get_selection_histogram().unwrap().bins.clone();
+    assert_eq!(first.iter().map(|b| b.count).sum::<usize>(), 2);
+    p.series.get_mut(&MetricType::PsnrY).unwrap().data[1].value = 11.0;
+    assert_eq!(
+        p.get_selection_histogram().unwrap().bins,
+        first,
+        "cache hit"
+    );
+    // The full-dataset histogram does not evict the selection one (and vice versa).
+    p.get_histogram();
+    assert_eq!(
+        p.get_selection_histogram().unwrap().bins,
+        first,
+        "still a hit"
+    );
+    // A real change recomputes, now with the edited value.
+    p.set_selection(vec![0, 1, 2]);
+    let after = p.get_selection_histogram().unwrap();
+    assert_eq!(after.range, (10.0, 30.0));
+    assert_eq!(after.bins.iter().map(|b| b.count).sum::<usize>(), 3);
+    // Changing bin_count directly (no invalidation) is caught by the key.
+    p.bin_count = 2;
+    assert_eq!(p.get_selection_histogram().unwrap().bins.len(), 2);
+    // Same for a directly edited selection.
+    p.selected_frames = vec![3];
+    assert_eq!(p.get_selection_histogram().unwrap().range, (40.0, 40.0));
+    // A selection with no frames in the series gives nothing, not the previous histogram.
+    p.selected_frames = vec![99];
+    assert!(p.get_selection_histogram().is_none());
+}
+
+#[test]
 fn reference_context_progress_and_series() {
     let mut ctx = ReferenceComparisonContext::new("a".into(), "b".into(), 2, 2, 8, "420".into(), 0);
     assert_eq!(ctx.progress(), 0.0);
@@ -286,5 +324,38 @@ proptest! {
         let plain = WorstFrames::new(MetricType::Custom, &series(MetricType::Custom, &values), 4);
         prop_assert_eq!(&w.values, &plain.values);
         prop_assert!(w.values.iter().all(|v| !v.is_nan()));
+    }
+
+    /// Model check: through any sequence of panel operations, the cached selection and full
+    /// histograms equal a fresh computation from the current state.
+    #[test]
+    fn prop_cached_histograms_match_a_fresh_computation(
+        values in proptest::collection::vec(0.0f32..100.0, 0..12),
+        ops in proptest::collection::vec((0u8..5, proptest::collection::vec(0usize..14, 0..5)), 0..20),
+    ) {
+        let mut p = panel(&values);
+        p.add_series(series(MetricType::SsimY, &values.iter().map(|v| v / 100.0).collect::<Vec<_>>()));
+        for (op, sel) in ops {
+            match op {
+                0 => p.set_selection(sel),
+                1 => p.clear_selection(),
+                2 => p.set_metric(if sel.len() % 2 == 0 { MetricType::PsnrY } else { MetricType::SsimY }),
+                3 => p.bin_count = 1 + sel.len(),
+                _ => {}
+            }
+            let metric = p.current_metric;
+            let data = p.series[&metric].clone();
+            let want_sel = if p.selected_frames.is_empty() {
+                None
+            } else {
+                let v = data.values_for_selection(&p.selected_frames);
+                (!v.is_empty()).then(|| MetricsHistogram::new(metric, v, p.bin_count))
+            };
+            let got_sel = p.get_selection_histogram().cloned();
+            prop_assert_eq!(got_sel.as_ref().map(|h| (&h.bins, h.range)), want_sel.as_ref().map(|h| (&h.bins, h.range)));
+            let want = MetricsHistogram::new(metric, data.values(), p.bin_count);
+            let got = p.get_histogram().unwrap();
+            prop_assert_eq!((&got.bins, got.range), (&want.bins, want.range));
+        }
     }
 }

@@ -232,6 +232,24 @@ fn nearest_node_tie_breaks_size_then_depth_then_id() {
 }
 
 #[test]
+fn nearest_node_by_distance_breaks_ties_like_the_containing_case() {
+    // #879: equal distances went to whichever node the HashMap yielded first. Ties now use the
+    // containing-node order: smaller range, then deeper, then smaller id.
+    let query = BitRange::new(15, 15); // 5 bits after 0..10 and 5 bits before 20..
+    for _ in 0..50 {
+        let same = model(vec![node("z", 0, 10, None, 1), node("a", 20, 30, None, 1)]);
+        assert_eq!(same.find_nearest_node(&query).unwrap().node_id, "a");
+        let size = model(vec![node("a", 0, 10, None, 1), node("z", 20, 22, None, 1)]);
+        assert_eq!(size.find_nearest_node(&query).unwrap().node_id, "z");
+        let depth = model(vec![node("a", 0, 10, None, 1), node("z", 20, 30, None, 4)]);
+        assert_eq!(depth.find_nearest_node(&query).unwrap().node_id, "z");
+        // A strictly closer node still wins over every tie-break.
+        let closer = model(vec![node("a", 0, 2, None, 9), node("z", 18, 40, None, 0)]);
+        assert_eq!(closer.find_nearest_node(&query).unwrap().node_id, "z");
+    }
+}
+
+#[test]
 fn add_node_links_children_only_to_an_existing_parent() {
     let m = model(vec![
         node("root", 0, 64, None, 0),

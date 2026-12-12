@@ -642,10 +642,12 @@ impl SyntaxModel {
         candidates.first().copied()
     }
 
-    /// Find nearest node by minimal distance to range start
+    /// Find nearest node by minimal distance to `bit_range`
+    ///
+    /// Equal distances are broken like containing nodes in `find_nearest_node`: smallest range,
+    /// then deepest, then lexicographically smallest node_id.
     fn find_nearest_by_distance(&self, bit_range: &BitRange) -> Option<&SyntaxNode> {
-        self.nodes.values().min_by_key(|node| {
-            // Distance from bit_range.start to node's range
+        let distance = |node: &SyntaxNode| {
             if node.bit_range.end_bit <= bit_range.start_bit {
                 // Node is before target
                 bit_range.start_bit.saturating_sub(node.bit_range.end_bit)
@@ -656,6 +658,13 @@ impl SyntaxModel {
                 // Overlap (shouldn't happen if contains_range returned false)
                 0
             }
+        };
+        self.nodes.values().min_by(|a, b| {
+            distance(a)
+                .cmp(&distance(b))
+                .then_with(|| a.bit_range.size_bits().cmp(&b.bit_range.size_bits()))
+                .then_with(|| b.depth.cmp(&a.depth))
+                .then_with(|| a.node_id.cmp(&b.node_id))
         })
     }
 

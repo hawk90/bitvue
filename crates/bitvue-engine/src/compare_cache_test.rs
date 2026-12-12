@@ -854,3 +854,24 @@ mod edge_case_tests {
         assert_eq!(manager.current_frame_b(), Some(0));
     }
 }
+
+#[test]
+fn evict_lru_diff_drops_emptied_pair_entries() {
+    // #879: eviction left an empty Vec per evicted frame pair in diff_cache_map.
+    let mut m = CompareCacheManager::new();
+    m.add_diff_heatmap_cache(1, 2, "abs".into(), "pts".into(), 64, 1000);
+    m.add_diff_heatmap_cache(1, 2, "signed".into(), "pts".into(), 64, 1000);
+    m.add_diff_heatmap_cache(3, 4, "abs".into(), "pts".into(), 64, 10);
+    // Evicting everything leaves no pair behind.
+    let all = m.evict_lru_diff(usize::MAX);
+    assert_eq!(all, 3);
+    assert!(m.diff_cache_map.is_empty(), "{:?}", m.diff_cache_map);
+
+    // A partial eviction keeps the pairs that still hold keys.
+    m.add_diff_heatmap_cache(1, 2, "abs".into(), "pts".into(), 64, 1000);
+    m.add_diff_heatmap_cache(3, 4, "abs".into(), "pts".into(), 64, 1000);
+    let n = m.evict_lru_diff(1);
+    assert_eq!(n, 1);
+    assert_eq!(m.diff_cache_map.len(), 1);
+    assert!(m.diff_cache_map.values().all(|keys| keys.len() == 1));
+}

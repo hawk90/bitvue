@@ -413,8 +413,12 @@ impl CompareCacheManager {
                 ..
             } = &key
             {
-                if let Some(keys) = self.diff_cache_map.get_mut(&(*frame_idx_a, *frame_idx_b)) {
+                let pair = (*frame_idx_a, *frame_idx_b);
+                if let Some(keys) = self.diff_cache_map.get_mut(&pair) {
                     keys.retain(|k| k != &key);
+                    if keys.is_empty() {
+                        self.diff_cache_map.remove(&pair);
+                    }
                 }
             }
         }
