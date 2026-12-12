@@ -1771,14 +1771,11 @@ mod tests {
     #[test]
     fn whole_stream_metrics_are_the_single_frame_metrics_and_their_mean() {
         let core = Core::new();
-        // Six packets: the three damaged frames and three untouched ones. Not the whole fixture:
-        // each single-frame reply decodes from the start of the stream, so checking every frame
-        // costs O(n^2) decodes (#827).
-        let (file, width, height, count) = load_reference_matching_every_frame_of(
-            &core,
-            &crate::test_support::fixture_first_packets(6),
-        );
-        assert_eq!(count, 6);
+        // The whole fixture (#832, back from the six packets #827 had to cut it to): the
+        // single-frame replies continue one decoder, so asking for every frame in order decodes
+        // each packet once.
+        let (file, width, height, count) = load_reference_matching_every_real_fixture_frame(&core);
+        assert_eq!(count, 250);
         let (w, h) = (width as usize, height as usize);
         let frame_bytes = w * h * 3 / 2;
         let chroma = (w / 2) * (h / 2);
@@ -1808,6 +1805,8 @@ mod tests {
         let frames = all["frames"].as_array().unwrap();
         assert_eq!(all["frame_count"], count);
         assert_eq!(frames.len(), count);
+        let before = crate::decode_feed::packets_sent_on_this_thread();
+        let started = std::time::Instant::now();
         for (i, f) in frames.iter().enumerate() {
             let single = get_yuv_diff_metrics(
                 &core,
@@ -1820,6 +1819,17 @@ mod tests {
             );
             assert_eq!(&single.result.unwrap(), f, "frame {i}");
         }
+        // One decode per packet (from the stream start per frame it was n(n+1)/2 = 31 375), and
+        // far below the minutes the quadratic path took.
+        assert_eq!(
+            crate::decode_feed::packets_sent_on_this_thread() - before,
+            count
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(60),
+            "{:?}",
+            started.elapsed()
+        );
         let f = |i: usize, key: &str| frames[i][key].clone();
         assert_eq!(f(0, "has_mismatch"), true);
         assert_eq!(f(0, "max_diff_y"), 0x10);

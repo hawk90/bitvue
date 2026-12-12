@@ -138,6 +138,23 @@ pub struct Session {
     pub crop: Crop,
     pub frame_size: usize,
     pub frame_count: usize,
+    /// Stream A's decode position for the single-frame commands (`get_debug_yuv_frame`,
+    /// `get_yuv_diff_metrics`): stepping through frames continues one decoder instead of
+    /// decoding from the stream start per request (#832). Shared by clones of the session.
+    pub stream_a: StreamACursor,
+}
+
+/// The [`crate::decode_session::DecodeCursor`] a debug-YUV session keeps on stream A, behind a
+/// lock of its own (the debug-YUV slot's lock already serializes the commands that use it).
+#[derive(Clone, Default)]
+pub struct StreamACursor(
+    pub(crate) std::sync::Arc<std::sync::Mutex<Option<crate::decode_session::DecodeCursor>>>,
+);
+
+impl std::fmt::Debug for StreamACursor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("StreamACursor")
+    }
 }
 
 pub fn load(params: LoadParams) -> Result<Session, String> {
@@ -179,6 +196,7 @@ pub fn load(params: LoadParams) -> Result<Session, String> {
         crop: params.crop.unwrap_or_default(),
         frame_size,
         frame_count,
+        stream_a: StreamACursor::default(),
     })
 }
 

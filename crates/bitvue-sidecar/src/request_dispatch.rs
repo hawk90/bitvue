@@ -454,7 +454,13 @@ pub fn compute_frames(
             return single_control_frame(compare::reset_offset(compare_state, request))
         }
         "get_diff_frame" => {
-            return single_control_frame(compare::get_diff_frame(core, compare_state, request))
+            return single_control_frame(compare::get_diff_frame(
+                core,
+                compare_state,
+                decode_sessions,
+                request,
+                cancel_flag,
+            ))
         }
         "find_first_diff_frame_ab" => {
             return single_control_frame(compare::find_first_diff_frame(
@@ -888,7 +894,15 @@ mod tests {
             (
                 "get_diff_frame",
                 serde_json::json!({"stream_a_frame_idx": 1, "mode": "abs"}),
-                |c, _, k, _, r| single_control_frame(compare::get_diff_frame(c, k, r)),
+                |c, _, k, d, r| {
+                    single_control_frame(compare::get_diff_frame(
+                        c,
+                        k,
+                        d,
+                        r,
+                        &AtomicBool::new(false),
+                    ))
+                },
             ),
             (
                 "find_first_diff_frame_ab",

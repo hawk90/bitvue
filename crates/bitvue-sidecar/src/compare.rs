@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::command_support::wire_failure;
 use crate::decode_bridge;
+use crate::decode_session::{decode_frame, DecodeCursor, DecodeSessionError, DecodeSessions};
 
 pub type CompareSlot = Arc<Mutex<Option<CompareWorkspace>>>;
 
@@ -61,30 +62,63 @@ fn destride_luma(bytes: &[u8], y_stride: usize, width: u32, height: u32) -> Vec<
     out
 }
 
-/// Fetches one stream's decoded luma plane for one frame, de-strided to `width * height` bytes.
-fn decoded_luma(core: &Core, stream: StreamId, frame_index: usize) -> Result<Vec<u8>, String> {
-    let stream_state = core.get_stream(stream);
-    let state = stream_state.read();
-    let byte_cache = state
-        .byte_cache
-        .as_ref()
-        .ok_or_else(|| "stream not open".to_string())?;
-    let byte_cache = Arc::clone(byte_cache);
-    drop(state);
+/// Where [`resolve_diff_heatmap`] gets a stream's decoded frames: a forward decode cursor per
+/// stream, so a caller visiting ascending indices decodes each packet once instead of decoding
+/// from the stream start for every frame (#832).
+enum FrameSource<'a> {
+    /// The data plane's per-stream sessions (`get_decoded_frame_yuv`): a single diff request
+    /// shows the frames the A/B preview panes are showing, so it continues their decoders.
+    Shared(&'a DecodeSessions),
+    /// A whole-stream scan's own cursors (A, B), so the scan neither restarts the preview's
+    /// decoders nor is restarted by them.
+    Owned(Box<[Option<DecodeCursor>; 2]>),
+}
 
-    let full_len = byte_cache.len() as usize;
-    let data = byte_cache
-        .read_range(0, full_len)
-        .expect("reading a whole mapped file cannot fail");
-
-    let frame = decode_bridge::get_decoded_frame_yuv(data, frame_index)?;
-    let y_bytes = &frame.bytes[..frame.descriptor.y_len];
-    Ok(destride_luma(
-        y_bytes,
-        frame.descriptor.y_stride,
-        frame.descriptor.width,
-        frame.descriptor.height,
-    ))
+impl FrameSource<'_> {
+    /// One stream's decoded luma plane for one frame (decode order), de-strided to
+    /// `width * height` bytes. The bytes are the stream's current ones: a reopened stream has a
+    /// new `ByteCache`, so its cursor starts over.
+    fn luma(
+        &mut self,
+        core: &Core,
+        stream: StreamId,
+        frame_index: usize,
+        cancel_flag: &AtomicBool,
+    ) -> Result<Vec<u8>, DiffFrameError> {
+        let byte_cache = {
+            let stream_state = core.get_stream(stream);
+            let state = stream_state.read();
+            state
+                .byte_cache
+                .as_ref()
+                .map(Arc::clone)
+                .ok_or_else(|| DiffFrameError::Other("stream not open".to_string()))?
+        };
+        let identity = Arc::as_ptr(&byte_cache) as usize;
+        let data = crate::command_support::read_all(&byte_cache);
+        let decoded = match self {
+            FrameSource::Shared(sessions) => sessions
+                .get_decoded_frame_yuv(stream, identity, data, frame_index, cancel_flag)
+                .map(|wire| (wire.bytes, wire.descriptor)),
+            FrameSource::Owned(cursors) => {
+                let slot = &mut cursors[usize::from(stream == StreamId::B)];
+                decode_frame(slot, identity, data, frame_index, cancel_flag).map(|frame| {
+                    let wire = decode_bridge::to_wire(&frame);
+                    (wire.bytes, wire.descriptor)
+                })
+            }
+        };
+        let (bytes, descriptor) = decoded.map_err(|e| match e {
+            DecodeSessionError::Cancelled => DiffFrameError::Cancelled,
+            DecodeSessionError::Other(message) => DiffFrameError::Other(message),
+        })?;
+        Ok(destride_luma(
+            &bytes[..descriptor.y_len],
+            descriptor.y_stride,
+            descriptor.width,
+            descriptor.height,
+        ))
+    }
 }
 
 /// No params -- always operates on whichever streams are currently open as A/B. Requires both to
@@ -271,6 +305,7 @@ enum DiffFrameError {
     DiffDisabled(String),
     NoAlignedFrame,
     ResolutionMismatch { a: (u32, u32), b: (u32, u32) },
+    Cancelled,
     Other(String),
 }
 
@@ -294,6 +329,7 @@ impl DiffFrameError {
                     a.0, a.1, b.0, b.1
                 ),
             ),
+            DiffFrameError::Cancelled => wire_failure(id, WireErrorCode::Cancelled, "cancelled"),
             DiffFrameError::Other(message) => {
                 wire_failure(id, WireErrorCode::FrameNotFound, message)
             }
@@ -302,8 +338,9 @@ impl DiffFrameError {
 }
 
 /// Resolves the aligned B frame for `stream_a_frame_idx`, fetches both streams' decoded luma
-/// planes (via the existing `decode_bridge::get_decoded_frame_yuv` path -- no new decode logic),
-/// and returns a real `DiffHeatmapData` (half-res, per `diff_heatmap.rs`'s existing spec).
+/// planes from `frames` (the same decode `decode_bridge::get_decoded_frame_yuv` runs, continued
+/// where the stream's cursor left off), and returns a real `DiffHeatmapData` (half-res, per
+/// `diff_heatmap.rs`'s existing spec).
 /// `is_diff_enabled()` only guards a *tolerance-based* "compatible" resolution check
 /// (`ResolutionInfo::is_compatible`, this module's doc) -- `DiffHeatmapData::from_luma_planes`
 /// asserts an EXACT `width * height` match on both planes, so a compatible-but-not-identical pair
@@ -311,9 +348,11 @@ impl DiffFrameError {
 /// requirement explicitly rather than letting that assert fire.
 fn resolve_diff_heatmap(
     core: &Core,
+    frames: &mut FrameSource,
     workspace: &CompareWorkspace,
     stream_a_frame_idx: usize,
     mode: DiffMode,
+    cancel_flag: &AtomicBool,
 ) -> Result<DiffHeatmapData, DiffFrameError> {
     if !workspace.is_diff_enabled() {
         return Err(DiffFrameError::DiffDisabled(
@@ -337,10 +376,8 @@ fn resolve_diff_heatmap(
         });
     }
 
-    let luma_a =
-        decoded_luma(core, StreamId::A, stream_a_frame_idx).map_err(DiffFrameError::Other)?;
-    let luma_b =
-        decoded_luma(core, StreamId::B, stream_b_frame_idx).map_err(DiffFrameError::Other)?;
+    let luma_a = frames.luma(core, StreamId::A, stream_a_frame_idx, cancel_flag)?;
+    let luma_b = frames.luma(core, StreamId::B, stream_b_frame_idx, cancel_flag)?;
     debug_assert_eq!(
         luma_a.len(),
         luma_b.len(),
@@ -359,15 +396,30 @@ pub struct GetDiffFrameParams {
 }
 
 /// A structured JSON grid, same reasoning as `get_frame_analysis`'s sibling commands -- not raw
-/// pixel bytes, so no data-plane binary framing needed.
-pub fn get_diff_frame(core: &Core, slot: &CompareSlot, request: &Request) -> Response {
+/// pixel bytes, so no data-plane binary framing needed. Decodes through the data plane's
+/// `sessions` (see [`FrameSource::Shared`]); `cancel_flag` is checked as those decode.
+pub fn get_diff_frame(
+    core: &Core,
+    slot: &CompareSlot,
+    sessions: &DecodeSessions,
+    request: &Request,
+    cancel_flag: &AtomicBool,
+) -> Response {
     let params: GetDiffFrameParams = match crate::command_support::parse_params(request) {
         Ok(p) => p,
         Err(response) => return response,
     };
 
+    let mut frames = FrameSource::Shared(sessions);
     match with_workspace(slot, request.id, |workspace| {
-        resolve_diff_heatmap(core, workspace, params.stream_a_frame_idx, params.mode)
+        resolve_diff_heatmap(
+            core,
+            &mut frames,
+            workspace,
+            params.stream_a_frame_idx,
+            params.mode,
+            cancel_flag,
+        )
     }) {
         Ok(Ok(heatmap)) => Response::success(
             request.id,
@@ -392,9 +444,13 @@ pub fn get_diff_frame(core: &Core, slot: &CompareSlot, request: &Request) -> Res
 /// won't get better by continuing the scan, so it aborts immediately as a failure response
 /// instead of silently skipping up to `total_frames` frames' worth of the same error.
 ///
-/// This is a real per-frame-loopy scan (up to `total_frames` full decodes on each stream), same
-/// cancellation-cost class as `index_stream`/`get_thumbnails`/debug-YUV's `find_first_diff_frame`
-/// -- cooperatively checks `cancel_flag` once per frame (see `main.rs`'s "Concurrency model" doc).
+/// The scan keeps one decode cursor per stream ([`FrameSource::Owned`]): stream A's indices only
+/// go up and stream B's aligned ones normally do too, so each stream is decoded once, O(n) in
+/// all, where decoding every frame from the stream start was O(n^2) (#832). A B index behind the
+/// cursor (an alignment that steps back) restarts that cursor, as a from-scratch decode would.
+/// Same cancellation-cost class as `index_stream`/`get_thumbnails`/debug-YUV's
+/// `find_first_diff_frame` -- `cancel_flag` is checked once per frame and once per decoded packet
+/// (see `main.rs`'s "Concurrency model" doc).
 pub fn find_first_diff_frame(
     core: &Core,
     slot: &CompareSlot,
@@ -407,6 +463,7 @@ pub fn find_first_diff_frame(
         Err(response) => return response,
     };
 
+    let mut frames = FrameSource::Owned(Box::new([None, None]));
     let mut checked = 0usize;
     for stream_a_frame_idx in 0..total_frames {
         if cancel_flag.load(Ordering::SeqCst) {
@@ -414,7 +471,14 @@ pub fn find_first_diff_frame(
         }
 
         let result = with_workspace(slot, request.id, |workspace| {
-            resolve_diff_heatmap(core, workspace, stream_a_frame_idx, DiffMode::Abs)
+            resolve_diff_heatmap(
+                core,
+                &mut frames,
+                workspace,
+                stream_a_frame_idx,
+                DiffMode::Abs,
+                cancel_flag,
+            )
         });
         let heatmap = match result {
             Ok(Ok(heatmap)) => heatmap,
@@ -650,11 +714,13 @@ mod tests {
             let response = get_diff_frame(
                 &core,
                 &compare_state,
+                &DecodeSessions::new(),
                 &Request {
                     id: 531,
                     method: "get_diff_frame".to_string(),
                     params: serde_json::json!({"stream_a_frame_idx": 0, "mode": mode}),
                 },
+                &AtomicBool::new(false),
             );
             assert!(
                 response.ok,
@@ -683,46 +749,16 @@ mod tests {
         let response = get_diff_frame(
             &core,
             &compare_state,
+            &DecodeSessions::new(),
             &Request {
                 id: 532,
                 method: "get_diff_frame".to_string(),
                 params: serde_json::json!({"stream_a_frame_idx": 0, "mode": "abs"}),
             },
+            &AtomicBool::new(false),
         );
         assert!(!response.ok);
         assert_eq!(response.error.unwrap().code, WireErrorCode::NotFound);
-    }
-
-    /// Identical A/B streams: the scan checks every aligned pair -- the key frame, the inter
-    /// frames after it and the last frame the decoder drains at end of stream -- and finds none
-    /// that differs. A prefix of the fixture, not all 250 frames: every pair is decoded from the
-    /// start of the stream, so the scan costs O(n^2) decodes (#827).
-    #[test]
-    fn find_first_diff_frame_ab_identical_streams_finds_no_diff() {
-        const FRAMES: usize = 10;
-        let core = Core::new();
-        let compare_state = fresh_compare_state();
-        let stream = first_frames(FRAMES);
-        let summary = workspace_of(&core, &compare_state, &stream, &stream);
-        assert_eq!(summary["total_frames"], FRAMES);
-
-        let response = find_first_diff_frame(
-            &core,
-            &compare_state,
-            &Request {
-                id: 541,
-                method: "find_first_diff_frame_ab".to_string(),
-                params: serde_json::json!({}),
-            },
-            &AtomicBool::new(false),
-        );
-        assert!(response.ok, "expected ok response, got {response:?}");
-        let result = response.result.unwrap();
-        assert!(
-            result["frame_index"].is_null(),
-            "identical A/B streams must report no diff frame: {result:?}"
-        );
-        assert_eq!(result["total_checked"], FRAMES);
     }
 
     #[test]
@@ -895,10 +931,12 @@ mod tests {
         get_diff_frame(
             core,
             slot,
+            &DecodeSessions::new(),
             &req(
                 "d",
                 serde_json::json!({ "stream_a_frame_idx": index, "mode": mode }),
             ),
+            &AtomicBool::new(false),
         )
     }
 
@@ -1049,7 +1087,15 @@ mod tests {
             ),
             (
                 "get_diff_frame",
-                Box::new(|p| get_diff_frame(&core, &slot, &req("x", p))),
+                Box::new(|p| {
+                    get_diff_frame(
+                        &core,
+                        &slot,
+                        &DecodeSessions::new(),
+                        &req("x", p),
+                        &AtomicBool::new(false),
+                    )
+                }),
             ),
         ];
         let good = [
@@ -1417,5 +1463,303 @@ mod tests {
         assert_eq!(aligned(&slot, 0)["stream_b_frame_idx"], 0);
         assert_eq!(failure(diff(&core, &slot, 0, "abs")), expected);
         assert_eq!(failure(first_diff(&core, &slot)), expected);
+    }
+
+    // ---- #832: one decode per packet -------------------------------------------------------
+
+    const AOMENC_TESTSRC2: &[u8] = include_bytes!("../../../test_data/av1_aomenc_testsrc2.ivf");
+    const RAV1E_TESTSRC2: &[u8] = include_bytes!("../../../test_data/av1_rav1e_testsrc2.ivf");
+    const SVTAV1_TESTSRC2: &[u8] = include_bytes!("../../../test_data/av1_svtav1_testsrc2.ivf");
+
+    /// Packets the real decoder was handed on this thread while `run` ran.
+    fn packets_sent<T>(run: impl FnOnce() -> T) -> (T, usize) {
+        let before = crate::decode_feed::packets_sent_on_this_thread();
+        let out = run();
+        (
+            out,
+            crate::decode_feed::packets_sent_on_this_thread() - before,
+        )
+    }
+
+    /// The scan as it was before #832, from the from-scratch decode: every A frame in order with
+    /// its aligned B frame, both decoded from the stream start, until a pair whose luma differs
+    /// anywhere (what "heatmap max > 0" means, see `find_first_diff_frame`). The reply it
+    /// would give: the result, or the decode error the scan stops on.
+    fn from_scratch_first_diff(
+        slot: &CompareSlot,
+        a: &[u8],
+        b: &[u8],
+    ) -> Result<serde_json::Value, String> {
+        let total = slot.lock().unwrap().as_ref().unwrap().total_frames();
+        let mut checked = 0;
+        for i in 0..total {
+            let Some(j) = aligned(slot, i)["stream_b_frame_idx"].as_u64() else {
+                continue;
+            };
+            let fa = decode_bridge::get_decoded_frame_yuv(a, i)?;
+            let fb = decode_bridge::get_decoded_frame_yuv(b, j as usize)?;
+            checked += 1;
+            let y = |f: &decode_bridge::DecodedYuvFrame| f.bytes[..f.descriptor.y_len].to_vec();
+            if y(&fa) != y(&fb) {
+                return Ok(serde_json::json!({"frame_index": i, "total_checked": checked}));
+            }
+        }
+        Ok(serde_json::json!({"frame_index": null, "total_checked": checked}))
+    }
+
+    /// The scan's reply as `from_scratch_first_diff`'s shape.
+    fn scan_reply(core: &Core, slot: &CompareSlot) -> Result<serde_json::Value, String> {
+        let response = first_diff(core, slot);
+        match response.result {
+            Some(result) => Ok(result),
+            None => {
+                let error = response.error.unwrap();
+                assert_eq!(
+                    error.code,
+                    WireErrorCode::FrameNotFound,
+                    "{}",
+                    error.message
+                );
+                Err(error.message)
+            }
+        }
+    }
+
+    /// Regression (#832), restored to the whole fixture now that #827 had to cut it to 10
+    /// packets: identical A/B streams, all 250 frames checked, no diff -- and each stream's
+    /// packets are decoded exactly once (2n packets in all; decoding every pair from the stream
+    /// start took n(n+1) = 62 750). The time bound is ~50x a debug build's run and far below the
+    /// 100-350 s the quadratic scan took (#832's measurement).
+    #[test]
+    fn find_first_diff_frame_ab_identical_streams_finds_no_diff() {
+        let core = Core::new();
+        let compare_state = fresh_compare_state();
+        let summary = workspace_of(&core, &compare_state, AV1_IVF_FIXTURE, AV1_IVF_FIXTURE);
+        let frames = summary["total_frames"].as_u64().unwrap() as usize;
+        assert_eq!(frames, 250);
+
+        let started = std::time::Instant::now();
+        let (response, sent) = packets_sent(|| {
+            find_first_diff_frame(
+                &core,
+                &compare_state,
+                &Request {
+                    id: 541,
+                    method: "find_first_diff_frame_ab".to_string(),
+                    params: serde_json::json!({}),
+                },
+                &AtomicBool::new(false),
+            )
+        });
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(60),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(response.ok, "expected ok response, got {response:?}");
+        let result = response.result.unwrap();
+        assert!(
+            result["frame_index"].is_null(),
+            "identical A/B streams must report no diff frame: {result:?}"
+        );
+        assert_eq!(result["total_checked"], frames);
+        assert_eq!(sent, 2 * frames);
+    }
+
+    /// Complexity (#832): over stream lengths 1 (a single-frame stream), 2, 5 and 12, a scan
+    /// that checks every pair hands the decoder exactly 2n packets -- linear, where the
+    /// per-pair from-scratch decode handed it n(n+1).
+    #[test]
+    fn the_scan_decodes_each_packet_of_each_stream_once() {
+        for n in [1, 2, 5, 12] {
+            let core = Core::new();
+            let slot = fresh_compare_state();
+            let stream = first_frames(n);
+            workspace_of(&core, &slot, &stream, &stream);
+            let (reply, sent) = packets_sent(|| scan_reply(&core, &slot));
+            assert_eq!(
+                reply.unwrap(),
+                serde_json::json!({"frame_index": null, "total_checked": n})
+            );
+            assert_eq!(sent, 2 * n, "n = {n}");
+        }
+    }
+
+    /// Differential vs the from-scratch scan on real clips, over manual offsets that leave both
+    /// streams' ends unpaired (-3, 9), pair a frame with itself (0, the only no-diff case), pair
+    /// neighbours (+1, -1: the first frame differs) and pair only the last frame (`len - 1`).
+    /// `194x72` has hidden frames and `show_existing_frame` packets, whose pictures repeat earlier
+    /// ones -- the scan must not mistake the repeat for a missing decode.
+    #[test]
+    fn the_scan_answers_like_the_from_scratch_scan_on_every_offset() {
+        for (name, clip) in [("194x72", FIXTURE_194X72), ("aomenc", AOMENC_TESTSRC2)] {
+            let core = Core::new();
+            let slot = fresh_compare_state();
+            let len = workspace_of(&core, &slot, clip, clip)["total_frames"]
+                .as_u64()
+                .unwrap() as i32;
+            for offset in [-3, -1, 0, 1, len - 1, 9] {
+                set_offset(&slot, offset);
+                let expected = from_scratch_first_diff(&slot, clip, clip);
+                assert_eq!(scan_reply(&core, &slot), expected, "{name} offset {offset}");
+                if offset == 0 {
+                    assert_eq!(expected.unwrap()["frame_index"], serde_json::Value::Null);
+                }
+            }
+        }
+    }
+
+    /// Metamorphic: the same source encoded by three encoders (320x240 `testsrc2`, 12 frames)
+    /// differs from frame 0 on, whichever stream is A -- swapping A and B gives the same reply,
+    /// which is the from-scratch scan's; and a stream against itself has no diff.
+    #[test]
+    fn swapping_the_streams_gives_the_same_first_diff() {
+        let clips = [AOMENC_TESTSRC2, RAV1E_TESTSRC2, SVTAV1_TESTSRC2];
+        for (i, a) in clips.iter().enumerate() {
+            for (j, b) in clips.iter().enumerate() {
+                let core = Core::new();
+                let slot = fresh_compare_state();
+                workspace_of(&core, &slot, a, b);
+                let reply = scan_reply(&core, &slot).unwrap();
+                assert_eq!(Ok(reply.clone()), from_scratch_first_diff(&slot, a, b));
+                let frame = if i == j {
+                    serde_json::Value::Null
+                } else {
+                    0.into()
+                };
+                assert_eq!(reply["frame_index"], frame, "{i} vs {j}");
+
+                let core = Core::new();
+                let swapped = fresh_compare_state();
+                workspace_of(&core, &swapped, b, a);
+                assert_eq!(scan_reply(&core, &swapped).unwrap(), reply, "{j} vs {i}");
+            }
+        }
+    }
+
+    /// Error injection: stream B's packet 3 cut to half its bytes (a truncated stream mid-compare).
+    /// The scan stops on the same decode error at the same pair as the from-scratch scan, after
+    /// decoding no packet past the broken one.
+    #[test]
+    fn a_truncated_packet_in_b_stops_the_scan_with_the_from_scratch_error() {
+        let (_hdr, packets) = bitvue_av1_codec::ivf::parse_ivf_frames(AV1_IVF_FIXTURE).unwrap();
+        let mut chunks: Vec<&[u8]> = packets[..6].iter().map(|p| p.data.as_slice()).collect();
+        let half = packets[3].data.len() / 2;
+        chunks[3] = &packets[3].data[..half];
+        let broken = crate::test_support::ivf_of_chunks(&chunks);
+        let core = Core::new();
+        let slot = fresh_compare_state();
+        workspace_of(&core, &slot, &first_frames(6), &broken);
+        let expected = from_scratch_first_diff(&slot, &first_frames(6), &broken);
+        let message = expected.clone().unwrap_err();
+        assert!(message.starts_with("decode"), "{message}");
+        let (reply, sent) = packets_sent(|| scan_reply(&core, &slot));
+        assert_eq!(reply, expected);
+        // A: packets 0..=3; B: packets 0..=3, the last one refused.
+        assert_eq!(sent, 8);
+    }
+
+    /// `get_diff_frame` continues the data plane's sessions: stepping A frame 0..n (offset +1, so
+    /// B is one ahead) costs one decode per packet of each stream, every heatmap equal to the
+    /// independent oracle's; a step back (frame 2 after the last) restarts and is still exact.
+    #[test]
+    fn stepping_get_diff_frame_continues_the_shared_sessions() {
+        let core = Core::new();
+        let slot = fresh_compare_state();
+        let stream = first_frames(8);
+        workspace_of(&core, &slot, &stream, &stream);
+        set_offset(&slot, 1);
+        let sessions = DecodeSessions::new();
+        let step = |index: usize| {
+            get_diff_frame(
+                &core,
+                &slot,
+                &sessions,
+                &req(
+                    "d",
+                    serde_json::json!({ "stream_a_frame_idx": index, "mode": "abs" }),
+                ),
+                &AtomicBool::new(false),
+            )
+            .result
+            .unwrap()
+        };
+        let (heatmaps, sent) = packets_sent(|| (0..7).map(step).collect::<Vec<_>>());
+        // A: frames 0..=6 (7 packets); B: frames 1..=7 (8 packets).
+        assert_eq!(sent, 7 + 8);
+        for (i, heatmap) in heatmaps.iter().enumerate() {
+            assert_eq!(
+                heatmap_values(heatmap),
+                oracle(i, i + 1, false, &stream).2,
+                "{i}"
+            );
+        }
+        let (back, sent) = packets_sent(|| step(2));
+        assert_eq!(heatmap_values(&back), oracle(2, 3, false, &stream).2);
+        assert_eq!(sent, 3 + 4);
+    }
+
+    /// A cancelled `get_diff_frame` is `CANCELLED`, before any decode.
+    #[test]
+    fn a_cancelled_get_diff_frame_is_cancelled() {
+        let core = Core::new();
+        let slot = fresh_compare_state();
+        let stream = first_frames(2);
+        workspace_of(&core, &slot, &stream, &stream);
+        let (response, sent) = packets_sent(|| {
+            get_diff_frame(
+                &core,
+                &slot,
+                &DecodeSessions::new(),
+                &req(
+                    "d",
+                    serde_json::json!({ "stream_a_frame_idx": 1, "mode": "abs" }),
+                ),
+                &AtomicBool::new(true),
+            )
+        });
+        assert_eq!(
+            failure(response),
+            (WireErrorCode::Cancelled, "cancelled".to_string())
+        );
+        assert_eq!(sent, 0);
+    }
+
+    /// A stream reopened with other bytes between two diffs is decoded afresh, not continued:
+    /// the second diff is the new pair's, from the start of the new stream.
+    #[test]
+    fn a_reopened_stream_restarts_its_session() {
+        let core = Core::new();
+        let slot = fresh_compare_state();
+        workspace_of(&core, &slot, AOMENC_TESTSRC2, AOMENC_TESTSRC2);
+        let sessions = DecodeSessions::new();
+        let at = |index: usize| {
+            get_diff_frame(
+                &core,
+                &slot,
+                &sessions,
+                &req(
+                    "d",
+                    serde_json::json!({ "stream_a_frame_idx": index, "mode": "abs" }),
+                ),
+                &AtomicBool::new(false),
+            )
+            .result
+            .unwrap()["max_value"]
+                .clone()
+        };
+        let reopen_b = |bytes: &[u8]| {
+            open_fixture_bytes(&core, "B", bytes);
+            let response = crate::dispatch(
+                &core,
+                &req("index_stream", serde_json::json!({ "stream": "B" })),
+            );
+            assert!(response.ok, "{response:?}");
+        };
+        assert_eq!(at(3), 0.0);
+        reopen_b(RAV1E_TESTSRC2);
+        assert!(at(4).as_f64().unwrap() > 0.0);
+        reopen_b(AOMENC_TESTSRC2);
+        assert_eq!(at(5), 0.0);
     }
 }

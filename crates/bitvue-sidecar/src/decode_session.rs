@@ -1,10 +1,10 @@
-//! Persistent per-stream `Av1Decoder` session backing `get_decoded_frame_yuv`, avoiding a
-//! from-frame-0 redecode on every single call (the previous behavior -- see `decode_bridge`'s
-//! `get_decoded_frame_yuv`, still used as the correctness-preserving fallback below). Confirmed
-//! by real measurement before this existed: on a 320x240/250-frame fixture, `frame_index=249`
-//! took 45ms vs `frame_index=0`'s 3ms (roughly O(n) in frame index) -- a real 4K/longer clip
-//! would be substantially worse, and this is the hot path for every filmstrip scrub / Prev-Next
-//! click / initial playback frame.
+//! Persistent per-stream `Av1Decoder` session backing `get_decoded_frame_yuv` (and
+//! `get_diff_frame`), avoiding a from-frame-0 redecode on every single call (the previous
+//! behavior -- see `decode_bridge`'s `get_decoded_frame_yuv`, the from-scratch decode the tests
+//! hold every session answer to). Confirmed by real measurement before this existed: on a
+//! 320x240/250-frame fixture, `frame_index=249` took 45ms vs `frame_index=0`'s 3ms (roughly O(n)
+//! in frame index) -- a real 4K/longer clip would be substantially worse, and this is the hot
+//! path for every filmstrip scrub / Prev-Next click / initial playback frame.
 //!
 //! **Forward-continuation only, bounded memory.** A session keeps the live `Av1Decoder` plus a
 //! single most-recently-produced frame (`Clone` is cheap -- `DecodedFrame`'s planes are
@@ -49,7 +49,10 @@ impl From<String> for DecodeSessionError {
     }
 }
 
-struct Session {
+/// A forward-only decode position on one stream's bytes: the per-stream state behind
+/// [`DecodeSessions`], and the cursor a whole-stream scan keeps for itself ([`decode_frame`]) so
+/// that walking a stream decodes each packet once (#832).
+pub(crate) struct DecodeCursor {
     byte_cache_identity: usize,
     /// The live decoder and how far it got: packets fed, pictures produced (output can lag
     /// input), and whether the end-of-stream drain already ran -- only ever needed once, for
@@ -68,7 +71,7 @@ struct Session {
     failed: bool,
 }
 
-impl Session {
+impl DecodeCursor {
     fn start(byte_cache_identity: usize, data: &[u8]) -> Result<Self, String> {
         Ok(Self {
             byte_cache_identity,
@@ -149,8 +152,8 @@ impl Session {
 /// different streams never contend on each other's lock).
 #[derive(Default)]
 pub struct DecodeSessions {
-    a: Mutex<Option<Session>>,
-    b: Mutex<Option<Session>>,
+    a: Mutex<Option<DecodeCursor>>,
+    b: Mutex<Option<DecodeCursor>>,
 }
 
 impl DecodeSessions {
@@ -175,24 +178,46 @@ impl DecodeSessions {
         let mut guard = slot.lock().unwrap();
 
         // Checked immediately after acquiring the lock (before touching a possibly-stale
-        // session, and before a fresh `Session::start`'s IVF parse) -- the point is to bail as
-        // soon as possible once a request another thread already superseded finally gets its
+        // session, and before a fresh `DecodeCursor::start`'s IVF parse) -- the point is to bail
+        // as soon as possible once a request another thread already superseded finally gets its
         // turn, not just mid-decode.
         if cancel_flag.load(Ordering::SeqCst) {
             return Err(DecodeSessionError::Cancelled);
         }
 
-        let reusable = guard.as_ref().is_some_and(|s| {
-            s.byte_cache_identity == byte_cache_identity && s.can_serve(frame_index)
-        });
-        if !reusable {
-            *guard = Some(Session::start(byte_cache_identity, data)?);
-        }
-
-        let session = guard.as_mut().expect("just ensured Some above");
-        let frame = session.advance_to(frame_index, cancel_flag)?;
+        let frame = decode_frame(
+            &mut guard,
+            byte_cache_identity,
+            data,
+            frame_index,
+            cancel_flag,
+        )?;
         Ok(to_wire(&frame))
     }
+}
+
+/// Decoded frame `frame_index` (decode order) of `data`, from the cursor in `slot`: continued
+/// forward when it can serve the index, otherwise (no cursor yet, other bytes, an index behind
+/// it, a failed cursor) replaced by a fresh one started on `data` -- the from-scratch decode
+/// `decode_bridge::get_decoded_frame_yuv` runs, so every answer is the same. Visiting indices in
+/// ascending order costs one decode of each packet in all, not one decode from the start per
+/// index.
+pub(crate) fn decode_frame(
+    slot: &mut Option<DecodeCursor>,
+    byte_cache_identity: usize,
+    data: &[u8],
+    frame_index: usize,
+    cancel_flag: &AtomicBool,
+) -> Result<DecodedFrame, DecodeSessionError> {
+    let reusable = slot
+        .as_ref()
+        .is_some_and(|s| s.byte_cache_identity == byte_cache_identity && s.can_serve(frame_index));
+    if !reusable {
+        *slot = Some(DecodeCursor::start(byte_cache_identity, data)?);
+    }
+    slot.as_mut()
+        .expect("just ensured Some above")
+        .advance_to(frame_index, cancel_flag)
 }
 
 #[cfg(test)]
@@ -333,7 +358,7 @@ mod tests {
     /// `advance_to`'s per-packet checkpoint, which is what stops a superseded scrub mid-decode.
     #[test]
     fn cancel_inside_advance_to_stops_before_feeding_a_packet() {
-        let mut session = Session::start(identity(), AV1_IVF_FIXTURE).unwrap();
+        let mut session = DecodeCursor::start(identity(), AV1_IVF_FIXTURE).unwrap();
         session.advance_to(2, &no_cancel()).unwrap();
         let fed = session.feed.fed();
         let err = session.advance_to(10, &AtomicBool::new(true)).unwrap_err();
@@ -358,7 +383,7 @@ mod tests {
             &frames[2].data,
             td_only,
         ]);
-        let mut session = Session::start(identity(), &stream).unwrap();
+        let mut session = DecodeCursor::start(identity(), &stream).unwrap();
 
         let message = expect_other(session.advance_to(3, &no_cancel()).unwrap_err());
         assert_eq!(message, "decoder produced only 3 frame(s), needed index 3");
@@ -580,10 +605,10 @@ mod tests {
     fn an_index_already_pruned_is_refused_not_answered_with_another_frame() {
         let stream = first_frames(6);
         let refs = references(&stream, 6);
-        let mut session = Session::start(identity(), &stream).unwrap();
+        let mut session = DecodeCursor::start(identity(), &stream).unwrap();
         let served = session.advance_to(3, &no_cancel()).unwrap();
         assert_eq!(to_wire(&served).bytes, refs[3]);
-        let state = |s: &Session| {
+        let state = |s: &DecodeCursor| {
             let held: Vec<usize> = s.pending.iter().map(|(i, _)| *i).collect();
             (
                 s.feed.fed(),
@@ -627,7 +652,7 @@ mod tests {
         let td_only: &[u8] = &[0x12, 0x00];
         let stream =
             crate::test_support::ivf_of_chunks(&[&frames[0].data, td_only, &frames[1].data]);
-        let mut session = Session::start(identity(), &stream).unwrap();
+        let mut session = DecodeCursor::start(identity(), &stream).unwrap();
         let frame1 = session.advance_to(1, &no_cancel()).unwrap();
         let reference = decode_bridge::get_decoded_frame_yuv(AV1_IVF_FIXTURE, 1).unwrap();
         assert_eq!(to_wire(&frame1).bytes, reference.bytes);
@@ -725,7 +750,7 @@ mod tests {
         let (_hdr, frames) = parse_ivf_frames(AV1_IVF_FIXTURE).unwrap();
         let td: &[u8] = &[0x12, 0x00];
         let stream = crate::test_support::ivf_of_chunks(&[&frames[0].data, td]);
-        let mut session = Session::start(identity(), &stream).unwrap();
+        let mut session = DecodeCursor::start(identity(), &stream).unwrap();
         session.advance_to(0, &no_cancel()).unwrap();
         let cancelled = session.advance_to(1, &AtomicBool::new(true)).unwrap_err();
         assert!(matches!(cancelled, DecodeSessionError::Cancelled));

@@ -16,10 +16,14 @@ use bitvue_av1_codec::advanced_features::{
     extract_super_resolution_data, CdefBlock, CdefData, FilmGrainData, LoopRestorationData,
     RestorationUnit, SuperResolutionData,
 };
+use bitvue_av1_codec::frame_header::FrameHeader;
 use bitvue_av1_codec::frame_header_full::{
-    find_frame_header_payloads, parse_frame_header_full, thread_ref_state_before,
+    find_frame_header_payloads, parse_frame_header_full, RefFrameState,
 };
+use bitvue_av1_codec::sequence::SequenceHeader;
+use bitvue_engine::FrameType;
 use serde_json::{json, Value};
+use std::rc::Rc;
 
 /// Fixed AV1 CDEF operating block size -- always 8x8 per spec, not a per-stream/per-frame value,
 /// so `extract_cdef_data` doesn't return it on `CdefData`; injected here at the wire boundary
@@ -42,19 +46,7 @@ pub fn get_av1_features(data: &[u8], frame_index: usize) -> Result<Value, String
         .map(|(_, seq)| seq)
         .ok_or_else(|| "no sequence header found in the first few frames".to_string())?;
 
-    // A packet (temporal unit) can carry a hidden frame before the one it shows (spec 7.5: one
-    // shown frame per temporal unit). The packet stands for its last frame, parsed with the
-    // state every earlier frame header left, the earlier frames of the same packet included
-    // (#773); the `deblocking` module's recipe.
-    let mut ref_state =
-        thread_ref_state_before(&frames, &seq, frame_index).map_err(|e| e.to_string())?;
-    let mut header = None;
-    for payload in find_frame_header_payloads(&frames[frame_index].data) {
-        header = Some(
-            parse_frame_header_full(&payload, &seq, &mut ref_state).map_err(|e| e.to_string())?,
-        );
-    }
-    let header = header.ok_or_else(|| "frame has no Frame/FrameHeader OBU".to_string())?;
+    let header = displayed_header(&frames, &seq, frame_index)?;
 
     let cdef = extract_cdef_data(&header);
     let loop_restoration = extract_loop_restoration_data(&header);
@@ -68,6 +60,75 @@ pub fn get_av1_features(data: &[u8], frame_index: usize) -> Result<Value, String
         "film_grain": film_grain.as_ref().map(film_grain_to_json),
         "super_resolution": super_resolution.as_ref().map(super_resolution_to_json),
     }))
+}
+
+/// The header whose values the packet `frame_index` displays, read with the state every earlier
+/// frame header left, the earlier frames of the same packet included (#773).
+///
+/// A packet (temporal unit) can carry a hidden frame before the one it shows (spec 7.5: one shown
+/// frame per temporal unit), so it stands for its last header. When that header is a
+/// `show_existing_frame`, the packet shows the frame held in reference slot
+/// `frame_to_show_map_idx` (spec 7.21), so the values are that frame's header (#830).
+/// Showing a key frame again also refreshes every slot with it (spec 7.21, `refresh_frame_flags =
+/// allFrames`), in the slot headers and in the parser's reference state alike.
+fn displayed_header(
+    frames: &[bitvue_av1_codec::ivf::IvfFrame],
+    seq: &SequenceHeader,
+    frame_index: usize,
+) -> Result<FrameHeader, String> {
+    let mut ref_state = RefFrameState::new();
+    let mut slots: [Option<Rc<FrameHeader>>; 8] = Default::default();
+    let mut displayed = None;
+    for (index, frame) in frames.iter().enumerate().take(frame_index + 1) {
+        let payloads = find_frame_header_payloads(&frame.data);
+        if payloads.is_empty() {
+            // The same messages as the shared `thread_ref_state_before` scan this replaces.
+            return Err(if index == frame_index {
+                "frame has no Frame/FrameHeader OBU".to_string()
+            } else {
+                "Invalid data: frame has no Frame/FrameHeader OBU".to_string()
+            });
+        }
+        for payload in payloads {
+            let header = parse_frame_header_full(&payload, seq, &mut ref_state)
+                .map_err(|e| e.to_string())?;
+            displayed = Some(if header.show_existing_frame {
+                show_existing(&header, &mut slots, &mut ref_state)
+            } else {
+                let header = Rc::new(header);
+                let refresh = header.refresh_frame_flags.unwrap_or(0);
+                for (i, slot) in slots.iter_mut().enumerate() {
+                    if refresh >> i & 1 == 1 {
+                        *slot = Some(Rc::clone(&header));
+                    }
+                }
+                Ok(header)
+            });
+        }
+    }
+    let displayed = displayed.expect("the target packet has a header")?;
+    Ok(Rc::try_unwrap(displayed).unwrap_or_else(|shared| (*shared).clone()))
+}
+
+/// The frame a `show_existing_frame` header shows: slot `frame_to_show_map_idx`'s header, or an
+/// error when no earlier frame filled the slot (only reported when this is the packet asked for).
+/// Its film grain is the slot's, which is what `load_grain_params(frame_to_show_map_idx)` gives
+/// (the parser's own reading of the header, kept equal by refreshing both together). Showing a key
+/// frame refreshes every slot with it.
+fn show_existing(
+    header: &FrameHeader,
+    slots: &mut [Option<Rc<FrameHeader>>; 8],
+    ref_state: &mut RefFrameState,
+) -> Result<Rc<FrameHeader>, String> {
+    let slot = usize::from(header.frame_to_show_map_idx.unwrap_or(0) & 7);
+    let held = slots[slot].clone().ok_or_else(|| {
+        format!("show_existing_frame shows reference slot {slot}, which no earlier frame filled")
+    })?;
+    if held.frame_type == FrameType::Key {
+        *slots = std::array::from_fn(|_| Some(Rc::clone(&held)));
+        ref_state.copy_slot_to_all(slot);
+    }
+    Ok(held)
 }
 
 fn cdef_block_to_json(b: &CdefBlock) -> Value {
@@ -299,24 +360,50 @@ mod tests {
             .collect()
     }
 
-    /// Independent oracle: the header of the shown (last) frame of packet `index`, with the
-    /// reference state threaded through every frame header of every earlier packet -- the
-    /// `deblocking` module's recipe, built from the parser crate directly.
+    /// Independent oracle: the header of the frame packet `index` displays -- its last header,
+    /// with the reference state threaded through every frame header of every earlier packet (the
+    /// `deblocking` module's recipe, built from the parser crate directly) -- and for a
+    /// `show_existing_frame` the header of the frame held in `frame_to_show_map_idx`, found by
+    /// scanning back for the last header that wrote that slot (spec 7.20/7.21; a key frame shown
+    /// again writes every slot), with the grain the parser loaded for the shown frame.
     fn shown_frame_header(
         data: &[u8],
         index: usize,
     ) -> bitvue_av1_codec::frame_header::FrameHeader {
-        use bitvue_av1_codec::frame_header_full::{
-            find_frame_header_payloads, thread_ref_state_before,
-        };
+        use bitvue_av1_codec::frame_header_full::RefFrameState;
         let frames = packets(data);
         let (_, seq) = bitvue_av1_codec::overlay_extraction::find_sequence_header(&frames).unwrap();
-        let mut state = thread_ref_state_before(&frames, &seq, index).unwrap();
-        find_frame_header_payloads(&frames[index].data)
+        let mut state = RefFrameState::new();
+        let headers: Vec<_> = frames[..=index]
             .iter()
-            .map(|p| parse_frame_header_full(p, &seq, &mut state).unwrap())
-            .last()
-            .unwrap()
+            .flat_map(|f| find_frame_header_payloads(&f.data))
+            .map(|p| parse_frame_header_full(&p, &seq, &mut state).unwrap())
+            .collect();
+        resolve_shown(&headers, headers.len() - 1)
+    }
+
+    fn resolve_shown(
+        headers: &[bitvue_av1_codec::frame_header::FrameHeader],
+        at: usize,
+    ) -> bitvue_av1_codec::frame_header::FrameHeader {
+        let header = &headers[at];
+        if !header.show_existing_frame {
+            return header.clone();
+        }
+        let slot = header.frame_to_show_map_idx.unwrap();
+        let mut shown = (0..at)
+            .rev()
+            .find_map(|j| {
+                let h = &headers[j];
+                if !h.show_existing_frame {
+                    return (h.refresh_frame_flags.unwrap() >> slot & 1 == 1).then(|| h.clone());
+                }
+                let earlier = resolve_shown(headers, j);
+                (earlier.frame_type == FrameType::Key).then_some(earlier)
+            })
+            .expect("an earlier frame wrote the slot");
+        shown.film_grain = header.film_grain.clone();
+        shown
     }
 
     /// Field by field against the parsed `FrameHeader` (not through the `extract_*` functions
@@ -532,22 +619,174 @@ mod tests {
         }
     }
 
-    /// Equivalence class: a `show_existing_frame` packet appended after a key frame is its own
-    /// index and answers with its own header (a shown key frame with every tool at its default:
-    /// every section null), not with the key frame it shows; the key frame is unchanged.
+    /// `show_existing_frame` header packet for `slot` (0..=7): a temporal delimiter and a
+    /// FrameHeader OBU whose one payload byte is the flag and `frame_to_show_map_idx` (valid for a
+    /// sequence header with no decoder model and no frame ids).
+    fn show_existing_packet(slot: u8) -> [u8; 5] {
+        [0x12, 0x00, 0x1A, 0x01, 0x80 | slot << 4]
+    }
+
+    fn without_index(mut v: Value) -> Value {
+        v.as_object_mut().unwrap().remove("frame_index");
+        v
+    }
+
+    /// Indexes of the `show_existing_frame` packets of a clip.
+    fn show_existing_packets(data: &[u8]) -> Vec<usize> {
+        (0..packets(data).len())
+            .filter(|&i| {
+                find_frame_header_payloads(&packets(data)[i].data)
+                    .last()
+                    .is_some_and(|p| p[0] & 0x80 != 0)
+            })
+            .collect()
+    }
+
+    /// Regression (#830): a `show_existing_frame` packet answers with the frame it shows, not
+    /// with the parser's placeholder header (a shown key frame with every tool at its default,
+    /// which made every section null). All 58 such packets of the 14 fixtures show a frame with
+    /// CDEF on.
     #[test]
-    fn a_show_existing_frame_packet_answers_with_its_own_header() {
-        let all = packets(LOSSLESS_TILED);
+    fn regression_a_show_existing_frame_packet_answers_with_the_frame_it_shows() {
+        let mut seen = 0;
+        for (name, data) in AV1_FIXTURES {
+            for index in show_existing_packets(data) {
+                let v = features(data, index);
+                assert!(!v["cdef"].is_null(), "{name} #{index}: {v}");
+                assert!(shown_frame_header(data, index).cdef_damping.enabled);
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, 58);
+    }
+
+    /// Oracle (#830): FFmpeg's own AV1 header reader. `ffmpeg -i <clip> -c copy -bsf:v
+    /// trace_headers -f null -` prints every coded header's syntax elements; replaying the slots
+    /// (each `refresh_frame_flags`, spec 7.20) and taking slot `frame_to_show_map_idx` for every
+    /// `show_existing_frame` (spec 7.21) gives these values for the 11 such packets of
+    /// `superres_random`, whose shown frames each have their own superres denominator: (packet,
+    /// coded width, `SuperresDenom`, CDEF damping, Y primary / secondary strength, luma
+    /// restoration type). The same replay matched this module on all 62 packets of
+    /// `superres_random`, `filmgrain`, `194x72` and `aomenc`.
+    #[test]
+    fn oracle_show_existing_frames_match_ffmpegs_header_reader() {
+        let expected = [
+            (3, 313, 9, 4, 0, 2, 2),
+            (5, 282, 10, 4, 0, 2, 1),
+            (7, 313, 9, 4, 11, 0, 2),
+            (10, 313, 9, 4, 0, 2, 2),
+            (12, 313, 9, 4, 0, 2, 2),
+            (14, 188, 15, 4, 0, 2, 2),
+            (17, 235, 12, 4, 0, 2, 2),
+            (19, 217, 13, 4, 0, 2, 2),
+            (21, 282, 10, 4, 0, 2, 1),
+            (24, 176, 16, 4, 0, 2, 2),
+            (26, 217, 13, 4, 0, 2, 2),
+        ];
+        assert_eq!(
+            show_existing_packets(SUPERRES_RANDOM),
+            expected.iter().map(|e| e.0).collect::<Vec<_>>()
+        );
+        for (index, width, denom, damping, pri, sec, lr) in expected {
+            let v = features(SUPERRES_RANDOM, index);
+            assert_eq!(v["cdef"]["width"], width, "#{index}");
+            assert_eq!(
+                v["super_resolution"]["scale_denominator"], denom,
+                "#{index}"
+            );
+            assert_eq!(v["super_resolution"]["upscaled_width"], 352, "#{index}");
+            assert_eq!(v["cdef"]["damping"], damping, "#{index}");
+            assert_eq!(v["cdef"]["y_primary_strength"], pri, "#{index}");
+            assert_eq!(v["cdef"]["y_secondary_strength"], sec, "#{index}");
+            assert_eq!(v["loop_restoration"]["y_type"], lr, "#{index}");
+            assert_eq!(v["loop_restoration"]["width"], width, "#{index}");
+        }
+        // Spot checks from the same replay on two more clips (194x72 #4: the only shown frame
+        // of that clip with a primary strength; aomenc #2: luma restoration NONE, chroma not).
+        assert_eq!(features(W194X72, 4)["cdef"]["y_primary_strength"], 11);
+        assert_eq!(features(AOMENC, 2)["loop_restoration"]["y_type"], 0);
+        assert_eq!(features(AOMENC, 8)["cdef"]["y_primary_strength"], 1);
+    }
+
+    /// Equivalence class: a `show_existing_frame` of slot 0 or 7 (the index's range ends)
+    /// appended after a key frame, which wrote every slot, is its own index and answers with the
+    /// key frame's values (CDEF, loop restoration and grain on: `filmgrain`); the key frame is
+    /// unchanged.
+    #[test]
+    fn a_show_existing_frame_of_a_key_frame_answers_with_the_key_frame() {
+        let all = packets(FILMGRAIN);
+        let key = without_index(features(FILMGRAIN, 0));
+        for section in ["cdef", "loop_restoration", "film_grain"] {
+            assert!(!key[section].is_null(), "{section}");
+        }
+        for slot in [0, 7] {
+            let se = show_existing_packet(slot);
+            let stream = crate::test_support::ivf_of_chunks(&[&all[0].data, &se]);
+            assert_eq!(features(&stream, 0), features(FILMGRAIN, 0));
+            let v = features(&stream, 1);
+            assert_eq!(v["frame_index"], 1);
+            assert_eq!(without_index(v.clone()), key);
+            assert_matches_header("show_existing", &v, &shown_frame_header(&stream, 1));
+        }
+    }
+
+    /// Spec 7.21: showing a key frame again writes it into every slot -- its header values and
+    /// the parser's reference state (`load_grain_params` of a slot reads the grain saved there).
+    /// `filmgrain` packet 1 (a hidden frame and a shown one, each with its own grain seed) writes
+    /// some slots, not all; after a `show_existing_frame` of a slot still holding the key frame, a
+    /// `show_existing_frame` of a slot packet 1 wrote shows the key frame and its grain, not
+    /// packet 1's. Synthetic (a decoder rejects it: a shown key frame is not showable again),
+    /// since aomenc's forward key frames (`--enable-fwd-kf=1 --fwd-kf-dist=6`) gave streams that
+    /// aomdec and dav1d both reject.
+    #[test]
+    fn showing_a_key_frame_again_writes_it_into_every_slot() {
+        use bitvue_av1_codec::frame_header_full::RefFrameState;
+        let all = packets(FILMGRAIN);
+        let (_, seq) = bitvue_av1_codec::overlay_extraction::find_sequence_header(&all).unwrap();
+        let mut state = RefFrameState::new();
+        let refresh = all[..2]
+            .iter()
+            .flat_map(|f| find_frame_header_payloads(&f.data))
+            .map(|p| parse_frame_header_full(&p, &seq, &mut state).unwrap())
+            .skip(1)
+            .fold(0u8, |acc, h| acc | h.refresh_frame_flags.unwrap());
+        assert!(refresh != 0 && refresh != 0xFF, "{refresh:#x}");
+        let written = refresh.trailing_zeros() as u8;
+        let kept = (!refresh).trailing_zeros() as u8;
+        let key = without_index(features(FILMGRAIN, 0));
+
+        let (se_written, se_kept) = (show_existing_packet(written), show_existing_packet(kept));
+        // Without the key frame shown again, the written slot holds a frame of packet 1, with
+        // other values and another grain seed.
+        let plain = crate::test_support::ivf_of_chunks(&[&all[0].data, &all[1].data, &se_written]);
+        let packet_1 = without_index(features(&plain, 2));
+        assert_ne!(packet_1["film_grain"]["seed"], key["film_grain"]["seed"]);
+        // With it, every slot holds the key frame again.
         let stream = crate::test_support::ivf_of_chunks(&[
             &all[0].data,
-            crate::test_support::SHOW_EXISTING_SLOT_0,
+            &all[1].data,
+            &se_kept,
+            &se_written,
         ]);
-        assert_eq!(features(&stream, 0), features(LOSSLESS_TILED, 0));
-        let shown = shown_frame_header(&stream, 1);
-        assert!(shown.show_existing_frame);
-        let v = features(&stream, 1);
-        assert_eq!(v["frame_index"], 1);
-        assert_matches_header("show_existing", &v, &shown);
+        assert_eq!(without_index(features(&stream, 2)), key);
+        assert_eq!(without_index(features(&stream, 3)), key);
+    }
+
+    /// Error injection: a `show_existing_frame` of a slot no earlier frame wrote (here the
+    /// stream's first packet) is an error for that packet only; the key frame after it, which
+    /// carries the sequence header, still answers.
+    #[test]
+    fn error_injection_showing_an_empty_slot_fails_only_that_packet() {
+        let all = packets(FILMGRAIN);
+        let se = show_existing_packet(3);
+        let stream = crate::test_support::ivf_of_chunks(&[&se, &all[0].data, &se]);
+        assert_eq!(
+            get_av1_features(&stream, 0).unwrap_err(),
+            "show_existing_frame shows reference slot 3, which no earlier frame filled"
+        );
+        let key = without_index(features(FILMGRAIN, 0));
+        assert_eq!(without_index(features(&stream, 1)), key);
+        assert_eq!(without_index(features(&stream, 2)), key);
     }
 
     // ---- oracle from the encoder settings (test_data/README.md) ------------------------------

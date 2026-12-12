@@ -686,4 +686,57 @@ fn an_unparsable_deadline_override_falls_back_to_the_default() {
     }
 }
 
+/// #832 through the real process: the 250-frame fixture opened as both A and B, compared end to
+/// end. Identical streams have no diff after all 250 pairs; offset +1 pairs neighbouring frames,
+/// which differ from frame 0 on, and the heatmap for that pair is not flat. Decoding every pair
+/// from the stream start took 100-350 s in a debug build (two minutes in release); one decode
+/// per packet takes about a second, so the reply comes well inside the bound.
+#[test]
+fn the_a_b_scan_over_a_whole_stream_answers_in_linear_time() {
+    let mut child = spawn_sidecar(&[]);
+    let mut stdin = child.stdin.take().unwrap();
+    let rx = reply_channel(child.stdout.take().unwrap());
+    let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/../../test_data/av1_test.ivf");
+    let mut id = 0;
+    let mut call = |method: &str, params: serde_json::Value| {
+        id += 1;
+        write_request(&mut stdin, id, method, params);
+        let response = next_response(&rx, method);
+        assert!(response.ok, "{method}: {response:?}");
+        response.result.unwrap()
+    };
+    for stream in ["A", "B"] {
+        call(
+            "open_stream",
+            serde_json::json!({"stream": stream, "path": fixture}),
+        );
+        call("index_stream", serde_json::json!({"stream": stream}));
+    }
+    let summary = call("create_compare_workspace", serde_json::json!({}));
+    assert_eq!(summary["total_frames"], 250);
+
+    let started = std::time::Instant::now();
+    let same = call("find_first_diff_frame_ab", serde_json::json!({}));
+    let elapsed = started.elapsed();
+    assert_eq!(
+        same,
+        serde_json::json!({"frame_index": null, "total_checked": 250})
+    );
+    assert!(elapsed < std::time::Duration::from_secs(60), "{elapsed:?}");
+
+    call("set_manual_offset", serde_json::json!({"offset": 1}));
+    let shifted = call("find_first_diff_frame_ab", serde_json::json!({}));
+    assert_eq!(
+        shifted,
+        serde_json::json!({"frame_index": 0, "total_checked": 1})
+    );
+    let heatmap = call(
+        "get_diff_frame",
+        serde_json::json!({"stream_a_frame_idx": 248, "mode": "abs"}),
+    );
+    assert!(heatmap["max_value"].as_f64().unwrap() > 0.0, "{heatmap}");
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}
+
 bitvue_test_alloc::install!();
