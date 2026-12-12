@@ -57,7 +57,6 @@
     "components/panels/QualityComparisonPanel.tsx",
     "components/panels/RDCurvesPanel.tsx",
     "components/Player/views/DualVideoView.tsx",
-    "components/common/TabContainer.tsx",
     "errors/**",
     "utils/advancedVisualizations.ts",
     "utils/advancedVisualizations/**",

@@ -116,7 +116,8 @@ export function drawFrameTypeIndicator(
   ctx.fillText(frameType, width - 50, 27);
 }
 
-const LEGEND_FONT = "11px sans-serif";
+const LEGEND_FONT_PX = 11;
+const LEGEND_FONT = `${LEGEND_FONT_PX}px sans-serif`;
 const LEGEND_MARGIN = 10; // gap between the legend box and the canvas edge
 const LEGEND_PAD = 10; // inner padding of the box
 const LEGEND_SWATCH_W = 16;
@@ -137,14 +138,64 @@ export interface LegendCell {
 export interface LegendLayout {
   box: { x: number; y: number; width: number; height: number };
   cells: LegendCell[];
+  /** Size factor for the font, swatches and gaps: 1, or less on a canvas too small for the
+   *  legend at full size (see `layoutLegend`). Cell `x`/`y` are already in canvas pixels; the
+   *  label starts at `x + 22 * scale`, its baseline is `y + 10 * scale`. */
+  scale: number;
 }
+
+/** Smallest legend scale: below this the 11px labels (about 4px) are unreadable anyway. */
+const LEGEND_MIN_SCALE = 0.4;
+const LEGEND_SCALE_STEP = 0.05;
 
 /**
  * Place legend items by their measured label widths (#710). Items flow left to right and wrap
  * when a row would get wider than the canvas; the box sits in the bottom-right corner and never
  * starts left of the canvas. A label too long for a row of its own is cut with an ellipsis.
+ *
+ * On a canvas too small for the box at full size (a 128x72 picture: one item per row, the box
+ * taller than the picture) the whole legend is shrunk, down to `LEGEND_MIN_SCALE`: it is laid out
+ * on a canvas `1 / scale` times larger, then every coordinate is multiplied by `scale`.
  */
 export function layoutLegend(
+  measure: (text: string) => number,
+  items: LegendItem[],
+  width: number,
+  height: number,
+): LegendLayout {
+  // The shrink loop lays the same labels out several times: measure each text once.
+  const widths = new Map<string, number>();
+  const measureOnce = (text: string) => {
+    let w = widths.get(text);
+    if (w === undefined) {
+      w = measure(text);
+      widths.set(text, w);
+    }
+    return w;
+  };
+  for (let scale = 1; ; scale -= LEGEND_SCALE_STEP) {
+    const s = Math.max(LEGEND_MIN_SCALE, scale);
+    const w = width / s;
+    const h = height / s;
+    const l = layoutLegendAtFullSize(measureOnce, items, w, h);
+    const fits = l.box.width <= w && l.box.height <= h;
+    if (fits || s === LEGEND_MIN_SCALE) {
+      if (s === 1) return l;
+      return {
+        box: {
+          x: l.box.x * s,
+          y: l.box.y * s,
+          width: l.box.width * s,
+          height: l.box.height * s,
+        },
+        cells: l.cells.map((c) => ({ ...c, x: c.x * s, y: c.y * s })),
+        scale: s,
+      };
+    }
+  }
+}
+
+function layoutLegendAtFullSize(
   measure: (text: string) => number,
   items: LegendItem[],
   width: number,
@@ -189,7 +240,11 @@ export function layoutLegend(
       }),
     ),
   );
-  return { box: { x: boxX, y: boxY, width: boxW, height: boxH }, cells };
+  return {
+    box: { x: boxX, y: boxY, width: boxW, height: boxH },
+    cells,
+    scale: 1,
+  };
 }
 
 /** The label, or its longest prefix + ellipsis that fits `maxW`, with its measured width. */
@@ -219,7 +274,7 @@ export function drawLegend(
 ): void {
   if (items.length === 0) return;
   ctx.font = LEGEND_FONT;
-  const { box, cells } = layoutLegend(
+  const { box, cells, scale } = layoutLegend(
     (t) => ctx.measureText(t).width,
     items,
     width,
@@ -229,16 +284,23 @@ export function drawLegend(
   ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
   ctx.fillRect(box.x, box.y, box.width, box.height);
 
-  const textColor = getCssVar("--text-bright") || "#fff";
+  const textColor = getCssVar("--text-tooltip", "#fff");
+  const font =
+    scale === 1 ? LEGEND_FONT : `${LEGEND_FONT_PX * scale}px sans-serif`;
   for (const cell of cells) {
     ctx.fillStyle = cell.color;
-    ctx.fillRect(cell.x, cell.y, LEGEND_SWATCH_W, LEGEND_SWATCH_H);
+    ctx.fillRect(
+      cell.x,
+      cell.y,
+      LEGEND_SWATCH_W * scale,
+      LEGEND_SWATCH_H * scale,
+    );
     ctx.fillStyle = textColor;
-    ctx.font = LEGEND_FONT;
+    ctx.font = font;
     ctx.fillText(
       cell.label,
-      cell.x + LEGEND_SWATCH_W + LEGEND_TEXT_GAP,
-      cell.y + 10,
+      cell.x + (LEGEND_SWATCH_W + LEGEND_TEXT_GAP) * scale,
+      cell.y + 10 * scale,
     );
   }
 }

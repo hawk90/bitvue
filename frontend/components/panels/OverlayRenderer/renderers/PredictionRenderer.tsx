@@ -19,7 +19,7 @@ export function PredictionOverlay({
     // No prediction mode data available - show message
     ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
     ctx.fillRect(10, 10, 260, 30);
-    ctx.fillStyle = getCssVar("--text-bright") || "#fff";
+    ctx.fillStyle = getCssVar("--text-tooltip", "#fff");
     ctx.font = "12px sans-serif";
     ctx.fillText("Prediction mode data not available", 20, 30);
     return;
@@ -71,7 +71,7 @@ export function PredictionOverlay({
   // Draw stats
   ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
   ctx.fillRect(10, 10, 160, 50);
-  ctx.fillStyle = getCssVar("--text-bright") || "#fff";
+  ctx.fillStyle = getCssVar("--text-tooltip", "#fff");
   ctx.font = "12px monospace";
   ctx.fillText(`Blocks: ${blockCount}`, 20, 28);
   ctx.fillText(`Modes: ${uniqueModes.size}`, 20, 48);

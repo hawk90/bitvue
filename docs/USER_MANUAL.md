@@ -50,7 +50,7 @@ With the sample clip, a healthy screen looks like this:
 | `TIMELINE` | One cell per frame. The current frame is highlighted and `current / total` is shown at the top right. Red is an I (key) frame, green is a P frame |
 | `FILMSTRIP` | A row of frame thumbnails. The current frame has a white border. The drop-down at the top right changes the view ([chapter 4](#4-filmstrip-views)) |
 | Toolbar | Frame navigation buttons, frame number box (`n / total`; frame numbers start at 0, see [chapter 3](#3-moving-between-frames)), play, speed (`1x`), codec badge (`AV1`), `Mode`, `Overlay`, then at the right end fit to window, zoom out, zoom level, zoom in, reset zoom. At 1280x800 the AV1 toolbar is one row; on a narrower window it wraps to a second row (900x600: `Overlay` buttons on the left and zoom on the right of row 2) instead of hiding controls past the window edge (#708) |
-| Player | The picture for the selected `Mode`. The bottom line shows `Frame n / total`, `Zoom`, the mode name and `Paused` |
+| Player | The picture for the selected `Mode`. The bottom line shows `Frame n / total`, `Zoom`, the mode name and `Paused`. The picture opens fitted to the player area and stays fitted when the window or a panel divider changes size: 320x240 opens at `97%` at 1280x800 and at `43%` at 900x600, whole and centered, in every mode including `F5 — Loop Filter` (#952). Zoom in/out, `2` (100%), `3` (200%), reset and Ctrl+wheel set a fixed zoom, which then stays until fit to window (`1` or the toolbar button) |
 | Left side | `Stream Tree` (the frame list as a tree) and `Syntax Detail` (the syntax of one frame) |
 | Four bottom panels | `INFO`, `DETAILS`, `STATS`, `DIAGNOSTICS` |
 
@@ -66,7 +66,7 @@ With the sample clip, a healthy screen looks like this:
 
 When the current frame is a P frame, **reference arrows** are drawn in the filmstrip. Lines run from the current frame to
 the frames it references, labelled `REF0`, `REF1`, ... (sample clip, frame 3: `REF0` to `REF5` point to frame 0, `REF6`
-points to frame 1). Hovering over a thumbnail shows a tooltip with the frame number, type, `Size`, `PTS`, `Temporal` and
+points to frame 1). The referenced thumbnails get a solid orange outline (no glow or blinking, #946). Hovering over a thumbnail shows a tooltip with the frame number, type, `Size`, `PTS`, `Temporal` and
 `References`. The type is a small badge (text, tinted fill and outline in the frame-type colour of the current theme); the
 same badge is used in Syntax Detail `Type:` and Selection Info (#611).
 The filmstrip opens 210px tall, enough for the deepest AV1 reference stack (7 lines) at the default window size (1280x800)
@@ -159,7 +159,7 @@ Below it a drop-down switches the lower panel between four views:
 | `FRAME` | `Frame:` (number), `Type:` (I/P badge, same colours as the filmstrip) and the OBU tree (`obu_0`, ...). Expand the tree to see syntax elements |
 | `REFS` | The references of the current frame as an `L0` list (sample clip, frame 3: `L0`, `6 references`, rows such as `[3] #0 POC -3` where `#0` is the referenced frame; the type letter has the filmstrip colour of that frame, #707). On frame 0 it shows only a "no data" icon |
 | `STATS` | Statistics of the current frame, starting with `Current Frame`: `Index`, `Type`, `Size`, `Temporal ID`, then `Frame Type Distribution` and `Intra / Inter Ratio` pies and a `Frame Sizes` bar per frame (the current frame white, the light theme black). Types use the filmstrip colours (I red, P green, B blue, #707) |
-| `SEARCH` | Find a frame by type, number or PTS (`Search by frame type, number, or PTS...`) |
+| `SEARCH` | Find a frame by type, number or PTS. The box reads `Search frames…` (fits the 900x600 sidebar; the full hint is its tooltip) and the `Search Tips:` below list what to type |
 
 `Unit HEX` tabs:
 
@@ -189,8 +189,8 @@ The `BITRATE` panel sits between `STATS` and `DIAGNOSTICS` in the bottom row. It
 
 - **Bars.** One bar per frame, coloured by frame type in the same colours as the timeline and filmstrip (I red, P green, B blue; the light theme uses its own shades of the same colours) (#707). `Frame Size` draws each frame's size; `Smoothed` draws the average size of the surrounding frames (10 before and after), which shows the bitrate trend. Hover a bar to read its frame number, type, size and PTS. Only the first 500 frames are drawn; a note says so for longer streams.
 - **Counters** above the chart: number of frames, total and average size, and the I, P and B counts.
-- **X axis.** Bars follow display order (sorted by PTS), so a stream with B-frames is drawn in time order, not decode order. If any frame has no PTS, or two frames share one, the bars stay in decode order and the caption under the axis says so. Tick labels are bar numbers (`#0`, `#15`, ...). Seconds are not shown, because the application does not yet know the stream's frame rate (#615).
-- **No QP curve yet.** The panel shows frame sizes only; a per-frame QP series needs sidecar support (#614).
+- **X axis.** Bars follow display order (sorted by PTS), so a stream with B-frames is drawn in time order, not decode order. If any frame has no PTS, or two frames share one, the bars stay in decode order and the caption under the axis says so (`Display order (by PTS)` otherwise). When the stream's frame rate is known the ticks are seconds (sample clip, 12 frames at 30 fps: `0.00s`, `0.20s`, `0.37s`); without a frame rate they are bar numbers (`#0`, `#15`, ...) (#615, #954).
+- **QP.** The `QP` button appears when the frames carry a QP value (AV1: `base_q_idx`). It draws a line over the bars with its own axis on the right (`0`, `128`, `255`) and works with both `Frame Size` and `Smoothed`; a frame without a value leaves a gap in the line. Hovering a bar also shows `base_q_idx` (#614, #635, #954).
 
 ## 9. Comparing two streams (`A/B Compare`)
 

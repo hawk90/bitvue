@@ -164,11 +164,15 @@ export const VideoCanvas = memo(function VideoCanvas({
   // lost mid-session is logged (device.ts) but Phase 1 doesn't attempt live backend recovery.
   const [backend, setBackend] = useState<"canvas2d" | "webgpu">("canvas2d");
 
-  // Memoize canvas style to avoid creating new object on every render
+  // Memoize canvas style to avoid creating new object on every render.
+  // Scaled about the center: the container centers the canvas box (grid place-items), so a
+  // center origin keeps the scaled picture centered at every zoom. With a top-left origin a
+  // zoom < 100% (the fit zoom in a small window, #952) pulled the picture to the box's
+  // top-left corner, off-center, and a zoom > 100% grew it only to the right and down.
   const canvasStyle = useMemo(
     () => ({
       transform: `scale(${zoom}) translate(${pan.x / zoom}px, ${pan.y / zoom}px)`,
-      transformOrigin: "top left" as const,
+      transformOrigin: "center" as const,
     }),
     [zoom, pan.x, pan.y],
   );

@@ -25,7 +25,6 @@ const KNOWN_FALLBACK_ONLY = [
   "--btn-hover-bg",
   "--input-bg",
   "--panel-bg",
-  "--tooltip-bg",
   "--vscode-badge-background",
   "--vscode-badge-foreground",
   "--vscode-button-background",
@@ -35,7 +34,6 @@ const KNOWN_FALLBACK_ONLY = [
   "--vscode-button-secondaryBackground",
   "--vscode-button-secondaryForeground",
   "--vscode-button-secondaryHoverBackground",
-  "--vscode-editor-background",
   "--vscode-focusBorder",
 ];
 

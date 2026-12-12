@@ -32,6 +32,19 @@ describe("SearchTab", () => {
       expect(screen.getByPlaceholderText(/search/i)).toBeInTheDocument();
     });
 
+    it("keeps the placeholder short enough for the 900x600 sidebar; the full hint is the label", () => {
+      render(<SearchTab {...defaultProps} />);
+
+      const input = screen.getByLabelText(
+        "Search by frame type, number, or PTS",
+      );
+      // About 23 characters were visible at 900x600; the old 41-character text was cut mid-word.
+      expect(input.getAttribute("placeholder")!.length).toBeLessThanOrEqual(20);
+      expect(input.getAttribute("title")).toBe(
+        "Search by frame type, number, or PTS",
+      );
+    });
+
     it("should display search hints when empty", () => {
       render(<SearchTab {...defaultProps} />);
 

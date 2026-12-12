@@ -132,11 +132,11 @@ export const StatisticsPanel = memo(function StatisticsPanel({
               data={frameSizes}
               maxValue={maxSizeRange}
               colors={{
-                "< 10KB": getCssVar("--color-info"),
-                "10-50KB": getCssVar("--frame-p"),
-                "50-100KB": getCssVar("--color-success"),
-                "100-500KB": getCssVar("--accent-primary-light"),
-                "> 500KB": getCssVar("--frame-b"),
+                "< 10KB": getCssVar("--color-info", "#75beff"),
+                "10-50KB": getCssVar("--frame-p", "#2da44e"),
+                "50-100KB": getCssVar("--color-success", "#89d185"),
+                "100-500KB": getCssVar("--accent-primary-light", "#4a9eff"),
+                "> 500KB": getCssVar("--frame-b", "#1f7ad9"),
               }}
             />
           </div>

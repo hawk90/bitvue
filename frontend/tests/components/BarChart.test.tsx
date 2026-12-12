@@ -85,16 +85,34 @@ describe("BarChart", () => {
     );
   });
 
-  it("should use default colors when not provided", () => {
-    const { container } = render(<BarChart data={{ I: 10, P: 20, B: 30 }} />);
+  it("falls back to the built-in frame colours when the theme tokens are unset (#949)", () => {
+    // No theme stylesheet in jsdom: getCssVar returns "" and the hex fallback applies. Before
+    // #949 the bars got the variable NAME ("--frame-i"), an invalid colour, so no background.
+    const { container } = render(
+      <BarChart data={{ I: 30, P: 20, B: 10, other: 5 }} />,
+    );
+    const colors = Array.from(container.querySelectorAll(".bar-chart-bar")).map(
+      (bar) => (bar as HTMLElement).style.backgroundColor,
+    );
+    expect(colors).toEqual([
+      "rgb(224, 49, 49)",
+      "rgb(45, 164, 78)",
+      "rgb(31, 122, 217)",
+      "rgb(153, 153, 153)",
+    ]);
+  });
 
-    const bars = container.querySelectorAll(".bar-chart-bar");
-    // In test environment, CSS variables are used directly (e.g., '--frame-i')
-    // The style property may not show the computed value
-    // Just verify that bars are rendered (they have width styles)
-    bars.forEach((bar) => {
-      expect((bar as HTMLElement).style.width).toBeTruthy();
-    });
+  it("uses the theme token when it is set, read at render time (#949)", () => {
+    document.documentElement.style.setProperty("--frame-i", "#010203");
+    try {
+      const { container } = render(<BarChart data={{ KEY: 1 }} />);
+      expect(
+        (container.querySelector(".bar-chart-bar") as HTMLElement).style
+          .backgroundColor,
+      ).toBe("rgb(1, 2, 3)");
+    } finally {
+      document.documentElement.style.removeProperty("--frame-i");
+    }
   });
 
   it("should apply minimum bar height", () => {

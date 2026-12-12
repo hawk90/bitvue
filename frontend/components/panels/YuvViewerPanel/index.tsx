@@ -35,6 +35,7 @@ import { createLogger } from "../../../utils/logger";
 import { useCanvasInteraction } from "../../../hooks/useCanvasInteraction";
 import { useAv1Features } from "../../../hooks/useAv1Features";
 import { ZOOM, TIMING } from "../../../constants/ui";
+import { computeFitZoom } from "../../../utils/fitZoom";
 import { MENU_EVENTS } from "../../../../bitvue-desktop/electron/menuEvents";
 import { VideoCanvas } from "./VideoCanvas";
 import type { SpatialBlockRect } from "../../../utils/spatialBlockHitTest";
@@ -101,9 +102,9 @@ export const YuvViewerPanel = memo(function YuvViewerPanel({
     zoom,
     pan,
     isDragging,
-    zoomIn,
-    zoomOut,
-    resetZoom,
+    zoomIn: zoomInRaw,
+    zoomOut: zoomOutRaw,
+    resetZoom: resetZoomRaw,
     setZoom,
     setPan,
     handlers: canvasHandlers,
@@ -120,38 +121,85 @@ export const YuvViewerPanel = memo(function YuvViewerPanel({
   // measured via this ref rather than duplicating VideoCanvas's own layout.
   const canvasContainerRef = useRef<HTMLDivElement>(null);
 
-  const zoomToFit = useCallback(() => {
+  // #952: the player starts in "fit" mode -- the zoom follows the area's size (window resize,
+  // panel drag, toolbar wrap) and the frame size, so the whole picture is always visible. Any
+  // explicit zoom (+/-, 100%, 200%, reset, Ctrl+wheel) leaves fit mode; Fit (key "1") returns.
+  // At a fixed 100% the default window cut the bottom of a 320x240 clip and the minimum window
+  // showed less than half of it.
+  const [fitMode, setFitMode] = useState(true);
+
+  // Same three-way fallback VideoCanvas.tsx uses internally for its own logical canvas size
+  // -- this must match, or "Fit" would compute against the wrong frame dimensions.
+  const logicalWidth = decodedFrame?.width ?? frameImage?.width ?? 640;
+  const logicalHeight = decodedFrame?.height ?? frameImage?.height ?? 360;
+
+  const applyFit = useCallback(() => {
     const container = canvasContainerRef.current;
     if (!container) return;
-    // Same three-way fallback VideoCanvas.tsx uses internally for its own logical canvas size
-    // -- this must match, or "Fit" would compute against the wrong frame dimensions.
-    const logicalWidth = decodedFrame?.width ?? frameImage?.width ?? 640;
-    const logicalHeight = decodedFrame?.height ?? frameImage?.height ?? 360;
-    if (
-      container.clientWidth <= 0 ||
-      container.clientHeight <= 0 ||
-      logicalWidth <= 0 ||
-      logicalHeight <= 0
-    ) {
-      return;
-    }
-    const fitZoom = Math.min(
-      container.clientWidth / logicalWidth,
-      container.clientHeight / logicalHeight,
+    const fitZoom = computeFitZoom(
+      { width: container.clientWidth, height: container.clientHeight },
+      { width: logicalWidth, height: logicalHeight },
+      ZOOM.MIN,
+      ZOOM.MAX,
     );
-    setZoom(Math.max(ZOOM.MIN, Math.min(ZOOM.MAX, fitZoom)));
+    if (fitZoom === null) return;
+    setZoom(fitZoom);
     setPan({ x: 0, y: 0 });
-  }, [decodedFrame, frameImage, setZoom, setPan]);
+  }, [logicalWidth, logicalHeight, setZoom, setPan]);
+
+  const zoomToFit = useCallback(() => {
+    setFitMode(true);
+    applyFit();
+  }, [applyFit]);
+
+  const zoomIn = useCallback(() => {
+    setFitMode(false);
+    zoomInRaw();
+  }, [zoomInRaw]);
+
+  const zoomOut = useCallback(() => {
+    setFitMode(false);
+    zoomOutRaw();
+  }, [zoomOutRaw]);
+
+  const resetZoom = useCallback(() => {
+    setFitMode(false);
+    resetZoomRaw();
+  }, [resetZoomRaw]);
 
   const zoomTo100 = useCallback(() => {
+    setFitMode(false);
     setZoom(1);
     setPan({ x: 0, y: 0 });
   }, [setZoom, setPan]);
 
   const zoomTo200 = useCallback(() => {
+    setFitMode(false);
     setZoom(Math.min(ZOOM.MAX, 2));
     setPan({ x: 0, y: 0 });
   }, [setZoom, setPan]);
+
+  // Ctrl/Cmd+wheel zooms (useCanvasInteraction); a plain wheel does not, so it keeps fit mode.
+  const handleCanvasWheel = useCallback(
+    (e: React.WheelEvent | WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) setFitMode(false);
+      canvasHandlers.onWheel(e);
+    },
+    [canvasHandlers],
+  );
+
+  // Fit mode: refit whenever the canvas area or the frame size changes. `currentMode` is a
+  // dependency because the analysis views (F5 etc.) unmount VideoCanvas and with it the
+  // container this observes; coming back mounts a new one.
+  useEffect(() => {
+    if (!fitMode) return;
+    applyFit();
+    const container = canvasContainerRef.current;
+    if (!container || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => applyFit());
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [fitMode, applyFit, currentMode]);
 
   // Playback state
   const [isPlaying, setIsPlaying] = useState(false);
@@ -611,6 +659,8 @@ export const YuvViewerPanel = memo(function YuvViewerPanel({
             codec={activeCodec ?? undefined}
             yuvData={decodedFrame ?? undefined}
             colorspace={colorspace}
+            zoom={zoom}
+            containerRef={canvasContainerRef}
           />
         </div>
       ) : currentMode === "residuals" ? (
@@ -648,7 +698,7 @@ export const YuvViewerPanel = memo(function YuvViewerPanel({
           currentMode={currentMode}
           zoom={zoom}
           pan={pan}
-          onWheel={canvasHandlers.onWheel}
+          onWheel={handleCanvasWheel}
           onMouseDown={canvasHandlers.onMouseDown}
           onMouseMove={canvasHandlers.onMouseMove}
           onMouseUp={canvasHandlers.onMouseUp}

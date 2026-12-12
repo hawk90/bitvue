@@ -24,15 +24,16 @@ export interface BarChartProps {
 }
 
 /**
- * Default colors for frame types
+ * Default colors for frame types: the theme token, read when the bar is drawn (not at import, so a
+ * theme switch or a stylesheet loaded later is picked up), with the dark theme value as fallback.
  */
-const DEFAULT_FRAME_COLORS: Record<string, string> = {
-  I: getCssVar("--frame-i"),
-  KEY: getCssVar("--frame-i"),
-  INTRA: getCssVar("--frame-i"),
-  P: getCssVar("--frame-p"),
-  INTER: getCssVar("--frame-p"),
-  B: getCssVar("--frame-b"),
+const DEFAULT_FRAME_COLOR_VARS: Record<string, [string, string]> = {
+  I: ["--frame-i", "#e03131"],
+  KEY: ["--frame-i", "#e03131"],
+  INTRA: ["--frame-i", "#e03131"],
+  P: ["--frame-p", "#2da44e"],
+  INTER: ["--frame-p", "#2da44e"],
+  B: ["--frame-b", "#1f7ad9"],
 };
 
 /**
@@ -45,10 +46,11 @@ function getBarColor(
   if (customColors && customColors[label]) {
     return customColors[label];
   }
-  if (DEFAULT_FRAME_COLORS[label]) {
-    return DEFAULT_FRAME_COLORS[label];
+  const frameVar = DEFAULT_FRAME_COLOR_VARS[label];
+  if (frameVar) {
+    return getCssVar(frameVar[0], frameVar[1]);
   }
-  return getCssVar("--text-secondary");
+  return getCssVar("--text-secondary", "#999");
 }
 
 export const BarChart = memo(function BarChart({

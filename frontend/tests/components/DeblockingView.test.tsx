@@ -2,6 +2,7 @@
  * Tests for DeblockingView component
  */
 
+import { createRef } from "react";
 import { describe, it, expect } from "vitest";
 import { renderAct, screen } from "@/test/test-utils";
 import { DeblockingView } from "../DeblockingView";
@@ -58,6 +59,39 @@ describe("DeblockingView", () => {
     expect(view?.firstElementChild?.firstElementChild?.className).toBe(
       "deblocking-canvas-container",
     );
+  });
+
+  it("draws the picture at the player's zoom, keeping the frame's coordinate space (#952)", async () => {
+    const ref = createRef<HTMLDivElement>();
+    const { container } = await renderAct(
+      <DeblockingView
+        frame={mockFrame}
+        width={TEST_WIDTH}
+        height={TEST_HEIGHT}
+        codec="av1"
+        zoom={2.5}
+        containerRef={ref}
+      />,
+    );
+    const svg = container.querySelector("svg.deblocking-canvas")!;
+    expect(svg.getAttribute("width")).toBe("40");
+    expect(svg.getAttribute("height")).toBe("40");
+    expect(svg.getAttribute("viewBox")).toBe("0 0 16 16");
+    // The player's fit zoom measures this box.
+    expect(ref.current?.className).toBe("deblocking-canvas-container");
+  });
+
+  it("defaults to 100% without a zoom", async () => {
+    const { container } = await renderAct(
+      <DeblockingView
+        frame={mockFrame}
+        width={TEST_WIDTH}
+        height={TEST_HEIGHT}
+        codec="av1"
+      />,
+    );
+    const svg = container.querySelector("svg.deblocking-canvas")!;
+    expect(svg.getAttribute("width")).toBe("16");
   });
 
   it("displays deblocking statistics", async () => {

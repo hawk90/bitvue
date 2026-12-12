@@ -16,7 +16,7 @@ export function QPMapOverlay({ ctx, width, frame }: OverlayRendererProps) {
       width,
       ["QP data not available for this frame"],
       "12px sans-serif",
-      getCssVar("--text-bright") || "#fff",
+      getCssVar("--text-tooltip", "#fff"),
     );
     return;
   }
@@ -45,6 +45,6 @@ export function QPMapOverlay({ ctx, width, frame }: OverlayRendererProps) {
     width,
     [`QP: ${qp_min} - ${qp_max}`, `Blocks: ${grid_w}x${grid_h}`],
     "12px monospace",
-    getCssVar("--text-bright") || "#fff",
+    getCssVar("--text-tooltip", "#fff"),
   );
 }

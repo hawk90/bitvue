@@ -199,12 +199,6 @@ export default defineConfig({
         replacement: path.resolve(__dirname, "components/charts/LineChart"),
       },
 
-      // common components
-      {
-        find: /^\.\.\/TabContainer$/,
-        replacement: path.resolve(__dirname, "components/common/TabContainer"),
-      },
-
       // components directly in panels/
       {
         find: /^\.\.\/BitrateGraphPanel$/,
