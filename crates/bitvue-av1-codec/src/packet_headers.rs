@@ -265,6 +265,27 @@ mod tests {
         assert!(reader.read(&clip[1]).is_some());
     }
 
+    /// Every packet of the monochrome clips reads (#886): the inter frame of the 33x17 clip did
+    /// not, because `cdef_params()` read chroma strengths the stream does not code.
+    #[test]
+    fn every_packet_of_the_monochrome_clips_reads() {
+        for (name, shown) in [
+            ("av1_aomenc_33x17_mono.ivf", 3),
+            ("av1_aomenc_256x144_mono.ivf", 4),
+            ("av1_aomenc_352x288_mono_lr.ivf", 3),
+        ] {
+            let mut reader = PacketHeaders::new();
+            let mut pictures = 0;
+            for (i, p) in packets(name).iter().enumerate() {
+                let headers = reader
+                    .read(p)
+                    .unwrap_or_else(|| panic!("{name} packet {i}"));
+                pictures += usize::from(shown_header(&headers).is_some());
+            }
+            assert_eq!(pictures, shown, "{name}");
+        }
+    }
+
     #[test]
     fn losing_the_state_by_hand_behaves_the_same() {
         let clip = packets("av1_aomenc_testsrc2.ivf");

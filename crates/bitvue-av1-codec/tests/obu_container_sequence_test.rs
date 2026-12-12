@@ -656,11 +656,6 @@ fn real_clips_walk_end_to_end() {
                 .any(|&i| obus[i].header.obu_type == ObuType::SequenceHeader));
         }
 
-        // Not the monochrome clip: its inter frame's header does not parse yet (`cdef_params()`
-        // reads the chroma strengths for one plane too).
-        if name.contains("mono") {
-            continue;
-        }
         let mut headers = PacketHeaders::default(); // the same as `new()`
         for (i, frame) in frames.iter().enumerate() {
             assert!(headers.read(&frame.data).is_some(), "{name} packet {i}");

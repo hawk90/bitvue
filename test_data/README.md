@@ -55,6 +55,7 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `av1_aomenc_114x136_palette.ivf` | aomenc 3.15.2, 114x136, 2 frames of `testsrc2`, palette on and most other tools off: blocks reaching past the right edge (`oracle_test.rs`) | commands below |
 | `av1_aomenc_72x40_420_palette.ivf`, `av1_aomenc_76x44_screen.ivf`, `av1_aomenc_136x72_obmc_warp.ivf` | aomenc 3.15.3, 4:2:0 `testsrc2`: a screen-content key frame and an inter frame with `force_integer_mv` and `allow_warped_motion` both set (72x40, 2 frames), 10 screen-content frames (76x44), 8 frames with OBMC and warped motion and blocks cut by the right and bottom edges (136x72). Each decodes symbol for symbol like dav1d (#866; `bitvue-av1-codec` `oracle_test.rs`) | commands below |
 | `av1_aomenc_33x17_420.ivf`, `_422.ivf`, `_444.ivf`, `_420_10bit.ivf`, `_mono.ivf` | aomenc, 33x17 (odd width and height), 3 frames of `testsrc2` scaled down, one per chroma layout (profile 0, 2, 1), a 10-bit 4:2:0 and a monochrome (profile 0, `--monochrome`, no chroma planes): chroma planes rounded up to 17x9 / 17x17 (#757, #814; `bitvue-decode/tests/odd_dimensions_test.rs`, sidecar `decode_bridge`, CLI `decode_golden.rs`) | commands below |
+| `av1_aomenc_256x144_mono.ivf`, `av1_aomenc_352x288_mono_lr.ivf` | aomenc 3.15.3, monochrome (profile 0, `--monochrome`) `testsrc2`: 5 frame headers with a hidden frame, `delta_lf_present` on the key frame and `cdef_bits = 1` on the hidden one (256x144, 2.5 KB); `SgrProj` loop restoration on both inter frames (352x288, 2.3 KB). With `av1_aomenc_33x17_mono.ivf`, each decodes symbol for symbol like dav1d (#886: `cdef_params()` read chroma strengths for one plane; `bitvue-av1-codec` `oracle_test.rs`, `packet_headers.rs`) | commands below |
 | `av1_aomenc_33x17_render.ivf` | `av1_aomenc_33x17_420.ivf` with a 66x17 render size coded on its key frame (`render_and_frame_size_different` = 1; same pixels as the source): 2:1 pixels, dav1d writes `A2:1` (#857; CLI `yuv_dump.rs`, `decode_golden.rs`) | `scripts/patch_av1_render_size.py`, below |
 | `av1_aomenc_72x40_422_palette.ivf`, `av1_aomenc_98x50_422.ivf`, `av1_aomenc_128x128_422_sb128.ivf`, `av1_aomenc_24x24_422_lossless.ivf` and the same four with `444` | aomenc 3.15.3, 4:2:2 (profile 2) and 4:4:4 (profile 1) `testsrc2`: a screen-content key frame with palette and CfL (72x40), 8 frames with inter frames (98x50, not a multiple of 8), 128x128 superblocks with 128x128 / 128x64 coded blocks (64x64 chunks), lossless (24x24). Each decodes symbol for symbol like dav1d (#864; `bitvue-av1-codec` `oracle_test.rs`) | commands below |
 | `av1_aomenc_segmentation_palette.ivf` | aomenc, 128x128, 8 frames of `testsrc2`, `--aq-mode=1`: segmentation on every frame (78 key-frame blocks outside segment 0) and 63 palette blocks on the key frame (`tests/tool_fixtures.rs`) | commands below |
@@ -141,6 +142,23 @@ python3 scripts/patch_av1_render_size.py av1_aomenc_33x17_420.ivf av1_aomenc_33x
 ffmpeg -y -f lavfi -i "testsrc2=s=64x32:r=30:d=0.1,scale=33:17" -pix_fmt yuv420p -strict -1 -f yuv4mpegpipe src.y4m
 aomenc -q --cpu-used=8 --profile=0 --bit-depth=8 --monochrome --limit=3 --lag-in-frames=0 \
   --end-usage=q --cq-level=30 --ivf -o av1_aomenc_33x17_mono.ivf src.y4m
+```
+
+`av1_aomenc_256x144_mono.ivf`, `av1_aomenc_352x288_mono_lr.ivf` (FFmpeg 9.1, aomenc 3.15.3; #886). SHA-256:
+`256x144_mono` `6a4d9bccd368947377af7deb84d39b0534f9e99da01576b41c8015bce5ac2304`, `352x288_mono_lr`
+`dec4dd3ff0e3c4dc9bed2a20d0c662338f100a05be1357f7542444377dc9d10c` (the commands below reproduce both byte for
+byte). FNV-1a 64 of `dav1d -i <clip> -o out.yuv` (dav1d 1.5.5, Y only): `256x144_mono` `0x55fde669604adf96`
+(147456 bytes), `352x288_mono_lr` `0xf26fd37c1b32494b` (304128 bytes).
+
+```bash
+enc() { # <size> <frames> <name> <aomenc options...>
+  local s=$1 fr=$2 n=$3; shift 3
+  ffmpeg -y -f lavfi -i "testsrc2=s=$s:r=30:d=0.3" -pix_fmt yuv420p -strict -1 -f yuv4mpegpipe src.y4m
+  aomenc -q --profile=0 --bit-depth=8 --monochrome --limit="$fr" --end-usage=q --enable-restoration=1 \
+    --deltaq-mode=1 --enable-tpl-model=1 --delta-lf-mode=1 --cpu-used=0 --ivf -o "av1_aomenc_$n.ivf" "$@" src.y4m
+}
+enc 256x144 4 256x144_mono --cq-level=28
+enc 352x288 3 352x288_mono_lr --cq-level=40
 ```
 
 `av1_aomenc_{72x40,98x50,128x128,24x24}_{422,444}*.ivf` (FFmpeg 9.1, aomenc 3.15.3; #864). FNV-1a 64 of
