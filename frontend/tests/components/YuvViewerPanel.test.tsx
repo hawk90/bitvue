@@ -911,6 +911,8 @@ describe("YuvViewerPanel keyboard shortcuts - zoom", () => {
 
   it("should not trigger a preset when a modifier key is held with 1/2/3", async () => {
     await renderPanel(<YuvViewerPanel {...mockProps} />);
+    // The default fit zoom (#952) may already have set a zoom on mount; only the keys count here.
+    mockCanvasInteraction.setZoom.mockClear();
 
     fireEvent.keyDown(document, { key: "1", ctrlKey: true });
     fireEvent.keyDown(document, { key: "2", metaKey: true });
@@ -2131,5 +2133,193 @@ describe("YuvViewerPanel loading and placeholder states", () => {
         bytes: new Uint8Array(8),
       });
     });
+  });
+});
+
+// #952: the player starts in fit mode -- the zoom follows the canvas area and frame size until
+// an explicit zoom; Fit (button / key "1") goes back to it.
+describe("YuvViewerPanel default fit-to-area zoom (#952)", () => {
+  const observers: { cb: () => void; disconnected: boolean }[] = [];
+  const savedResizeObserver = globalThis.ResizeObserver;
+
+  function stubAreaSize(width: number, height: number) {
+    Object.defineProperty(HTMLDivElement.prototype, "clientWidth", {
+      configurable: true,
+      value: width,
+    });
+    Object.defineProperty(HTMLDivElement.prototype, "clientHeight", {
+      configurable: true,
+      value: height,
+    });
+  }
+
+  /** Fire every live ResizeObserver callback, as a window resize / panel drag would. */
+  function resize() {
+    act(() => {
+      for (const o of observers) if (!o.disconnected) o.cb();
+    });
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // No decoded frame: the fit uses the 640x360 fallback size (earlier tests resolve a 16x16
+    // decode through the same shared mock).
+    sharedGetDecodedFrameYuvMock.mockRejectedValue(new Error("Test mode"));
+    observers.length = 0;
+    globalThis.ResizeObserver = class {
+      private entry: { cb: () => void; disconnected: boolean };
+      constructor(cb: () => void) {
+        this.entry = { cb, disconnected: false };
+        observers.push(this.entry);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {
+        this.entry.disconnected = true;
+      }
+    } as unknown as typeof ResizeObserver;
+    vi.mocked(useMode).mockReturnValue({
+      currentMode: "overview",
+      setMode: vi.fn(),
+      cycleMode: vi.fn(),
+      componentMask: "yuv",
+      toggleComponent: vi.fn(),
+      setComponentMask: vi.fn(),
+      showGrid: false,
+      toggleGrid: vi.fn(),
+      showLabels: true,
+      toggleLabels: vi.fn(),
+      showBlockTypes: false,
+      toggleBlockTypes: vi.fn(),
+      availableModes: [],
+      availableOverlays: [],
+      activeOverlays: new Set(),
+      toggleOverlay: vi.fn(),
+      activeCodec: null,
+      handleFKey: vi.fn(),
+      setActiveCodec: vi.fn(),
+    });
+    vi.mocked(useFrameData).mockReturnValue({
+      frames: mockFrames,
+      setFrames: vi.fn(),
+      getFrameStats: vi.fn(),
+    } as any);
+    vi.mocked(useCanvasInteraction).mockReturnValue(mockCanvasInteraction);
+  });
+
+  afterEach(() => {
+    globalThis.ResizeObserver = savedResizeObserver;
+  });
+
+  it("fits the picture on mount without any user action", async () => {
+    // No decoded frame -> VideoCanvas's 640x360 fallback; a short, wide area like the default
+    // window's (#952): min(960/640, 232/360) = 0.6444...
+    stubAreaSize(960, 232);
+    await renderPanel(<YuvViewerPanel {...mockProps} />);
+
+    expect(mockCanvasInteraction.setZoom).toHaveBeenCalledWith(232 / 360);
+    expect(mockCanvasInteraction.setPan).toHaveBeenCalledWith({ x: 0, y: 0 });
+  });
+
+  it("refits to the decoded frame's own size, clamped to the zoom range", async () => {
+    stubAreaSize(960, 232);
+    sharedGetDecodedFrameYuvMock.mockResolvedValue({
+      width: 16,
+      height: 16,
+      bitDepth: 8,
+      chromaSubsampling: "420",
+      yStride: 16,
+      uStride: 8,
+      vStride: 8,
+      yLen: 4,
+      uLen: 2,
+      vLen: 2,
+      bytes: new Uint8Array(8),
+    });
+    await renderPanel(<YuvViewerPanel {...mockProps} />);
+
+    // min(960/16, 232/16) = 14.5, above ZOOM.MAX (4).
+    await waitFor(() =>
+      expect(mockCanvasInteraction.setZoom).toHaveBeenLastCalledWith(4),
+    );
+  });
+
+  it("does not touch the zoom while the area is not measured (0 x 0)", async () => {
+    stubAreaSize(0, 0);
+    await renderPanel(<YuvViewerPanel {...mockProps} />);
+
+    expect(mockCanvasInteraction.setZoom).not.toHaveBeenCalled();
+  });
+
+  it("refits when the area changes size", async () => {
+    stubAreaSize(960, 232);
+    await renderPanel(<YuvViewerPanel {...mockProps} />);
+    expect(observers.length).toBeGreaterThan(0);
+
+    stubAreaSize(672, 102); // the 900x600 window after the toolbar wraps
+    resize();
+
+    expect(mockCanvasInteraction.setZoom).toHaveBeenLastCalledWith(
+      Math.min(672 / 640, 102 / 360),
+    );
+  });
+
+  it.each([
+    ["zoom in button", () => fireEvent.click(screen.getByLabelText("Zoom in"))],
+    [
+      "zoom out button",
+      () => fireEvent.click(screen.getByLabelText("Zoom out")),
+    ],
+    [
+      "reset button",
+      () => fireEvent.click(screen.getByLabelText("Reset zoom to 100%")),
+    ],
+    ["'2' (100%)", () => fireEvent.keyDown(document, { key: "2" })],
+    ["'3' (200%)", () => fireEvent.keyDown(document, { key: "3" })],
+    [
+      "Ctrl+wheel",
+      () =>
+        fireEvent.wheel(document.querySelector(".yuv-canvas-container")!, {
+          ctrlKey: true,
+          deltaY: -1,
+        }),
+    ],
+  ])("an explicit zoom (%s) leaves fit mode", async (_name, act) => {
+    stubAreaSize(960, 232);
+    await renderPanel(<YuvViewerPanel {...mockProps} />);
+
+    act();
+    mockCanvasInteraction.setZoom.mockClear();
+    stubAreaSize(500, 500);
+    resize();
+
+    expect(mockCanvasInteraction.setZoom).not.toHaveBeenCalled();
+  });
+
+  it("a plain wheel (scroll, no zoom) keeps fit mode", async () => {
+    stubAreaSize(960, 232);
+    await renderPanel(<YuvViewerPanel {...mockProps} />);
+
+    fireEvent.wheel(document.querySelector(".yuv-canvas-container")!, {
+      deltaY: 1,
+    });
+    mockCanvasInteraction.setZoom.mockClear();
+    stubAreaSize(640, 360);
+    resize();
+
+    expect(mockCanvasInteraction.setZoom).toHaveBeenCalledWith(1);
+  });
+
+  it("Fit ('1') after an explicit zoom fits again and keeps following the area", async () => {
+    stubAreaSize(960, 232);
+    await renderPanel(<YuvViewerPanel {...mockProps} />);
+    fireEvent.click(screen.getByLabelText("Zoom in"));
+
+    fireEvent.keyDown(document, { key: "1" });
+    expect(mockCanvasInteraction.setZoom).toHaveBeenLastCalledWith(232 / 360);
+
+    stubAreaSize(1280, 720);
+    resize();
+    expect(mockCanvasInteraction.setZoom).toHaveBeenLastCalledWith(2);
   });
 });

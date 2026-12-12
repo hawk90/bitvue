@@ -7,7 +7,7 @@
  * - the frame's loop filter parameters
  */
 
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState, type RefObject } from "react";
 import { useBridgeQuery } from "../../../hooks/useBridgeQuery";
 import {
   deblockingAnalysisFromWire,
@@ -36,6 +36,11 @@ interface DeblockingViewProps {
    *  visualization still renders (just without a picture underneath) if decode hasn't landed yet. */
   yuvData?: YUVFrame;
   colorspace?: Colorspace;
+  /** The player's zoom (fit-to-area by default, #952): the picture is drawn at
+   *  `width * zoom` x `height * zoom`, like VideoCanvas. Defaults to 1. */
+  zoom?: number;
+  /** The player's fit-zoom measures this box (the picture area), as it does VideoCanvas's. */
+  containerRef?: RefObject<HTMLDivElement | null>;
 }
 
 /** Converts `yuvData` to a data URL for the SVG `<image>` background -- `yuvToImageData` returns a
@@ -101,6 +106,8 @@ export const DeblockingView = memo(function DeblockingView({
   codec = "Unknown",
   yuvData,
   colorspace = Colorspace.BT709,
+  zoom = 1,
+  containerRef,
 }: DeblockingViewProps) {
   const backgroundImageUrl = useMemo(() => {
     if (!yuvData) return null;
@@ -173,10 +180,10 @@ export const DeblockingView = memo(function DeblockingView({
           centered like VideoCanvas, so switching to F5 does not move the picture (#711). The
           frame number, type and codec are already in the toolbar; this view has no header. */}
       <div className="deblocking-visualization">
-        <div className="deblocking-canvas-container">
+        <div className="deblocking-canvas-container" ref={containerRef}>
           <svg
-            width={width}
-            height={height}
+            width={width * zoom}
+            height={height * zoom}
             className="deblocking-canvas"
             viewBox={`0 0 ${width} ${height}`}
             preserveAspectRatio="xMidYMid meet"

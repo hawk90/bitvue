@@ -191,12 +191,16 @@ describe("VideoCanvas with frame image", () => {
     expect(canvas?.height).toBe(360);
   });
 
-  it("should have correct transform origin", () => {
-    const { container } = render(<VideoCanvas {...defaultProps} />);
+  it("scales every canvas about its center so the picture stays centered (#952)", () => {
+    const { container } = render(<VideoCanvas {...defaultProps} zoom={0.5} />);
 
-    const canvas = container.querySelector(".yuv-canvas");
-    // "top left" and "left top" are the same origin; jsdom 31 serializes it as "left top".
-    expect(canvas?.style.transformOrigin).toMatch(/^(top left|left top)$/);
+    const canvases = container.querySelectorAll<HTMLCanvasElement>("canvas");
+    expect(canvases.length).toBe(3);
+    for (const canvas of canvases) {
+      // jsdom may serialize "center" as "center center".
+      expect(canvas.style.transformOrigin).toMatch(/^center( center)?$/);
+      expect(canvas.style.transform).toContain("scale(0.5)");
+    }
   });
 });
 

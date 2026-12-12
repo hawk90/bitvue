@@ -232,7 +232,14 @@
      origins diverged and the overlay's opaque black background masked part of the real frame
      in an L-shaped notch (found via a real AOM conformance clip, 2026-08-10). */
   display: grid;
+
+  /* One cell exactly the container's size (#952). With the default auto track a canvas taller
+     than the area grew the row past the container, so it was centered in that taller row, not in
+     the visible area: the picture sat low and its bottom was cut. The canvas keeps its logical
+     size here; zoom (fit by default) is a transform about its center. */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
+  min-height: 0;
   overflow: hidden;
   background: #000;
   position: relative;
@@ -288,8 +295,6 @@
   grid-area: 1 / 1; /* stack both canvases in the same grid cell, see .yuv-canvas-container */
   background: #000;
   image-rendering: pixelated;
-  max-width: 100%;
-  max-height: 100%;
   transition: opacity 0.2s ease;
 }
 

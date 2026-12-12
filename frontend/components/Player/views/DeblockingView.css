@@ -110,9 +110,10 @@
   min-height: 100cqh;
 }
 
+/* Sized by the player's zoom (width * zoom, fit-to-area by default, #952), not capped here: a
+   `max-width: 100%` cap kept the full height at 100% zoom, so the bottom was cut in a short area. */
 .deblocking-canvas {
-  max-width: 100%;
-  height: auto;
+  display: block;
 }
 
 .deblocking-canvas line:hover {
