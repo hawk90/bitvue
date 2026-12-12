@@ -40,13 +40,14 @@ fn test_parse_vvc_with_start_code() {
     data[0] = 0x00;
     data[1] = 0x00;
     data[2] = 0x01;
-    // NAL header: forbidden_zero_bit=0, nal_unit_type=14 (DCI_NUT)
-    data[3] = 0x1C; // (0 << 7) | (14 << 1) | 0
+    // NAL header: layer 0, nal_unit_type=13 (DCI_NUT), temporal_id_plus1=1
+    data[3] = 0x00;
+    data[4] = 0x69; // 13 << 3 | 1
+    data[5] = 0x80;
 
-    let result = parse_vvc(&data);
-    assert!(result.is_ok());
-    let stream = result.unwrap();
-    let _ = stream.nal_units.len(); // verify field is accessible
+    let stream = parse_vvc(&data).unwrap();
+    assert_eq!(stream.nal_units.len(), 1);
+    assert_eq!(stream.nal_units[0].nal_type(), NalUnitType::DciNut);
 }
 
 #[test]
@@ -58,22 +59,26 @@ fn test_parse_vvc_with_4byte_start_code() {
     data[1] = 0x00;
     data[2] = 0x00;
     data[3] = 0x01;
-    // NAL header: nal_unit_type=33 (SPS)
-    data[4] = 0x42; // (0 << 7) | (33 << 1) | 0
+    // NAL header: layer 0, nal_unit_type=15 (SPS_NUT), temporal_id_plus1=1
+    data[4] = 0x00;
+    data[5] = 0x79; // 15 << 3 | 1
+    data[6] = 0x80;
 
-    let result = parse_vvc(&data);
-    assert!(result.is_ok());
+    let stream = parse_vvc(&data).unwrap();
+    assert_eq!(stream.nal_units.len(), 1);
+    assert_eq!(stream.nal_units[0].offset, 4);
+    assert_eq!(stream.nal_units[0].nal_type(), NalUnitType::SpsNut);
 }
 
 #[test]
 fn test_parse_vvc_sps_nal() {
-    // Test SPS NAL unit (nal_unit_type=16 is SPS_NUT)
+    // Test SPS NAL unit (nal_unit_type=15 is SPS_NUT)
     let mut data = vec![0u8; 32];
     data[0] = 0x00;
     data[1] = 0x00;
     data[2] = 0x01;
     data[3] = 0x00; // layer_id=0
-    data[4] = 0x81; // nal_unit_type=16 << 3 | 1
+    data[4] = 0x79; // nal_unit_type=15 << 3 | 1
 
     let result = parse_vvc(&data);
     assert!(result.is_ok());
@@ -88,13 +93,13 @@ fn test_parse_vvc_sps_nal() {
 
 #[test]
 fn test_parse_vvc_pps_nal() {
-    // Test PPS NAL unit (nal_unit_type=17 is PPS_NUT)
+    // Test PPS NAL unit (nal_unit_type=16 is PPS_NUT)
     let mut data = vec![0u8; 32];
     data[0] = 0x00;
     data[1] = 0x00;
     data[2] = 0x01;
     data[3] = 0x00; // layer_id=0
-    data[4] = 0x89; // nal_unit_type=17 << 3 | 1
+    data[4] = 0x81; // nal_unit_type=16 << 3 | 1
 
     let result = parse_vvc(&data);
     assert!(result.is_ok());
@@ -109,7 +114,7 @@ fn test_parse_vvc_pps_nal() {
 
 #[test]
 fn test_parse_vvc_idr_nal() {
-    // Test IDR NAL unit (nal_unit_type=19-20 are IDR_W_RADL, IDR_N_LP)
+    // Test IDR NAL unit (nal_unit_type=7-8 are IDR_W_RADL, IDR_N_LP)
     let mut data = vec![0u8; 32];
     data[0] = 0x00;
     data[1] = 0x00;
@@ -141,13 +146,14 @@ fn test_parse_vvc_gdr_nal() {
     let stream = result.unwrap();
     if !stream.nal_units.is_empty() {
         assert!(stream.nal_units[0].header.nal_unit_type.is_gdr());
-        assert!(stream.nal_units[0].header.nal_unit_type.is_irap());
+        // a GDR picture is not an IRAP picture (H.266 3.1)
+        assert!(!stream.nal_units[0].header.nal_unit_type.is_irap());
     }
 }
 
 #[test]
 fn test_parse_vvc_cra_nal() {
-    // Test CRA NAL unit (nal_unit_type=21 is CRA_NUT)
+    // Test CRA NAL unit (nal_unit_type=9 is CRA_NUT)
     let mut data = vec![0u8; 32];
     data[0] = 0x00;
     data[1] = 0x00;
@@ -165,13 +171,13 @@ fn test_parse_vvc_cra_nal() {
 
 #[test]
 fn test_parse_vvc_aud_nal() {
-    // Test Access Unit Delimiter (nal_unit_type=35)
+    // Test Access Unit Delimiter (nal_unit_type=20)
     let mut data = vec![0u8; 16];
     data[0] = 0x00;
     data[1] = 0x00;
     data[2] = 0x01;
     data[3] = 0x00; // layer_id=0
-    data[4] = 0xA9; // nal_unit_type=21 (AUD) << 3 | 1
+    data[4] = 0xA1; // nal_unit_type=20 (AUD) << 3 | 1
 
     let result = parse_vvc(&data);
     assert!(result.is_ok());
@@ -186,13 +192,13 @@ fn test_parse_vvc_aud_nal() {
 
 #[test]
 fn test_parse_vvc_eos_nal() {
-    // Test End of Sequence (nal_unit_type=36)
+    // Test End of Sequence (nal_unit_type=21)
     let mut data = vec![0u8; 16];
     data[0] = 0x00;
     data[1] = 0x00;
     data[2] = 0x01;
     data[3] = 0x00; // layer_id=0
-    data[4] = 0xB1; // nal_unit_type=22 (EOS) << 3 | 1
+    data[4] = 0xA9; // nal_unit_type=21 (EOS) << 3 | 1
 
     let result = parse_vvc(&data);
     assert!(result.is_ok());
@@ -207,13 +213,13 @@ fn test_parse_vvc_eos_nal() {
 
 #[test]
 fn test_parse_vvc_eob_nal() {
-    // Test End of Bitstream (nal_unit_type=37)
+    // Test End of Bitstream (nal_unit_type=22)
     let mut data = vec![0u8; 16];
     data[0] = 0x00;
     data[1] = 0x00;
     data[2] = 0x01;
     data[3] = 0x00; // layer_id=0
-    data[4] = 0xB9; // nal_unit_type=23 (EOB) << 3 | 1
+    data[4] = 0xB1; // nal_unit_type=22 (EOB) << 3 | 1
 
     let result = parse_vvc(&data);
     assert!(result.is_ok());
@@ -228,13 +234,13 @@ fn test_parse_vvc_eob_nal() {
 
 #[test]
 fn test_parse_vvc_filler_nal() {
-    // Test Filler data (nal_unit_type=38)
+    // Test Filler data (nal_unit_type=25)
     let mut data = vec![0u8; 32];
     data[0] = 0x00;
     data[1] = 0x00;
     data[2] = 0x01;
     data[3] = 0x00; // layer_id=0
-    data[4] = 0xD1; // nal_unit_type=26 (Filler) << 3 | 1
+    data[4] = 0xC9; // nal_unit_type=25 (Filler) << 3 | 1
     data[5..17].fill(0xFF); // Filler bytes
 
     let result = parse_vvc(&data);
@@ -247,13 +253,13 @@ fn test_parse_vvc_filler_nal() {
 
 #[test]
 fn test_parse_vvc_prefix_sei_nal() {
-    // Test Prefix SEI (nal_unit_type=39)
+    // Test Prefix SEI (nal_unit_type=23)
     let mut data = vec![0u8; 16];
     data[0] = 0x00;
     data[1] = 0x00;
     data[2] = 0x01;
     data[3] = 0x00; // layer_id=0
-    data[4] = 0xC1; // nal_unit_type=24 (Prefix SEI) << 3 | 1
+    data[4] = 0xB9; // nal_unit_type=23 (Prefix SEI) << 3 | 1
     let result = parse_vvc(&data);
     assert!(result.is_ok());
     let stream = result.unwrap();
@@ -267,13 +273,13 @@ fn test_parse_vvc_prefix_sei_nal() {
 
 #[test]
 fn test_parse_vvc_suffix_sei_nal() {
-    // Test Suffix SEI (nal_unit_type=40)
+    // Test Suffix SEI (nal_unit_type=24)
     let mut data = vec![0u8; 16];
     data[0] = 0x00;
     data[1] = 0x00;
     data[2] = 0x01;
     data[3] = 0x00; // layer_id=0
-    data[4] = 0xC9; // nal_unit_type=25 (Suffix SEI) << 3 | 1
+    data[4] = 0xC1; // nal_unit_type=24 (Suffix SEI) << 3 | 1
     let result = parse_vvc(&data);
     assert!(result.is_ok());
     let stream = result.unwrap();
@@ -300,8 +306,8 @@ fn test_parse_vvc_multiple_nal_units() {
     pos += 1;
     data[pos] = 0x00;
     pos += 1; // layer_id=0
-    data[pos] = 0x81;
-    pos += 1; // nal_unit_type=16 << 3 | 1
+    data[pos] = 0x79;
+    pos += 1; // nal_unit_type=15 (SPS) << 3 | 1
     data[pos] = 0x00;
     pos += 1; // payload byte
 
@@ -314,8 +320,8 @@ fn test_parse_vvc_multiple_nal_units() {
     pos += 1;
     data[pos] = 0x00;
     pos += 1; // layer_id=0
-    data[pos] = 0x89;
-    pos += 1; // nal_unit_type=17 << 3 | 1
+    data[pos] = 0x81;
+    pos += 1; // nal_unit_type=16 (PPS) << 3 | 1
     data[pos] = 0x00;
     pos += 1; // payload byte
 
@@ -348,7 +354,7 @@ fn test_parse_vvc_quick() {
     data[1] = 0x00;
     data[2] = 0x01;
     data[3] = 0x00; // layer_id=0
-    data[4] = 0x81; // nal_unit_type=16 << 3 | 1
+    data[4] = 0x79; // nal_unit_type=15 << 3 | 1
 
     let result = parse_vvc_quick(&data);
     assert!(result.is_ok());
@@ -508,7 +514,7 @@ fn test_nal_unit_type_checks() {
     // GDR_NUT (type 10)
     assert!(NalUnitType::GdrNut.is_vcl());
     assert!(!NalUnitType::GdrNut.is_idr());
-    assert!(NalUnitType::GdrNut.is_irap());
+    assert!(!NalUnitType::GdrNut.is_irap()); // GDR is not IRAP (H.266 3.1)
     assert!(NalUnitType::GdrNut.is_gdr());
 
     // CRA_NUT (type 9)
@@ -716,7 +722,7 @@ fn test_parse_vvc_with_all_vcl_types() {
     // Test parsing all VCL NAL types
     let vcl_types = [
         NalUnitType::TrailNut,
-        NalUnitType::StapNut,
+        NalUnitType::StsaNut,
         NalUnitType::RadlNut,
         NalUnitType::RaslNut,
         NalUnitType::IdrWRadl,
@@ -726,15 +732,13 @@ fn test_parse_vvc_with_all_vcl_types() {
     ];
 
     for nal_type in vcl_types.iter() {
-        let mut data = vec![0u8; 16];
-        data[0] = 0x00;
-        data[1] = 0x00;
-        data[2] = 0x01;
-        // VVC NAL header: layer_id=0, nal_type encoded in first byte
-        data[3] = (*nal_type as u8) << 3;
+        // start code, 2-byte header (layer 0, temporal id 0), one payload byte
+        let data = [0x00, 0x00, 0x01, 0x00, ((*nal_type as u8) << 3) | 1, 0x80];
 
-        let result = parse_vvc(&data);
-        assert!(result.is_ok(), "Failed for NAL type {:?}", nal_type);
+        let stream = parse_vvc(&data).unwrap();
+        assert_eq!(stream.nal_units.len(), 1, "{nal_type:?}");
+        assert_eq!(stream.nal_units[0].nal_type(), *nal_type);
+        assert!(stream.nal_units[0].is_vcl(), "{nal_type:?}");
     }
 }
 
@@ -935,7 +939,7 @@ fn test_vvc_stream_irap_with_cra_and_gdr() {
         pps_map: std::collections::HashMap::new(),
     };
 
-    assert_eq!(stream.irap_frames().len(), 3); // IDR + CRA + GDR
+    assert_eq!(stream.irap_frames().len(), 2); // IDR + CRA, GDR is not IRAP
     assert_eq!(stream.gdr_frames().len(), 1);
 }
 
@@ -1002,8 +1006,8 @@ fn test_parse_vvc_quick_with_features() {
     data[0] = 0x00;
     data[1] = 0x00;
     data[2] = 0x01;
-    data[3] = 0x80; // SPS (nal_type=16 << 3)
-    data[4] = 0x01;
+    data[3] = 0x00; // layer 0
+    data[4] = 0x79; // SPS (nal_type=15 << 3 | 1)
 
     let result = parse_vvc_quick(&data[..32]);
     // May fail due to incomplete SPS data, but should handle gracefully
@@ -1181,7 +1185,8 @@ fn test_parse_vvc_with_malformed_sps() {
     data[0] = 0x00;
     data[1] = 0x00;
     data[2] = 0x01;
-    data[3] = 0x42; // SPS NAL type
+    data[3] = 0x00;
+    data[4] = 0x79; // SPS_NUT (15 << 3 | 1)
     data.extend_from_slice(&[0xFF; 28]);
 
     let result = parse_vvc(&data);
@@ -1196,7 +1201,8 @@ fn test_parse_vvc_with_malformed_pps() {
     data[0] = 0x00;
     data[1] = 0x00;
     data[2] = 0x01;
-    data[3] = 0x44; // PPS NAL type
+    data[3] = 0x00;
+    data[4] = 0x81; // PPS_NUT (16 << 3 | 1)
     data.extend_from_slice(&[0xFF; 28]);
 
     let result = parse_vvc(&data);
@@ -1349,30 +1355,28 @@ fn test_parse_pps_pic_parameter_set_id() {
 
 #[test]
 fn test_parse_nal_header_vcl_nal() {
-    // Test NAL header parsing for VCL NAL units (type 0-12)
-    for _nal_type in [0u8, 1, 7, 8, 9, 10] {
-        let mut data = vec![0u8; 2];
-        data[0] = 0x00; // forbidden_zero_bit=0, nuh_reserved_zero_bit=0, nuh_layer_id=0
-        data[1] = 0x01; // nal_unit_type=0, nuh_temporal_id_plus1=1
-        let header = parse_nal_header(&data);
-        assert!(header.is_ok(), "Should parse NAL header");
-        let _header = header.unwrap();
-        // Verify parsing succeeded
+    // Test NAL header parsing for VCL NAL units (Table 5: types 0-11)
+    for nal_type in [0u8, 1, 2, 3, 7, 8, 9, 10, 11] {
+        // forbidden_zero_bit=0, nuh_reserved_zero_bit=0, nuh_layer_id=0; temporal_id_plus1=1
+        let header = parse_nal_header(&[0x00, (nal_type << 3) | 1]).unwrap();
+        assert_eq!(header.nal_unit_type as u8, nal_type);
+        assert!(header.nal_unit_type.is_vcl(), "{nal_type}");
     }
 }
 
 #[test]
 fn test_parse_nal_header_non_vcl() {
-    // Test NAL header parsing for non-VCL NAL units (type 13-31)
-    for _nal_type in [15u8, 16, 17, 21] {
-        // VPS, SPS, PPS, AUD
-        let mut data = vec![0u8; 2];
-        data[0] = 0x00; // forbidden_zero_bit=0, nuh_reserved_zero_bit=0, nuh_layer_id=0
-        data[1] = 0x01; // nal_unit_type=0, nuh_temporal_id_plus1=1
-        let header = parse_nal_header(&data);
-        assert!(header.is_ok(), "Should parse non-VCL NAL header");
-        let _header = header.unwrap();
-        // Verify parsing succeeded
+    // Test NAL header parsing for non-VCL NAL units (Table 5: types 12-31)
+    for (nal_type, want) in [
+        (12u8, NalUnitType::OpiNut),
+        (14, NalUnitType::VpsNut),
+        (15, NalUnitType::SpsNut),
+        (16, NalUnitType::PpsNut),
+        (20, NalUnitType::AudNut),
+    ] {
+        let header = parse_nal_header(&[0x00, (nal_type << 3) | 1]).unwrap();
+        assert_eq!(header.nal_unit_type, want);
+        assert!(!want.is_vcl(), "{nal_type}");
     }
 }
 

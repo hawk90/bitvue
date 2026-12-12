@@ -109,7 +109,7 @@ impl VvcStream {
             .collect()
     }
 
-    /// Get all IRAP frames (IDR, CRA, GDR).
+    /// Get all IRAP frames (IDR, CRA; a GDR picture is not IRAP, see [`Self::gdr_frames`]).
     pub fn irap_frames(&self) -> Vec<&NalUnit> {
         self.nal_units
             .iter()

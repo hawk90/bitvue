@@ -780,12 +780,12 @@ fn parse_slice_ctus(
     };
 
     // Determine B-slice vs P-slice for pred_mode_flag init value.
-    // VVC TRAIL/STAP/RADL/RASL can be B or P; we treat IDR/CRA as intra
+    // VVC TRAIL/STSA/RADL/RASL can be B or P; we treat IDR/CRA as intra
     // (already handled above). For non-intra frames we default to B-slice
     // init since B-slices are more common in practice.
     let is_b_slice = !matches!(
         nal.header.nal_unit_type,
-        crate::nal::NalUnitType::TrailNut | crate::nal::NalUnitType::StapNut
+        crate::nal::NalUnitType::TrailNut | crate::nal::NalUnitType::StsaNut
     );
     let pred_mode_init = if is_b_slice {
         VVC_PRED_MODE_INIT_B
