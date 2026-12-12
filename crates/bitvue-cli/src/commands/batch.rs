@@ -1,7 +1,7 @@
 //! Batch process multiple files
 
 use anyhow::{Context, Result};
-use bitvue_av1_codec::{parse_ivf_frames, ObuIterator, ObuType};
+use bitvue_av1_codec::{ObuIterator, ObuType};
 use bitvue_formats::container::{detect_container_format, ContainerFormat};
 use bitvue_formats::mp4::parse_mp4;
 use serde::Serialize;
@@ -130,8 +130,7 @@ fn process_file(file_path: &Path, output_dir: &Path) -> Result<FileSummary> {
 }
 
 fn analyze_ivf(data: &[u8]) -> Result<(usize, usize, u64)> {
-    let (_header, frames) =
-        parse_ivf_frames(data).map_err(|e| anyhow::anyhow!("IVF parse error: {}", e))?;
+    let (_header, frames, _) = super::read_ivf_packets(data, "IVF")?;
 
     let mut key_frames = 0usize;
     let mut total_bytes = 0u64;

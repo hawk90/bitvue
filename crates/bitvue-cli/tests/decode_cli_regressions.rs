@@ -270,6 +270,21 @@ fn av1_dump_of_a_truncated_ivf_keeps_the_whole_packets() {
         let out = decode(&file, &["--av1", "--y4m", "-o", out_file.to_str().unwrap()]);
         assert!(out.status.success(), "cut at {cut}: {out:?}");
         assert!(String::from_utf8_lossy(&out.stdout).contains("Total: 3 frame(s)"));
+        // The dropped packet is reported once (#928), as dav1d reports a cut payload.
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let what = if cut < at {
+            "6 of the 12 header bytes"
+        } else {
+            "1 of "
+        };
+        assert_eq!(
+            stderr
+                .matches(&format!("Warning: IVF packet 3 at byte {}: ", at - 12))
+                .count(),
+            1,
+            "{stderr}"
+        );
+        assert!(stderr.contains(what), "{stderr}");
         // Only the Y4M rate differs (F15:2, as dav1d writes too: 30 fps scaled by the 3 packets
         // present over the IVF header's frame count, still 12); the frames do not.
         let got = std::fs::read(&out_file).unwrap();
@@ -280,6 +295,60 @@ fn av1_dump_of_a_truncated_ivf_keeps_the_whole_packets() {
             "cut at {cut}"
         );
     }
+}
+
+/// #928: a garbage packet size after the last packet of a clean clip (a 4 GB size field and a
+/// few bytes). The table and the dump keep the clip's 3 frames, and the garbage is one warning
+/// and one parse error instead of "IVF parse error" and exit 1. The Y4M is byte for byte the
+/// dav1d 1.5.5 CLI's of the same file (`dav1d -i garbage_size.ivf -o out.y4m`, MD5 below: the
+/// clean frames, and F40:1 because dav1d's rate counts the garbage as a 4th packet).
+/// `--regress` counts the garbage as the stream's error.
+#[test]
+fn av1_dump_of_a_clip_with_a_garbage_packet_size_keeps_the_packets_before_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let clean_file = tmp.path().join("clean.y4m");
+    let clean = test_data("av1_aomenc_33x17_420.ivf");
+    assert!(decode(
+        &clean,
+        &["--av1", "--y4m", "-o", clean_file.to_str().unwrap()]
+    )
+    .status
+    .success());
+    let mut ivf = std::fs::read(&clean).unwrap();
+    let at = ivf.len();
+    ivf.extend(0xFFFF_FF00u32.to_le_bytes());
+    ivf.extend([0x77; 9]);
+    let file = tmp.path().join("garbage_size.ivf");
+    std::fs::write(&file, &ivf).unwrap();
+
+    let out_file = tmp.path().join("garbage_size.y4m");
+    let out = decode(&file, &["--av1", "--y4m", "-o", out_file.to_str().unwrap()]);
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("Total: 3 frame(s)"), "{stdout}");
+    assert!(stdout.contains("Wrote 3 frame(s)"), "{stdout}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        stderr
+            .matches(&format!(
+                "Warning: IVF packet 3 at byte {at}: size 4294967040 exceeds the maximum"
+            ))
+            .count(),
+        1,
+        "{stderr}"
+    );
+    assert!(stderr.contains("1 parse error(s)"), "{stderr}");
+    assert_eq!(md5_of(&out_file), "d12cd183f10298b1b230c49774390f2f");
+    let (got, want) = (
+        std::fs::read(&out_file).unwrap(),
+        std::fs::read(&clean_file).unwrap(),
+    );
+    let body = |y4m: &[u8]| y4m[y4m.iter().position(|&b| b == b'\n').unwrap()..].to_vec();
+    assert_eq!(body(&got), body(&want));
+
+    let regress = decode(&file, &["--av1", "--regress"]);
+    assert!(!regress.status.success(), "{regress:?}");
+    assert!(decode(&clean, &["--av1", "--regress"]).status.success());
 }
 
 bitvue_test_alloc::install!();

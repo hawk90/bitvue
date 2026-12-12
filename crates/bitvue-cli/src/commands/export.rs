@@ -1,7 +1,7 @@
 //! Export analysis results to file
 
 use anyhow::{Context, Result};
-use bitvue_av1_codec::{parse_ivf_frames, ObuIterator, ObuType};
+use bitvue_av1_codec::{ObuIterator, ObuType};
 use bitvue_formats::container::{detect_container_format, ContainerFormat};
 use bitvue_formats::mkv::parse_mkv;
 use bitvue_formats::mp4::parse_mp4;
@@ -82,8 +82,7 @@ pub fn run(file_path: PathBuf, output: PathBuf, format: &str) -> Result<()> {
 }
 
 fn collect_ivf_frames(data: &[u8]) -> Result<Vec<ExportFrame>> {
-    let (_header, frames) =
-        parse_ivf_frames(data).map_err(|e| anyhow::anyhow!("IVF parse error: {}", e))?;
+    let (_header, frames, _) = super::read_ivf_packets(data, "IVF")?;
 
     let mut offset: u64 = 32; // file header
     let mut records = Vec::with_capacity(frames.len());

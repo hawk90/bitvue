@@ -4,7 +4,6 @@
 //! PSNR and SSIM on decoded luma (Y) planes.
 
 use anyhow::{Context, Result};
-use bitvue_av1_codec::parse_ivf_frames;
 use bitvue_decode::Av1Decoder;
 use bitvue_engine::alignment::AlignmentEngine;
 use bitvue_engine::frame_identity::{FrameIndexMap, FrameMetadata};
@@ -271,8 +270,7 @@ type LumaFrame = (Vec<u8>, usize, usize, i64);
 /// Only 8-bit luma planes are returned; 10/12-bit frames are downsampled by
 /// taking the top 8 bits of each 16-bit sample (see `downconvert_high_bitdepth_luma`).
 fn decode_ivf_frames(data: &[u8]) -> Result<Vec<LumaFrame>> {
-    let (_header, ivf_frames) =
-        parse_ivf_frames(data).map_err(|e| anyhow::anyhow!("IVF parse error: {}", e))?;
+    let (_header, ivf_frames, _) = super::read_ivf_packets(data, "IVF")?;
 
     let mut decoder =
         Av1Decoder::new().map_err(|e| anyhow::anyhow!("Decoder init error: {}", e))?;
