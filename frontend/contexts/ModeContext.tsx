@@ -27,6 +27,7 @@ import {
   getInfoOverlaysForCodec,
   getDefaultModeForCodec,
   getModeByFKey,
+  LEGACY_MODE_ENTRIES,
 } from "../utils/codecModeRegistry";
 
 // Re-export so existing imports from ModeContext still work
@@ -200,17 +201,9 @@ export function ModeProvider({ children }: { children: ReactNode }) {
       const allEntries = [...availableModes, ...availableOverlays];
       if (allEntries.some((m) => m.mode === mode)) {
         setCurrentModeState(mode);
-      } else {
+      } else if (LEGACY_MODE_ENTRIES.some((m) => m.mode === mode)) {
         // Also allow legacy fallback modes that have no codec restriction
-        const legacyModes: VisualizationMode[] = [
-          "overview",
-          "deblocking",
-          "residuals",
-          "av1-features",
-        ];
-        if (legacyModes.includes(mode)) {
-          setCurrentModeState(mode);
-        }
+        setCurrentModeState(mode);
       }
     },
     [availableModes, availableOverlays],

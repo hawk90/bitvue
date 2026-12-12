@@ -643,7 +643,12 @@ describe("YuvViewerPanel mode selector", () => {
   it("should display current mode", async () => {
     await renderPanel(<YuvViewerPanel {...mockProps} />);
 
-    expect(screen.getByText(/overview/i)).toBeInTheDocument();
+    // `overview` is a legacy mode outside the (empty) codec list: the drop-down names it (#979).
+    const select = screen.getByRole("combobox", {
+      name: "Visualization mode",
+    }) as HTMLSelectElement;
+    expect(select.value).toBe("overview");
+    expect(select.selectedOptions[0]!.textContent).toBe("Overview");
   });
 });
 
@@ -1252,9 +1257,11 @@ describe("YuvViewerPanel status bar", () => {
   });
 
   it("should display current mode in status bar", async () => {
-    await renderPanel(<YuvViewerPanel {...mockProps} />);
+    const { container } = await renderPanel(<YuvViewerPanel {...mockProps} />);
 
-    expect(screen.getByText(/overview/i)).toBeInTheDocument();
+    expect(
+      container.querySelector(".yuv-mode-indicator")!.textContent!.trim(),
+    ).toBe("overview");
   });
 
   it("should display zoom level in status bar", async () => {
