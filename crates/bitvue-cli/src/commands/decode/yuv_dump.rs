@@ -3,7 +3,9 @@
 use super::extract::FrameRecord;
 use super::{codec_name, Codec, DecodeConfig};
 use anyhow::{Context, Result};
-use bitvue_av1_codec::parse_ivf_frames;
+use bitvue_av1_codec::sequence::ChromaSamplePosition;
+use bitvue_av1_codec::{parse_all_obus, parse_ivf_frames, parse_sequence_header, ObuType};
+use bitvue_decode::decoder::ChromaFormat;
 use std::fs::File;
 use std::io::Write as IoWrite;
 
@@ -38,7 +40,7 @@ pub(super) fn do_yuv_dump(
 
         println!("Film grain — decoding pre-grain frames…");
         let pre_decoded = decode_av1_yuv_with_grain(file_data, records.len(), false)?;
-        write_yuv_frames(&pre_decoded, &pre_path, cfg)?;
+        write_yuv_frames(&pre_decoded, &pre_path, cfg, file_data)?;
         println!(
             "Wrote {} pre-grain frame(s) to {}",
             pre_decoded.len(),
@@ -47,7 +49,7 @@ pub(super) fn do_yuv_dump(
 
         println!("Film grain — decoding post-grain frames…");
         let post_decoded = decode_av1_yuv_with_grain(file_data, records.len(), true)?;
-        write_yuv_frames(&post_decoded, &post_path, cfg)?;
+        write_yuv_frames(&post_decoded, &post_path, cfg, file_data)?;
         println!(
             "Wrote {} post-grain frame(s) to {}",
             post_decoded.len(),
@@ -66,50 +68,7 @@ pub(super) fn do_yuv_dump(
         .clone()
         .unwrap_or_else(|| cfg.file.with_extension(if cfg.y4m { "y4m" } else { "yuv" }));
 
-    let mut out = File::create(&output_path)
-        .with_context(|| format!("Cannot create output: {}", output_path.display()))?;
-
-    // Y4M header
-    if cfg.y4m {
-        if let Some((_, w, h, _)) = decoded.first() {
-            writeln!(
-                out,
-                "YUV4MPEG2 W{} H{} F30:1 Ip A0:0 C420mpeg2 XYSCSS=420MPEG2",
-                w, h
-            )?;
-        }
-    }
-
-    let target_bd = cfg.dump_bitdepth.unwrap_or(8);
-
-    for (i, (yuv, w, h, src_bd)) in decoded.iter().enumerate() {
-        if cfg.y4m {
-            out.write_all(b"FRAME\n")?;
-        }
-
-        // Write Y, U, V planes
-        let y_size = w * h;
-        // 4:2:0 chroma rounds up, as bitvue-decode extracts it (#757)
-        let uv_size = w.div_ceil(2) * h.div_ceil(2);
-        let plane_sizes = [y_size, uv_size, uv_size];
-
-        let mut offset = 0;
-        for &plane_sz in &plane_sizes {
-            let plane = &yuv[offset..offset + plane_sz * if *src_bd > 8 { 2 } else { 1 }];
-            if *src_bd > 8 && target_bd == 8 {
-                // Downscale: take high byte of each LE 16-bit sample
-                let out_plane: Vec<u8> = plane.chunks(2).map(|c| c[1]).collect();
-                out.write_all(&out_plane)?;
-            } else {
-                out.write_all(plane)?;
-            }
-            offset += plane.len();
-        }
-
-        if (i + 1) % 100 == 0 {
-            eprintln!("  Dumped {} frames…", i + 1);
-        }
-    }
+    write_yuv_frames(&decoded, &output_path, cfg, file_data)?;
 
     println!(
         "Wrote {} frame(s) to {}",
@@ -121,10 +80,19 @@ pub(super) fn do_yuv_dump(
 
 // ─── AV1 decode helpers ───────────────────────────────────────────────────────
 
-/// Per-frame decoded YUV: (full_yuv_bytes, width, height, bit_depth).
-type YuvFrames = Vec<(Vec<u8>, usize, usize, u8)>;
+/// One decoded picture: its planes back to back (Y, then U and V unless monochrome), each
+/// `width` samples wide with no stride padding, 2 bytes per sample above 8 bits.
+struct YuvFrame {
+    data: Vec<u8>,
+    width: usize,
+    height: usize,
+    bit_depth: u8,
+    chroma: ChromaFormat,
+}
 
-/// Decode AV1 IVF → (full_yuv_bytes, width, height, bit_depth) per frame.
+type YuvFrames = Vec<YuvFrame>;
+
+/// Decode AV1 IVF → one [`YuvFrame`] per shown frame.
 fn decode_av1_yuv(data: &[u8], limit: usize) -> Result<YuvFrames> {
     use bitvue_decode::Av1Decoder;
     let (_hdr, frames) = parse_ivf_frames(data).map_err(|e| anyhow::anyhow!("IVF error: {}", e))?;
@@ -155,7 +123,13 @@ fn push_yuv_frame(f: &bitvue_decode::DecodedFrame, out: &mut YuvFrames) {
     if let Some(ref v) = f.v_plane {
         combined.extend_from_slice(v);
     }
-    out.push((combined, f.width as usize, f.height as usize, f.bit_depth));
+    out.push(YuvFrame {
+        data: combined,
+        width: f.width as usize,
+        height: f.height as usize,
+        bit_depth: f.bit_depth,
+        chroma: f.chroma_format,
+    });
 }
 
 fn drain_frames_yuv(dec: &mut bitvue_decode::Av1Decoder, out: &mut YuvFrames) {
@@ -206,47 +180,337 @@ fn decode_av1_yuv_with_grain(data: &[u8], limit: usize, apply_grain: bool) -> Re
 /// Write a decoded YUV frame list to `path`, honouring the y4m and
 /// dump_bitdepth settings from `cfg`.
 fn write_yuv_frames(
-    decoded: &[(Vec<u8>, usize, usize, u8)],
+    decoded: &[YuvFrame],
     path: &std::path::Path,
     cfg: &DecodeConfig,
+    file_data: &[u8],
 ) -> Result<()> {
-    if decoded.is_empty() {
+    let Some(first) = decoded.first() else {
         return Ok(());
-    }
+    };
     let mut out =
         File::create(path).with_context(|| format!("Cannot create output: {}", path.display()))?;
 
+    let target_bd = cfg.dump_bitdepth.unwrap_or(8);
     if cfg.y4m {
-        if let Some((_, w, h, _)) = decoded.first() {
-            writeln!(
-                out,
-                "YUV4MPEG2 W{} H{} F30:1 Ip A0:0 C420mpeg2 XYSCSS=420MPEG2",
-                w, h
-            )?;
-        }
+        writeln!(
+            out,
+            "{}",
+            y4m_header(first, target_bd, chroma_sample_position(file_data))
+        )?;
     }
 
-    let target_bd = cfg.dump_bitdepth.unwrap_or(8);
-    for (i, (yuv, w, h, src_bd)) in decoded.iter().enumerate() {
+    for (i, frame) in decoded.iter().enumerate() {
         if cfg.y4m {
             out.write_all(b"FRAME\n")?;
         }
-        let y_size = w * h;
-        let uv_size = w.div_ceil(2) * h.div_ceil(2);
-        let mut offset = 0;
-        for &plane_sz in &[y_size, uv_size, uv_size] {
-            let plane = &yuv[offset..offset + plane_sz * if *src_bd > 8 { 2 } else { 1 }];
-            if *src_bd > 8 && target_bd == 8 {
-                let out_plane: Vec<u8> = plane.chunks(2).map(|c| c[1]).collect();
-                out.write_all(&out_plane)?;
-            } else {
-                out.write_all(plane)?;
-            }
-            offset += plane.len();
-        }
+        write_frame(&mut out, frame, target_bd).with_context(|| format!("frame {i}"))?;
         if (i + 1) % 100 == 0 {
             eprintln!("  Dumped {} frames…", i + 1);
         }
     }
     Ok(())
+}
+
+/// Bit depth of the written samples: a >8-bit source dumped at 8 bits is cut to one byte per
+/// sample, anything else is written as decoded.
+fn output_bit_depth(src_bd: u8, target_bd: u8) -> u8 {
+    if src_bd > 8 && target_bd == 8 {
+        8
+    } else {
+        src_bd
+    }
+}
+
+/// Sample counts of the Y, U and V planes, from the frame's own chroma layout (#814): 4:2:2 and
+/// 4:4:4 used to be cut as 4:2:0, and monochrome has no chroma planes at all.
+fn plane_samples(chroma: ChromaFormat, width: usize, height: usize) -> [usize; 3] {
+    let (cw, ch) = chroma.plane_dims(width, height);
+    [width * height, cw * ch, cw * ch]
+}
+
+/// Writes one frame's planes; a buffer that does not match its layout is an error, not a panic.
+fn write_frame(out: &mut impl IoWrite, f: &YuvFrame, target_bd: u8) -> Result<()> {
+    let bytes_per_sample = if f.bit_depth > 8 { 2 } else { 1 };
+    let sizes = plane_samples(f.chroma, f.width, f.height).map(|n| n * bytes_per_sample);
+    let expected: usize = sizes.iter().sum();
+    if f.data.len() != expected {
+        anyhow::bail!(
+            "{}x{} {:?} {}-bit picture has {} bytes, expected {}",
+            f.width,
+            f.height,
+            f.chroma,
+            f.bit_depth,
+            f.data.len(),
+            expected
+        );
+    }
+    let downscale = output_bit_depth(f.bit_depth, target_bd) != f.bit_depth;
+    let mut offset = 0;
+    for size in sizes {
+        let plane = &f.data[offset..offset + size];
+        if downscale {
+            // Take high byte of each LE 16-bit sample
+            let out_plane: Vec<u8> = plane.chunks(2).map(|c| c[1]).collect();
+            out.write_all(&out_plane)?;
+        } else {
+            out.write_all(plane)?;
+        }
+        offset += size;
+    }
+    Ok(())
+}
+
+/// The Y4M `C` tag of a layout at the written bit depth, as dav1d's Y4M writer names it
+/// (`tools/output/y4m2.c`): 8-bit 4:2:0 by chroma sample position (unknown and reserved are
+/// `420jpeg`, vertical `420mpeg2`, colocated `420`), otherwise the layout plus `p10`/`p12`, and
+/// `mono`/`mono10`/`mono12`.
+fn y4m_colorspace(chroma: ChromaFormat, bit_depth: u8, csp: ChromaSamplePosition) -> String {
+    let layout = match chroma {
+        ChromaFormat::Yuv420 if bit_depth <= 8 => {
+            return match csp {
+                ChromaSamplePosition::Vertical => "420mpeg2",
+                ChromaSamplePosition::Colocated => "420",
+                ChromaSamplePosition::Unknown | ChromaSamplePosition::Reserved => "420jpeg",
+            }
+            .to_string();
+        }
+        ChromaFormat::Yuv420 => "420",
+        ChromaFormat::Yuv422 => "422",
+        ChromaFormat::Yuv444 => "444",
+        ChromaFormat::Monochrome => "mono",
+    };
+    match (chroma, bit_depth) {
+        (_, 0..=8) => layout.to_string(),
+        (ChromaFormat::Monochrome, bd) => format!("mono{bd}"),
+        (_, bd) => format!("{layout}p{bd}"),
+    }
+}
+
+/// The stream header line, from the first frame's size, layout and written bit depth.
+fn y4m_header(first: &YuvFrame, target_bd: u8, csp: ChromaSamplePosition) -> String {
+    format!(
+        "YUV4MPEG2 W{} H{} F30:1 Ip A0:0 C{}",
+        first.width,
+        first.height,
+        y4m_colorspace(
+            first.chroma,
+            output_bit_depth(first.bit_depth, target_bd),
+            csp
+        )
+    )
+}
+
+/// `chroma_sample_position` of the first sequence header in the IVF stream; `Unknown` when
+/// there is none or it does not parse (only the 8-bit 4:2:0 Y4M tag depends on it).
+fn chroma_sample_position(data: &[u8]) -> ChromaSamplePosition {
+    let Ok((_, packets)) = parse_ivf_frames(data) else {
+        return ChromaSamplePosition::Unknown;
+    };
+    packets
+        .iter()
+        .filter_map(|p| parse_all_obus(&p.data).ok())
+        .flatten()
+        .find(|obu| obu.header.obu_type == ObuType::SequenceHeader)
+        .and_then(|obu| parse_sequence_header(&obu.payload).ok())
+        .map_or(ChromaSamplePosition::Unknown, |sh| {
+            sh.color_config.chroma_sample_position
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LAYOUTS: [ChromaFormat; 4] = [
+        ChromaFormat::Monochrome,
+        ChromaFormat::Yuv420,
+        ChromaFormat::Yuv422,
+        ChromaFormat::Yuv444,
+    ];
+
+    /// A frame whose Y, U and V samples are 1, 2 and 3 (low byte; high byte 0x80 + plane above
+    /// 8 bits), so a plane split at the wrong offset shows in the output.
+    fn frame(chroma: ChromaFormat, width: usize, height: usize, bit_depth: u8) -> YuvFrame {
+        let mut data = Vec::new();
+        for (i, n) in plane_samples(chroma, width, height).into_iter().enumerate() {
+            let sample: &[u8] = if bit_depth > 8 {
+                &[i as u8 + 1, 0x80 + i as u8]
+            } else {
+                &[i as u8 + 1]
+            };
+            data.extend(sample.repeat(n));
+        }
+        YuvFrame {
+            data,
+            width,
+            height,
+            bit_depth,
+            chroma,
+        }
+    }
+
+    fn written(f: &YuvFrame, target_bd: u8) -> Result<Vec<u8>> {
+        let mut out = Vec::new();
+        write_frame(&mut out, f, target_bd)?;
+        Ok(out)
+    }
+
+    #[test]
+    fn plane_samples_round_chroma_up_and_drop_it_for_monochrome() {
+        assert_eq!(plane_samples(ChromaFormat::Monochrome, 33, 17), [561, 0, 0]);
+        assert_eq!(plane_samples(ChromaFormat::Yuv420, 33, 17), [561, 153, 153]);
+        assert_eq!(plane_samples(ChromaFormat::Yuv422, 33, 17), [561, 289, 289]);
+        assert_eq!(plane_samples(ChromaFormat::Yuv444, 33, 17), [561, 561, 561]);
+        assert_eq!(plane_samples(ChromaFormat::Yuv420, 1, 1), [1, 1, 1]);
+    }
+
+    /// Every layout and size up to 9x9 (odd and even, 1-pixel edges) at 8 and 10 bits writes its
+    /// buffer unchanged: the planes are split exactly where they were joined.
+    #[test]
+    fn every_layout_and_small_size_round_trips() {
+        for chroma in LAYOUTS {
+            for bd in [8, 10] {
+                for w in 1..=9 {
+                    for h in 1..=9 {
+                        let f = frame(chroma, w, h, bd);
+                        assert_eq!(written(&f, bd).unwrap(), f.data, "{chroma:?} {w}x{h} {bd}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A 10-bit source dumped at 8 bits keeps one (the high) byte per sample, plane by plane.
+    #[test]
+    fn a_high_bit_depth_frame_at_8_bits_keeps_one_byte_per_sample() {
+        let f = frame(ChromaFormat::Yuv422, 3, 1, 10);
+        assert_eq!(
+            written(&f, 8).unwrap(),
+            [0x80, 0x80, 0x80, 0x81, 0x81, 0x82, 0x82]
+        );
+        let mono = frame(ChromaFormat::Monochrome, 3, 1, 10);
+        assert_eq!(written(&mono, 8).unwrap(), [0x80; 3]);
+        // An 8-bit source asked for 10 bits is written as decoded.
+        let eight = frame(ChromaFormat::Yuv444, 2, 1, 8);
+        assert_eq!(written(&eight, 10).unwrap(), eight.data);
+    }
+
+    /// A buffer one byte short or long of its layout is an error naming the layout (the
+    /// monochrome case used to panic slicing a U plane that is not there, #814).
+    #[test]
+    fn a_buffer_that_does_not_match_its_layout_is_an_error() {
+        for chroma in LAYOUTS {
+            let mut f = frame(chroma, 33, 17, 8);
+            f.data.push(0);
+            let e = written(&f, 8).unwrap_err().to_string();
+            assert!(e.contains(&format!("{chroma:?}")), "{e}");
+            f.data.truncate(f.data.len() - 2);
+            assert!(written(&f, 8).is_err(), "{chroma:?} short");
+        }
+        // A monochrome decode labelled 4:2:0: the old 4:2:0 assumption.
+        let mut f = frame(ChromaFormat::Monochrome, 33, 17, 8);
+        f.chroma = ChromaFormat::Yuv420;
+        assert!(written(&f, 8).is_err());
+    }
+
+    #[test]
+    fn y4m_colorspace_follows_dav1d_s_names() {
+        use ChromaFormat::*;
+        use ChromaSamplePosition::*;
+        let cases = [
+            (Yuv420, 8, Unknown, "420jpeg"),
+            (Yuv420, 8, Reserved, "420jpeg"),
+            (Yuv420, 8, Vertical, "420mpeg2"),
+            (Yuv420, 8, Colocated, "420"),
+            (Yuv420, 10, Vertical, "420p10"),
+            (Yuv420, 12, Unknown, "420p12"),
+            (Yuv422, 8, Vertical, "422"),
+            (Yuv422, 10, Unknown, "422p10"),
+            (Yuv444, 8, Unknown, "444"),
+            (Yuv444, 12, Unknown, "444p12"),
+            (Monochrome, 8, Unknown, "mono"),
+            (Monochrome, 10, Unknown, "mono10"),
+            (Monochrome, 12, Unknown, "mono12"),
+        ];
+        for (chroma, bd, csp, tag) in cases {
+            assert_eq!(
+                y4m_colorspace(chroma, bd, csp),
+                tag,
+                "{chroma:?} {bd} {csp:?}"
+            );
+        }
+    }
+
+    /// The header names the written bit depth: a 10-bit source dumped at 8 bits is `420jpeg`.
+    #[test]
+    fn y4m_header_names_the_written_bit_depth() {
+        let f = frame(ChromaFormat::Yuv420, 33, 17, 10);
+        assert_eq!(
+            y4m_header(&f, 8, ChromaSamplePosition::Unknown),
+            "YUV4MPEG2 W33 H17 F30:1 Ip A0:0 C420jpeg"
+        );
+        assert_eq!(
+            y4m_header(&f, 10, ChromaSamplePosition::Unknown),
+            "YUV4MPEG2 W33 H17 F30:1 Ip A0:0 C420p10"
+        );
+    }
+
+    fn clip(name: &str) -> Vec<u8> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test_data");
+        std::fs::read(root.join(name)).unwrap()
+    }
+
+    /// An IVF whose one packet is a sequence header OBU.
+    fn ivf_with(obu: &[u8]) -> Vec<u8> {
+        let mut v = vec![0u8; 32];
+        v[..4].copy_from_slice(b"DKIF");
+        v[6] = 32;
+        v[8..12].copy_from_slice(b"AV01");
+        v.extend_from_slice(&(obu.len() as u32).to_le_bytes());
+        v.extend_from_slice(&[0; 8]);
+        v.extend_from_slice(obu);
+        v
+    }
+
+    /// The sequence header OBUs of aomenc 3.15.3 `--chroma-sample-position=vertical` and
+    /// `=colocated` on the 33x17 source (dav1d writes `C420mpeg2` and `C420` for them).
+    #[test]
+    fn a_signalled_chroma_sample_position_is_read() {
+        let vertical = ivf_with(&[0x0a, 0x06, 0x18, 0x15, 0x20, 0x83, 0x60, 0x90]);
+        let colocated = ivf_with(&[0x0a, 0x06, 0x18, 0x15, 0x20, 0x83, 0x61, 0x10]);
+        assert_eq!(
+            chroma_sample_position(&vertical),
+            ChromaSamplePosition::Vertical
+        );
+        assert_eq!(
+            chroma_sample_position(&colocated),
+            ChromaSamplePosition::Colocated
+        );
+    }
+
+    #[test]
+    fn chroma_sample_position_comes_from_the_sequence_header() {
+        // aomenc writes CSP_UNKNOWN (dav1d's header for these clips is C420jpeg).
+        assert_eq!(
+            chroma_sample_position(&clip("av1_aomenc_33x17_420.ivf")),
+            ChromaSamplePosition::Unknown
+        );
+        // Not IVF, and an IVF with no packets: unknown, not an error.
+        assert_eq!(
+            chroma_sample_position(b"not an ivf"),
+            ChromaSamplePosition::Unknown
+        );
+        let mut empty = ivf_with(&[]);
+        empty.truncate(32);
+        assert_eq!(
+            chroma_sample_position(&empty),
+            ChromaSamplePosition::Unknown
+        );
+        // A packet that is not a sequence header.
+        assert_eq!(
+            chroma_sample_position(&ivf_with(&[0x12, 0x00])),
+            ChromaSamplePosition::Unknown
+        );
+    }
 }
