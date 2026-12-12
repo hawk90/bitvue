@@ -154,3 +154,28 @@ describe("StreamPlayer frame label (#706)", () => {
     },
   );
 });
+
+describe("StreamPlayer frame-type badge class (#611)", () => {
+  it.each([
+    ["KEY", "frame-i"],
+    ["INTER", "frame-p"],
+    ["B", "frame-b"],
+    ["SW", "frame-switch"],
+    ["?", "frame-unknown"],
+  ])(
+    "%s gets the kind class %s (so --frame-color is set)",
+    async (type, cls) => {
+      const { container } = render(
+        <StreamPlayer
+          frames={[{ frame_index: 0, frame_type: type, size: 1 } as FrameInfo]}
+          currentFrame={0}
+          onFrameChange={() => {}}
+          streamLabel="A"
+        />,
+      );
+      await act(async () => {});
+      const badge = container.querySelector(".frame-overlay .frame-type");
+      expect(badge?.className).toBe(`frame-type ${cls}`);
+    },
+  );
+});

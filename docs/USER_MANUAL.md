@@ -67,7 +67,8 @@ With the sample clip, a healthy screen looks like this:
 When the current frame is a P frame, **reference arrows** are drawn in the filmstrip. Lines run from the current frame to
 the frames it references, labelled `REF0`, `REF1`, ... (sample clip, frame 3: `REF0` to `REF5` point to frame 0, `REF6`
 points to frame 1). Hovering over a thumbnail shows a tooltip with the frame number, type, `Size`, `PTS`, `Temporal` and
-`References`.
+`References`. The type is a small badge (text, tinted fill and outline in the frame-type colour of the current theme); the
+same badge is used in Syntax Detail `Type:` and Selection Info (#611).
 The filmstrip opens 210px tall, enough for the deepest AV1 reference stack (7 lines) at the default window size (1280x800)
 and above. On a window shorter than 700px it opens at 30% of the window height so the player keeps its room, and the
 deepest lines can sit below its lower edge (900x600, sample clip frame 6: two of four lines fully visible); scroll the
@@ -155,7 +156,7 @@ Below it a drop-down switches the lower panel between four views:
 
 | Tab | Content |
 |---|---|
-| `FRAME` | `Frame:` (number), `Type:` (I/P) and the OBU tree (`obu_0`, ...). Expand the tree to see syntax elements |
+| `FRAME` | `Frame:` (number), `Type:` (I/P badge, same colours as the filmstrip) and the OBU tree (`obu_0`, ...). Expand the tree to see syntax elements |
 | `REFS` | The references of the current frame as an `L0` list (sample clip, frame 3: `L0`, `6 references`, rows such as `[3] #0 POC -3` where `#0` is the referenced frame; the type letter has the filmstrip colour of that frame, #707). On frame 0 it shows only a "no data" icon |
 | `STATS` | Statistics of the current frame, starting with `Current Frame`: `Index`, `Type`, `Size`, `Temporal ID`, then `Frame Type Distribution` and `Intra / Inter Ratio` pies and a `Frame Sizes` bar per frame (the current frame white, the light theme black). Types use the filmstrip colours (I red, P green, B blue, #707) |
 | `SEARCH` | Find a frame by type, number or PTS (`Search by frame type, number, or PTS...`) |

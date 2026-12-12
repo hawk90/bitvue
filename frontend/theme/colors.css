@@ -239,15 +239,19 @@
 
   /* B-Frame - Blue */
   --frame-b: #1f7ad9;
-  --frame-b-bg: rgb(31 119 180 / 25%);
-  --frame-b-border: rgb(31 119 180 / 40%);
+  --frame-b-bg: rgb(31 122 217 / 25%);
+  --frame-b-border: rgb(31 122 217 / 40%);
 
   /* Other frame types */
   --frame-key: #e03131;
   --frame-inter: #2da44e;
   --frame-intra: #1f7ad9;
   --frame-switch: #d4a717;
+  --frame-switch-bg: rgb(212 167 23 / 25%);
+  --frame-switch-border: rgb(212 167 23 / 40%);
   --frame-unknown: #666;
+  --frame-unknown-bg: rgb(102 102 102 / 25%);
+  --frame-unknown-border: rgb(102 102 102 / 40%);
 
   /* ═════════════════════════════════════════════════════════════════════════
      Scrollbar Colors
@@ -488,6 +492,8 @@
   --frame-inter: #107c10;
   --frame-intra: #0078d4;
   --frame-switch: #ca5010;
+  --frame-switch-bg: rgb(202 80 16 / 15%);
+  --frame-switch-border: rgb(202 80 16 / 30%);
 
   /* Scrollbar Colors */
   --scrollbar-bg: #f0f0f0;
@@ -547,7 +553,8 @@
    Frame kind -> `--frame-color`
    One mapping from every frame-kind class family (`frame-<kind>`, `frame-type-<kind>`,
    `timeline-bar-<kind>`; kinds come from utils/frameType.ts) to the theme's `--frame-*` color.
-   Widgets paint with `var(--frame-color)` and never pick a per-kind variable themselves.
+   Widgets paint with `var(--frame-color)` (and `--frame-color-bg` / `--frame-color-border` for a
+   tinted fill and outline, e.g. the type badge) and never pick a per-kind variable themselves.
    ═════════════════════════════════════════════════════════════════════════ */
 
 .frame-i,
@@ -555,6 +562,8 @@
 .timeline-bar-i,
 .timeline-bar-key {
   --frame-color: var(--frame-i);
+  --frame-color-bg: var(--frame-i-bg);
+  --frame-color-border: var(--frame-i-border);
 }
 
 .frame-p,
@@ -562,22 +571,30 @@
 .timeline-bar-p,
 .timeline-bar-inter {
   --frame-color: var(--frame-p);
+  --frame-color-bg: var(--frame-p-bg);
+  --frame-color-border: var(--frame-p-border);
 }
 
 .frame-b,
 .frame-type-b,
 .timeline-bar-b {
   --frame-color: var(--frame-b);
+  --frame-color-bg: var(--frame-b-bg);
+  --frame-color-border: var(--frame-b-border);
 }
 
 .frame-switch,
 .frame-type-switch,
 .timeline-bar-switch {
   --frame-color: var(--frame-switch);
+  --frame-color-bg: var(--frame-switch-bg);
+  --frame-color-border: var(--frame-switch-border);
 }
 
 .frame-unknown,
 .frame-type-unknown,
 .timeline-bar-unknown {
   --frame-color: var(--frame-unknown);
+  --frame-color-bg: var(--frame-unknown-bg);
+  --frame-color-border: var(--frame-unknown-border);
 }

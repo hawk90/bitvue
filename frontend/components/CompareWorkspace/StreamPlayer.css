@@ -71,24 +71,14 @@
   font-family: monospace;
 }
 
-.frame-type {
+/* Scoped to the overlay: bare `.frame-i/p/b` rules here were global and also painted the
+   filmstrip cards, minimap cells and every other `.frame-<kind>` element (#611). The color comes
+   from the kind class's `--frame-color` (theme/colors.css). */
+.frame-overlay .frame-type {
   padding: 2px 6px;
   border-radius: 3px;
   font-size: 11px;
   font-weight: 600;
-}
-
-.frame-i {
-  background: var(--frame-color);
-  color: white;
-}
-
-.frame-p {
-  background: var(--frame-color);
-  color: white;
-}
-
-.frame-b {
   background: var(--frame-color);
   color: white;
 }

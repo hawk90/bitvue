@@ -5,7 +5,11 @@
  */
 
 import { memo, useCallback, useMemo } from "react";
-import { type FrameInfo, AlignmentQuality } from "../../types/video";
+import {
+  type FrameInfo,
+  AlignmentQuality,
+  getFrameTypeColorClass,
+} from "../../types/video";
 import { VideoCanvas } from "../panels/YuvViewerPanel/VideoCanvas";
 import { FrameNavigationControls } from "../panels/YuvViewerPanel/FrameNavigationControls";
 import {
@@ -112,7 +116,7 @@ function StreamPlayer({
             </span>
             {currentFrameData.frame_type && (
               <span
-                className={`frame-type frame-${currentFrameData.frame_type.toLowerCase()}`}
+                className={`frame-type ${getFrameTypeColorClass(currentFrameData.frame_type)}`}
               >
                 {currentFrameData.frame_type}
               </span>
