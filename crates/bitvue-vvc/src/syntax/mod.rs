@@ -102,16 +102,17 @@ pub fn build_syntax_tree(stream: &VvcStream) -> SyntaxNode {
         ));
         nal_node.add_child(header_node);
 
-        // Add parameter set details
+        // The parameter set this NAL unit carries (not another one from the stream's maps,
+        // which hold the last set per id); nothing when it does not parse.
         match nal.header.nal_unit_type {
             NalUnitType::SpsNut => {
-                if let Some(sps) = stream.sps_map.values().next() {
-                    nal_node.add_child(build_sps_tree(sps));
+                if let Ok(sps) = crate::parse_sps(&nal.payload) {
+                    nal_node.add_child(build_sps_tree(&sps));
                 }
             }
             NalUnitType::PpsNut => {
-                if let Some(pps) = stream.pps_map.values().next() {
-                    nal_node.add_child(build_pps_tree(pps));
+                if let Ok(pps) = crate::parse_pps(&nal.payload) {
+                    nal_node.add_child(build_pps_tree(&pps));
                 }
             }
             _ => {}
