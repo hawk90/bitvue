@@ -82,28 +82,24 @@ fn test_pps_default_construct() {
 
 #[test]
 fn test_nal_header_all_types() {
-    // Test various NAL unit types
+    // (nal_unit_type, expected) per H.266 Table 5 (#968; the old table used H.265 numbers)
     let types = [
         (0u8, NalUnitType::TrailNut),
-        (1u8, NalUnitType::TrailNut),
+        (1u8, NalUnitType::StsaNut),
         (7u8, NalUnitType::IdrWRadl),
-        (20u8, NalUnitType::IdrNLp),
-        (32u8, NalUnitType::VpsNut),
-        (33u8, NalUnitType::SpsNut),
-        (34u8, NalUnitType::PpsNut),
-        (35u8, NalUnitType::AudNut),
-        (36u8, NalUnitType::EosNut),
-        (37u8, NalUnitType::EobNut),
+        (8u8, NalUnitType::IdrNLp),
+        (14u8, NalUnitType::VpsNut),
+        (15u8, NalUnitType::SpsNut),
+        (16u8, NalUnitType::PpsNut),
+        (20u8, NalUnitType::AudNut),
+        (21u8, NalUnitType::EosNut),
+        (22u8, NalUnitType::EobNut),
     ];
 
-    for (_nal_type, expected) in types {
-        let header = NalUnitHeader {
-            nal_unit_type: expected,
-            nuh_layer_id: 0,
-            nuh_temporal_id_plus1: 1,
-        };
-
+    for (nal_type, expected) in types {
+        let header = bitvue_vvc::parse_nal_header(&[0x00, (nal_type << 3) | 1]).unwrap();
         assert_eq!(header.nal_unit_type, expected);
+        assert_eq!(expected as u8, nal_type);
     }
 }
 
@@ -116,7 +112,10 @@ fn test_nal_header_vcl() {
         NalUnitType::IdrNLp,
         NalUnitType::CraNut,
         NalUnitType::RadlNut,
-        NalUnitType::RadlNut,
+        NalUnitType::RaslNut,
+        NalUnitType::StsaNut,
+        NalUnitType::GdrNut,
+        NalUnitType::RsvIrap11,
     ];
 
     for nal_type in vcl_types {
@@ -134,6 +133,8 @@ fn test_nal_header_vcl() {
 fn test_nal_header_non_vcl() {
     // Test non-VCL NAL types
     let non_vcl_types = [
+        NalUnitType::OpiNut,
+        NalUnitType::DciNut,
         NalUnitType::VpsNut,
         NalUnitType::SpsNut,
         NalUnitType::PpsNut,
