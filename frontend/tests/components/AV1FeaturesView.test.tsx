@@ -4,9 +4,14 @@
 
 import { createRef } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import { renderAct } from "@/test/test-utils";
-import { AV1FeaturesView } from "../AV1FeaturesView";
+import {
+  AV1FeaturesView,
+  averageOrNull,
+  formatAverage,
+  cdefBlockColor,
+} from "../AV1FeaturesView";
 import type { FrameInfo } from "@/types/video";
 import type { Av1FeaturesWireResult } from "../../services/electronBridgeService";
 
@@ -218,5 +223,149 @@ describe("AV1FeaturesView", () => {
     await renderAct(<AV1FeaturesView frame={null} width={64} height={64} />);
 
     expect(screen.getByText("No frame selected")).toBeInTheDocument();
+  });
+
+  describe("frames without CDEF (#980)", () => {
+    const noCdef: Av1FeaturesWireResult = {
+      ...mockWireResult,
+      frame_index: 0,
+      cdef: null,
+    };
+    const statValue = (label: string) =>
+      screen.getByText(label).nextElementSibling!.textContent;
+
+    it("shows Avg Strength as a dash, CDEF disabled, and no NaN anywhere", async () => {
+      mockGetAv1Features.mockResolvedValue(noCdef);
+      const ref = createRef<HTMLDivElement>();
+      const { container } = await renderAct(
+        <AV1FeaturesView
+          frame={{ ...mockFrame, frame_index: 0 }}
+          width={64}
+          height={64}
+          containerRef={ref}
+        />,
+      );
+      await waitFor(() =>
+        expect(
+          screen.getByText("CDEF disabled for this frame"),
+        ).toBeInTheDocument(),
+      );
+      expect(statValue("Blocks:")).toBe("0");
+      expect(statValue("Avg Strength:")).toBe("—");
+      expect(statValue("CDEF:")).toBe("disabled");
+      expect(container.textContent).not.toMatch(/NaN/);
+      // The CDEF box stays (the fit measures it), with the notice instead of an empty map.
+      const boxes = container.querySelectorAll(".av1-features-visualization");
+      expect(ref.current).toBe(boxes[0]);
+      expect(boxes[0].querySelector("svg")).toBeNull();
+    });
+
+    it("CDEF on with zero blocks is not 'disabled' but still has no average", async () => {
+      mockGetAv1Features.mockResolvedValue({
+        ...mockWireResult,
+        cdef: { ...mockWireResult.cdef!, blocks: [] },
+      });
+      const { container } = await renderAct(
+        <AV1FeaturesView frame={mockFrame} width={64} height={64} />,
+      );
+      await waitFor(() => expect(statValue("Avg Strength:")).toBe("—"));
+      expect(screen.queryByText("CDEF:")).toBeNull();
+      expect(
+        container.querySelector(".av1-features-visualization svg"),
+      ).not.toBeNull();
+      expect(container.textContent).not.toMatch(/NaN/);
+    });
+
+    it("one block: its own strength", async () => {
+      await renderAct(
+        <AV1FeaturesView frame={mockFrame} width={64} height={64} />,
+      );
+      await waitFor(() => expect(statValue("Avg Strength:")).toBe("4.00"));
+      expect(statValue("Blocks:")).toBe("1");
+    });
+
+    it("moving to a frame without CDEF clears the previous frame's blocks", async () => {
+      mockGetAv1Features.mockImplementation(async (i) =>
+        i === 0 ? noCdef : mockWireResult,
+      );
+      const { rerender } = await renderAct(
+        <AV1FeaturesView frame={mockFrame} width={64} height={64} />,
+      );
+      await waitFor(() => expect(statValue("Blocks:")).toBe("1"));
+      await act(async () => {
+        rerender(
+          <AV1FeaturesView
+            frame={{ ...mockFrame, frame_index: 0 }}
+            width={64}
+            height={64}
+          />,
+        );
+      });
+      await waitFor(() => expect(statValue("Blocks:")).toBe("0"));
+      expect(statValue("Avg Strength:")).toBe("—");
+    });
+
+    it("moving to a frame without film grain / super-res clears them", async () => {
+      mockGetAv1Features.mockImplementation(async (i) =>
+        i === 0
+          ? { ...noCdef, film_grain: null, super_resolution: null }
+          : mockWireResult,
+      );
+      const { rerender } = await renderAct(
+        <AV1FeaturesView frame={mockFrame} width={64} height={64} />,
+      );
+      await waitFor(() =>
+        expect(screen.getByText(/Seed:/)).toBeInTheDocument(),
+      );
+      await act(async () => {
+        rerender(
+          <AV1FeaturesView
+            frame={{ ...mockFrame, frame_index: 0 }}
+            width={64}
+            height={64}
+          />,
+        );
+      });
+      await waitFor(() => expect(screen.queryByText(/Seed:/)).toBeNull());
+      expect(
+        screen.getByText(/does not use film grain synthesis/),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("CDEF legend: one solid swatch per direction, no gradient", async () => {
+    const { container } = await renderAct(
+      <AV1FeaturesView frame={mockFrame} width={64} height={64} />,
+    );
+    const steps = container.querySelectorAll<HTMLElement>(
+      ".av1-features-legend-step",
+    );
+    expect(steps).toHaveLength(8);
+    for (const step of steps) {
+      expect(step.style.background).not.toMatch(/gradient/);
+      expect(step.style.background).not.toBe("");
+    }
+    expect(container.innerHTML).not.toMatch(/gradient\(/);
+  });
+});
+
+describe("AV1FeaturesView helpers", () => {
+  it("averageOrNull: empty -> null, one -> itself, many -> mean", () => {
+    expect(averageOrNull([])).toBeNull();
+    expect(averageOrNull([7])).toBe(7);
+    expect(averageOrNull([1, 2, 3, 6])).toBe(3);
+    expect(averageOrNull([0, 0])).toBe(0);
+  });
+
+  it("formatAverage: dash for empty, two decimals otherwise", () => {
+    expect(formatAverage([])).toBe("—");
+    expect(formatAverage([4])).toBe("4.00");
+    expect(formatAverage([1, 2])).toBe("1.50");
+  });
+
+  it("cdefBlockColor: hue from direction, lightness from strength", () => {
+    expect(cdefBlockColor(0, 0)).toBe("hsl(0, 70%, 30%)");
+    expect(cdefBlockColor(4, 8)).toBe("hsl(180, 70%, 50%)");
+    expect(cdefBlockColor(7, 16)).toBe("hsl(315, 70%, 70%)");
   });
 });

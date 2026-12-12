@@ -28,6 +28,28 @@ interface AV1FeaturesViewProps {
   containerRef?: RefObject<HTMLDivElement | null>;
 }
 
+/** Mean of `values`, or null for an empty set (0 / 0 printed `NaN`, #980). */
+export function averageOrNull(values: readonly number[]): number | null {
+  if (values.length === 0) return null;
+  return values.reduce((s, v) => s + v, 0) / values.length;
+}
+
+/** `averageOrNull` to two decimals, `—` for an empty set. */
+export function formatAverage(values: readonly number[]): string {
+  const avg = averageOrNull(values);
+  return avg === null ? "—" : avg.toFixed(2);
+}
+
+/** Map colour of a CDEF block: hue from its direction (0-7), lightness from its strength (0-15). */
+export function cdefBlockColor(direction: number, strength: number): string {
+  const directionAngle = (direction / 8) * 360;
+  const intensity = strength / 16;
+  return `hsl(${directionAngle}, 70%, ${30 + intensity * 40}%)`;
+}
+
+/** Legend swatches, one per CDEF direction at a mid strength: stepped, not a gradient. */
+const CDEF_LEGEND_DIRECTIONS = [0, 1, 2, 3, 4, 5, 6, 7];
+
 interface CdefBlock {
   x: number;
   y: number;
@@ -78,6 +100,9 @@ export const AV1FeaturesView = memo(function AV1FeaturesView({
   containerRef,
 }: AV1FeaturesViewProps) {
   const [cdefBlocks, setCdefBlocks] = useState<CdefBlock[]>([]);
+  // False when the frame has no CDEF data at all (CDEF off, e.g. an intra-block-copy frame): the
+  // same "disabled" the F6 overlay shows, distinct from CDEF on with zero blocks. Null until loaded.
+  const [cdefEnabled, setCdefEnabled] = useState<boolean | null>(null);
   const [restorationUnits, setRestorationUnits] = useState<RestorationUnit[]>(
     [],
   );
@@ -87,14 +112,22 @@ export const AV1FeaturesView = memo(function AV1FeaturesView({
   useEffect(() => {
     if (!frame) {
       setCdefBlocks([]);
+      setCdefEnabled(null);
       setRestorationUnits([]);
       setFilmGrain(null);
       setSuperRes(null);
       return;
     }
 
+    // A section absent from this frame's data is cleared, not kept: keeping it showed the previous
+    // frame's CDEF blocks / units / grain on a frame that has none (#980).
     getAv1Features(frame.frame_index)
       .then((data) => {
+        setCdefEnabled(data.cdef != null);
+        if (!data.cdef) setCdefBlocks([]);
+        if (!data.loop_restoration) setRestorationUnits([]);
+        if (!data.film_grain) setFilmGrain(null);
+        if (!data.super_resolution) setSuperRes(null);
         if (data.cdef) {
           setCdefBlocks(
             data.cdef.blocks.map((b) => ({
@@ -144,16 +177,15 @@ export const AV1FeaturesView = memo(function AV1FeaturesView({
       })
       .catch(() => {
         setCdefBlocks([]);
+        setCdefEnabled(null);
         setRestorationUnits([]);
       });
   }, [frame]);
 
   const cdefColors = useMemo(() => {
-    return cdefBlocks.map((block) => {
-      const directionAngle = (block.direction / 8) * 360;
-      const intensity = block.strength / 16;
-      return `hsl(${directionAngle}, 70%, ${30 + intensity * 40}%)`;
-    });
+    return cdefBlocks.map((block) =>
+      cdefBlockColor(block.direction, block.strength),
+    );
   }, [cdefBlocks]);
 
   const restorationColors = useMemo(() => {
@@ -205,39 +237,51 @@ export const AV1FeaturesView = memo(function AV1FeaturesView({
             <div className="av1-features-stat">
               <span className="av1-features-stat-label">Avg Strength:</span>
               <span className="av1-features-stat-value">
-                {(
-                  cdefBlocks.reduce((s, b) => s + b.strength, 0) /
-                  cdefBlocks.length
-                ).toFixed(2)}
+                {formatAverage(cdefBlocks.map((b) => b.strength))}
               </span>
             </div>
+            {cdefEnabled === false && (
+              <div className="av1-features-stat">
+                <span className="av1-features-stat-label">CDEF:</span>
+                <span className="av1-features-stat-value">disabled</span>
+              </div>
+            )}
           </div>
           <div className="av1-features-visualization" ref={containerRef}>
-            <svg
-              width={width * zoom}
-              height={height * zoom}
-              viewBox={`0 0 ${width} ${height}`}
-            >
-              {cdefBlocks.map((block, index) => (
-                <rect
-                  key={`cdef-${index}`}
-                  x={block.x}
-                  y={block.y}
-                  width={block.size}
-                  height={block.size}
-                  fill={cdefColors[index]}
-                  stroke="rgba(255,255,255,0.1)"
-                  strokeWidth="0.5"
-                >
-                  <title>
-                    Block ({block.x}, {block.y}){`\n`}
-                    Direction: {block.direction} ({(block.direction / 8) * 360}
-                    °){`\n`}
-                    Strength: {block.strength}
-                  </title>
-                </rect>
-              ))}
-            </svg>
+            {/* The box stays (the player's fit-zoom measures it); a frame without CDEF gets a
+                notice in it instead of an empty map. */}
+            {cdefEnabled === false ? (
+              <p className="av1-features-map-notice">
+                CDEF disabled for this frame
+              </p>
+            ) : (
+              <svg
+                width={width * zoom}
+                height={height * zoom}
+                viewBox={`0 0 ${width} ${height}`}
+              >
+                {cdefBlocks.map((block, index) => (
+                  <rect
+                    key={`cdef-${index}`}
+                    x={block.x}
+                    y={block.y}
+                    width={block.size}
+                    height={block.size}
+                    fill={cdefColors[index]}
+                    stroke="rgba(255,255,255,0.1)"
+                    strokeWidth="0.5"
+                  >
+                    <title>
+                      Block ({block.x}, {block.y}){`\n`}
+                      Direction: {block.direction} (
+                      {(block.direction / 8) * 360}
+                      °){`\n`}
+                      Strength: {block.strength}
+                    </title>
+                  </rect>
+                ))}
+              </svg>
+            )}
           </div>
         </div>
       )}
@@ -400,13 +444,19 @@ export const AV1FeaturesView = memo(function AV1FeaturesView({
         <div className="av1-features-legend">
           {showCdef && (
             <div className="av1-features-legend-item">
-              <div
-                className="av1-features-legend-box"
-                style={{
-                  background: "linear-gradient(to right, red, yellow)",
-                }}
-              ></div>
-              <span>CDEF Direction/Strength</span>
+              {/* One swatch per direction, as drawn on the map: the old red-to-yellow gradient
+                  matched neither the map's hues nor the no-gradient rule. */}
+              <div className="av1-features-legend-steps">
+                {CDEF_LEGEND_DIRECTIONS.map((d) => (
+                  <div
+                    key={d}
+                    className="av1-features-legend-step"
+                    title={`Direction ${d}`}
+                    style={{ background: cdefBlockColor(d, 8) }}
+                  ></div>
+                ))}
+              </div>
+              <span>CDEF Direction 0-7 (lighter = stronger)</span>
             </div>
           )}
           {showLoopRestoration && (
