@@ -250,7 +250,7 @@ fn nearest_node_by_distance_breaks_ties_like_the_containing_case() {
 }
 
 #[test]
-fn add_node_links_children_only_to_an_existing_parent() {
+fn add_node_keeps_a_child_whose_parent_never_comes() {
     let m = model(vec![
         node("root", 0, 64, None, 0),
         node("a", 0, 8, Some("root"), 1),
@@ -262,6 +262,90 @@ fn add_node_links_children_only_to_an_existing_parent() {
     leaves.sort();
     assert_eq!(leaves, ["a", "orphan"]);
     assert_eq!(m.root_node().unwrap().node_id, "root");
+}
+
+fn children(m: &SyntaxModel, id: &str) -> Vec<String> {
+    m.get_node(id).unwrap().children.clone()
+}
+
+/// #884: a child added before its parent used to be left out of the tree.
+#[test]
+fn add_node_links_a_child_that_comes_before_its_parent() {
+    let m = model(vec![
+        node("leaf", 0, 4, Some("mid"), 2),
+        node("a", 0, 8, Some("root"), 1),
+        node("mid", 0, 8, Some("root"), 1),
+        node("root", 0, 64, None, 0),
+        node("b", 8, 16, Some("root"), 1),
+    ]);
+    // Children in the order they were added, whether before or after the parent.
+    assert_eq!(children(&m, "root"), ["a", "mid", "b"]);
+    assert_eq!(children(&m, "mid"), ["leaf"]);
+    let mut leaves: Vec<_> = m.leaf_nodes().iter().map(|n| n.node_id.clone()).collect();
+    leaves.sort();
+    assert_eq!(leaves, ["a", "b", "leaf"]);
+}
+
+#[test]
+fn add_node_degenerate_links() {
+    // A node that names itself as parent is nobody's child, not even its own.
+    let m = model(vec![node("self", 0, 8, Some("self"), 0)]);
+    assert!(children(&m, "self").is_empty());
+    // Children the caller already listed are kept first and not repeated.
+    let mut parent = node("p", 0, 8, None, 0);
+    parent.children = vec!["x".into(), "y".into()];
+    let m = model(vec![
+        node("y", 0, 1, Some("p"), 1),
+        node("z", 1, 2, Some("p"), 1),
+        parent,
+    ]);
+    assert_eq!(children(&m, "p"), ["x", "y", "z"]);
+    // The pending list is not part of the wire format, and a model read back keeps its links.
+    let json = serde_json::to_value(&m).unwrap();
+    assert_eq!(
+        json.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["nodes", "root_id", "unit_key"]
+    );
+    let back: SyntaxModel = serde_json::from_value(json).unwrap();
+    assert_eq!(children(&back, "p"), ["x", "y", "z"]);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, failure_persistence: None, ..ProptestConfig::default() })]
+
+    /// Any insertion order of a random tree gives each node the children whose parent it is,
+    /// in insertion order, the same tree that parent-first insertion builds.
+    #[test]
+    fn prop_add_node_is_order_independent(
+        parents in proptest::collection::vec(any::<prop::sample::Index>(), 1..24),
+        order in any::<u64>(),
+    ) {
+        // Node i > 0 has parent parents[i - 1] mod i, so the ids form a tree rooted at n0.
+        let n = parents.len() + 1;
+        let parent_of = |i: usize| (i > 0).then(|| parents[i - 1].index(i));
+        let mut ids: Vec<usize> = (0..n).collect();
+        // Fisher-Yates shuffle driven by an xorshift seeded from `order`.
+        let mut state = order | 1;
+        for i in (1..n).rev() {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            ids.swap(i, (state % (i as u64 + 1)) as usize);
+        }
+        let mut m = SyntaxModel::new("n0".into(), "u".into());
+        for &i in &ids {
+            let p = parent_of(i).map(|p| format!("n{p}"));
+            m.add_node(node(&format!("n{i}"), 0, 1, p.as_deref(), 0));
+        }
+        for p in 0..n {
+            let want: Vec<String> = ids
+                .iter()
+                .filter(|&&i| parent_of(i) == Some(p))
+                .map(|i| format!("n{i}"))
+                .collect();
+            prop_assert_eq!(children(&m, &format!("n{p}")), want);
+        }
+    }
 }
 
 #[test]

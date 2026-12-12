@@ -577,6 +577,12 @@ pub struct SyntaxModel {
 
     /// Unit key this syntax belongs to
     pub unit_key: String,
+
+    /// Children added before their parent, by parent id, in the order they were added; moved
+    /// into the parent's `children` when it is added. Not serialized: a model read back has
+    /// its links already in `children`.
+    #[serde(skip)]
+    pending_children: HashMap<SyntaxNodeId, Vec<SyntaxNodeId>>,
 }
 
 impl SyntaxModel {
@@ -586,15 +592,35 @@ impl SyntaxModel {
             nodes: HashMap::new(),
             root_id,
             unit_key,
+            pending_children: HashMap::new(),
         }
     }
 
-    /// Add a node to the model
-    pub fn add_node(&mut self, node: SyntaxNode) {
-        // If this node has a parent, add it to the parent's children list
-        if let Some(parent_id) = &node.parent {
-            if let Some(parent_node) = self.nodes.get_mut(parent_id) {
-                parent_node.add_child(node.node_id.clone());
+    /// Adds a node and links it under `node.parent` (#884).
+    ///
+    /// Nodes may come in any order: a child added before its parent is kept aside and joins
+    /// the parent's `children` when the parent is added (it used to be dropped from the tree).
+    /// Either way a node's `children` lists its children in the order they were added (after
+    /// any the caller put in `node.children` itself, without repeating one). A child whose
+    /// parent never comes stays in `nodes`, reachable by id and by bit range, but in no
+    /// `children` list; so does a node that names itself as parent. Ids are unique: adding an
+    /// id again replaces that node.
+    pub fn add_node(&mut self, mut node: SyntaxNode) {
+        if let Some(waiting) = self.pending_children.remove(&node.node_id) {
+            for child in waiting {
+                if !node.children.contains(&child) {
+                    node.children.push(child);
+                }
+            }
+        }
+        if let Some(parent_id) = node.parent.as_ref().filter(|p| **p != node.node_id) {
+            match self.nodes.get_mut(parent_id) {
+                Some(parent_node) => parent_node.add_child(node.node_id.clone()),
+                None => self
+                    .pending_children
+                    .entry(parent_id.clone())
+                    .or_default()
+                    .push(node.node_id.clone()),
             }
         }
 
