@@ -52,8 +52,6 @@ const KNOWN_CLASS_COLLISIONS = [
   "panel-title",
   "ref-index",
   "sidebar-tab",
-  "skeleton",
-  "skeleton-text",
   "spinner",
   "stat-label",
   "stat-value",
@@ -83,7 +81,6 @@ const KNOWN_KEYFRAMES_COLLISIONS = [
   "dropdownFadeIn",
   "fadeIn",
   "pulse",
-  "shimmer",
   "slideDown",
   "spin",
 ];

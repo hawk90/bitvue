@@ -178,11 +178,7 @@
   justify-content: center;
   width: 100%;
   height: 100%;
-  background: linear-gradient(
-    135deg,
-    var(--thumb-bg) 0%,
-    var(--bg-tertiary) 100%
-  );
+  background: var(--thumb-bg);
   position: relative;
   overflow: hidden;
   transition: all var(--transition-normal) var(--ease-default);
@@ -228,11 +224,7 @@
 
 /* Hover effect for placeholders */
 .filmstrip-frame:hover .frame-placeholder {
-  background: linear-gradient(
-    135deg,
-    var(--bg-hover) 0%,
-    var(--bg-tertiary) 100%
-  );
+  background: var(--bg-hover);
 }
 
 .filmstrip-frame:hover .frame-placeholder .codicon {

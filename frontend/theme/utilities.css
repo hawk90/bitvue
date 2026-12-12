@@ -1,66 +1,7 @@
 /**
  * Global Utilities & UI Polish
- * Skeleton loading, micro-interactions, animations
+ * Micro-interactions, animations (the skeleton lives in components/Loading.css, #970)
  */
-
-/* ═════════════════════════════════════════════════════════════════════════
-   Skeleton Loading with Shimmer Effect
-   ═════════════════════════════════════════════════════════════════════════ */
-
-.skeleton {
-  background: linear-gradient(
-    90deg,
-    var(--bg-tertiary) 0%,
-    var(--bg-hover) 50%,
-    var(--bg-tertiary) 100%
-  );
-  background-size: 200% 100%;
-  animation: shimmer 1.5s ease-in-out infinite;
-  border-radius: var(--radius-sm);
-}
-
-@keyframes shimmer {
-  0% {
-    background-position: 200% 0;
-  }
-
-  100% {
-    background-position: -200% 0;
-  }
-}
-
-.skeleton-text {
-  height: 1em;
-  margin-bottom: var(--space-2);
-  border-radius: var(--radius-xs);
-}
-
-.skeleton-text.sm {
-  height: 0.8em;
-  width: 60%;
-}
-
-.skeleton-text.md {
-  height: 1em;
-  width: 80%;
-}
-
-.skeleton-text.lg {
-  height: 1.2em;
-  width: 90%;
-}
-
-.skeleton-avatar {
-  width: 40px;
-  height: 40px;
-  border-radius: var(--radius-full);
-}
-
-.skeleton-button {
-  height: 32px;
-  width: 100px;
-  border-radius: var(--radius-sm);
-}
 
 /* ═════════════════════════════════════════════════════════════════════════
    Button Micro-interactions
