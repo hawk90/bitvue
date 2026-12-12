@@ -4,6 +4,7 @@
 
 use crate::bitreader::BitReader;
 use crate::error::{HevcError, Result};
+use crate::hrd::{parse_hrd_parameters, HrdParameters};
 use crate::scaling_list::{parse_scaling_list_data, ScalingListData};
 use crate::st_ref_pic_set::{parse_st_ref_pic_set, ShortTermRefPicSet};
 use serde::{Deserialize, Serialize};
@@ -98,9 +99,122 @@ pub struct VuiParameters {
     pub transfer_characteristics: Option<u8>,
     pub matrix_coeffs: Option<u8>,
     pub chroma_loc_info_present_flag: bool,
+    #[serde(default)]
+    pub chroma_sample_loc_type_top_field: Option<u32>,
+    #[serde(default)]
+    pub chroma_sample_loc_type_bottom_field: Option<u32>,
+    #[serde(default)]
+    pub neutral_chroma_indication_flag: bool,
+    #[serde(default)]
+    pub field_seq_flag: bool,
+    #[serde(default)]
+    pub frame_field_info_present_flag: bool,
+    #[serde(default)]
+    pub default_display_window_flag: bool,
+    /// def_disp_win_{left,right,top,bottom}_offset (0 without default_display_window_flag).
+    #[serde(default)]
+    pub def_disp_win_left_offset: u32,
+    #[serde(default)]
+    pub def_disp_win_right_offset: u32,
+    #[serde(default)]
+    pub def_disp_win_top_offset: u32,
+    #[serde(default)]
+    pub def_disp_win_bottom_offset: u32,
+    /// vui_timing_info_present_flag.
     pub timing_info_present_flag: bool,
     pub num_units_in_tick: Option<u32>,
     pub time_scale: Option<u32>,
+    #[serde(default)]
+    pub poc_proportional_to_timing_flag: bool,
+    #[serde(default)]
+    pub num_ticks_poc_diff_one_minus1: Option<u32>,
+    #[serde(default)]
+    pub hrd_parameters_present_flag: bool,
+    /// hrd_parameters( 1, sps_max_sub_layers_minus1 ) (E.2.2).
+    #[serde(default)]
+    pub hrd_parameters: Option<HrdParameters>,
+    #[serde(default)]
+    pub bitstream_restriction_flag: bool,
+    #[serde(default)]
+    pub bitstream_restriction: Option<BitstreamRestriction>,
+}
+
+/// The bitstream_restriction_flag part of vui_parameters() (E.2.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct BitstreamRestriction {
+    pub tiles_fixed_structure_flag: bool,
+    pub motion_vectors_over_pic_boundaries_flag: bool,
+    pub restricted_ref_pic_lists_flag: bool,
+    pub min_spatial_segmentation_idc: u32,
+    pub max_bytes_per_pic_denom: u32,
+    pub max_bits_per_min_cu_denom: u32,
+    pub log2_max_mv_length_horizontal: u32,
+    pub log2_max_mv_length_vertical: u32,
+}
+
+/// sps_range_extension() (7.3.2.2.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct SpsRangeExtension {
+    pub transform_skip_rotation_enabled_flag: bool,
+    pub transform_skip_context_enabled_flag: bool,
+    pub implicit_rdpcm_enabled_flag: bool,
+    pub explicit_rdpcm_enabled_flag: bool,
+    pub extended_precision_processing_flag: bool,
+    pub intra_smoothing_disabled_flag: bool,
+    pub high_precision_offsets_enabled_flag: bool,
+    pub persistent_rice_adaptation_enabled_flag: bool,
+    pub cabac_bypass_alignment_enabled_flag: bool,
+}
+
+/// sps_3d_extension() (I.7.3.2.2.5). The `[0]` / `[1]` arrays are indexed by d; the other fields
+/// exist for one d only (d = 0: texture tools, d = 1: depth tools).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct Sps3dExtension {
+    pub iv_di_mc_enabled_flag: [bool; 2],
+    pub iv_mv_scal_enabled_flag: [bool; 2],
+    pub log2_ivmc_sub_pb_size_minus3: u32,
+    pub iv_res_pred_enabled_flag: bool,
+    pub depth_ref_enabled_flag: bool,
+    pub vsp_mc_enabled_flag: bool,
+    pub dbbp_enabled_flag: bool,
+    pub tex_mc_enabled_flag: bool,
+    pub log2_texmc_sub_pb_size_minus3: u32,
+    pub intra_contour_enabled_flag: bool,
+    pub intra_dc_only_wedge_enabled_flag: bool,
+    pub cqt_cu_part_pred_enabled_flag: bool,
+    pub inter_dc_only_enabled_flag: bool,
+    pub skip_intra_enabled_flag: bool,
+}
+
+/// sps_scc_extension() (7.3.2.2.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct SpsSccExtension {
+    pub sps_curr_pic_ref_enabled_flag: bool,
+    pub palette_mode_enabled_flag: bool,
+    pub palette_max_size: u32,
+    pub delta_palette_max_predictor_size: u32,
+    pub sps_palette_predictor_initializers_present_flag: bool,
+    /// sps_palette_predictor_initializer[comp][i]: 1 component for monochrome, else 3.
+    pub sps_palette_predictor_initializers: Vec<Vec<u32>>,
+    pub motion_vector_resolution_control_idc: u8,
+    pub intra_boundary_filtering_disabled_flag: bool,
+}
+
+/// sps_extension_present_flag and the extensions after it (7.3.2.2.1). The
+/// sps_extension_data_flag bits of sps_extension_4bits are skipped.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct SpsExtension {
+    pub sps_extension_present_flag: bool,
+    pub sps_range_extension_flag: bool,
+    pub sps_multilayer_extension_flag: bool,
+    pub sps_3d_extension_flag: bool,
+    pub sps_scc_extension_flag: bool,
+    pub sps_extension_4bits: u8,
+    pub range: Option<SpsRangeExtension>,
+    /// sps_multilayer_extension(): inter_view_mv_vert_constraint_flag (F.7.3.2.2.4).
+    pub inter_view_mv_vert_constraint_flag: Option<bool>,
+    pub three_d: Option<Sps3dExtension>,
+    pub scc: Option<SpsSccExtension>,
 }
 
 /// Sequence Parameter Set.
@@ -191,6 +305,9 @@ pub struct Sps {
     pub vui_parameters_present_flag: bool,
     /// VUI parameters.
     pub vui_parameters: Option<VuiParameters>,
+    /// sps_extension_present_flag and the SPS extensions (7.3.2.2.1).
+    #[serde(default)]
+    pub sps_extension: SpsExtension,
 }
 
 impl Sps {
@@ -483,10 +600,22 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
 
     let vui_parameters_present_flag = reader.read_bit()?;
     let vui_parameters = if vui_parameters_present_flag {
-        Some(parse_vui_parameters(&mut reader)?)
+        Some(parse_vui_parameters(
+            &mut reader,
+            sps_max_sub_layers_minus1,
+        )?)
     } else {
         None
     };
+
+    let bit_depth_luma = bit_depth_luma_minus8 + 8;
+    let bit_depth_chroma = bit_depth_chroma_minus8 + 8;
+    let sps_extension = parse_sps_extension(
+        &mut reader,
+        chroma_format_idc == ChromaFormat::Monochrome,
+        bit_depth_luma,
+        bit_depth_chroma,
+    )?;
 
     Ok(Sps {
         sps_video_parameter_set_id,
@@ -531,6 +660,7 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
         strong_intra_smoothing_enabled_flag,
         vui_parameters_present_flag,
         vui_parameters,
+        sps_extension,
     })
 }
 
@@ -588,9 +718,12 @@ fn check_block_sizes(
     Ok(())
 }
 
-/// Parse VUI parameters (simplified).
+/// Parse vui_parameters( ) (E.2.1).
 #[allow(clippy::field_reassign_with_default)]
-fn parse_vui_parameters(reader: &mut BitReader) -> Result<VuiParameters> {
+fn parse_vui_parameters(
+    reader: &mut BitReader,
+    sps_max_sub_layers_minus1: u8,
+) -> Result<VuiParameters> {
     let mut vui = VuiParameters::default();
 
     vui.aspect_ratio_info_present_flag = reader.read_bit()?;
@@ -622,31 +755,205 @@ fn parse_vui_parameters(reader: &mut BitReader) -> Result<VuiParameters> {
 
     vui.chroma_loc_info_present_flag = reader.read_bit()?;
     if vui.chroma_loc_info_present_flag {
-        let _chroma_sample_loc_type_top_field = reader.read_ue()?;
-        let _chroma_sample_loc_type_bottom_field = reader.read_ue()?;
+        // 0..=5 (E.3.1)
+        vui.chroma_sample_loc_type_top_field =
+            Some(read_ue_in(reader, "chroma_sample_loc_type_top_field", 5)?);
+        vui.chroma_sample_loc_type_bottom_field = Some(read_ue_in(
+            reader,
+            "chroma_sample_loc_type_bottom_field",
+            5,
+        )?);
     }
 
-    // Skip some flags
-    let _neutral_chroma_indication_flag = reader.read_bit()?;
-    let _field_seq_flag = reader.read_bit()?;
-    let _frame_field_info_present_flag = reader.read_bit()?;
+    vui.neutral_chroma_indication_flag = reader.read_bit()?;
+    vui.field_seq_flag = reader.read_bit()?;
+    vui.frame_field_info_present_flag = reader.read_bit()?;
 
-    let default_display_window_flag = reader.read_bit()?;
-    if default_display_window_flag {
-        let _def_disp_win_left_offset = reader.read_ue()?;
-        let _def_disp_win_right_offset = reader.read_ue()?;
-        let _def_disp_win_top_offset = reader.read_ue()?;
-        let _def_disp_win_bottom_offset = reader.read_ue()?;
+    vui.default_display_window_flag = reader.read_bit()?;
+    if vui.default_display_window_flag {
+        vui.def_disp_win_left_offset = reader.read_ue()?;
+        vui.def_disp_win_right_offset = reader.read_ue()?;
+        vui.def_disp_win_top_offset = reader.read_ue()?;
+        vui.def_disp_win_bottom_offset = reader.read_ue()?;
     }
 
     vui.timing_info_present_flag = reader.read_bit()?;
     if vui.timing_info_present_flag {
         vui.num_units_in_tick = Some(reader.read_bits(32)?);
         vui.time_scale = Some(reader.read_bits(32)?);
-        // More timing info could be parsed here
+        vui.poc_proportional_to_timing_flag = reader.read_bit()?;
+        if vui.poc_proportional_to_timing_flag {
+            vui.num_ticks_poc_diff_one_minus1 = Some(reader.read_ue()?);
+        }
+        vui.hrd_parameters_present_flag = reader.read_bit()?;
+        if vui.hrd_parameters_present_flag {
+            vui.hrd_parameters = Some(parse_hrd_parameters(
+                reader,
+                true,
+                sps_max_sub_layers_minus1,
+            )?);
+        }
+    }
+
+    vui.bitstream_restriction_flag = reader.read_bit()?;
+    if vui.bitstream_restriction_flag {
+        vui.bitstream_restriction = Some(BitstreamRestriction {
+            tiles_fixed_structure_flag: reader.read_bit()?,
+            motion_vectors_over_pic_boundaries_flag: reader.read_bit()?,
+            restricted_ref_pic_lists_flag: reader.read_bit()?,
+            // Ranges of E.3.1.
+            min_spatial_segmentation_idc: read_ue_in(reader, "min_spatial_segmentation_idc", 4095)?,
+            max_bytes_per_pic_denom: read_ue_in(reader, "max_bytes_per_pic_denom", 16)?,
+            max_bits_per_min_cu_denom: read_ue_in(reader, "max_bits_per_min_cu_denom", 16)?,
+            log2_max_mv_length_horizontal: read_ue_in(reader, "log2_max_mv_length_horizontal", 15)?,
+            log2_max_mv_length_vertical: read_ue_in(reader, "log2_max_mv_length_vertical", 15)?,
+        });
     }
 
     Ok(vui)
+}
+
+/// Read a ue(v) and reject values above `max`.
+fn read_ue_in(reader: &mut BitReader, name: &str, max: u32) -> Result<u32> {
+    let value = reader.read_ue()?;
+    if value > max {
+        return Err(HevcError::InvalidData(format!(
+            "{} {} exceeds maximum {}",
+            name, value, max
+        )));
+    }
+    Ok(value)
+}
+
+/// sps_extension_present_flag through the last SPS extension (7.3.2.2.1). The
+/// sps_extension_data_flag bits that sps_extension_4bits announces are not read.
+fn parse_sps_extension(
+    reader: &mut BitReader,
+    monochrome: bool,
+    bit_depth_luma: u8,
+    bit_depth_chroma: u8,
+) -> Result<SpsExtension> {
+    let mut ext = SpsExtension {
+        sps_extension_present_flag: reader.read_bit()?,
+        ..SpsExtension::default()
+    };
+    if !ext.sps_extension_present_flag {
+        return Ok(ext);
+    }
+    ext.sps_range_extension_flag = reader.read_bit()?;
+    ext.sps_multilayer_extension_flag = reader.read_bit()?;
+    ext.sps_3d_extension_flag = reader.read_bit()?;
+    ext.sps_scc_extension_flag = reader.read_bit()?;
+    ext.sps_extension_4bits = reader.read_bits(4)? as u8;
+
+    if ext.sps_range_extension_flag {
+        ext.range = Some(SpsRangeExtension {
+            transform_skip_rotation_enabled_flag: reader.read_bit()?,
+            transform_skip_context_enabled_flag: reader.read_bit()?,
+            implicit_rdpcm_enabled_flag: reader.read_bit()?,
+            explicit_rdpcm_enabled_flag: reader.read_bit()?,
+            extended_precision_processing_flag: reader.read_bit()?,
+            intra_smoothing_disabled_flag: reader.read_bit()?,
+            high_precision_offsets_enabled_flag: reader.read_bit()?,
+            persistent_rice_adaptation_enabled_flag: reader.read_bit()?,
+            cabac_bypass_alignment_enabled_flag: reader.read_bit()?,
+        });
+    }
+    if ext.sps_multilayer_extension_flag {
+        ext.inter_view_mv_vert_constraint_flag = Some(reader.read_bit()?);
+    }
+    if ext.sps_3d_extension_flag {
+        ext.three_d = Some(parse_sps_3d_extension(reader)?);
+    }
+    if ext.sps_scc_extension_flag {
+        ext.scc = Some(parse_sps_scc_extension(
+            reader,
+            monochrome,
+            bit_depth_luma,
+            bit_depth_chroma,
+        )?);
+    }
+    Ok(ext)
+}
+
+/// sps_3d_extension() (I.7.3.2.2.5).
+fn parse_sps_3d_extension(reader: &mut BitReader) -> Result<Sps3dExtension> {
+    let mut e = Sps3dExtension::default();
+    // d = 0
+    e.iv_di_mc_enabled_flag[0] = reader.read_bit()?;
+    e.iv_mv_scal_enabled_flag[0] = reader.read_bit()?;
+    e.log2_ivmc_sub_pb_size_minus3 = reader.read_ue()?;
+    e.iv_res_pred_enabled_flag = reader.read_bit()?;
+    e.depth_ref_enabled_flag = reader.read_bit()?;
+    e.vsp_mc_enabled_flag = reader.read_bit()?;
+    e.dbbp_enabled_flag = reader.read_bit()?;
+    // d = 1
+    e.iv_di_mc_enabled_flag[1] = reader.read_bit()?;
+    e.iv_mv_scal_enabled_flag[1] = reader.read_bit()?;
+    e.tex_mc_enabled_flag = reader.read_bit()?;
+    e.log2_texmc_sub_pb_size_minus3 = reader.read_ue()?;
+    e.intra_contour_enabled_flag = reader.read_bit()?;
+    e.intra_dc_only_wedge_enabled_flag = reader.read_bit()?;
+    e.cqt_cu_part_pred_enabled_flag = reader.read_bit()?;
+    e.inter_dc_only_enabled_flag = reader.read_bit()?;
+    e.skip_intra_enabled_flag = reader.read_bit()?;
+    Ok(e)
+}
+
+/// palette_max_size: 0..=64; PaletteMaxPredictorSize = palette_max_size +
+/// delta_palette_max_predictor_size: at most 128 (7.4.3.3.8).
+const MAX_PALETTE_SIZE: u32 = 64;
+const MAX_PALETTE_PREDICTOR_SIZE: u32 = 128;
+
+/// sps_scc_extension() (7.3.2.2.3).
+fn parse_sps_scc_extension(
+    reader: &mut BitReader,
+    monochrome: bool,
+    bit_depth_luma: u8,
+    bit_depth_chroma: u8,
+) -> Result<SpsSccExtension> {
+    let mut e = SpsSccExtension {
+        sps_curr_pic_ref_enabled_flag: reader.read_bit()?,
+        palette_mode_enabled_flag: reader.read_bit()?,
+        ..SpsSccExtension::default()
+    };
+    if e.palette_mode_enabled_flag {
+        e.palette_max_size = read_ue_in(reader, "palette_max_size", MAX_PALETTE_SIZE)?;
+        e.delta_palette_max_predictor_size = read_ue_in(
+            reader,
+            "delta_palette_max_predictor_size",
+            MAX_PALETTE_PREDICTOR_SIZE - e.palette_max_size,
+        )?;
+        e.sps_palette_predictor_initializers_present_flag = reader.read_bit()?;
+        if e.sps_palette_predictor_initializers_present_flag {
+            let max_predictor_size = e.palette_max_size + e.delta_palette_max_predictor_size;
+            // 0..=PaletteMaxPredictorSize - 1, so a PaletteMaxPredictorSize of 0 allows none.
+            let minus1 = reader.read_ue()?;
+            if minus1 >= max_predictor_size {
+                return Err(HevcError::InvalidData(format!(
+                    "sps_num_palette_predictor_initializers_minus1 {} not below \
+                     PaletteMaxPredictorSize {}",
+                    minus1, max_predictor_size
+                )));
+            }
+            let num_comps = if monochrome { 1 } else { 3 };
+            for comp in 0..num_comps {
+                let bits = if comp == 0 {
+                    bit_depth_luma
+                } else {
+                    bit_depth_chroma
+                };
+                let mut values = Vec::with_capacity(minus1 as usize + 1);
+                for _ in 0..=minus1 {
+                    values.push(reader.read_bits(bits)?);
+                }
+                e.sps_palette_predictor_initializers.push(values);
+            }
+        }
+    }
+    e.motion_vector_resolution_control_idc = reader.read_bits(2)? as u8;
+    e.intra_boundary_filtering_disabled_flag = reader.read_bit()?;
+    Ok(e)
 }
 
 #[cfg(test)]
@@ -708,6 +1015,7 @@ mod tests {
             strong_intra_smoothing_enabled_flag: true,
             vui_parameters_present_flag: false,
             vui_parameters: None,
+            sps_extension: SpsExtension::default(),
         };
 
         assert_eq!(sps.bit_depth_luma(), 8);

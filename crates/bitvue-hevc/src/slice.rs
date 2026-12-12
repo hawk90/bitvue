@@ -323,6 +323,49 @@ pub fn parse_slice_segment_header(
     prev_independent: Option<&SliceHeader>,
 ) -> Result<SliceHeader> {
     let mut reader = BitReader::new(data);
+    parse_header_fields(&mut reader, sps_map, pps_map, nal_type, prev_independent)
+}
+
+/// Parse a slice segment header (7.3.6.1) and its byte_alignment() (7.3.2.12), and return it
+/// with the byte offset of slice_segment_data() in `data` (RBSP, NAL unit header removed): the
+/// point where CABAC parsing starts (9.3.2.5).
+///
+/// byte_alignment() must be alignment_bit_equal_to_one followed by zero bits; anything else
+/// means the header was not read as it was written.
+pub fn parse_slice_segment_header_with_data_offset(
+    data: &[u8],
+    sps_map: &HashMap<u8, Sps>,
+    pps_map: &HashMap<u8, Pps>,
+    nal_type: NalUnitType,
+    prev_independent: Option<&SliceHeader>,
+) -> Result<(SliceHeader, usize)> {
+    let mut reader = BitReader::new(data);
+    let header = parse_header_fields(&mut reader, sps_map, pps_map, nal_type, prev_independent)?;
+    if !reader.read_bit()? {
+        return Err(HevcError::InvalidData(format!(
+            "alignment_bit_equal_to_one is 0 at bit {}",
+            reader.position() - 1
+        )));
+    }
+    while !reader.is_byte_aligned() {
+        if reader.read_bit()? {
+            return Err(HevcError::InvalidData(format!(
+                "alignment_bit_equal_to_zero is 1 at bit {}",
+                reader.position() - 1
+            )));
+        }
+    }
+    Ok((header, (reader.position() / 8) as usize))
+}
+
+#[allow(clippy::field_reassign_with_default)]
+fn parse_header_fields(
+    reader: &mut BitReader,
+    sps_map: &HashMap<u8, Sps>,
+    pps_map: &HashMap<u8, Pps>,
+    nal_type: NalUnitType,
+    prev_independent: Option<&SliceHeader>,
+) -> Result<SliceHeader> {
     let mut header = SliceHeader::default();
 
     // first_slice_segment_in_pic_flag (1 bit)
@@ -340,7 +383,7 @@ pub fn parse_slice_segment_header(
 
     // slice_pic_parameter_set_id: 0..=63
     header.slice_pic_parameter_set_id =
-        read_ue_at_most(&mut reader, "slice_pic_parameter_set_id", 63)? as u8;
+        read_ue_at_most(reader, "slice_pic_parameter_set_id", 63)? as u8;
 
     // Get PPS and SPS
     let pps = pps_map
@@ -412,7 +455,7 @@ pub fn parse_slice_segment_header(
         }
 
         if !nal_type.is_idr() {
-            parse_ref_pic_set_fields(&mut reader, &mut header, sps)?;
+            parse_ref_pic_set_fields(reader, &mut header, sps)?;
         }
 
         // SAO flags
@@ -424,10 +467,10 @@ pub fn parse_slice_segment_header(
         }
 
         if header.slice_type.is_inter() {
-            parse_inter_fields(&mut reader, &mut header, sps, pps)?;
+            parse_inter_fields(reader, &mut header, sps, pps)?;
         }
 
-        parse_qp_and_filter_fields(&mut reader, &mut header, sps, pps)?;
+        parse_qp_and_filter_fields(reader, &mut header, sps, pps)?;
     }
 
     // Entry points for tiles or WPP

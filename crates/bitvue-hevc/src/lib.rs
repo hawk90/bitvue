@@ -26,8 +26,10 @@
 //! ```
 
 pub mod bitreader;
+pub mod ctu_scan;
 pub mod error;
 pub mod frames;
+pub mod hrd;
 pub mod nal;
 pub mod overlay_extraction;
 mod poc;
@@ -45,6 +47,7 @@ pub use frames::{
     extract_annex_b_frames, extract_frame_at_index, hevc_frame_to_unit_node,
     hevc_frames_to_unit_nodes, HevcFrame, HevcFrameType,
 };
+pub use hrd::{CpbSpec, HrdParameters, SubLayerHrd};
 pub use nal::{
     find_nal_units, parse_nal_header, parse_nal_units, NalUnit, NalUnitHeader, NalUnitType,
 };
@@ -56,7 +59,10 @@ pub use pps::{parse_pps, Pps};
 pub use scaling_list::ScalingListData;
 use serde::{Deserialize, Serialize};
 pub use slice::{SliceHeader, SliceType};
-pub use sps::{parse_sps, ProfileTierLevel, Sps};
+pub use sps::{
+    parse_sps, BitstreamRestriction, ProfileTierLevel, Sps, Sps3dExtension, SpsExtension,
+    SpsRangeExtension, SpsSccExtension, VuiParameters,
+};
 pub use st_ref_pic_set::ShortTermRefPicSet;
 use std::collections::HashMap;
 

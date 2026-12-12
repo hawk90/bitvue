@@ -75,6 +75,7 @@ fn create_minimal_sps() -> Sps {
         strong_intra_smoothing_enabled_flag: false,
         vui_parameters_present_flag: false,
         vui_parameters: None,
+        sps_extension: Default::default(),
     }
 }
 
@@ -329,6 +330,7 @@ fn test_sps_vui_parameters_flag() {
     let sps = Sps {
         vui_parameters_present_flag: true,
         vui_parameters: None,
+        sps_extension: Default::default(),
         ..create_minimal_sps()
     };
 

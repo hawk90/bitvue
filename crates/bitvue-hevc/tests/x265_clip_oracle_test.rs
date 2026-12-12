@@ -6,7 +6,8 @@
 //! Clip commands and SHA-256: `test_data/README.md`.
 
 use bitvue_hevc::{
-    extract_annex_b_frames, parse_hevc, HevcStream, ShortTermRefPicSet, SliceType, Sps,
+    extract_annex_b_frames, parse_hevc, BitstreamRestriction, HevcStream, ShortTermRefPicSet,
+    SliceType, Sps, SpsRangeExtension, SpsSccExtension,
 };
 
 fn clip(name: &str) -> Vec<u8> {
@@ -676,6 +677,164 @@ fn no_rasl_output_flag_follows_8_1_3() {
 #[test]
 fn later_slice_segments_carry_the_picture_s_no_rasl_output_flag() {
     assert_eq!(no_rasl(&clip("hevc_x265_slices_64x64.hevc")), [0, 1]);
+}
+
+// ---------------------------------------------------------------------------
+// #924: vui_parameters() to the end, hrd_parameters(), sps_extension()
+// ---------------------------------------------------------------------------
+
+/// x265 `--hrd` with two temporal sub-layers and every VUI part x265 writes, plus FFmpeg's
+/// `hevc_metadata` setting vui_poc_proportional_to_timing_flag. Values: FFmpeg trace_headers.
+#[test]
+fn hrd_vui_clip_matches_ffmpeg() {
+    let s = stream("hevc_x265_hrd_vui_64x64.hevc");
+    let sps = only_sps(&s);
+    assert_eq!(sps.sps_max_sub_layers_minus1, 1);
+    let v = sps.vui_parameters.as_ref().expect("vui");
+    assert_eq!(v.aspect_ratio_idc, Some(1));
+    assert_eq!(v.overscan_appropriate_flag, Some(false));
+    assert_eq!(
+        (v.video_format, v.video_full_range_flag),
+        (Some(5), Some(true))
+    );
+    assert_eq!(
+        (
+            v.colour_primaries,
+            v.transfer_characteristics,
+            v.matrix_coeffs
+        ),
+        (Some(1), Some(1), Some(1))
+    );
+    assert_eq!(
+        (
+            v.chroma_sample_loc_type_top_field,
+            v.chroma_sample_loc_type_bottom_field
+        ),
+        (Some(1), Some(1))
+    );
+    assert!(!v.neutral_chroma_indication_flag && !v.field_seq_flag);
+    assert!(!v.frame_field_info_present_flag);
+    assert!(v.default_display_window_flag);
+    assert_eq!(
+        [
+            v.def_disp_win_left_offset,
+            v.def_disp_win_right_offset,
+            v.def_disp_win_top_offset,
+            v.def_disp_win_bottom_offset
+        ],
+        [2, 6, 4, 8]
+    );
+    // hevc_metadata tick_rate=30000/1000 writes the reduced fraction
+    assert_eq!((v.num_units_in_tick, v.time_scale), (Some(1), Some(30)));
+    assert!(v.poc_proportional_to_timing_flag);
+    assert_eq!(v.num_ticks_poc_diff_one_minus1, Some(1));
+    assert!(v.hrd_parameters_present_flag);
+    let hrd = v.hrd_parameters.as_ref().expect("hrd_parameters");
+    assert!(hrd.nal_hrd_parameters_present_flag);
+    assert!(!hrd.vcl_hrd_parameters_present_flag);
+    assert!(!hrd.sub_pic_hrd_params_present_flag);
+    assert_eq!((hrd.bit_rate_scale, hrd.cpb_size_scale), (1, 1));
+    assert_eq!(
+        (
+            hrd.initial_cpb_removal_delay_length_minus1,
+            hrd.au_cpb_removal_delay_length_minus1,
+            hrd.dpb_output_delay_length_minus1
+        ),
+        (18, 11, 6)
+    );
+    assert_eq!(hrd.sub_layers.len(), 2);
+    for sub in &hrd.sub_layers {
+        assert!(sub.fixed_pic_rate_general_flag && sub.fixed_pic_rate_within_cvs_flag);
+        assert_eq!(sub.elemental_duration_in_tc_minus1, Some(0));
+        assert!(!sub.low_delay_hrd_flag);
+        assert_eq!(sub.cpb_cnt_minus1, 0);
+        assert_eq!(sub.nal.len(), 1);
+        assert!(sub.vcl.is_empty());
+        let cpb = sub.nal[0];
+        assert_eq!(
+            (cpb.bit_rate_value_minus1, cpb.cpb_size_value_minus1),
+            (3124, 15624)
+        );
+        assert_eq!(
+            (cpb.cpb_size_du_value_minus1, cpb.bit_rate_du_value_minus1),
+            (None, None)
+        );
+        assert!(!cpb.cbr_flag);
+    }
+    assert!(!v.bitstream_restriction_flag);
+    assert!(v.bitstream_restriction.is_none());
+    assert!(!sps.sps_extension.sps_extension_present_flag);
+    assert_eq!(s.frame_rate(), Some(30.0));
+    assert_eq!(s.slices.len(), 3);
+}
+
+/// The same clip with every SPS tail replaced by `scripts/hevc_sps_vui_tail.py`:
+/// bitstream_restriction() and the range, multilayer and SCC extensions, then
+/// sps_extension_4bits 0b1010 with three extension data bits. Values: FFmpeg trace_headers.
+#[test]
+fn sps_extension_clip_matches_ffmpeg() {
+    let s = stream("hevc_x265_sps_ext_64x64.hevc");
+    let sps = only_sps(&s);
+    let v = sps.vui_parameters.as_ref().expect("vui");
+    // the VUI before the rewritten tail is untouched
+    assert_eq!(v.num_ticks_poc_diff_one_minus1, Some(1));
+    assert_eq!(v.hrd_parameters.as_ref().unwrap().sub_layers.len(), 2);
+    assert_eq!(
+        v.bitstream_restriction,
+        Some(BitstreamRestriction {
+            tiles_fixed_structure_flag: false,
+            motion_vectors_over_pic_boundaries_flag: true,
+            restricted_ref_pic_lists_flag: true,
+            min_spatial_segmentation_idc: 5,
+            max_bytes_per_pic_denom: 2,
+            max_bits_per_min_cu_denom: 1,
+            log2_max_mv_length_horizontal: 15,
+            log2_max_mv_length_vertical: 7,
+        })
+    );
+    let ext = &sps.sps_extension;
+    assert!(ext.sps_extension_present_flag);
+    assert!(ext.sps_range_extension_flag && ext.sps_multilayer_extension_flag);
+    assert!(!ext.sps_3d_extension_flag && ext.sps_scc_extension_flag);
+    assert_eq!(ext.sps_extension_4bits, 0b1010);
+    assert_eq!(
+        ext.range,
+        Some(SpsRangeExtension {
+            transform_skip_rotation_enabled_flag: true,
+            transform_skip_context_enabled_flag: false,
+            implicit_rdpcm_enabled_flag: true,
+            explicit_rdpcm_enabled_flag: false,
+            extended_precision_processing_flag: false,
+            intra_smoothing_disabled_flag: true,
+            high_precision_offsets_enabled_flag: true,
+            persistent_rice_adaptation_enabled_flag: false,
+            cabac_bypass_alignment_enabled_flag: true,
+        })
+    );
+    assert_eq!(ext.inter_view_mv_vert_constraint_flag, Some(true));
+    assert!(ext.three_d.is_none());
+    assert_eq!(
+        ext.scc,
+        Some(SpsSccExtension {
+            sps_curr_pic_ref_enabled_flag: true,
+            palette_mode_enabled_flag: true,
+            palette_max_size: 4,
+            delta_palette_max_predictor_size: 3,
+            sps_palette_predictor_initializers_present_flag: true,
+            sps_palette_predictor_initializers: vec![vec![16, 200], vec![128, 64], vec![128, 255]],
+            motion_vector_resolution_control_idc: 1,
+            intra_boundary_filtering_disabled_flag: true,
+        })
+    );
+    // motion_vector_resolution_control_idc 1 puts no use_integer_mv_flag in the slice headers:
+    // they parse as in the source clip
+    let src = stream("hevc_x265_hrd_vui_64x64.hevc");
+    assert_eq!(s.slices.len(), 3);
+    for (a, b) in s.slices.iter().zip(&src.slices) {
+        assert_eq!(a.poc, b.poc);
+        assert_eq!(a.header.slice_type, b.header.slice_type);
+        assert_eq!(a.header.slice_qp_delta, b.header.slice_qp_delta);
+    }
 }
 
 bitvue_test_alloc::install!();

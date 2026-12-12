@@ -34,6 +34,7 @@ pub mod error;
 pub mod frames;
 pub mod nal;
 pub mod overlay_extraction;
+pub mod poc;
 pub mod pps;
 pub mod sei;
 pub mod slice;
@@ -82,7 +83,10 @@ pub struct ParsedSlice {
     pub nal_index: usize,
     /// Parsed slice header.
     pub header: SliceHeader,
-    /// POC (Picture Order Count).
+    /// PicOrderCnt of the picture (frame or field) the slice belongs to (H.264 8.2.1). For a
+    /// picture with memory_management_control_operation 5 this is the value after the reset,
+    /// 0, which output order uses; the counts the picture is decoded with are in
+    /// [`poc::derive`].
     pub poc: i32,
     /// Frame number.
     pub frame_num: u32,
@@ -189,11 +193,10 @@ pub fn parse_avc(data: &[u8]) -> Result<AvcStream> {
     let mut slices = Vec::new();
     let mut sei_messages = Vec::new();
 
-    // POC calculation state
-    let mut prev_poc_msb: i32 = 0;
-    let mut prev_poc_lsb: i32 = 0;
-    let mut prev_frame_num: u32 = 0;
-    let mut prev_frame_num_offset: i32 = 0;
+    // POC state (8.2.1) and the picture the last slice belonged to: its first slice header,
+    // IdrPicFlag, nal_ref_idc and POC.
+    let mut poc_state = poc::PocState::default();
+    let mut current_picture: Option<CurrentPicture> = None;
 
     for (nal_index, nal) in nal_units.iter().enumerate() {
         match nal.header.nal_unit_type {
@@ -221,24 +224,19 @@ pub fn parse_avc(data: &[u8]) -> Result<AvcStream> {
                     nal.header.nal_unit_type,
                     nal.header.nal_ref_idc,
                 ) {
-                    // Calculate POC
+                    let is_idr = nal.header.nal_unit_type == NalUnitType::IdrSlice;
+                    let ref_idc = nal.header.nal_ref_idc;
                     let sps = pps_map
                         .get(&header.pic_parameter_set_id)
                         .and_then(|pps| sps_map.get(&pps.seq_parameter_set_id));
-
-                    let poc = if let Some(sps) = sps {
-                        calculate_poc(
-                            sps,
-                            &header,
-                            nal.header.nal_unit_type == NalUnitType::IdrSlice,
-                            &mut prev_poc_msb,
-                            &mut prev_poc_lsb,
-                            &mut prev_frame_num,
-                            &mut prev_frame_num_offset,
-                        )
-                    } else {
-                        0
-                    };
+                    let poc = slice_poc(
+                        sps,
+                        &header,
+                        is_idr,
+                        ref_idc,
+                        &mut poc_state,
+                        &mut current_picture,
+                    );
 
                     slices.push(ParsedSlice {
                         nal_index,
@@ -261,83 +259,69 @@ pub fn parse_avc(data: &[u8]) -> Result<AvcStream> {
     })
 }
 
-/// Calculate Picture Order Count for H.264.
-fn calculate_poc(
-    sps: &Sps,
+/// The picture the last slice belonged to, for [`slice_poc`].
+struct CurrentPicture {
+    /// Its first slice header, IdrPicFlag and nal_ref_idc.
+    first: (SliceHeader, bool, u8),
+    poc: i32,
+    /// Colour planes (bit colour_plane_id) that already had a slice with first_mb_in_slice 0.
+    planes_at_mb0: u8,
+}
+
+/// POC of a slice: derived (8.2.1) on the first slice of a picture, the same value for the
+/// other slices of it. Redundant slices (redundant_pic_cnt > 0) take the POC of the primary
+/// picture and leave the state alone.
+///
+/// A slice starts a new picture when 7.4.1.2.4 says so, or when it starts at macroblock 0 of a
+/// colour plane that already had one: the two pictures around an mmco 5 can share every field
+/// 7.4.1.2.4 compares (frame_num 1 before and after, POC type 2).
+fn slice_poc(
+    sps: Option<&Sps>,
     header: &SliceHeader,
     is_idr: bool,
-    prev_poc_msb: &mut i32,
-    prev_poc_lsb: &mut i32,
-    prev_frame_num: &mut u32,
-    prev_frame_num_offset: &mut i32,
+    ref_idc: u8,
+    state: &mut poc::PocState,
+    current: &mut Option<CurrentPicture>,
 ) -> i32 {
-    match sps.pic_order_cnt_type {
-        0 => {
-            // POC type 0
-            if is_idr {
-                *prev_poc_msb = 0;
-                *prev_poc_lsb = 0;
-                return 0;
+    let Some(sps) = sps else {
+        return 0;
+    };
+    let plane = 1u8 << (header.colour_plane_id & 3);
+    if let Some(cur) = current.as_mut() {
+        if header.redundant_pic_cnt > 0 {
+            return cur.poc;
+        }
+        let (first, first_idr, first_ref) = &cur.first;
+        let repeated_mb0 = header.first_mb_in_slice == 0 && cur.planes_at_mb0 & plane != 0;
+        if !repeated_mb0
+            && !poc::first_slice_of_new_picture(
+                sps,
+                (first, *first_idr, *first_ref),
+                (header, is_idr, ref_idc),
+            )
+        {
+            if header.first_mb_in_slice == 0 {
+                cur.planes_at_mb0 |= plane;
             }
-
-            let max_poc_lsb = 1i32 << (sps.log2_max_pic_order_cnt_lsb_minus4 + 4);
-            let poc_lsb = header.pic_order_cnt_lsb as i32;
-
-            let poc_msb =
-                if poc_lsb < *prev_poc_lsb && (*prev_poc_lsb - poc_lsb) >= (max_poc_lsb / 2) {
-                    *prev_poc_msb + max_poc_lsb
-                } else if poc_lsb > *prev_poc_lsb && (poc_lsb - *prev_poc_lsb) > (max_poc_lsb / 2) {
-                    *prev_poc_msb - max_poc_lsb
-                } else {
-                    *prev_poc_msb
-                };
-
-            *prev_poc_msb = poc_msb;
-            *prev_poc_lsb = poc_lsb;
-
-            poc_msb + poc_lsb
+            return cur.poc;
         }
-        1 => {
-            // POC type 1 - frame_num based
-            let max_frame_num = 1u32 << (sps.log2_max_frame_num_minus4 + 4);
-
-            let frame_num_offset = if is_idr {
-                0
-            } else if *prev_frame_num > header.frame_num {
-                *prev_frame_num_offset + max_frame_num as i32
-            } else {
-                *prev_frame_num_offset
-            };
-
-            *prev_frame_num = header.frame_num;
-            *prev_frame_num_offset = frame_num_offset;
-
-            // Simplified POC type 1 calculation
-            (frame_num_offset + header.frame_num as i32) * 2 + header.delta_pic_order_cnt[0]
-        }
-        2 => {
-            // POC type 2 - display order equals decode order
-            let max_frame_num = 1u32 << (sps.log2_max_frame_num_minus4 + 4);
-
-            let frame_num_offset = if is_idr {
-                0
-            } else if *prev_frame_num > header.frame_num {
-                *prev_frame_num_offset + max_frame_num as i32
-            } else {
-                *prev_frame_num_offset
-            };
-
-            *prev_frame_num = header.frame_num;
-            *prev_frame_num_offset = frame_num_offset;
-
-            if is_idr {
-                0
-            } else {
-                (frame_num_offset + header.frame_num as i32) * 2
-            }
-        }
-        _ => 0,
     }
+    let input = poc::PocInput::new(header, is_idr, ref_idc);
+    let mut cnt = poc::derive(sps, &input, state);
+    if input.mmco5 {
+        cnt = poc::after_mmco5(cnt);
+    }
+    let value = poc::to_i32(cnt.value());
+    *current = Some(CurrentPicture {
+        first: (header.clone(), is_idr, ref_idc),
+        poc: value,
+        planes_at_mb0: if header.first_mb_in_slice == 0 {
+            plane
+        } else {
+            0
+        },
+    });
+    value
 }
 
 /// Quick parse to extract basic stream info without full parsing.
@@ -405,33 +389,6 @@ pub struct AvcQuickInfo {
     pub profile: Option<u8>,
     /// Level IDC.
     pub level: Option<u8>,
-}
-
-// Test-only exports for coverage testing
-#[cfg(test)]
-pub mod test_exports {
-    use super::*;
-
-    // Export calculate_poc for testing (0% coverage)
-    pub fn test_calculate_poc(
-        sps: &Sps,
-        header: &SliceHeader,
-        is_idr: bool,
-        prev_poc_msb: &mut i32,
-        prev_poc_lsb: &mut i32,
-        prev_frame_num: &mut u32,
-        prev_frame_num_offset: &mut i32,
-    ) -> i32 {
-        calculate_poc(
-            sps,
-            header,
-            is_idr,
-            prev_poc_msb,
-            prev_poc_lsb,
-            prev_frame_num,
-            prev_frame_num_offset,
-        )
-    }
 }
 
 #[cfg(test)]
