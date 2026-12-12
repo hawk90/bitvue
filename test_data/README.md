@@ -63,6 +63,7 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `av1_aomenc_delta_lf.ivf` | aomenc, 192x128, 6 frames of `testsrc2`, `--deltaq-mode=1 --delta-lf-mode=1`: the key frame signals `delta_lf_present` (`delta_lf_res = 1`, not multi) and is `Verified`; 67 of its 93 blocks carry a non-zero `DeltaLF` (`tests/tool_fixtures.rs`, #591) | commands below |
 | `av1_aomenc_decoder_model_underflow.ivf` | `av1_aomenc_decoder_model.ivf` with `decoder_buffer_delay` and `encoder_buffer_delay` cut from 45000 to 600 (6.7 ms) in the sequence header: the key frame (14 240 bits, 9.5 ms at the level's 1.5 Mbit/s) is not complete at its removal time, so the decoder model reports a smoothing buffer underflow at frame 0 (spec E.6.4, #587). Same slice data, dav1d decodes 3/3 | commands below |
 | `av1_aomenc_timing_constant.ivf` | aomenc, 128x128, 12 frames of `testsrc2`, CBR, `--timing-info=constant`: `timing_info` with an equal picture interval and no `decoder_model_info`, the stream the decoder model's resource availability mode runs on (spec E.3.1, #587) | commands below |
+| `hevc_x265_radl_64x32.hevc` | x265 4.3, 64x32, 7 frames of `testsrc2`, `--radl 2`: the second IDR (`IDR_W_RADL`) is followed by two RADL pictures with POC -1 and -2, the only clip with a negative POC (#840; CLI `decode/extract.rs`, `decode_golden.rs`) | commands below |
 | `av1_test.ivf` | AV1, 320x240, 25 fps, 250 frames | command not recorded |
 | `avc_test.h264`, `hevc_test.hevc`, `vp9_test.ivf` | 320x240 | x264 / x265 / libvpx; content and command not recorded |
 
@@ -186,6 +187,14 @@ with open('doc.y4m', 'wb') as f:
         f.write(bytes([128]) * (W * H // 2))
 PY
 aomenc doc.y4m --ivf -o av1_aomenc_intrabc_glyphs.ivf --limit=2 --cpu-used=2 --tune-content=screen --enable-intrabc=1 --end-usage=q --cq-level=20 --lag-in-frames=0 --kf-max-dist=0
+```
+
+`hevc_x265_radl_64x32.hevc` (FFmpeg 9.1, x265 4.3; `--no-info` drops x265's settings SEI):
+
+```bash
+ffmpeg -y -f lavfi -i "testsrc2=s=64x32:r=30:d=0.3" -pix_fmt yuv420p -f rawvideo src.yuv
+x265 --input src.yuv --input-res 64x32 --fps 30 --output hevc_x265_radl_64x32.hevc --preset ultrafast \
+  --bframes 2 --radl 2 --keyint 4 --min-keyint 4 --no-open-gop --no-info --frames 7
 ```
 
 The dav1d digests in `oracle_test.rs` come from a dav1d build whose `ctx_norm` in `src/msac.c` prints

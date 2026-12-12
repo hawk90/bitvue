@@ -273,6 +273,36 @@ fn film_grain_dumps_follow_the_layout() {
     }
 }
 
+/// The PTS column of `bitvue decode <clip> --hevc <extra>`, row by row.
+fn pts_column(extra: &[&str]) -> Vec<String> {
+    let o = Command::new(env!("CARGO_BIN_EXE_bitvue"))
+        .current_dir(workspace_root())
+        .args(["decode", "test_data/hevc_x265_radl_64x32.hevc", "--hevc"])
+        .args(extra)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+    String::from_utf8(o.stdout)
+        .unwrap()
+        .lines()
+        .skip_while(|l| !l.starts_with("---"))
+        .skip(1)
+        .take_while(|l| !l.is_empty())
+        .map(|l| l.split_whitespace().nth(3).unwrap().to_string())
+        .collect()
+}
+
+/// RADL pictures print their negative POC, not 2^64 - n, and `--display-order` sorts them
+/// before POC 0 instead of last (#840).
+#[test]
+fn a_negative_poc_prints_and_sorts_as_negative() {
+    assert_eq!(pts_column(&[]), ["0", "1", "0", "-1", "-2", "1", "2"]);
+    assert_eq!(
+        pts_column(&["--display-order"]),
+        ["-2", "-1", "0", "0", "1", "1", "2"]
+    );
+}
+
 /// `--frames N` with `-o` must write exactly N frames (320x240 4:2:0 = 115_200 bytes each).
 #[test]
 fn yuv_dump_honours_frames_limit() {

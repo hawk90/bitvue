@@ -103,7 +103,7 @@ pub fn run(cfg: DecodeConfig) -> Result<()> {
     // the frame table and statistics reflect presentation order rather than
     // the bitstream decode order (relevant for B-frame reordering in HEVC/AVC).
     if cfg.display_order {
-        records.sort_by_key(|r| r.pts.unwrap_or(r.index as u64));
+        records.sort_by_key(|r| r.pts.unwrap_or(r.index as i64));
         // Re-assign sequential indices to reflect the new order.
         for (new_idx, r) in records.iter_mut().enumerate() {
             r.index = new_idx;
