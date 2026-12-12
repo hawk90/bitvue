@@ -666,38 +666,40 @@ fn header_summary(clip: &[u8]) -> HeaderSummary {
 /// always `Key` (#943): with each such header's `frame_type: Inter` (all 13 of them) written back
 /// as `frame_type: Key` the old digests came out again, and the key-frame counts dropped by those
 /// headers.
+/// Once more when `CdefInfo` gained `strengths`, every coded strength set (#983): with
+/// `, strengths: [...]` cut out the old numbers came out again.
 #[test]
 fn every_frame_header_of_every_clip_is_unchanged() {
     const CLIPS: [(&str, &[u8], HeaderSummary); 6] = [
         (
             "av1_test",
             include_bytes!("../../../../test_data/av1_test.ivf"),
-            (274, 1, 0, 13729892084073215165),
+            (274, 1, 0, 3325901013246754411),
         ),
         (
             "aomenc_testsrc2",
             include_bytes!("../../../../test_data/av1_aomenc_testsrc2.ivf"),
-            (16, 1, 3, 2359060105325866239),
+            (16, 1, 3, 16008340025186821333),
         ),
         (
             "aomenc_tilegroups",
             include_bytes!("../../../../test_data/av1_aomenc_tilegroups.ivf"),
-            (12, 1, 0, 14062836439780910280),
+            (12, 1, 0, 11352062700516765696),
         ),
         (
             "aomenc_tiles5",
             include_bytes!("../../../../test_data/av1_aomenc_tiles5.ivf"),
-            (12, 1, 0, 4839020674800752532),
+            (12, 1, 0, 6839429235652928774),
         ),
         (
             "rav1e_testsrc2",
             include_bytes!("../../../../test_data/av1_rav1e_testsrc2.ivf"),
-            (17, 1, 5, 12133514258429613131),
+            (17, 1, 5, 17485982527799286779),
         ),
         (
             "svtav1_testsrc2",
             include_bytes!("../../../../test_data/av1_svtav1_testsrc2.ivf"),
-            (17, 1, 5, 14690209636543617387),
+            (17, 1, 5, 6935768332992985709),
         ),
     ];
     let mismatches: Vec<String> = CLIPS
