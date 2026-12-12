@@ -56,8 +56,9 @@ export function autoDetect(path: string): {
 } {
   const name = path.split(/[\\/]/).pop() ?? "";
 
-  // Resolution: 1920x1080 or 1920_1080
-  const resMatch = name.match(/(\d{3,4})[x_](\d{3,4})/i);
+  // Resolution: 1920x1080 or 1920_1080, 3 to 5 digits each (the inputs go up to 16384). Digit
+  // boundaries on both sides, so "16384x8640" is not read as "6384x8640" (#896).
+  const resMatch = name.match(/(?<!\d)(\d{3,5})[x_](\d{3,5})(?!\d)/i);
   const width = resMatch ? parseInt(resMatch[1], 10) : 1920;
   const height = resMatch ? parseInt(resMatch[2], 10) : 1080;
 

@@ -40,10 +40,16 @@ export function VvcAdaptiveFilterRenderer({
 
   const { grid_w, grid_h, qp } = qpGrid;
 
-  // Compute average QP for threshold
+  // Compute average QP for threshold. -1 marks a missing block (as in QPMapRenderer): it is
+  // left out of the average and not drawn (#896).
   let sum = 0;
-  for (const v of qp) sum += v;
-  const avgQp = qp.length > 0 ? sum / qp.length : 32;
+  let count = 0;
+  for (const v of qp) {
+    if (v === -1) continue;
+    sum += v;
+    count++;
+  }
+  const avgQp = count > 0 ? sum / count : 32;
 
   const cellW = width / grid_w;
   const cellH = height / grid_h;
@@ -51,6 +57,7 @@ export function VvcAdaptiveFilterRenderer({
   for (let row = 0; row < grid_h; row++) {
     for (let col = 0; col < grid_w; col++) {
       const idx = row * grid_w + col;
+      if (qp[idx] === -1) continue;
       const blockQp = qp[idx] ?? avgQp;
       // Heuristic: blocks with QP below average benefit from ALF
       const alfApplied = blockQp <= avgQp;

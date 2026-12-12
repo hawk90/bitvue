@@ -203,6 +203,14 @@ export interface ResidualAnalysisWireResult {
  *  view over the same buffer -- structured-clone IPC doesn't guarantee `qp_bytes.byteOffset` is
  *  even, and an unaligned `Int16Array` view would throw. */
 function decodeQpBytes(bytes: Uint8Array): number[] {
+  // bitvue-sidecar writes `i16::to_le_bytes` per value (frame_analysis.rs's
+  // get_frame_analysis_command), so an odd length is a broken response, not a shorter grid (#896).
+  if (bytes.byteLength % 2 !== 0) {
+    throw new Error(
+      `get_frame_analysis: qp_bytes has ${bytes.byteLength} bytes, not a whole number of ` +
+        `little-endian i16 values (2 bytes each)`,
+    );
+  }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const qp: number[] = new Array(bytes.byteLength / 2);
   for (let i = 0; i < qp.length; i++) {

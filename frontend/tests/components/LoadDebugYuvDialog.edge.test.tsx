@@ -13,6 +13,28 @@ import {
 import { rawYuvFrameBytes } from "@/utils/yuv/planeDims";
 
 describe("autoDetect — fallbacks and token classes", () => {
+  it.each([
+    ["clip_16384x8640.yuv", 16384, 8640],
+    ["clip_10240_4320.yuv", 10240, 4320],
+    ["clip_7680x4320.yuv", 7680, 4320],
+  ])("%s -> %ix%i, 5-digit sizes not cut (#896)", (path, w, h) => {
+    expect(autoDetect(path)).toMatchObject({ width: w, height: h });
+  });
+
+  it.each([
+    ["a 6-digit run is not a size", "id_123456x1080.yuv"],
+    ["digits glued after the height are not a size", "clip_1920x1080000.yuv"],
+  ])("%s (#896)", (_n, path) => {
+    expect(autoDetect(path)).toMatchObject({ width: 1920, height: 1080 });
+  });
+
+  it("a size after a longer digit run is still found", () => {
+    expect(autoDetect("take123456_1280x720.yuv")).toMatchObject({
+      width: 1280,
+      height: 720,
+    });
+  });
+
   it("no hints at all: 1920x1080 I420 8-bit", () => {
     expect(autoDetect("/data/reference.yuv")).toEqual({
       width: 1920,

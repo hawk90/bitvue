@@ -117,6 +117,36 @@ describe("getFrameAnalysis — qp_bytes", () => {
   );
 });
 
+describe("getFrameAnalysis — malformed qp_bytes (#896)", () => {
+  // bitvue-sidecar's get_frame_analysis_command writes `i16::to_le_bytes` per value, so a
+  // well-formed qp_bytes always has an even length.
+  it.each([1, 3, 257])(
+    "an odd length (%i bytes) rejects with a clear error instead of a RangeError",
+    async (n) => {
+      installBridge({
+        getFrameAnalysis: vi
+          .fn()
+          .mockResolvedValue(wire([0], new Uint8Array(n))),
+      });
+      const err = await getFrameAnalysis(0).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect(err).not.toBeInstanceOf(RangeError);
+      expect((err as Error).message).toMatch(
+        new RegExp(`qp_bytes.*${n} bytes.*2 bytes`),
+      );
+    },
+  );
+
+  it("an odd length is not an error when there is no qp_grid to decode", async () => {
+    installBridge({
+      getFrameAnalysis: vi
+        .fn()
+        .mockResolvedValue(wire(null, new Uint8Array(3))),
+    });
+    expect((await getFrameAnalysis(0)).qp_grid).toBeUndefined();
+  });
+});
+
 describe("frame analysis calls — sidecar errors and a missing bridge", () => {
   const calls = [
     ["getFrameAnalysis", () => getFrameAnalysis(9999)],
