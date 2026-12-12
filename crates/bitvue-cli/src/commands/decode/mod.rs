@@ -103,11 +103,7 @@ pub fn run(cfg: DecodeConfig) -> Result<()> {
     // the frame table and statistics reflect presentation order rather than
     // the bitstream decode order (relevant for B-frame reordering in HEVC/AVC).
     if cfg.display_order {
-        records.sort_by_key(|r| r.pts.unwrap_or(r.index as i64));
-        // Re-assign sequential indices to reflect the new order.
-        for (new_idx, r) in records.iter_mut().enumerate() {
-            r.index = new_idx;
-        }
+        sort_display_order(&mut records);
     }
 
     // ── Parallel MD5 computation ────────────────────────────────────────────
@@ -226,6 +222,16 @@ pub(super) fn codec_name(c: Codec) -> &'static str {
         Codec::JpegXs => "JPEG XS",
         Codec::Vc3 => "VC-3/DNxHD",
         Codec::Unknown => "Unknown",
+    }
+}
+
+/// Presentation order: by (POC period, PTS/POC), since POC restarts at each IDR (#856); records
+/// without a PTS keep their index. The sort is stable, so the slices of one picture stay in
+/// decode order. Indices are renumbered to the new order.
+fn sort_display_order(records: &mut [extract::FrameRecord]) {
+    records.sort_by_key(|r| (r.poc_period, r.pts.unwrap_or(r.index as i64)));
+    for (new_idx, r) in records.iter_mut().enumerate() {
+        r.index = new_idx;
     }
 }
 

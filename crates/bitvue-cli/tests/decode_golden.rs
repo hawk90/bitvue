@@ -312,14 +312,14 @@ fn pts_column(extra: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// RADL pictures print their negative POC, not 2^64 - n, and `--display-order` sorts them
-/// before POC 0 instead of last (#840).
+/// RADL pictures print their negative POC, not 2^64 - n (#840), and `--display-order` puts them
+/// after the first GOP and before their own IDR, not ahead of every picture (#856).
 #[test]
 fn a_negative_poc_prints_and_sorts_as_negative() {
     assert_eq!(pts_column(&[]), ["0", "1", "0", "-1", "-2", "1", "2"]);
     assert_eq!(
         pts_column(&["--display-order"]),
-        ["-2", "-1", "0", "0", "1", "1", "2"]
+        ["0", "1", "-2", "-1", "0", "1", "2"]
     );
 }
 
