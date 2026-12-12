@@ -122,11 +122,94 @@ fn segmentation_palette_key_frame_blocks_take_their_segments_qindex() {
             (9, Some(26)),
         ]
     );
-    // The overlay grid (64x64 cells, #1008): each cell shows the first block that covers it,
-    // dav1d's (0, 0) in segment 7, (64, 0) in segment 5 and segment-0 blocks at (0, 64)/(64, 64).
+    // The overlay grid has a cell per 4x4 pixels (#1008; it was 64x64, one value per cell from
+    // its first block: 26, 18, 2, 2): every segment's qindex shows, in as many cells as its
+    // blocks cover.
     let grid = extract_qp_grid_from_parsed(key, 0, 15).unwrap();
-    assert_eq!(grid.qp, vec![26, 18, 2, 2]);
+    assert_eq!(
+        (grid.grid_w, grid.grid_h, grid.block_w, grid.block_h),
+        (32, 32, 4, 4)
+    );
     assert_eq!((grid.qp_min, grid.qp_max), (2, 26));
+    let mut per_qindex = std::collections::BTreeMap::new();
+    for &q in &grid.qp {
+        *per_qindex.entry(q).or_insert(0usize) += 1;
+    }
+    let mut want = std::collections::BTreeMap::new();
+    for cu in units(key) {
+        *want.entry(i16::from(qindex(key, cu))).or_insert(0usize) +=
+            (cu.width.min(128 - cu.x) / 4 * (cu.height.min(128 - cu.y) / 4)) as usize;
+    }
+    assert_eq!(per_qindex, want);
+    assert_eq!(
+        per_qindex.keys().copied().collect::<Vec<_>>(),
+        [2, 5, 9, 13, 15, 18, 22, 26]
+    );
+    // dav1d's (0, 0) 16x16 block is in segment 7 (26), its (64, 0) block in segment 5 (18).
+    assert_eq!(
+        (grid.get(0, 0), grid.get(3, 3), grid.get(16, 0)),
+        (Some(26), Some(26), Some(18))
+    );
+}
+
+/// Every cell of the QP grid (4x4 pixels, #1008) is the qindex of the one block that covers it,
+/// on every frame of every clip with segmentation or delta-Q (whose block qindex the tests
+/// above compare with dav1d), and the grid's min/max are the frame's block qindex range.
+#[test]
+fn every_qp_grid_cell_is_the_qindex_of_the_block_over_it() {
+    let clips: [&[u8]; 8] = [
+        SEGMENTATION_PALETTE,
+        DELTAQ_SEGMENTATION,
+        include_bytes!("../../../../test_data/av1_rav1e_testsrc2.ivf"),
+        include_bytes!("../../../../test_data/av1_aomenc_lossless_segq_all_zero.ivf"),
+        include_bytes!("../../../../test_data/av1_aomenc_lossless_segq_mixed.ivf"),
+        include_bytes!("../../../../test_data/av1_aomenc_delta_lf.ivf"),
+        include_bytes!("../../../../test_data/av1_libaom_activemap_cyclic_refresh.ivf"),
+        include_bytes!("../../../../test_data/av1_aomenc_194x72.ivf"),
+    ];
+    let mut checked = Vec::new();
+    for (clip, data) in clips.iter().enumerate() {
+        let frames = decode_clip_frames(data);
+        checked.push(frames.len());
+        for (index, frame) in frames.iter().enumerate() {
+            let at = format!("clip {clip} frame {index}");
+            let base = frame.frame_type.base_qp.unwrap();
+            let grid = extract_qp_grid_from_parsed(frame, index, i16::from(base)).unwrap();
+            let (w, h) = (frame.dimensions.width, frame.dimensions.height);
+            assert_eq!((grid.block_w, grid.block_h), (4, 4), "{at}");
+            assert_eq!(
+                (grid.grid_w, grid.grid_h),
+                (w.div_ceil(4), h.div_ceil(4)),
+                "{at}"
+            );
+            // Paint every block's qindex over its 4x4 units; no unit may be painted twice.
+            let mut want = vec![-1i16; grid.qp.len()];
+            for cu in units(frame) {
+                for y in (cu.y / 4)..((cu.y + cu.height).min(h).div_ceil(4)) {
+                    for x in (cu.x / 4)..((cu.x + cu.width).min(w).div_ceil(4)) {
+                        let cell = &mut want[(y * grid.grid_w + x) as usize];
+                        assert_eq!(*cell, -1, "{at}: ({x}, {y}) covered twice");
+                        *cell = i16::from(qindex(frame, cu));
+                    }
+                }
+            }
+            assert_eq!(grid.qp, want, "{at}");
+            let decoded = &frame.decoded.as_ref().unwrap().outcome;
+            if decoded.superblocks_decoded == decoded.superblocks_total {
+                assert!(
+                    !want.contains(&-1),
+                    "{at}: a fully decoded frame covers every cell"
+                );
+            }
+            let qs = units(frame).iter().map(|cu| i16::from(qindex(frame, cu)));
+            assert_eq!(
+                (grid.qp_min, grid.qp_max),
+                (qs.clone().min().unwrap(), qs.max().unwrap()),
+                "{at}"
+            );
+        }
+    }
+    assert_eq!(checked, [8, 7, 12, 9, 1, 7, 14, 11], "frames per clip");
 }
 
 /// rav1e: segmentation with ALT_Q on every frame (every block's qindex differs from

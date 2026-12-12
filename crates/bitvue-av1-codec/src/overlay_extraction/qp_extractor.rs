@@ -3,7 +3,7 @@
 //! Provides functions to extract QP heatmap data from AV1 bitstreams.
 
 use bitvue_engine::qp_heatmap::QPGrid;
-use bitvue_engine::BitvueError;
+use bitvue_engine::{limits::MAX_GRID_BLOCKS, BitvueError};
 
 use super::grid_spec::{decode_units_strict, map_cells, GridSpec};
 use super::parser::ParsedFrame;
@@ -57,11 +57,12 @@ fn extract_qp_grid_from_parsed_typed(
     _frame_index: usize,
     base_qp: Qp,
 ) -> Result<QPGrid, BitvueError> {
+    let cell = qp_cell_size(parsed.dimensions.width, parsed.dimensions.height);
     let spec = GridSpec::new(
         parsed.dimensions.width,
         parsed.dimensions.height,
-        OVERLAY_BLOCK_SIZE,
-        OVERLAY_BLOCK_SIZE,
+        cell,
+        cell,
     )?;
     // The frame's own base_q_idx; the caller's value only when the header was not parsed.
     let base_q_idx = parsed
@@ -75,6 +76,9 @@ fn extract_qp_grid_from_parsed_typed(
         coding_units.len()
     );
     // O(1) coding unit lookup per cell (a linear search was O(n^2): 510k comparisons for 1080p).
+    // Blocks start on the 4x4 grid and cover whole 4x4 units, so with 4x4 cells every cell is
+    // inside exactly one block; with larger cells (large frames) a cell shows the first block of
+    // it in decode order.
     let qp = map_cells(&spec, &coding_units, |cu| {
         cu.map_or(MISSING_QP, |cu| {
             i16::from(block_qindex(parsed, cu, base_q_idx))
@@ -88,6 +92,19 @@ fn extract_qp_grid_from_parsed_typed(
         qp,
         MISSING_QP,
     ))
+}
+
+/// The QP grid's cell size in pixels: one cell per 4x4 unit (the smallest AV1 block, so every
+/// block's own qindex shows, #1008), doubled until the grid fits in [`MAX_GRID_BLOCKS`] cells
+/// (4x4 up to 2048x2048 luma samples, so 1080p; 8x8 for 4K, 16x16 for 8K), and never larger than
+/// [`OVERLAY_BLOCK_SIZE`] (the cell size before #1008).
+pub(crate) fn qp_cell_size(width: u32, height: u32) -> u32 {
+    let cells = |size: u32| u64::from(width.div_ceil(size)) * u64::from(height.div_ceil(size));
+    let mut size = 4;
+    while size < OVERLAY_BLOCK_SIZE && cells(size) > MAX_GRID_BLOCKS as u64 {
+        size *= 2;
+    }
+    size
 }
 
 /// The quantizer index the block dequantizes with: `get_qindex(0, segment_id)` (spec 7.12.2, used
@@ -234,12 +251,64 @@ mod tests {
         let a = extract_qp_grid_from_parsed(key, 0, 15).unwrap();
         let b = extract_qp_grid_from_parsed(key, 0, 200).unwrap();
         assert_eq!(a.qp, b.qp);
-        assert_eq!(a.qp, vec![26, 18, 2, 2]);
-        // Without a parsed base_q_idx (same decoded blocks) the caller's 200 is the base.
+        assert_eq!((a.qp[0], a.qp_min, a.qp_max), (26, 2, 26));
+        // Without a parsed base_q_idx (same decoded blocks) the caller's 200 is the base: every
+        // cell moves by 185, none reaches the 255 clip.
         let mut unparsed = (**key).clone();
         unparsed.frame_type.base_qp = None;
         let c = extract_qp_grid_from_parsed(&unparsed, 0, 200).unwrap();
-        assert_eq!(c.qp, vec![211, 203, 187, 187]);
+        assert_eq!(c.qp, a.qp.iter().map(|q| q + 185).collect::<Vec<_>>());
+    }
+
+    // ---- qp_cell_size -------------------------------------------------------------------
+
+    fn cells(width: u32, height: u32, size: u32) -> u64 {
+        u64::from(width.div_ceil(size)) * u64::from(height.div_ceil(size))
+    }
+
+    #[test]
+    fn the_cell_is_4x4_while_the_grid_fits_and_doubles_at_the_limit() {
+        // Every clip size in test_data, 1080p, and the exact limits (262,144 cells).
+        for (w, h) in [
+            (1, 1),
+            (128, 128),
+            (192, 128),
+            (194, 72),
+            (1920, 1080),
+            (2048, 2048),
+        ] {
+            assert_eq!(qp_cell_size(w, h), 4, "{w}x{h}");
+        }
+        assert_eq!(qp_cell_size(2049, 2048), 8, "one 4x4 column over");
+        assert_eq!(qp_cell_size(2048, 2049), 8, "one 4x4 row over");
+        assert_eq!(qp_cell_size(3840, 2160), 8, "4K");
+        assert_eq!(qp_cell_size(4096, 4096), 8);
+        assert_eq!(qp_cell_size(4097, 4096), 16);
+        assert_eq!(qp_cell_size(7680, 4320), 16, "8K");
+        assert_eq!(qp_cell_size(16384, 16384), 32);
+        assert_eq!(qp_cell_size(32768, 32768), 64);
+        // Past what even 64x64 cells fit: the old cell size, never larger.
+        assert_eq!(qp_cell_size(65536, 65536), OVERLAY_BLOCK_SIZE);
+        assert_eq!(qp_cell_size(u32::MAX, u32::MAX), OVERLAY_BLOCK_SIZE);
+        // A long thin frame counts cells, not a side.
+        assert_eq!(qp_cell_size(1 << 20, 1), 4);
+        assert_eq!(qp_cell_size(1 << 21, 1), 8);
+        assert_eq!(qp_cell_size(0, 0), 4);
+    }
+
+    proptest::proptest! {
+        /// The cell is the smallest power of two from 4 to 64 whose grid fits.
+        #[test]
+        fn the_cell_is_the_smallest_that_fits(w in 0u32..70_000, h in 0u32..70_000) {
+            let size = qp_cell_size(w, h);
+            proptest::prop_assert!([4, 8, 16, 32, 64].contains(&size));
+            proptest::prop_assert!(
+                size == OVERLAY_BLOCK_SIZE || cells(w, h, size) <= MAX_GRID_BLOCKS as u64
+            );
+            if size > 4 {
+                proptest::prop_assert!(cells(w, h, size / 2) > MAX_GRID_BLOCKS as u64);
+            }
+        }
     }
 }
 
