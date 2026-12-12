@@ -15,6 +15,14 @@ import {
 } from "../../types/video";
 import "./CompareControls.css";
 
+/** Codicon glyph per sync mode. These used to be bare names (`unlink`, `link`, `link-2`, not all
+ *  of them codicons) put in the span as text, so the button read `unlink Sync: Off` (#978). */
+const SYNC_MODE_ICONS: Record<SyncMode, string> = {
+  [SyncMode.Off]: "codicon-debug-disconnect",
+  [SyncMode.Playhead]: "codicon-link",
+  [SyncMode.Full]: "codicon-lock",
+};
+
 interface CompareControlsProps {
   syncMode: SyncMode;
   manualOffset: number;
@@ -52,17 +60,6 @@ function CompareControls({
     }
   };
 
-  const getSyncModeIcon = (mode: SyncMode): string => {
-    switch (mode) {
-      case SyncMode.Off:
-        return "unlink";
-      case SyncMode.Playhead:
-        return "link";
-      case SyncMode.Full:
-        return "link-2";
-    }
-  };
-
   return (
     <div className="compare-controls">
       {/* Sync mode toggle */}
@@ -71,7 +68,10 @@ function CompareControls({
         onClick={handleSyncToggle}
         title={`Current: ${getSyncModeLabel(syncMode)}. Click to cycle.`}
       >
-        <span className="sync-icon">{getSyncModeIcon(syncMode)}</span>
+        <span
+          className={`sync-icon codicon ${SYNC_MODE_ICONS[syncMode]}`}
+          aria-hidden="true"
+        />
         <span className="sync-label">{getSyncModeLabel(syncMode)}</span>
       </button>
 
