@@ -307,6 +307,7 @@ dependencies = [
  "abseil",
  "bitvue-engine",
  "bitvue-test-alloc",
+ "proptest",
  "serde",
  "serde_json",
  "tempfile",

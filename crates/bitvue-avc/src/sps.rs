@@ -412,7 +412,7 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
         }
     }
 
-    let log2_max_frame_num_minus4 = reader.read_ue()? as u8;
+    let log2_max_frame_num_minus4 = read_log2_minus4(&mut reader, "log2_max_frame_num_minus4")?;
     let pic_order_cnt_type = reader.read_ue()? as u8;
 
     let mut log2_max_pic_order_cnt_lsb_minus4 = 0u8;
@@ -424,7 +424,8 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
 
     match pic_order_cnt_type {
         0 => {
-            log2_max_pic_order_cnt_lsb_minus4 = reader.read_ue()? as u8;
+            log2_max_pic_order_cnt_lsb_minus4 =
+                read_log2_minus4(&mut reader, "log2_max_pic_order_cnt_lsb_minus4")?;
         }
         1 => {
             delta_pic_order_always_zero_flag = reader.read_flag()?;
@@ -546,6 +547,22 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
         vui_parameters_present_flag,
         vui_parameters,
     })
+}
+
+/// Upper bound of `log2_max_frame_num_minus4` and `log2_max_pic_order_cnt_lsb_minus4` (7.4.2.1.1).
+/// Both become a `+ 4` bit length for slice-header reads and a `1 <<` shift in POC derivation.
+const MAX_LOG2_MINUS4: u32 = 12;
+
+/// Read a `log2_*_minus4` ue(v) and reject values outside 0..=12 instead of truncating to u8.
+fn read_log2_minus4(reader: &mut BitReader, name: &str) -> Result<u8> {
+    let value = reader.read_ue()?;
+    if value > MAX_LOG2_MINUS4 {
+        return Err(AvcError::InvalidSps(format!(
+            "{} {} exceeds maximum {}",
+            name, value, MAX_LOG2_MINUS4
+        )));
+    }
+    Ok(value as u8)
 }
 
 /// Skip a scaling list.
