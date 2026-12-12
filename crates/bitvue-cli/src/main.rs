@@ -89,7 +89,8 @@ enum Commands {
         #[arg(long)]
         dump: bool,
 
-        /// Output bit depth (8 or 10; default: same as input)
+        /// Output bit depth (8, 10 or 12; below the decoded depth truncates, never upshifts;
+        /// default: as decoded)
         #[arg(long)]
         dump_bitdepth: Option<u8>,
 

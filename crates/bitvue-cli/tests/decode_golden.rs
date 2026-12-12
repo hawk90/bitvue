@@ -151,6 +151,203 @@ fn an_odd_sized_yuv_dump_is_dav1d_s_output() {
     assert_eq!(fnv1a(&bytes, 0xcbf2_9ce4_8422_2325), 0xe4a0_4bfb_2e16_678f);
 }
 
+/// Runs `bitvue decode <clip> --av1 <extra> -o <tmp>/o.<ext>` and returns the written file.
+fn dump(clip: &str, extra: &[&str], ext: &str) -> Vec<u8> {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join(format!("o.{ext}"));
+    let o = Command::new(env!("CARGO_BIN_EXE_bitvue"))
+        .current_dir(workspace_root())
+        .args(["decode", clip, "--av1"])
+        .args(extra)
+        .arg("-o")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "decode {clip} {extra:?}: {o:?}");
+    std::fs::read(&out).unwrap()
+}
+
+/// The 33x17 clips of every chroma layout: (clip, extra args, dav1d's `.yuv` length and FNV-1a
+/// from test_data/README.md, dav1d's Y4M `C` tag).
+const ODD_CLIPS: [(&str, &[&str], usize, u64, &str); 5] = [
+    (
+        "test_data/av1_aomenc_33x17_420.ivf",
+        &[],
+        2601,
+        0xe4a0_4bfb_2e16_678f,
+        "420jpeg",
+    ),
+    (
+        "test_data/av1_aomenc_33x17_422.ivf",
+        &[],
+        3417,
+        0x87fd_a2e7_3949_7663,
+        "422",
+    ),
+    (
+        "test_data/av1_aomenc_33x17_444.ivf",
+        &[],
+        5049,
+        0x2920_548b_fafa_2781,
+        "444",
+    ),
+    // No --dump-bitdepth: 10-bit samples as decoded (#855).
+    (
+        "test_data/av1_aomenc_33x17_420_10bit.ivf",
+        &[],
+        5202,
+        0x36b2_60b7_942e_84e2,
+        "420p10",
+    ),
+    (
+        "test_data/av1_aomenc_33x17_mono.ivf",
+        &[],
+        1683,
+        0x2993_de5f_33c8_f08d,
+        "mono",
+    ),
+];
+
+/// Every chroma layout dumps the bytes of `dav1d -i <clip> -o out.yuv`: 4:2:2 and 4:4:4 used to
+/// be cut as 4:2:0 (2601 bytes) and monochrome panicked on the missing U plane (#814).
+#[test]
+fn every_chroma_layout_dumps_dav1d_s_yuv() {
+    for (clip, extra, len, hash, _) in ODD_CLIPS {
+        let bytes = dump(clip, extra, "yuv");
+        assert_eq!(bytes.len(), len, "{clip}");
+        assert_eq!(fnv1a(&bytes, 0xcbf2_9ce4_8422_2325), hash, "{clip}");
+    }
+}
+
+/// `--y4m` names the layout and bit depth the way dav1d's Y4M writer does, and each frame is the
+/// raw dump behind a `FRAME` line (#814: the tag was `C420mpeg2` for every stream).
+#[test]
+fn every_chroma_layout_writes_its_y4m_tag() {
+    for (clip, extra, len, hash, tag) in ODD_CLIPS {
+        let bytes = dump(clip, &[extra, &["--y4m"][..]].concat(), "y4m");
+        let header_end = bytes.iter().position(|&b| b == b'\n').unwrap();
+        let header = std::str::from_utf8(&bytes[..header_end]).unwrap();
+        assert_eq!(
+            header,
+            format!("YUV4MPEG2 W33 H17 F30:1 Ip A1:1 C{tag}"),
+            "{clip}"
+        );
+        let frame = len / 3;
+        let mut body = Vec::new();
+        let mut rest = &bytes[header_end + 1..];
+        for _ in 0..3 {
+            assert!(rest.starts_with(b"FRAME\n"), "{clip}");
+            body.extend_from_slice(&rest[6..6 + frame]);
+            rest = &rest[6 + frame..];
+        }
+        assert!(rest.is_empty(), "{clip}: {} trailing bytes", rest.len());
+        assert_eq!(fnv1a(&body, 0xcbf2_9ce4_8422_2325), hash, "{clip}");
+    }
+}
+
+/// The whole `--y4m` file, header included, is the bytes of `dav1d -i <clip> -o out.y4m`
+/// (dav1d 1.5.5; FNV-1a in test_data/README.md): `F` from the IVF header and `A` from the render
+/// size, which used to be fixed at `F30:1 A0:0` (#857). `av1_aomenc_33x17_render.ivf` codes a
+/// 66x17 render size on its 33x17 key frame, so its pixels are 2:1.
+#[test]
+fn a_y4m_dump_is_dav1d_s_y4m() {
+    for (clip, hash) in [
+        ("420", 0xa2f5_298a_701e_2da3u64),
+        ("422", 0x7462_6634_b369_36cb),
+        ("444", 0x6966_46f3_93f9_c0e9),
+        ("420_10bit", 0x5ccd_c099_aeda_4e91),
+        ("mono", 0x3e81_7be6_7b61_c21e),
+        ("render", 0x0169_e464_6e3e_c268),
+    ] {
+        let bytes = dump(
+            &format!("test_data/av1_aomenc_33x17_{clip}.ivf"),
+            &["--y4m"],
+            "y4m",
+        );
+        assert_eq!(fnv1a(&bytes, 0xcbf2_9ce4_8422_2325), hash, "{clip}");
+    }
+    let render = dump("test_data/av1_aomenc_33x17_render.ivf", &["--y4m"], "y4m");
+    assert!(render.starts_with(b"YUV4MPEG2 W33 H17 F30:1 Ip A2:1 C420jpeg\n"));
+}
+
+/// `--dump-bitdepth 8` on the 10-bit clip is the bytes of `aomdec --rawvideo --output-bit-depth=8`
+/// (aomdec 3.15.3, truncation `v >> 2`; README); it used to keep the high byte, 0..=3 (#855).
+#[test]
+fn a_10_bit_dump_at_8_bits_is_aomdec_s_output() {
+    let bytes = dump(
+        "test_data/av1_aomenc_33x17_420_10bit.ivf",
+        &["--dump-bitdepth", "8"],
+        "yuv",
+    );
+    assert_eq!(bytes.len(), 2601);
+    assert_eq!(fnv1a(&bytes, 0xcbf2_9ce4_8422_2325), 0x468b_b4fb_ea75_49f1);
+    let header = dump(
+        "test_data/av1_aomenc_33x17_420_10bit.ivf",
+        &["--dump-bitdepth", "8", "--y4m"],
+        "y4m",
+    );
+    assert!(header.starts_with(b"YUV4MPEG2 W33 H17 F30:1 Ip A1:1 C420jpeg\n"));
+}
+
+/// `--film-grain` writes its pre- and post-grain dumps through the same layout-aware writer:
+/// the monochrome clip (no grain) gives dav1d's Y-only bytes twice instead of panicking (#814).
+#[test]
+fn film_grain_dumps_follow_the_layout() {
+    let tmp = tempfile::tempdir().unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_bitvue"))
+        .current_dir(workspace_root())
+        .args([
+            "decode",
+            "test_data/av1_aomenc_33x17_mono.ivf",
+            "--av1",
+            "--film-grain",
+            "-o",
+        ])
+        .arg(tmp.path().join("m.yuv"))
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+    for name in ["m.pre_grain.yuv", "m.post_grain.yuv"] {
+        let bytes = std::fs::read(tmp.path().join(name)).unwrap();
+        assert_eq!(bytes.len(), 1683, "{name}");
+        assert_eq!(
+            fnv1a(&bytes, 0xcbf2_9ce4_8422_2325),
+            0x2993_de5f_33c8_f08d,
+            "{name}"
+        );
+    }
+}
+
+/// The PTS column of `bitvue decode <clip> --hevc <extra>`, row by row.
+fn pts_column(extra: &[&str]) -> Vec<String> {
+    let o = Command::new(env!("CARGO_BIN_EXE_bitvue"))
+        .current_dir(workspace_root())
+        .args(["decode", "test_data/hevc_x265_radl_64x32.hevc", "--hevc"])
+        .args(extra)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+    String::from_utf8(o.stdout)
+        .unwrap()
+        .lines()
+        .skip_while(|l| !l.starts_with("---"))
+        .skip(1)
+        .take_while(|l| !l.is_empty())
+        .map(|l| l.split_whitespace().nth(3).unwrap().to_string())
+        .collect()
+}
+
+/// RADL pictures print their negative POC, not 2^64 - n (#840), and `--display-order` puts them
+/// after the first GOP and before their own IDR, not ahead of every picture (#856).
+#[test]
+fn a_negative_poc_prints_and_sorts_as_negative() {
+    assert_eq!(pts_column(&[]), ["0", "1", "0", "-1", "-2", "1", "2"]);
+    assert_eq!(
+        pts_column(&["--display-order"]),
+        ["0", "1", "-2", "-1", "0", "1", "2"]
+    );
+}
+
 /// `--frames N` with `-o` must write exactly N frames (320x240 4:2:0 = 115_200 bytes each).
 #[test]
 fn yuv_dump_honours_frames_limit() {

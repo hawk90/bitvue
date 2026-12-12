@@ -12,7 +12,14 @@ pub(super) struct FrameRecord {
     pub(super) index: usize,
     pub(super) frame_type: String,
     pub(super) size: usize,
-    pub(super) pts: Option<u64>,
+    /// IVF packet timestamp (AV1, VP9) or picture order count (HEVC, AVC). Signed: POC is
+    /// negative for a leading picture shown before its IDR (#840), and IVF's 64-bit pts is a
+    /// signed field to libaom (`aom_codec_pts_t`) and FFmpeg.
+    pub(super) pts: Option<i64>,
+    /// Which POC period the record is in: POC restarts at every IDR (and HEVC BLA, AVC
+    /// `memory_management_control_operation` 5), so display order is (period, POC), not POC
+    /// alone (#856). 0 for codecs without POC.
+    pub(super) poc_period: u32,
     pub(super) offset: u64,
     pub(super) key_frame: bool,
     /// Raw compressed data — populated only when --md5 is requested.
@@ -88,7 +95,8 @@ fn extract_av1_frames(
             index: idx,
             frame_type,
             size: frame.size as usize,
-            pts: Some(frame.timestamp),
+            pts: Some(frame.timestamp as i64),
+            poc_period: 0,
             offset: frame_offset,
             key_frame: false, // filled from frame_type
             md5_hex: maybe_md5(&frame.data, want_md5),
@@ -132,6 +140,7 @@ fn extract_hevc_frames(
 
     let stream = parse_hevc(data).map_err(|e| anyhow::anyhow!("HEVC parse error: {}", e))?;
     let mut records = Vec::new();
+    let mut period = 0;
 
     // Use slice records to associate NAL offset/size/type
     for (idx, slice) in stream.slices.iter().enumerate() {
@@ -141,6 +150,12 @@ fn extract_hevc_frames(
 
         let nal = &stream.nal_units[slice.nal_index];
         let nal_type = nal.header.nal_unit_type;
+        // IDR and BLA pictures set PicOrderCntMsb to 0 (H.265 8.3.1); the picture's first slice
+        // segment opens the period, so its other segments stay in it.
+        if slice.header.first_slice_segment_in_pic_flag && (nal_type.is_idr() || nal_type.is_bla())
+        {
+            period += 1;
+        }
         let key_frame = nal_type.is_idr();
         let frame_type = if key_frame {
             "IDR".to_string()
@@ -158,7 +173,8 @@ fn extract_hevc_frames(
             index: idx,
             frame_type,
             size,
-            pts: Some(slice.poc as u64),
+            pts: Some(i64::from(slice.poc)),
+            poc_period: period,
             offset,
             key_frame,
             md5_hex: maybe_md5(frame_data, want_md5),
@@ -179,6 +195,7 @@ fn extract_avc_frames(
 
     let stream = parse_avc(data).map_err(|e| anyhow::anyhow!("AVC parse error: {}", e))?;
     let mut records = Vec::new();
+    let mut period = 0;
 
     for (idx, slice) in stream.slices.iter().enumerate() {
         if records.len() >= limit {
@@ -187,6 +204,18 @@ fn extract_avc_frames(
 
         let nal = &stream.nal_units[slice.nal_index];
         let is_idr = nal.header.nal_unit_type == NalUnitType::IdrSlice;
+        // An IDR picture, or one with memory_management_control_operation 5, restarts POC
+        // (H.264 8.2.1); the first slice (first_mb_in_slice 0) opens the period.
+        let resets_poc = is_idr
+            || slice
+                .header
+                .dec_ref_pic_marking
+                .mmco_operations
+                .iter()
+                .any(|&(op, _, _)| op == 5);
+        if resets_poc && slice.header.first_mb_in_slice == 0 {
+            period += 1;
+        }
         let frame_type = format!("{:?}", slice.header.slice_type);
         let offset = nal.offset;
         let size = nal.size;
@@ -197,7 +226,8 @@ fn extract_avc_frames(
             index: idx,
             frame_type,
             size,
-            pts: Some(slice.poc as u64),
+            pts: Some(i64::from(slice.poc)),
+            poc_period: period,
             offset: offset as u64,
             key_frame: is_idr,
             md5_hex: maybe_md5(frame_data, want_md5),
@@ -223,7 +253,7 @@ fn extract_vp9_frames(
 
     let _owned: Vec<u8>; // keep allocations alive
 
-    let payloads: Vec<(u64, u64, &[u8])> = if is_ivf {
+    let payloads: Vec<(i64, u64, &[u8])> = if is_ivf {
         // (pts, file_offset, vp9_payload)
         let (hdr, ivf_frames) =
             parse_ivf_frames(data).map_err(|e| anyhow::anyhow!("VP9 IVF parse error: {}", e))?;
@@ -234,7 +264,7 @@ fn extract_vp9_frames(
                 // IVF frame header = 12 bytes (4 size + 8 pts)
                 let payload_off = *off + 12;
                 let payload_end = (payload_off + f.data.len()).min(data.len());
-                let pts = f.timestamp;
+                let pts = f.timestamp as i64;
                 let file_off = payload_off as u64;
                 *off = payload_end;
                 Some((pts, file_off, &data[payload_off..payload_end]))
@@ -268,6 +298,7 @@ fn extract_vp9_frames(
             frame_type,
             size: payload.len(),
             pts: Some(*pts),
+            poc_period: 0,
             offset: *file_offset,
             key_frame,
             md5_hex: maybe_md5(payload, want_md5),
@@ -298,6 +329,7 @@ fn extract_avs3_frames(
             frame_type: frame.frame_type_str().to_string(),
             size: frame.size,
             pts: None,
+            poc_period: 0,
             offset: frame.offset as u64,
             key_frame: frame.is_key_frame(),
             md5_hex: maybe_md5(frame_data, want_md5),
@@ -326,6 +358,7 @@ fn extract_jpegxs_frames(
             frame_type: "JXS".to_string(),
             size: frame.size,
             pts: None,
+            poc_period: 0,
             offset: frame.offset as u64,
             key_frame: true, // JPEG XS is intra-only
             md5_hex: maybe_md5(frame_data, want_md5),
@@ -354,6 +387,7 @@ fn extract_vc3_frames_cli(
             frame_type: frame.frame_type_str().to_string(),
             size: frame.frame_size as usize,
             pts: None,
+            poc_period: 0,
             offset: frame.offset as u64,
             key_frame: true, // VC-3 frames are all intra
             md5_hex: maybe_md5(frame_data, want_md5),
@@ -361,4 +395,371 @@ fn extract_vc3_frames_cli(
     }
 
     Ok((records, result.parse_errors))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clip(name: &str) -> Vec<u8> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test_data");
+        std::fs::read(root.join(name)).unwrap()
+    }
+
+    fn pts(records: &[FrameRecord]) -> Vec<Option<i64>> {
+        records.iter().map(|r| r.pts).collect()
+    }
+
+    /// x265 `--radl 2`: the second IDR is followed in decode order by two RADL pictures shown
+    /// before it, POC -1 and -2. They used to wrap to 2^64 - 1 and 2^64 - 2 (#840).
+    #[test]
+    fn a_leading_picture_keeps_its_negative_poc() {
+        let (records, errors) =
+            extract_frames(Codec::Hevc, &clip("hevc_x265_radl_64x32.hevc"), 100, false).unwrap();
+        assert_eq!(errors, 0);
+        let types: Vec<_> = records.iter().map(|r| r.frame_type.as_str()).collect();
+        assert_eq!(
+            types,
+            ["IDR", "TrailR", "IDR", "RadlR", "RadlN", "TrailR", "TrailR"]
+        );
+        assert_eq!(pts(&records), [0, 1, 0, -1, -2, 1, 2].map(Some).to_vec());
+    }
+
+    /// MSB-first bit writer for hand-built H.264 headers.
+    #[derive(Default)]
+    struct Bits(Vec<bool>);
+
+    impl Bits {
+        fn u(&mut self, n: u32, v: u64) -> &mut Self {
+            self.0.extend((0..n).rev().map(|i| (v >> i) & 1 == 1));
+            self
+        }
+        fn ue(&mut self, v: u64) -> &mut Self {
+            let len = 64 - (v + 1).leading_zeros();
+            self.u(len - 1, 0).u(len, v + 1)
+        }
+        /// NAL header byte, payload, rbsp_trailing_bits, behind a 4-byte start code.
+        fn nal(&mut self, header: u8) -> Vec<u8> {
+            self.0.push(true);
+            while !self.0.len().is_multiple_of(8) {
+                self.0.push(false);
+            }
+            let mut out = vec![0, 0, 0, 1, header];
+            out.extend(
+                self.0
+                    .chunks(8)
+                    .map(|c| c.iter().fold(0u8, |b, &bit| b << 1 | u8::from(bit))),
+            );
+            out
+        }
+    }
+
+    /// One slice of a hand-built AVC stream: an IDR, or a P slice, optionally with
+    /// `memory_management_control_operation` 5; `first_mb` 0 starts a picture.
+    #[derive(Clone, Copy)]
+    enum Slice {
+        Idr {
+            first_mb: u64,
+            lsb: u64,
+        },
+        P {
+            first_mb: u64,
+            lsb: u64,
+            mmco5: bool,
+        },
+    }
+
+    use Slice::{Idr, P};
+
+    const fn p(lsb: u64) -> Slice {
+        P {
+            first_mb: 0,
+            lsb,
+            mmco5: false,
+        }
+    }
+
+    const IDR: Slice = Idr {
+        first_mb: 0,
+        lsb: 0,
+    };
+
+    /// A 32x16 (2x1 MB) baseline stream, POC type 0 with `MaxPicOrderCntLsb` = 16. After an IDR,
+    /// `pic_order_cnt_lsb` 15 is POC -1 (the lsb jumps back past half the range, so
+    /// `PicOrderCntMsb` = -16, H.264 8.2.1.1).
+    fn avc_stream(slices: &[Slice]) -> Vec<u8> {
+        let mut v = Bits::default();
+        // profile 66, constraints 0, level 30, sps_id 0, log2_max_frame_num 4, poc type 0,
+        // log2_max_poc_lsb 4, 1 ref frame, no gaps, 2x1 MB, frame_mbs_only, direct_8x8,
+        // no cropping, no VUI.
+        v.u(8, 66)
+            .u(8, 0)
+            .u(8, 30)
+            .ue(0)
+            .ue(0)
+            .ue(0)
+            .ue(0)
+            .ue(1)
+            .u(1, 0);
+        v.ue(1).ue(0).u(1, 1).u(1, 1).u(1, 0).u(1, 0);
+        let mut out = v.nal(0x67);
+        // pps 0 -> sps 0, CAVLC, everything else off or zero.
+        let mut pps = Bits::default();
+        pps.ue(0)
+            .ue(0)
+            .u(1, 0)
+            .u(1, 0)
+            .ue(0)
+            .ue(0)
+            .ue(0)
+            .u(1, 0)
+            .u(2, 0);
+        pps.ue(0).ue(0).ue(0).u(1, 0).u(1, 0).u(1, 0);
+        out.extend(pps.nal(0x68));
+        let mut frame_num = 0;
+        for &slice in slices {
+            let mut sh = Bits::default();
+            match slice {
+                Idr { first_mb, lsb } => {
+                    frame_num = 0;
+                    // I slice (7), pps 0, frame_num 0, idr_pic_id 0, lsb,
+                    // no_output_of_prior_pics 0, long_term_reference 0, slice_qp_delta 0.
+                    sh.ue(first_mb)
+                        .ue(7)
+                        .ue(0)
+                        .u(4, 0)
+                        .ue(0)
+                        .u(4, lsb)
+                        .u(1, 0)
+                        .u(1, 0)
+                        .ue(0);
+                    out.extend(sh.nal(0x65));
+                }
+                P {
+                    first_mb,
+                    lsb,
+                    mmco5,
+                } => {
+                    if first_mb == 0 {
+                        frame_num = (frame_num + 1) % 16;
+                    }
+                    // P slice (5), pps 0, frame_num, lsb, no ref-idx override, no list
+                    // modification, adaptive marking (mmco 5 then 0) or not, slice_qp_delta 0.
+                    sh.ue(first_mb).ue(5).ue(0).u(4, frame_num).u(4, lsb);
+                    sh.u(1, 0).u(1, 0);
+                    if mmco5 {
+                        sh.u(1, 1).ue(5).ue(0);
+                    } else {
+                        sh.u(1, 0);
+                    }
+                    sh.ue(0);
+                    out.extend(sh.nal(0x41));
+                }
+            }
+        }
+        out
+    }
+
+    fn avc(slices: &[Slice]) -> Vec<FrameRecord> {
+        extract_frames(Codec::Avc, &avc_stream(slices), 100, false)
+            .unwrap()
+            .0
+    }
+
+    fn periods(records: &[FrameRecord]) -> Vec<u32> {
+        records.iter().map(|r| r.poc_period).collect()
+    }
+
+    /// (period, POC) of each record after the `--display-order` sort.
+    fn display_order(mut records: Vec<FrameRecord>) -> Vec<(u32, Option<i64>)> {
+        super::super::sort_display_order(&mut records);
+        assert!(records.iter().enumerate().all(|(i, r)| r.index == i));
+        records.iter().map(|r| (r.poc_period, r.pts)).collect()
+    }
+
+    /// AVC POC 0, -1 and 1 come out as 0, -1 and 1; -1 used to wrap to 2^64 - 1 (#840).
+    #[test]
+    fn an_avc_poc_below_zero_stays_negative() {
+        let records = avc(&[IDR, p(15), p(1)]);
+        assert_eq!(pts(&records), [Some(0), Some(-1), Some(1)]);
+        assert!(records[0].key_frame);
+    }
+
+    /// Each IDR opens a POC period, so display order keeps GOPs apart: the second GOP's POC -1
+    /// and 0 come after the first GOP's 2, not before it (#856).
+    #[test]
+    fn avc_display_order_keeps_each_idr_period_apart() {
+        let records = avc(&[IDR, p(4), p(2), IDR, p(15), p(2)]);
+        assert_eq!(periods(&records), [1, 1, 1, 2, 2, 2]);
+        assert_eq!(
+            display_order(records),
+            [
+                (1, Some(0)),
+                (1, Some(2)),
+                (1, Some(4)),
+                (2, Some(-1)),
+                (2, Some(0)),
+                (2, Some(2)),
+            ]
+        );
+    }
+
+    /// `memory_management_control_operation` 5 restarts POC like an IDR (H.264 8.2.1), so it
+    /// opens a period too; slices before the first IDR are period 0.
+    #[test]
+    fn avc_mmco5_opens_a_period() {
+        let mmco5 = P {
+            first_mb: 0,
+            lsb: 6,
+            mmco5: true,
+        };
+        let records = avc(&[p(3), IDR, p(4), mmco5, p(8)]);
+        assert_eq!(periods(&records), [0, 1, 1, 2, 2]);
+    }
+
+    /// The second slice of a picture (first_mb_in_slice 1) stays in the period its first slice
+    /// opened, and the stable sort keeps the two slices together in decode order.
+    #[test]
+    fn a_later_slice_of_an_idr_does_not_open_a_period() {
+        let records = avc(&[
+            IDR,
+            Idr {
+                first_mb: 1,
+                lsb: 0,
+            },
+            p(2),
+            P {
+                first_mb: 1,
+                lsb: 2,
+                mmco5: false,
+            },
+        ]);
+        assert_eq!(periods(&records), [1, 1, 1, 1]);
+        let offsets: Vec<_> = records.iter().map(|r| r.offset).collect();
+        let mut sorted = records;
+        super::super::sort_display_order(&mut sorted);
+        assert_eq!(sorted.iter().map(|r| r.offset).collect::<Vec<_>>(), offsets);
+    }
+
+    /// x265 `--radl 2`: the RADL pictures (POC -1, -2) belong to the second IDR's period and are
+    /// shown after the first GOP, before their IDR (#856).
+    #[test]
+    fn hevc_radl_pictures_sort_into_their_idr_s_period() {
+        let (records, _) =
+            extract_frames(Codec::Hevc, &clip("hevc_x265_radl_64x32.hevc"), 100, false).unwrap();
+        assert_eq!(periods(&records), [1, 1, 2, 2, 2, 2, 2]);
+        assert_eq!(
+            display_order(records),
+            [
+                (1, Some(0)),
+                (1, Some(1)),
+                (2, Some(-2)),
+                (2, Some(-1)),
+                (2, Some(0)),
+                (2, Some(1)),
+                (2, Some(2)),
+            ]
+        );
+    }
+
+    /// x265 `--open-gop`: a CRA (POC 6) followed by RASL pictures 5 and 4. POC runs on through a
+    /// CRA, so it opens no period and display order is 0..=8.
+    #[test]
+    fn hevc_a_cra_does_not_open_a_period() {
+        let (records, _) = extract_frames(
+            Codec::Hevc,
+            &clip("hevc_x265_cra_rasl_64x32.hevc"),
+            100,
+            false,
+        )
+        .unwrap();
+        let types: Vec<_> = records.iter().map(|r| r.frame_type.as_str()).collect();
+        assert_eq!(
+            types,
+            ["IDR", "TrailR", "TrailR", "TrailN", "CRA", "RaslR", "RaslN", "TrailR", "TrailN"]
+        );
+        assert_eq!(periods(&records), [1; 9]);
+        let order: Vec<_> = display_order(records).into_iter().map(|(_, p)| p).collect();
+        assert_eq!(order, (0..=8).map(Some).collect::<Vec<_>>());
+    }
+
+    /// The same clip with the CRA's NAL type rewritten to BLA_W_LP (21 -> 16): a BLA sets
+    /// PicOrderCntMsb to 0 (H.265 8.3.1), so it opens a period.
+    #[test]
+    fn hevc_a_bla_opens_a_period() {
+        let mut data = clip("hevc_x265_cra_rasl_64x32.hevc");
+        let cra = data
+            .windows(4)
+            .position(|w| w == [0, 0, 1, 21 << 1])
+            .unwrap();
+        data[cra + 3] = 16 << 1;
+        let (records, _) = extract_frames(Codec::Hevc, &data, 100, false).unwrap();
+        assert_eq!(periods(&records), [1, 1, 1, 1, 2, 2, 2, 2, 2]);
+    }
+
+    /// A second slice segment of an IDR picture stays in the period its first segment opened:
+    /// the RADL clip with the second IDR's NAL repeated, `first_slice_segment_in_pic_flag`
+    /// cleared (a 64x32 picture is one CTB, so no `slice_segment_address` bits follow).
+    #[test]
+    fn hevc_a_later_slice_segment_does_not_open_a_period() {
+        let mut data = clip("hevc_x265_radl_64x32.hevc");
+        let idr = data
+            .windows(4)
+            .position(|w| w == [0, 0, 1, 19 << 1])
+            .unwrap()
+            + 3;
+        let end = idr + data[idr..].windows(3).position(|w| w == [0, 0, 1]).unwrap();
+        let mut segment = vec![0, 0, 1];
+        segment.extend_from_slice(&data[idr..end]);
+        segment[5] &= 0x7f;
+        data.splice(end..end, segment);
+        let (records, _) = extract_frames(Codec::Hevc, &data, 100, false).unwrap();
+        assert_eq!(periods(&records), [1, 1, 2, 2, 2, 2, 2, 2]);
+    }
+
+    /// Records with equal keys (the slices of one picture) keep their decode order, past the
+    /// size where an unstable sort stops being an insertion sort.
+    #[test]
+    fn display_order_is_stable() {
+        let mut records: Vec<_> = (0..100)
+            .map(|i| FrameRecord {
+                index: i,
+                frame_type: String::new(),
+                size: 0,
+                pts: Some((i % 2) as i64),
+                poc_period: 1,
+                offset: i as u64,
+                key_frame: false,
+                md5_hex: None,
+            })
+            .collect();
+        super::super::sort_display_order(&mut records);
+        let offsets: Vec<_> = records.iter().map(|r| r.offset).collect();
+        let expected: Vec<u64> = (0..100).step_by(2).chain((1..100).step_by(2)).collect();
+        assert_eq!(offsets, expected);
+    }
+
+    /// Codecs without POC stay in period 0 and sort by timestamp alone.
+    #[test]
+    fn ivf_codecs_have_no_poc_period() {
+        let (records, _) =
+            extract_frames(Codec::Av1, &clip("av1_aomenc_33x17_420.ivf"), 100, false).unwrap();
+        assert!(records.iter().all(|r| r.poc_period == 0));
+    }
+
+    /// An IVF pts is read as libaom and FFmpeg read it, a signed 64-bit field: `u64::MAX` is -1,
+    /// and 0 and `i64::MAX` are unchanged.
+    #[test]
+    fn an_ivf_timestamp_is_a_signed_64_bit_field() {
+        let mut ivf = clip("av1_aomenc_33x17_420.ivf");
+        let ivf_header = usize::from(u16::from_le_bytes([ivf[6], ivf[7]]));
+        let first_pts = ivf_header + 4;
+        for (raw, expected) in [(0u64, 0i64), (i64::MAX as u64, i64::MAX), (u64::MAX, -1)] {
+            ivf[first_pts..first_pts + 8].copy_from_slice(&raw.to_le_bytes());
+            for codec in [Codec::Av1, Codec::Vp9] {
+                let (records, _) = extract_frames(codec, &ivf, 1, false).unwrap();
+                assert_eq!(records[0].pts, Some(expected), "{codec:?} {raw:#x}");
+            }
+        }
+    }
 }

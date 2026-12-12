@@ -659,38 +659,41 @@ fn header_summary(clip: &[u8]) -> HeaderSummary {
 /// Once more when `FrameHeader` gained
 /// `delta_q_res` (#592): with `, delta_q_res: 0` (and `, delta_q_res: 2` in the aomenc clips, which
 /// signal `delta_q_present`) cut out of the `Debug` text the old numbers came out again.
+/// Once more when `FrameHeader` gained `render_width` and `render_height` (#857): with
+/// `, render_width: W, render_height: H` cut out the old numbers came out again, and every header
+/// had them equal to its upscaled size (0 for `show_existing_frame`; no clip codes a render size).
 #[test]
 fn every_frame_header_of_every_clip_is_unchanged() {
     const CLIPS: [(&str, &[u8], HeaderSummary); 6] = [
         (
             "av1_test",
             include_bytes!("../../../../test_data/av1_test.ivf"),
-            (274, 1, 0, 17129573059797634915),
+            (274, 1, 0, 13729892084073215165),
         ),
         (
             "aomenc_testsrc2",
             include_bytes!("../../../../test_data/av1_aomenc_testsrc2.ivf"),
-            (16, 4, 3, 8521876206520266701),
+            (16, 4, 3, 17411938432829093558),
         ),
         (
             "aomenc_tilegroups",
             include_bytes!("../../../../test_data/av1_aomenc_tilegroups.ivf"),
-            (12, 1, 0, 4464135811295403870),
+            (12, 1, 0, 14062836439780910280),
         ),
         (
             "aomenc_tiles5",
             include_bytes!("../../../../test_data/av1_aomenc_tiles5.ivf"),
-            (12, 1, 0, 5054135760557740094),
+            (12, 1, 0, 4839020674800752532),
         ),
         (
             "rav1e_testsrc2",
             include_bytes!("../../../../test_data/av1_rav1e_testsrc2.ivf"),
-            (17, 6, 5, 10691340648005730257),
+            (17, 6, 5, 17044195681709419022),
         ),
         (
             "svtav1_testsrc2",
             include_bytes!("../../../../test_data/av1_svtav1_testsrc2.ivf"),
-            (17, 6, 5, 5027780443754578655),
+            (17, 6, 5, 6482026000191424912),
         ),
     ];
     let mismatches: Vec<String> = CLIPS
@@ -874,6 +877,40 @@ fn parse_with(
     (result, ref_state)
 }
 
+/// A coded `render_size()` (spec 5.9.6) is the header's render size, `render_*_minus_1 + 1`,
+/// and the rest of the header still parses from the right bit (#857).
+#[test]
+fn a_coded_render_size_is_read() {
+    let seq = base_seq();
+    for (w, h) in [(1u32, 1u32), (640, 240), (65536, 65536)] {
+        let mut b = HeaderBits::default();
+        put_inter_header_through_ref_idx(
+            &mut b,
+            &seq,
+            &InterHeader {
+                error_resilient: false,
+                frame_size_override: false,
+                short_signaling: false,
+            },
+        );
+        b.put(1, 1).put(w - 1, 16).put(h - 1, 16); // render_size()
+        b.put(1, 1); // allow_high_precision_mv
+        b.put(1, 1); // is_filter_switchable
+        b.put(1, 1); // is_motion_mode_switchable
+        b.put(0, 1); // disable_frame_end_update_cdf
+        put_tile_info_through_tx_mode(&mut b);
+        b.put(0, 1); // reference_select
+        b.put(1, 1); // reduced_tx_set
+        for _ in 0..7 {
+            b.put(0, 1); // IDENTITY
+        }
+        let header = parse_with(&seq, &b).0.unwrap();
+        assert_eq!((header.width, header.height), (320, 240));
+        assert_eq!((header.render_width, header.render_height), (w, h));
+        assert_eq!(header.header_size_bits, b.bit_len());
+    }
+}
+
 /// Every inter-frame element in order, with values that differ from each other, and a global
 /// motion table with one ROTZOOM, one TRANSLATION and one AFFINE reference (the parameter bits
 /// are all zero-valued `decode_subexp` codes: `0` then 3 bits).
@@ -924,6 +961,11 @@ fn inter_frame_header_reads_every_element_and_stops_at_the_last_bit() {
     assert_eq!(h.frame_type, FrameType::Inter);
     assert!(h.show_frame && !h.show_existing_frame && !h.error_resilient_mode);
     assert_eq!((h.width, h.height), (320, 240));
+    assert_eq!(
+        (h.render_width, h.render_height),
+        (320, 240),
+        "render = frame size"
+    );
     assert_eq!(h.order_hint, INTER_ORDER_HINT);
     assert_eq!(h.primary_ref_frame, INTER_PRIMARY_REF_FRAME);
     assert_eq!(h.refresh_frame_flags, Some(INTER_REFRESH_FLAGS as u8));
@@ -1810,6 +1852,8 @@ fn size_and_refs(
             upscaled_height: height,
             use_superres: false,
             superres_denom: 8,
+            render_width: width,
+            render_height: height,
         },
         allow_intrabc: false,
         ref_frame_idx,
