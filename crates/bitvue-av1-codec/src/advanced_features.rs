@@ -6,44 +6,57 @@
 //! - Film Grain synthesis
 //! - Super Resolution
 
-use crate::frame_header::{FrameHeader, LoopRestorationType as FrameLoopRestorationType};
+use crate::frame_header::{
+    CdefStrengths, FrameHeader, LoopRestorationType as FrameLoopRestorationType,
+};
+use crate::tile::CodingUnit;
 use serde::{Deserialize, Serialize};
 
-/// CDEF (Constrained Directional Enhancement Filter) data for a frame
+/// CDEF (Constrained Directional Enhancement Filter, spec 7.15) data for a frame: the frame
+/// header's parameters and, when the frame's tile data was decoded, which strength set each 8x8
+/// block is filtered with.
+///
+/// What is not here: the per-8x8 filter direction and variance (spec 7.15.2) and the
+/// variance-adjusted luma primary strength (7.15.1 step 5). They are computed from the
+/// reconstructed, deblocked pixels before CDEF, which this crate does not reconstruct.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CdefData {
-    /// Frame dimensions
+    /// Frame dimensions (the coded size CDEF runs on: before super-resolution upscaling)
     pub width: u32,
     pub height: u32,
-    /// CDEF filter strength per block
-    pub block_strengths: Vec<CdefBlock>,
-    /// CDEF damping factor
+    /// `CdefDamping` (spec 5.9.19), luma; chroma uses one less
     pub damping: u8,
-    /// CDEF bits (determines number of strengths)
+    /// `cdef_bits`: `cdef_idx` is this many bits, selecting one of `1 << cdef_bits` strength sets
     pub cdef_bits: u8,
-    /// Y primary strength
-    pub y_primary_strength: u8,
-    /// Y secondary strength
-    pub y_secondary_strength: u8,
-    /// UV primary strength
-    pub uv_primary_strength: u8,
-    /// UV secondary strength
-    pub uv_secondary_strength: u8,
+    /// The frame header's strength sets in `cdef_idx` order
+    pub strengths: Vec<CdefStrengths>,
+    /// The 8x8 blocks whose four 4x4 units were all decoded, raster order. Empty when the tile
+    /// data was not decoded; blocks of superblocks the decode did not reach are left out.
+    pub blocks: Vec<CdefBlock>,
 }
 
-/// CDEF block data
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// One 8x8 block of the CDEF process (spec 7.15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CdefBlock {
-    /// Block X position
+    /// Block position (top-left, luma pixels)
     pub x: u32,
-    /// Block Y position
     pub y: u32,
-    /// Block size (usually 8x8)
+    /// Always 8
     pub size: u32,
-    /// CDEF direction (0-7)
-    pub direction: u8,
-    /// CDEF strength
-    pub strength: u8,
+    /// `cdef_idx` of the 64x64 unit holding the block (spec 5.11.56): an index into
+    /// [`CdefData::strengths`], or `-1` when no non-skip block of the unit coded one
+    pub cdef_idx: i8,
+    /// All four 4x4 units of the block are `skip` (spec 7.15.1): the block is not filtered even
+    /// when its unit has a `cdef_idx`
+    pub skip: bool,
+}
+
+impl CdefBlock {
+    /// Whether spec 7.15.1 filters this block (it may still be a no-op when its strength set is
+    /// all zero).
+    pub fn filtered(&self) -> bool {
+        self.cdef_idx >= 0 && !self.skip
+    }
 }
 
 /// Loop Restoration data for a frame
@@ -141,43 +154,72 @@ pub struct SuperResolutionData {
     pub upscaled_height: u32,
 }
 
-/// Extract CDEF data from frame header
-pub fn extract_cdef_data(frame_header: &FrameHeader) -> Option<CdefData> {
+/// CDEF data of a frame: `None` when the frame header codes no `cdef_params` (spec 5.9.19: CDEF
+/// off in the sequence, `CodedLossless` or `allow_intrabc`), so no block is filtered.
+///
+/// `units`: the frame's decoded coding units, which carry each 64x64 unit's `cdef_idx` and each
+/// block's `skip`; `None` (tile data not decoded) leaves [`CdefData::blocks`] empty.
+pub fn extract_cdef_data(
+    frame_header: &FrameHeader,
+    units: Option<&[CodingUnit]>,
+) -> Option<CdefData> {
     if !frame_header.cdef_damping.enabled {
         return None;
     }
-
-    let width = frame_header.width;
-    let height = frame_header.height;
-    let block_size = 8u32;
-    let grid_w = width.div_ceil(block_size);
-    let grid_h = height.div_ceil(block_size);
-
-    // Use frame-level strengths for all blocks (per-CTU direction requires tile decoding)
-    let strength = frame_header.cdef_y_primary_strength;
-    let block_strengths = (0..grid_h)
-        .flat_map(|y| {
-            (0..grid_w).map(move |x| CdefBlock {
-                x: x * block_size,
-                y: y * block_size,
-                size: block_size,
-                direction: 0, // direction is per-CTU; not available without tile decoding
-                strength,
-            })
-        })
-        .collect();
-
+    let (width, height) = (frame_header.width, frame_header.height);
     Some(CdefData {
         width,
         height,
-        block_strengths,
         damping: frame_header.cdef_damping.damping,
         cdef_bits: frame_header.cdef_damping.bits,
-        y_primary_strength: frame_header.cdef_y_primary_strength,
-        y_secondary_strength: frame_header.cdef_y_secondary_strength,
-        uv_primary_strength: frame_header.cdef_uv_primary_strength,
-        uv_secondary_strength: frame_header.cdef_uv_secondary_strength,
+        strengths: frame_header.cdef_damping.strengths.clone(),
+        blocks: units.map_or_else(Vec::new, |units| cdef_blocks(width, height, units)),
     })
+}
+
+/// The 8x8 blocks of a `width` x `height` frame (spec 7.15: `MiRows` x `MiCols` in steps of two
+/// 4x4 units) with their `cdef_idx` and `skip`, from the coding units that cover them. A block
+/// any of whose 4x4 units no coding unit covers (the decode stopped before its superblock) is
+/// left out. A frame beyond the decode limit has no units, so no blocks.
+pub fn cdef_blocks(width: u32, height: u32, units: &[CodingUnit]) -> Vec<CdefBlock> {
+    if units.is_empty()
+        || u64::from(width) * u64::from(height) > crate::overlay_extraction::MAX_FRAME_LUMA_SAMPLES
+    {
+        return Vec::new();
+    }
+    let (cols8, rows8) = (width.div_ceil(8) as usize, height.div_ceil(8) as usize);
+    let (mi_cols, mi_rows) = (cols8 * 2, rows8 * 2);
+    // Per 4x4 unit: (skip, cdef_idx) of the coding unit covering it.
+    let mut grid: Vec<Option<(bool, i8)>> = vec![None; mi_cols * mi_rows];
+    for cu in units {
+        let (c0, r0) = ((cu.x / 4) as usize, (cu.y / 4) as usize);
+        let c1 = ((cu.x + cu.width).div_ceil(4) as usize).min(mi_cols);
+        let r1 = ((cu.y + cu.height).div_ceil(4) as usize).min(mi_rows);
+        for r in r0..r1 {
+            for cell in &mut grid[r * mi_cols + c0.min(c1)..r * mi_cols + c1] {
+                *cell = Some((cu.skip, cu.cdef_idx));
+            }
+        }
+    }
+    let mut blocks = Vec::with_capacity(cols8 * rows8);
+    for r8 in 0..rows8 {
+        for c8 in 0..cols8 {
+            let at = |dr: usize, dc: usize| grid[(r8 * 2 + dr) * mi_cols + c8 * 2 + dc];
+            let (Some(a), Some(b), Some(c), Some(d)) = (at(0, 0), at(0, 1), at(1, 0), at(1, 1))
+            else {
+                continue;
+            };
+            blocks.push(CdefBlock {
+                x: c8 as u32 * 8,
+                y: r8 as u32 * 8,
+                size: 8,
+                // One 64x64 unit holds all four, and its blocks share its value.
+                cdef_idx: a.1,
+                skip: a.0 && b.0 && c.0 && d.0,
+            });
+        }
+    }
+    blocks
 }
 
 /// Extract loop restoration data from frame header
@@ -281,22 +323,37 @@ mod tests {
 
     // ---- CDEF ----
 
+    fn set(i: u8) -> CdefStrengths {
+        CdefStrengths {
+            y_primary: i,
+            y_secondary: [0, 1, 2, 4][usize::from(i) % 4],
+            uv_primary: 15 - i,
+            uv_secondary: [4, 2, 1, 0][usize::from(i) % 4],
+        }
+    }
+
     fn cdef_header(width: u32, height: u32, bits: u8) -> FrameHeader {
+        let strengths: Vec<CdefStrengths> = (0..1u8 << bits).map(set).collect();
         FrameHeader {
             cdef_damping: CdefInfo {
                 enabled: true,
                 damping: 5,
-                y_primary_strength: 1,
-                y_secondary_strength: 2,
-                uv_primary_strength: 3,
-                uv_secondary_strength: 4,
+                y_primary_strength: strengths[0].y_primary,
+                y_secondary_strength: strengths[0].y_secondary,
+                uv_primary_strength: strengths[0].uv_primary,
+                uv_secondary_strength: strengths[0].uv_secondary,
                 bits,
+                strengths,
             },
-            cdef_y_primary_strength: 11,
-            cdef_y_secondary_strength: 12,
-            cdef_uv_primary_strength: 13,
-            cdef_uv_secondary_strength: 14,
             ..with_size(width, height)
+        }
+    }
+
+    fn unit(x: u32, y: u32, w: u32, h: u32, skip: bool, cdef_idx: i8) -> CodingUnit {
+        CodingUnit {
+            skip,
+            cdef_idx,
+            ..CodingUnit::new(x, y, w, h)
         }
     }
 
@@ -309,81 +366,208 @@ mod tests {
             },
             ..cdef_header(64, 64, 2)
         };
-        assert!(extract_cdef_data(&header).is_none());
-        assert!(extract_cdef_data(&base()).is_none());
+        let units = [unit(0, 0, 64, 64, false, 1)];
+        assert!(extract_cdef_data(&header, Some(&units)).is_none());
+        assert!(extract_cdef_data(&header, None).is_none());
+        assert!(extract_cdef_data(&base(), None).is_none());
     }
 
     #[test]
-    fn cdef_reports_the_frame_level_values_from_their_own_header_fields() {
-        let data = extract_cdef_data(&cdef_header(64, 32, 2)).unwrap();
-        assert_eq!((data.width, data.height), (64, 32));
-        assert_eq!(data.damping, 5);
-        assert_eq!(data.y_primary_strength, 11);
-        assert_eq!(data.y_secondary_strength, 12);
-        assert_eq!(data.uv_primary_strength, 13);
-        assert_eq!(data.uv_secondary_strength, 14);
-    }
-
-    #[test]
-    fn cdef_bits_comes_from_the_header_not_a_constant() {
-        // #230: it was always 3
-        for bits in 0..=3 {
-            let data = extract_cdef_data(&cdef_header(64, 64, bits)).unwrap();
+    fn cdef_reports_the_frame_level_values_and_every_strength_set() {
+        for bits in 0..=3u8 {
+            let data = extract_cdef_data(&cdef_header(64, 32, bits), None).unwrap();
+            assert_eq!((data.width, data.height), (64, 32));
+            assert_eq!(data.damping, 5);
+            // #230: it was always 3
             assert_eq!(data.cdef_bits, bits);
+            let expected: Vec<CdefStrengths> = (0..1u8 << bits).map(set).collect();
+            assert_eq!(data.strengths, expected, "bits {bits}");
         }
     }
 
+    /// Without decoded units there is nothing to say per block: no placeholder blocks (#983:
+    /// they used to be direction 0 and the frame's first strength everywhere).
     #[test]
-    fn cdef_blocks_tile_the_frame_in_8x8_raster_order() {
-        let data = extract_cdef_data(&cdef_header(24, 16, 0)).unwrap();
-        let positions: Vec<(u32, u32)> = data.block_strengths.iter().map(|b| (b.x, b.y)).collect();
+    fn without_decoded_units_there_are_no_blocks() {
+        let data = extract_cdef_data(&cdef_header(320, 240, 1), None).unwrap();
+        assert!(data.blocks.is_empty());
+        let data = extract_cdef_data(&cdef_header(320, 240, 1), Some(&[])).unwrap();
+        assert!(data.blocks.is_empty());
+    }
+
+    #[test]
+    fn cdef_blocks_tile_the_frame_in_8x8_raster_order_with_their_units_value() {
+        let units = [unit(0, 0, 64, 64, false, 2)];
+        let data = extract_cdef_data(&cdef_header(24, 16, 2), Some(&units)).unwrap();
+        let positions: Vec<(u32, u32)> = data.blocks.iter().map(|b| (b.x, b.y)).collect();
         assert_eq!(
             positions,
             vec![(0, 0), (8, 0), (16, 0), (0, 8), (8, 8), (16, 8)]
         );
-        for block in &data.block_strengths {
-            assert_eq!((block.size, block.direction, block.strength), (8, 0, 11));
+        for block in &data.blocks {
+            assert_eq!((block.size, block.cdef_idx, block.skip), (8, 2, false));
+            assert!(block.filtered());
         }
     }
 
+    /// Spec 7.15.1: an 8x8 block is skipped only when all four of its 4x4 units are.
     #[test]
-    fn cdef_grid_rounds_a_partial_block_up_and_is_empty_for_an_unparsed_size() {
-        // 17x9 needs 3x2 blocks of 8.
-        assert_eq!(
-            extract_cdef_data(&cdef_header(17, 9, 0))
-                .unwrap()
-                .block_strengths
-                .len(),
-            6
-        );
-        // Exactly one block.
-        assert_eq!(
-            extract_cdef_data(&cdef_header(8, 8, 0))
-                .unwrap()
-                .block_strengths
-                .len(),
-            1
-        );
-        assert_eq!(
-            extract_cdef_data(&cdef_header(1, 1, 0))
-                .unwrap()
-                .block_strengths
-                .len(),
-            1
-        );
-        // 0x0 is "not parsed": no blocks, but still Some.
-        assert!(extract_cdef_data(&cdef_header(0, 0, 0))
-            .unwrap()
-            .block_strengths
-            .is_empty());
-        assert!(extract_cdef_data(&cdef_header(0, 64, 0))
-            .unwrap()
-            .block_strengths
-            .is_empty());
-        assert!(extract_cdef_data(&cdef_header(64, 0, 0))
-            .unwrap()
-            .block_strengths
-            .is_empty());
+    fn an_8x8_block_is_skipped_only_when_all_four_4x4_units_are() {
+        for non_skip in 0..=4usize {
+            let corners = [(0, 0), (4, 0), (0, 4), (4, 4)];
+            let units: Vec<CodingUnit> = corners
+                .iter()
+                .enumerate()
+                .map(|(i, &(x, y))| unit(x, y, 4, 4, i != non_skip, 0))
+                .collect();
+            let blocks = cdef_blocks(8, 8, &units);
+            assert_eq!(blocks.len(), 1);
+            assert_eq!(blocks[0].skip, non_skip == 4, "non-skip unit {non_skip}");
+            assert_eq!(blocks[0].filtered(), non_skip != 4);
+        }
+        // 8x4 halves: one non-skip half is enough.
+        let halves = [unit(0, 0, 8, 4, true, 1), unit(0, 4, 8, 4, false, 1)];
+        assert!(!cdef_blocks(8, 8, &halves)[0].skip);
+        let halves = [unit(0, 0, 4, 8, true, 1), unit(4, 0, 4, 8, true, 1)];
+        assert!(cdef_blocks(8, 8, &halves)[0].skip);
+    }
+
+    #[test]
+    fn filtered_needs_both_a_strength_set_and_a_non_skip_block() {
+        let block = |cdef_idx, skip| CdefBlock {
+            x: 0,
+            y: 0,
+            size: 8,
+            cdef_idx,
+            skip,
+        };
+        assert!(!block(-1, true).filtered());
+        assert!(!block(-1, false).filtered());
+        assert!(!block(0, true).filtered());
+        assert!(block(0, false).filtered());
+        assert!(block(7, false).filtered());
+    }
+
+    /// The grid is `MiCols / 2` x `MiRows / 2` 8x8 blocks: a frame edge inside a block still
+    /// gives the block, and coding units reaching past the edge are clipped.
+    #[test]
+    fn frame_edges_that_are_not_multiples_of_8_or_64() {
+        for (w, h, cols, rows) in [
+            (17u32, 9u32, 3usize, 2usize),
+            (8, 8, 1, 1),
+            (1, 1, 1, 1),
+            (65, 1, 9, 1),
+            (1, 65, 1, 9),
+            (130, 70, 17, 9),
+        ] {
+            let units: Vec<CodingUnit> = (0..h.div_ceil(64))
+                .flat_map(|r| (0..w.div_ceil(64)).map(move |c| (c, r)))
+                .map(|(c, r)| unit(c * 64, r * 64, 64, 64, false, ((c + r) % 4) as i8))
+                .collect();
+            let blocks = cdef_blocks(w, h, &units);
+            assert_eq!(blocks.len(), cols * rows, "{w}x{h}");
+            let last = blocks.last().unwrap();
+            assert_eq!(
+                (last.x, last.y),
+                ((cols as u32 - 1) * 8, (rows as u32 - 1) * 8)
+            );
+            for b in &blocks {
+                assert_eq!(
+                    b.cdef_idx,
+                    ((b.x / 64 + b.y / 64) % 4) as i8,
+                    "{w}x{h} {b:?}"
+                );
+            }
+        }
+    }
+
+    /// The decode stopped part-way: blocks of superblocks it never reached are unknown and left
+    /// out, not reported unfiltered.
+    #[test]
+    fn blocks_without_a_decoded_unit_are_left_out() {
+        let units = [unit(0, 0, 64, 64, false, 1)];
+        let blocks = cdef_blocks(128, 64, &units);
+        assert_eq!(blocks.len(), 64);
+        assert!(blocks.iter().all(|b| b.x < 64));
+        // A 4x4 hole inside an 8x8 block drops only that block.
+        let units = [unit(0, 0, 4, 4, false, 0), unit(4, 0, 4, 8, false, 0)];
+        let blocks = cdef_blocks(16, 8, &units);
+        assert!(blocks.is_empty(), "{blocks:?}");
+    }
+
+    #[test]
+    fn a_frame_beyond_the_decode_limit_gets_no_grid() {
+        let units = [unit(0, 0, 64, 64, false, 0)];
+        assert!(cdef_blocks(65536, 65536, &units).is_empty());
+        let side = (crate::overlay_extraction::MAX_FRAME_LUMA_SAMPLES as f64).sqrt() as u32;
+        assert!(!cdef_blocks(side, side, &units).is_empty());
+        assert!(cdef_blocks(0, 0, &units).is_empty());
+    }
+
+    proptest::proptest! {
+        /// Against a direct transcription of spec 7.15 on a random quad-tree partition of a frame
+        /// of random size: per 8x8 block, `cdef_idx[baseR][baseC]` and the four `Skips`.
+        #[test]
+        fn blocks_match_a_direct_transcription_of_spec_7_15(
+            w in 1u32..200,
+            h in 1u32..200,
+            seed in proptest::prelude::any::<u64>(),
+        ) {
+            let mut rng = seed | 1;
+            let mut next = move || {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                rng
+            };
+            let (mi_cols, mi_rows) = (w.div_ceil(8) * 2, h.div_ceil(8) * 2);
+            let mut skips = vec![false; (mi_cols * mi_rows) as usize];
+            let mut idx64 = std::collections::HashMap::new();
+            let mut units = Vec::new();
+            let mut stack: Vec<(u32, u32, u32)> = Vec::new();
+            for r in 0..h.div_ceil(64) {
+                for c in 0..w.div_ceil(64) {
+                    stack.push((c * 64, r * 64, 64));
+                    idx64.insert((c, r), (next() % 9) as i8 - 1);
+                }
+            }
+            while let Some((x, y, size)) = stack.pop() {
+                if x >= mi_cols * 4 || y >= mi_rows * 4 {
+                    continue;
+                }
+                if size > 4 && next() % 3 == 0 {
+                    let half = size / 2;
+                    for (dx, dy) in [(0, 0), (half, 0), (0, half), (half, half)] {
+                        stack.push((x + dx, y + dy, half));
+                    }
+                    continue;
+                }
+                let skip = next() % 2 == 0;
+                for r in y / 4..((y + size) / 4).min(mi_rows) {
+                    for c in x / 4..((x + size) / 4).min(mi_cols) {
+                        skips[(r * mi_cols + c) as usize] = skip;
+                    }
+                }
+                units.push(unit(x, y, size, size, skip, idx64[&(x / 64, y / 64)]));
+            }
+            let blocks = cdef_blocks(w, h, &units);
+            proptest::prop_assert_eq!(blocks.len() as u32, mi_cols / 2 * (mi_rows / 2));
+            let mut i = 0;
+            for r in (0..mi_rows).step_by(2) {
+                for c in (0..mi_cols).step_by(2) {
+                    let s = |rr: u32, cc: u32| skips[(rr * mi_cols + cc) as usize];
+                    let expected = CdefBlock {
+                        x: c * 4,
+                        y: r * 4,
+                        size: 8,
+                        cdef_idx: idx64[&(c / 16, r / 16)],
+                        skip: s(r, c) && s(r + 1, c) && s(r, c + 1) && s(r + 1, c + 1),
+                    };
+                    proptest::prop_assert_eq!(blocks[i], expected);
+                    i += 1;
+                }
+            }
+        }
     }
 
     // ---- loop restoration ----
@@ -621,7 +805,7 @@ mod tests {
     #[test]
     fn enabling_one_tool_does_not_enable_the_others() {
         let header = cdef_header(32, 32, 1);
-        assert!(extract_cdef_data(&header).is_some());
+        assert!(extract_cdef_data(&header, None).is_some());
         assert!(extract_loop_restoration_data(&header).is_none());
         assert!(extract_film_grain_data(&header).is_none());
         assert!(extract_super_resolution_data(&header).is_none());

@@ -93,8 +93,8 @@ use self::{
 
 use crate::bitreader::BitReader;
 use crate::frame_header::{
-    CdefInfo, FilmGrainInfo, FrameHeader, FrameType, LoopFilterInfo, LoopRestorationInfo,
-    LoopRestorationType, SuperResolutionInfo, TxfmMode,
+    CdefInfo, CdefStrengths, FilmGrainInfo, FrameHeader, FrameType, LoopFilterInfo,
+    LoopRestorationInfo, LoopRestorationType, SuperResolutionInfo, TxfmMode,
 };
 use crate::sequence::SequenceHeader;
 use bitvue_engine::{BitvueError, Result};

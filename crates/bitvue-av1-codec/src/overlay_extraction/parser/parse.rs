@@ -85,6 +85,7 @@ impl ParsedFrame {
             subsampling_y: false,
             enable_filter_intra: false,
             cdef_bits: 0,
+            cdef_enabled: false,
             show_existing_slot: None,
             key_frame: false,
             tiles: None,
@@ -206,6 +207,7 @@ impl ParsedFrame {
         self.refresh_frame_flags = full_hdr.refresh_frame_flags.unwrap_or(0);
         self.segmentation = full_hdr.segmentation;
         self.cdef_bits = full_hdr.cdef_damping.bits;
+        self.cdef_enabled = full_hdr.cdef_damping.enabled;
         self.show_existing_slot = full_hdr.frame_to_show_map_idx;
         self.tiles = full_hdr.tiles.clone();
         self.key_frame = !full_hdr.show_existing_frame

@@ -100,43 +100,44 @@ pub(super) fn parse_cdef_params(
     }
     let damping = (reader.read_bits(2)? + 3) as u8;
     let cdef_bits = reader.read_bits(2)?;
-    let mut y_primary_strength = 0u8;
-    let mut y_secondary_strength = 0u8;
-    let mut uv_primary_strength = 0u8;
-    let mut uv_secondary_strength = 0u8;
-    for i in 0..(1u32 << cdef_bits) {
-        let y_pri = reader.read_bits(4)? as u8;
-        let mut y_sec = reader.read_bits(2)? as u8;
-        if y_sec == 3 {
-            y_sec += 1;
-        }
+    let mut strengths = Vec::with_capacity(1 << cdef_bits);
+    for _ in 0..(1u32 << cdef_bits) {
+        let y_primary = reader.read_bits(4)? as u8;
+        let y_secondary = secondary_strength(reader.read_bits(2)? as u8);
         // Spec 5.9.19: the chroma strengths are coded only when there are chroma planes.
-        let (uv_pri, uv_sec) = if seq.color_config.num_planes > 1 {
-            let uv_pri = reader.read_bits(4)? as u8;
-            let mut uv_sec = reader.read_bits(2)? as u8;
-            if uv_sec == 3 {
-                uv_sec += 1;
-            }
-            (uv_pri, uv_sec)
+        let (uv_primary, uv_secondary) = if seq.color_config.num_planes > 1 {
+            let uv_primary = reader.read_bits(4)? as u8;
+            (uv_primary, secondary_strength(reader.read_bits(2)? as u8))
         } else {
             (0, 0)
         };
-        if i == 0 {
-            y_primary_strength = y_pri;
-            y_secondary_strength = y_sec;
-            uv_primary_strength = uv_pri;
-            uv_secondary_strength = uv_sec;
-        }
+        strengths.push(CdefStrengths {
+            y_primary,
+            y_secondary,
+            uv_primary,
+            uv_secondary,
+        });
     }
+    let first = strengths[0];
     Ok(CdefInfo {
         enabled: true,
         damping,
-        y_primary_strength,
-        y_secondary_strength,
-        uv_primary_strength,
-        uv_secondary_strength,
+        y_primary_strength: first.y_primary,
+        y_secondary_strength: first.y_secondary,
+        uv_primary_strength: first.uv_primary,
+        uv_secondary_strength: first.uv_secondary,
         bits: cdef_bits as u8,
+        strengths,
     })
+}
+
+/// Spec 5.9.19: a coded secondary strength of `3` means `4` (the strengths are 0, 1, 2, 4).
+fn secondary_strength(coded: u8) -> u8 {
+    if coded == 3 {
+        4
+    } else {
+        coded
+    }
 }
 
 pub(super) fn parse_lr_params(
@@ -539,6 +540,72 @@ mod tests {
         assert_eq!(info.uv_secondary_strength, 4);
         assert_eq!(info.damping, 3);
         assert_eq!(r.position(), b.len());
+        // Every set, not only the first (#983).
+        assert_eq!(
+            info.strengths,
+            [
+                CdefStrengths {
+                    y_primary: 1,
+                    y_secondary: 4,
+                    uv_primary: 2,
+                    uv_secondary: 4
+                },
+                CdefStrengths {
+                    y_primary: 0,
+                    y_secondary: 4,
+                    uv_primary: 0,
+                    uv_secondary: 4
+                }
+            ]
+        );
+    }
+
+    /// Spec 5.9.19 codes `1 << cdef_bits` strength sets, each `cdef_y_pri_strength[i]` (4 bits),
+    /// `cdef_y_sec_strength[i]` (2), and with chroma `cdef_uv_pri_strength[i]` (4) and
+    /// `cdef_uv_sec_strength[i]` (2). Every set is kept in order, every coded value of every
+    /// field reaches its own field, and a coded secondary `3` is `4` (#983).
+    #[test]
+    fn every_strength_set_is_kept_in_cdef_idx_order() {
+        for (planes, mono) in [(3u8, false), (1, true)] {
+            let mut seq = base_seq();
+            seq.color_config.mono_chrome = mono;
+            seq.color_config.num_planes = planes;
+            for cdef_bits in 0..=3u32 {
+                let mut b = Bits::new();
+                b.put(3, 2).put(cdef_bits, 2); // damping 6
+                let mut expected = Vec::new();
+                for i in 0..(1u32 << cdef_bits) {
+                    let (yp, ys, up, us) = ((i * 2 + 1) & 15, i & 3, 15 - i * 2, (i + 1) & 3);
+                    b.put(yp, 4).put(ys, 2);
+                    if planes > 1 {
+                        b.put(up, 4).put(us, 2);
+                    }
+                    let sec = |v: u32| if v == 3 { 4 } else { v as u8 };
+                    expected.push(CdefStrengths {
+                        y_primary: yp as u8,
+                        y_secondary: sec(ys),
+                        uv_primary: if planes > 1 { up as u8 } else { 0 },
+                        uv_secondary: if planes > 1 { sec(us) } else { 0 },
+                    });
+                }
+                let data = b.bytes();
+                let mut r = BitReader::new(&data);
+                let info = parse_cdef_params(&mut r, &seq, false, false).unwrap();
+                assert_eq!(r.position(), b.len(), "planes {planes} bits {cdef_bits}");
+                assert_eq!(info.strengths, expected, "planes {planes} bits {cdef_bits}");
+                assert_eq!(info.damping, 6);
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_without_cdef_params_has_no_strength_sets() {
+        let mut b = Bits::new();
+        b.put(0, 8);
+        let data = b.bytes();
+        let info = parse_cdef_params(&mut BitReader::new(&data), &base_seq(), true, false).unwrap();
+        assert!(info.strengths.is_empty());
+        assert_eq!(info.bits, 0);
     }
 
     #[test]

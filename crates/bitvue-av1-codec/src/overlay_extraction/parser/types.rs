@@ -118,6 +118,9 @@ pub struct ParsedFrame {
     /// (i.e. "`cdef_idx()` never reads any bits") if the full header wasn't parsed -- the same
     /// conservative default real spec itself uses when CDEF is disabled.
     pub cdef_bits: u8,
+    /// `cdef.enabled` (spec 5.9.19 coded `cdef_params`); `false` when the full header wasn't
+    /// parsed. See [`crate::tile::FrameCodingParams::cdef_enabled`].
+    pub cdef_enabled: bool,
     /// `frame_to_show_map_idx` of a `show_existing_frame` header: the reference slot whose frame
     /// this unit displays. Such a unit has no tile of its own.
     pub show_existing_slot: Option<u8>,
@@ -283,6 +286,7 @@ impl ParsedFrame {
             mi_rows: crate::tile::partition::mi_units(self.dimensions.height),
             mi_cols: crate::tile::partition::mi_units(self.dimensions.width),
             cdef_bits: self.cdef_bits,
+            cdef_enabled: self.cdef_enabled,
             restoration: crate::tile::RestorationParams {
                 types: [
                     self.loop_restoration.y_type,

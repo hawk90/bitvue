@@ -165,6 +165,11 @@ pub fn parse_superblock(
     )?
     .unwrap_or_else(|| PartitionNode::new(x, y, block_size, PartitionType::None));
 
+    // `cdef_idx` is only final once the superblock is: the first non-skip block of a 64x64 unit
+    // codes it, which may come after skip blocks of the same unit.
+    for cu in &mut coding_units {
+        cu.cdef_idx = sb_ctx.cdef_idx[cdef_unit_of(&sb_ctx, cu.x, cu.y)];
+    }
     let mut sb = Superblock::new(x, y, sb_size, partition);
     sb.coding_units = coding_units;
 
@@ -179,6 +184,18 @@ pub fn parse_superblock(
     tracing::debug!("  INTER: {}, INTRA: {}", inter_count, intra_count);
 
     Ok((sb, final_qp))
+}
+
+/// Which of `sb.cdef_idx`'s slots holds the 64x64 unit at pixel `(x, y)`: the 2x2 grid of a
+/// 128x128 superblock in raster order, slot `0` for a 64x64 one (the addressing of
+/// `read_cdef_idx`).
+fn cdef_unit_of(sb: &SuperblockCtx, x: u32, y: u32) -> usize {
+    if sb.size4 == 32 {
+        let (dx, dy) = ((x / 4).saturating_sub(sb.x4), (y / 4).saturating_sub(sb.y4));
+        usize::from(dx >= 16) + 2 * usize::from(dy >= 16)
+    } else {
+        0
+    }
 }
 
 #[cfg(test)]
