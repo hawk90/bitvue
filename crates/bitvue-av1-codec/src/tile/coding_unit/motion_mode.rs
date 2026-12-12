@@ -48,13 +48,13 @@ pub(super) fn read_motion_mode_info(
         && height_4x4 >= 2
         && has_overlappable_neighbors(tile_ctx, x4, y4, width_4x4, height_4x4)
     {
-        // `allow_warp`: real spec also requires a real matching-single-reference above/
-        // left neighbor (`find_matching_ref`) -- approximated via
-        // `has_matching_single_ref` (single-position check, not the full multi-neighbor
-        // edge scan real dav1d does -- `TileContext::has_matching_single_ref`'s doc for
-        // why a full port is deferred). A scaled reference (every reference of a superres
-        // frame) is never warped: it reads `use_obmc` instead.
+        // Spec 5.11.27: `use_obmc` (a boolean) instead of the 3-way `motion_mode` when
+        // `force_integer_mv || NumSamples == 0 || !allow_warped_motion || is_scaled(RefFrame[0])`
+        // (dav1d `allow_warp`). `allow_warped_motion` is read independently of
+        // `force_integer_mv`, so a screen-content frame can have both set (#866). `NumSamples`
+        // is non-zero exactly when an edge neighbour uses the same single reference.
         let allow_warp = inter_mode_flags.allow_warped_motion
+            && !inter_mode_flags.force_integer_mv
             && !inter_mode_flags.ref_scaled[cu.ref_frames[0] as usize]
             && tile_ctx.has_matching_edge_ref(
                 x4,
@@ -327,10 +327,14 @@ mod tests {
             warp_seen |= warp;
             simple_seen |= !warp;
 
-            // neighbour uses another reference, or warping is off: OBMC bit instead.
+            // neighbour uses another reference, warping is off, or the frame codes integer
+            // motion vectors (spec 5.11.27 `force_integer_mv`, #866): OBMC bit instead.
+            let mut integer_mv = frame(true, true);
+            integer_mv.inter_mode_flags.force_integer_mv = true;
             for (label, ctx, f) in [
                 ("other reference", tile(true, 3), frame(true, true)),
                 ("warp disabled", tile(true, REF0), frame(true, false)),
+                ("integer motion vectors", tile(true, REF0), integer_mv),
             ] {
                 let mut ctx = ctx;
                 let (warp, bits) = run(&data, &mut ctx, m, &f, &cu(PredictionMode::NewMv), false);

@@ -1578,3 +1578,88 @@ fn the_422_and_444_lossless_clips_decode_symbol_for_symbol_like_dav1d() {
         &[(8_289, 0xafce_7bbf_243c_5464), (9, 0x744c_d559_8891_07a9)],
     );
 }
+
+/// `test_data/av1_aomenc_72x40_420_palette.ivf` (#866): a screen-content key frame and one inter
+/// frame coded with `force_integer_mv = 1` and `allow_warped_motion = 1`. The 32x64 block at
+/// (64, 0), which reaches past the frame's right and bottom edges, has its left neighbour on the
+/// same reference, so warping would be possible but for the integer motion vectors: spec 5.11.27
+/// reads `use_obmc` (a boolean), and reading the three-way `motion_mode` desynced symbol 19 of
+/// frame 1.
+#[test]
+fn the_72x40_420_palette_clip_decodes_symbol_for_symbol_like_dav1d() {
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_72x40_420_palette.ivf"),
+        &[(4_287, 0x848b_4596_a40b_baa5), (19, 0x42a6_336f_1b53_d12b)],
+    );
+}
+
+/// `test_data/av1_aomenc_76x44_screen.ivf` (#866): 10 screen-content frames, some with
+/// `force_integer_mv`; frame 9 reaches the same `use_obmc` read as the 72x40 clip, for a block
+/// inside the frame: the frame edge plays no part.
+#[test]
+fn the_76x44_screen_clip_decodes_symbol_for_symbol_like_dav1d() {
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_76x44_screen.ivf"),
+        &[
+            (5_404, 0xdeea_08a1_8e60_5f1b),
+            (480, 0x7b6b_6378_e131_e9a4),
+            (331, 0x0e91_2d2e_cedb_73d3),
+            (41, 0xfe2a_8ee4_5598_c27f),
+            (10, 0xbc22_1c40_59ea_7f2b),
+            (170, 0x8637_98aa_6d6d_c189),
+            (41, 0x2188_dce5_8757_1282),
+            (10, 0xaadc_cb16_3e4a_55cb),
+            (10, 0x7b44_242b_3b79_3f30),
+            (41, 0x421f_9e2d_e868_98c2),
+        ],
+    );
+}
+
+/// `test_data/av1_aomenc_136x72_obmc_warp.ivf` (#866): 136x72 (neither a multiple of 64), OBMC
+/// and warped motion on, `--cpu-used=1`: dav1d reads `motion_mode` 189 times (84 translation, 93
+/// OBMC, 12 warped), 14 of them (10, 2, 2) for blocks cut by the right or bottom edge.
+#[test]
+fn the_136x72_obmc_and_warp_clip_decodes_symbol_for_symbol_like_dav1d() {
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_136x72_obmc_warp.ivf"),
+        &[
+            (9_887, 0xb180_1e46_3034_e080),
+            (2_845, 0xce71_bc4b_863c_2681),
+            (1_446, 0x5d0c_ad70_0b56_4d9a),
+            (870, 0x713b_c40e_4c8e_27b8),
+            (652, 0x1635_a62c_3d95_7b4d),
+            (728, 0x7727_618c_ac7f_2f8f),
+            (721, 0xf220_3e44_1952_7618),
+            (604, 0xa631_bdc8_a917_c651),
+            (54, 0x34d1_7f8c_cd2a_e9df),
+        ],
+    );
+}
+
+/// `test_data/av1_aomenc_lossless_tiled.ivf` and `av1_aomenc_skipmode_palette.ivf` (#866): their
+/// inter frames set `force_integer_mv` (screen content), and frames 1-2 and 1-3, 5-7 read
+/// `motion_mode` where dav1d reads `use_obmc`.
+#[test]
+fn the_lossless_tiled_and_skip_mode_palette_clips_decode_symbol_for_symbol_like_dav1d() {
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_lossless_tiled.ivf"),
+        &[
+            (4_126, 0xca96_255a_9c6a_3de4),
+            (39, 0x906b_24d6_3a8f_bf00),
+            (39, 0x906b_24d6_3a8f_bf00),
+        ],
+    );
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_skipmode_palette.ivf"),
+        &[
+            (2_713, 0x9d12_07b0_cdbc_e12c),
+            (39, 0x906b_24d6_3a8f_bf00),
+            (39, 0xbeb8_6a28_0af6_7561),
+            (39, 0xe749_519c_5909_72d4),
+            (8, 0x9cb0_d6e8_5800_4725),
+            (39, 0x515a_f397_7c21_9905),
+            (39, 0x6cc1_820b_4695_be52),
+            (39, 0xea57_66bf_5813_f02d),
+        ],
+    );
+}
