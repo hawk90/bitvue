@@ -29,8 +29,23 @@ pub(crate) trait FrameDecoder {
     fn drain_at_end(&mut self) -> Result<Vec<DecodedFrame>, DecodeError>;
 }
 
+#[cfg(test)]
+thread_local! {
+    static PACKETS_SENT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Packets handed to a real `Av1Decoder` on the calling thread so far: the decode work a
+/// command did, for tests that bound it (#832). Thread-local, so parallel tests do not see each
+/// other's decodes; every command decodes on the thread that runs it.
+#[cfg(test)]
+pub(crate) fn packets_sent_on_this_thread() -> usize {
+    PACKETS_SENT.with(std::cell::Cell::get)
+}
+
 impl FrameDecoder for Av1Decoder {
     fn send_packet(&mut self, packet: &IvfFrame) -> Result<(), DecodeError> {
+        #[cfg(test)]
+        PACKETS_SENT.with(|sent| sent.set(sent.get() + 1));
         self.send_data_owned(packet.data.clone(), packet.timestamp as i64)
     }
 

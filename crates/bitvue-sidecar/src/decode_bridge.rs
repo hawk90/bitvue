@@ -5,13 +5,12 @@
 //! layer that's allowed to depend on both `bitvue-av1-codec` (IVF framing) and `bitvue-decode`
 //! (dav1d) directly, the same way it already depends on `bitvue-indexer` for metadata.
 //!
-//! Correctness-first, not perf-first: re-decodes from the start of the stream up to the target
-//! frame on every call (same approach `bitvue-cli`'s `decode_av1_yuv` already uses for its
-//! `--yuv-dump`). No decoder-session caching, so repeatedly scrubbing a long stream is O(n) in
-//! frame index per request -- acceptable for a first working version (the main preview pane
-//! and filmstrip previously rendered nothing at all), flagged here for a later perf pass rather
-//! than solved preemptively. `get_thumbnails` does at least batch this: one decode pass captures
-//! every requested index up to the batch's max, rather than one pass per index.
+//! The commands decode through forward cursors (`decode_session`): the data plane's per-stream
+//! sessions, and a cursor of their own for the compare/debug-YUV paths (#832), so walking a
+//! stream decodes each packet once. [`get_decoded_frame_yuv`] here is the from-scratch decode
+//! (stream start up to the target, same approach `bitvue-cli`'s `--yuv-dump` uses) those must
+//! equal, kept for the tests. `get_thumbnails` batches: one decode pass captures every requested
+//! index up to the batch's max.
 
 use crate::decode_feed::{FeedError, FrameFeed};
 use bitvue_decode::decoder::ChromaFormat;
@@ -130,6 +129,10 @@ impl DecodedYuvFrame {
     }
 }
 
+/// Frame `frame_index` decoded from the stream start: the reference every cursor-continued
+/// decode (`decode_session`) must equal. The commands decode through cursors (#832), so only the
+/// tests call this.
+#[cfg(test)]
 pub fn get_decoded_frame_yuv(data: &[u8], frame_index: usize) -> Result<DecodedYuvFrame, String> {
     let mut feed = FrameFeed::open(data)?;
     if frame_index >= feed.packet_count() {

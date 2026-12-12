@@ -9,6 +9,7 @@ use super::planes::{
 use super::Session;
 use crate::decode_bridge::{self, DecodedYuvFrame};
 use crate::decode_feed::{FeedError, FrameFeed};
+use crate::decode_session::{decode_frame, DecodeSessionError};
 use bitvue_engine::{Core, StreamId};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -32,10 +33,16 @@ impl From<FeedError> for FindFirstDiffError {
     }
 }
 
-/// Reads stream A's raw bytes and decodes `frame_index` via the same `decode_bridge` logic
-/// `get_decoded_frame_yuv` uses -- shared here so "decoded"/"diff"/"amplified" modes see exactly
-/// the same pixels the main preview pane would.
-fn decode_stream_a_frame(core: &Core, frame_index: usize) -> Result<DecodedYuvFrame, String> {
+/// Stream A's decoded frame `frame_index`, the pixels `get_decoded_frame_yuv` gives the main
+/// preview pane -- shared here so "decoded"/"diff"/"amplified" modes and the single-frame metrics
+/// see exactly those. Continues the session's stream-A cursor (`Session::stream_a`), so stepping
+/// forward through frames decodes each packet once instead of from the stream start per request
+/// (#832); a backward step, a reopened stream A or an earlier failure starts it over.
+fn decode_stream_a_frame(
+    core: &Core,
+    session: &Session,
+    frame_index: usize,
+) -> Result<DecodedYuvFrame, String> {
     let stream_state = core.get_stream(StreamId::A);
     let state = stream_state.read();
     let byte_cache = state
@@ -44,10 +51,22 @@ fn decode_stream_a_frame(core: &Core, frame_index: usize) -> Result<DecodedYuvFr
         .ok_or_else(|| "stream A not open".to_string())?
         .clone();
     drop(state);
-    let data = byte_cache
-        .read_range(0, byte_cache.len() as usize)
-        .expect("reading a whole mapped file cannot fail");
-    decode_bridge::get_decoded_frame_yuv(data, frame_index)
+    let identity = std::sync::Arc::as_ptr(&byte_cache) as usize;
+    let data = crate::command_support::read_all(&byte_cache);
+    let mut cursor = session.stream_a.0.lock().unwrap();
+    // These commands take no cancel flag, as before.
+    decode_frame(
+        &mut cursor,
+        identity,
+        data,
+        frame_index,
+        &AtomicBool::new(false),
+    )
+    .map(|frame| decode_bridge::to_wire(&frame))
+    .map_err(|e| match e {
+        DecodeSessionError::Other(message) => message,
+        DecodeSessionError::Cancelled => "cancelled".to_string(),
+    })
 }
 
 /// Where decoded frame `frame_index` meets the reference file: reference frame
@@ -134,7 +153,7 @@ pub fn get_frame(
         ));
     }
 
-    let decoded_wire = decode_stream_a_frame(core, frame_index)?;
+    let decoded_wire = decode_stream_a_frame(core, session, frame_index)?;
     if mode == "decoded" {
         return Ok(decoded_wire);
     }
@@ -214,7 +233,7 @@ pub fn compute_frame_metrics(
     if slot == ReferenceSlot::BeforeStart {
         return Err(before_start_error(session, frame_index));
     }
-    let decoded_wire = decode_stream_a_frame(core, frame_index)?;
+    let decoded_wire = decode_stream_a_frame(core, session, frame_index)?;
     let decoded_planes = decoded_to_planes16(&decoded_wire, session.crop)?;
     let ref_planes = read_reference_frame16(session, slot.index(session, frame_index)?)?;
 
@@ -1515,6 +1534,103 @@ mod tests {
         );
         let last = get_frame(&core, &session, CLIP_FRAMES - 1, "decoded", None).unwrap();
         assert_eq!(last.bytes, frames[CLIP_FRAMES - 1]);
+    }
+
+    /// Packets the real decoder was handed on this thread while `run` ran.
+    fn packets_sent<T>(run: impl FnOnce() -> T) -> (T, usize) {
+        let before = crate::decode_feed::packets_sent_on_this_thread();
+        let out = run();
+        (
+            out,
+            crate::decode_feed::packets_sent_on_this_thread() - before,
+        )
+    }
+
+    fn from_scratch(stream: &[u8], index: usize) -> Vec<u8> {
+        crate::decode_bridge::get_decoded_frame_yuv(stream, index)
+            .unwrap()
+            .bytes
+    }
+
+    /// #832: single-frame requests continue the session's stream-A decoder. Stepping forward
+    /// through the clip (hidden frames and `show_existing_frame` packets included) hands the
+    /// decoder each packet once, every frame equal to the from-scratch decode; asking for the
+    /// same frame again decodes nothing; a step back restarts from the stream start, still exact;
+    /// a clone of the session (what `set_debug_yuv_offset`/`_crop` leave) shares the position.
+    #[test]
+    fn single_frame_requests_continue_one_decoder() {
+        let core = clip_core();
+        let probe = write_i420_fixture(194, 72, &[0]);
+        let session = session_for(&probe, 194, 72, 0);
+        let decoded = |s: &Session, i: usize| get_frame(&core, s, i, "decoded", None).unwrap();
+        let (frames, sent) = packets_sent(|| {
+            (0..CLIP_FRAMES)
+                .map(|i| decoded(&session, i).bytes)
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(sent, CLIP_FRAMES);
+        for (i, frame) in frames.iter().enumerate() {
+            assert_eq!(*frame, from_scratch(CLIP_194X72, i), "frame {i}");
+        }
+        let (again, sent) = packets_sent(|| decoded(&session, CLIP_FRAMES - 1));
+        assert_eq!((again.bytes, sent), (frames[CLIP_FRAMES - 1].clone(), 0));
+        let (back, sent) = packets_sent(|| decoded(&session, 2));
+        assert_eq!((back.bytes, sent), (frames[2].clone(), 3));
+        let clone = session.clone();
+        let (next, sent) = packets_sent(|| decoded(&clone, 3));
+        assert_eq!((next.bytes, sent), (frames[3].clone(), 1));
+        // The metrics path shares the same decoder.
+        let (failed, sent) = packets_sent(|| compute_frame_metrics(&core, &session, 4).is_err());
+        assert!(failed, "the probe reference has no frame 4");
+        assert_eq!(sent, 1);
+    }
+
+    /// Stream A reopened with other bytes is decoded afresh: the next frame is the new stream's
+    /// (its own size), not a continuation of the old decoder.
+    #[test]
+    fn a_reopened_stream_a_restarts_the_decoder() {
+        let core = clip_core();
+        let probe = write_i420_fixture(194, 72, &[0]);
+        let session = session_for(&probe, 194, 72, 0);
+        get_frame(&core, &session, 5, "decoded", None).unwrap();
+        crate::test_support::open_fixture_bytes(&core, "A", crate::test_support::AV1_IVF_FIXTURE);
+        let (frame, sent) =
+            packets_sent(|| get_frame(&core, &session, 6, "decoded", None).unwrap());
+        assert_eq!(
+            (frame.descriptor.width, frame.descriptor.height),
+            (320, 240)
+        );
+        assert_eq!(
+            frame.bytes,
+            from_scratch(crate::test_support::AV1_IVF_FIXTURE, 6)
+        );
+        assert_eq!(sent, 7);
+    }
+
+    /// Error injection: after a frame fails to decode, asking again restarts and reports the same
+    /// error (not "decoder produced only N frame(s)"), and the frame before it still decodes.
+    #[test]
+    fn a_decode_failure_is_reported_again_and_earlier_frames_still_decode() {
+        let core = Core::new();
+        let stream = crate::test_support::stream_with_an_undecodable_frame();
+        crate::test_support::open_fixture_bytes(&core, "A", &stream);
+        let probe = write_i420_fixture(320, 240, &[0]);
+        let session = session_for(&probe, 320, 240, 0);
+        let error = "decode send: Decode failed: Invalid argument";
+        for _ in 0..2 {
+            assert_eq!(
+                get_frame(&core, &session, 1, "decoded", None)
+                    .err()
+                    .unwrap(),
+                error
+            );
+        }
+        assert_eq!(
+            get_frame(&core, &session, 0, "decoded", None)
+                .unwrap()
+                .bytes,
+            from_scratch(&stream, 0)
+        );
     }
 
     /// The whole-stream pass gives, frame by frame, exactly what the single-frame path gives,
