@@ -493,12 +493,26 @@ fn extract_nals_for_pid<F>(
 where
     F: Fn(&[u8]) -> bool,
 {
-    // (payload bytes, PTS, DTS)
-    type PesBuffer = (Vec<u8>, Option<u64>, Option<u64>);
-    let mut pes_buffers: HashMap<u16, PesBuffer> = HashMap::new();
+    // Whole PES packets (header included) per PID, parsed once complete: a PES header may run
+    // past the first TS packet (#887).
+    let mut pes_buffers: HashMap<u16, Vec<u8>> = HashMap::new();
     let mut samples: Vec<(usize, VideoSample)> = Vec::new();
     let mut pes_index: usize = 0;
     let mut byte_offset: usize = 0;
+
+    let mut flush = |buffer: Vec<u8>, samples: &mut Vec<(usize, VideoSample)>| {
+        if let Ok(pes) = parse_pes(&buffer) {
+            flush_pes(
+                &pes.payload,
+                (pes.pts, pes.dts),
+                pes_index,
+                &is_keyframe_fn,
+                &mut byte_offset,
+                samples,
+            );
+            pes_index += 1;
+        }
+    };
 
     let mut offset = 0;
     while offset + TS_PACKET_SIZE <= data.len() {
@@ -507,24 +521,11 @@ where
 
         if packet.pid == video_pid {
             if packet.payload_unit_start {
-                // Flush any previously accumulated PES buffer
-                if let Some((buffer, pts, dts)) = pes_buffers.remove(&video_pid) {
-                    flush_pes(
-                        &buffer,
-                        (pts, dts),
-                        pes_index,
-                        &is_keyframe_fn,
-                        &mut byte_offset,
-                        &mut samples,
-                    );
-                    pes_index += 1;
+                if let Some(buffer) = pes_buffers.remove(&video_pid) {
+                    flush(buffer, &mut samples);
                 }
-
-                // Start a new PES packet: parse its header to extract PTS/DTS
-                if let Ok(pes) = parse_pes(&packet.payload) {
-                    pes_buffers.insert(video_pid, (pes.payload, pes.pts, pes.dts));
-                }
-            } else if let Some((buf, _, _)) = pes_buffers.get_mut(&video_pid) {
+                pes_buffers.insert(video_pid, packet.payload);
+            } else if let Some(buf) = pes_buffers.get_mut(&video_pid) {
                 buf.extend_from_slice(&packet.payload);
             }
         }
@@ -533,15 +534,8 @@ where
     }
 
     // Flush the final PES buffer
-    if let Some((buffer, pts, dts)) = pes_buffers.remove(&video_pid) {
-        flush_pes(
-            &buffer,
-            (pts, dts),
-            pes_index,
-            &is_keyframe_fn,
-            &mut byte_offset,
-            &mut samples,
-        );
+    if let Some(buffer) = pes_buffers.remove(&video_pid) {
+        flush(buffer, &mut samples);
     }
 
     Ok(samples)
@@ -782,10 +776,7 @@ fn extract_pes_packets(data: &[u8], video_pid: u16) -> Result<(Vec<Vec<u8>>, Vec
             if packet.payload_unit_start {
                 // New PES packet starts - flush previous buffer
                 if let Some(buffer) = pes_buffers.remove(&video_pid) {
-                    if let Ok(pes) = parse_pes(&buffer) {
-                        samples.push(pes.payload);
-                        timestamps.push(pes.pts.unwrap_or(0));
-                    }
+                    push_pes_sample(&buffer, &mut samples, &mut timestamps);
                 }
                 pes_buffers.insert(video_pid, packet.payload);
             } else {
@@ -802,13 +793,21 @@ fn extract_pes_packets(data: &[u8], video_pid: u16) -> Result<(Vec<Vec<u8>>, Vec
 
     // Process remaining buffer
     if let Some(buffer) = pes_buffers.remove(&video_pid) {
-        if let Ok(pes) = parse_pes(&buffer) {
+        push_pes_sample(&buffer, &mut samples, &mut timestamps);
+    }
+
+    Ok((samples, timestamps))
+}
+
+/// One finished PES of the AV1 stream as a sample. A PES that does not parse, or that carries no
+/// payload, is not a sample (a zero-length one would count as a temporal unit, #887).
+fn push_pes_sample(buffer: &[u8], samples: &mut Vec<Vec<u8>>, timestamps: &mut Vec<u64>) {
+    if let Ok(pes) = parse_pes(buffer) {
+        if !pes.payload.is_empty() {
             samples.push(pes.payload);
             timestamps.push(pes.pts.unwrap_or(0));
         }
     }
-
-    Ok((samples, timestamps))
 }
 
 /// Parse TS file and extract AV1 video stream

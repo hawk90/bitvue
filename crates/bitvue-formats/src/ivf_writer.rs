@@ -81,7 +81,13 @@ impl IvfWriter {
         // 4-11: timestamp (little-endian)
         // 12+:  frame data
 
-        let size = frame_data.len() as u32;
+        // The frame header holds the length in 32 bits; a longer frame cannot be written (#887).
+        let size = u32::try_from(frame_data.len()).map_err(|_| {
+            BitvueError::InvalidData(format!(
+                "IVF frame of {} bytes exceeds the 32-bit frame size field",
+                frame_data.len()
+            ))
+        })?;
         self.output.extend_from_slice(&size.to_le_bytes());
         self.output.extend_from_slice(&timestamp.to_le_bytes());
         self.output.extend_from_slice(frame_data);
