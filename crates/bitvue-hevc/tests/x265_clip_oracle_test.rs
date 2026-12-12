@@ -5,7 +5,9 @@
 //! ("Decoded frame with POC") for picture order counts. FFmpeg is not needed to run the tests.
 //! Clip commands and SHA-256: `test_data/README.md`.
 
-use bitvue_hevc::{parse_hevc, HevcStream, ShortTermRefPicSet, SliceType, Sps};
+use bitvue_hevc::{
+    extract_annex_b_frames, parse_hevc, HevcStream, ShortTermRefPicSet, SliceType, Sps,
+};
 
 fn clip(name: &str) -> Vec<u8> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test_data");
@@ -464,6 +466,52 @@ fn slice_coded_rps_and_weight_tables_match_ffmpeg() {
                 assert_eq!(h.num_ref_idx_l1_active_minus1, l1, "slice {i}");
             }
             SliceType::I => assert!(h.pred_weight_table.is_none(), "slice {i}"),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// #850: frame extraction and parse_hevc agree on every clip
+// ---------------------------------------------------------------------------
+
+/// Each extracted frame carries the header and POC of its picture's first slice segment, the
+/// same values parse_hevc gives that segment.
+#[test]
+fn extracted_frames_match_parse_hevc_on_every_clip() {
+    for &(name, rows) in SLICE_ORACLE {
+        let data = clip(name);
+        let s = parse_hevc(&data).unwrap();
+        let firsts: Vec<_> = s
+            .slices
+            .iter()
+            .filter(|p| p.header.first_slice_segment_in_pic_flag)
+            .collect();
+        let frames = extract_annex_b_frames(&data).unwrap();
+        assert_eq!(frames.len(), firsts.len(), "{name}");
+        assert_eq!(
+            frames.len(),
+            rows.iter().filter(|r| r.1 == 1).count(),
+            "{name}"
+        );
+        for (frame, first) in frames.iter().zip(firsts) {
+            let i = frame.frame_index;
+            assert_eq!(frame.poc, first.poc, "{name} frame {i}");
+            let h = frame.slice_header.as_ref().expect("header");
+            // the picture's first segment, not the last one seen
+            assert!(h.first_slice_segment_in_pic_flag, "{name} frame {i}");
+            assert_eq!(h.slice_segment_address, 0, "{name} frame {i}");
+            assert_eq!(
+                h.slice_pic_order_cnt_lsb,
+                first.header.slice_pic_order_cnt_lsb
+            );
+            assert_eq!(
+                h.slice_qp_delta, first.header.slice_qp_delta,
+                "{name} frame {i}"
+            );
+            assert_eq!(
+                h.num_entry_point_offsets, first.header.num_entry_point_offsets,
+                "{name} frame {i}"
+            );
         }
     }
 }

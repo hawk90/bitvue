@@ -6,8 +6,8 @@
 
 use bitvue_hevc::slice::{parse_slice_header, SliceHeader};
 use bitvue_hevc::{
-    parse_hevc, parse_pps, parse_sps, HevcError, NalUnitType, Pps, ShortTermRefPicSet, SliceType,
-    Sps,
+    extract_annex_b_frames, parse_hevc, parse_pps, parse_sps, HevcError, NalUnitType, Pps,
+    ShortTermRefPicSet, SliceType, Sps,
 };
 use std::collections::HashMap;
 
@@ -1550,6 +1550,76 @@ fn pps_range_extension_chroma_qp_offset_list_length_is_checked() {
         "chroma_qp_offset_list_len_minus1",
         "6",
     );
+}
+
+// ---------------------------------------------------------------------------
+// extract_annex_b_frames reads slice headers like parse_hevc (#850)
+// ---------------------------------------------------------------------------
+
+/// SPS (MaxPicOrderCntLsb 2^16), PPS, IDR, then one TRAIL_R I slice per `lsbs` entry with an
+/// empty slice-coded RPS.
+fn trail_stream(lsbs: &[u64]) -> Vec<u8> {
+    let sps = SpsCfg {
+        log2_max_poc_lsb_minus4: 12,
+        ..SpsCfg::default()
+    };
+    let mut out = annexb_nal(33, 0, &sps_rbsp(&sps));
+    out.extend(annexb_nal(34, 0, &pps_rbsp(&PpsCfg::default())));
+    let mut idr = BitWriter::default();
+    idr.flag(true).flag(false).ue(0).ue(2).se(0);
+    out.extend(annexb_nal(19, 0, &idr.finish()));
+    for &lsb in lsbs {
+        let mut w = BitWriter::default();
+        w.flag(true).ue(0).ue(2).u(16, lsb);
+        w.flag(false).ue(0).ue(0); // slice-coded st_ref_pic_set(0): empty
+        w.se(0);
+        out.extend(annexb_nal(1, 0, &w.finish()));
+    }
+    out
+}
+
+/// The #850 reproduction: log2_max_pic_order_cnt_lsb 16, TRAIL_R with lsb 5. parse_hevc said POC
+/// 5, extract_annex_b_frames 0 (it skipped one byte of the 2-byte NAL header).
+#[test]
+fn frame_extraction_reads_the_poc_parse_hevc_reads() {
+    let data = trail_stream(&[5]);
+    let parsed = parse_hevc(&data).unwrap();
+    let pocs: Vec<_> = parsed.slices.iter().map(|s| s.poc).collect();
+    assert_eq!(pocs, [0, 5]);
+    let frames = extract_annex_b_frames(&data).unwrap();
+    let got: Vec<_> = frames.iter().map(|f| (f.poc, f.frame_num)).collect();
+    assert_eq!(got, [(0, 0), (5, 5)]);
+}
+
+/// Slice headers whose RBSP has two zero bytes followed by a byte <= 3 get an emulation
+/// prevention byte in the NAL unit: frame extraction must read the header without it.
+#[test]
+fn frame_extraction_removes_emulation_prevention_bytes() {
+    // lsb 0..1024: the 16-bit lsb after 5 bits of header puts zero bytes in the RBSP
+    let lsbs: Vec<u64> = (0..1024).collect();
+    let data = trail_stream(&lsbs);
+    let escaped = data
+        .windows(4)
+        .filter(|w| w[..3] == [0, 0, 3] && w[3] <= 3)
+        .count();
+    assert!(escaped > 0, "no emulation prevention byte in the stream");
+    let parsed = parse_hevc(&data).unwrap();
+    let frames = extract_annex_b_frames(&data).unwrap();
+    assert_eq!(frames.len(), parsed.slices.len());
+    for (frame, slice) in frames.iter().zip(&parsed.slices) {
+        assert_eq!(frame.poc, slice.poc, "frame {}", frame.frame_index);
+        assert_eq!(
+            frame.frame_num, slice.header.slice_pic_order_cnt_lsb,
+            "frame {}",
+            frame.frame_index
+        );
+        let h = frame.slice_header.as_ref().unwrap();
+        assert_eq!(
+            h.slice_pic_order_cnt_lsb, slice.header.slice_pic_order_cnt_lsb,
+            "frame {}",
+            frame.frame_index
+        );
+    }
 }
 
 bitvue_test_alloc::install!();
