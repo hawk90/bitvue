@@ -20,11 +20,13 @@ fn invalid(msg: String) -> VvcError {
     VvcError::InvalidData(msg)
 }
 
-/// SPSs and PPSs by id, as received so far.
+/// SPSs, PPSs and ALF APSs by id, as received so far.
 #[derive(Debug, Clone, Default)]
 pub struct ParameterSets {
     pub sps: HashMap<u8, Sps>,
     pub pps: HashMap<u8, Pps>,
+    /// ALF APSs by `aps_adaptation_parameter_set_id`.
+    pub alf_aps: HashMap<u8, crate::aps::AlfAps>,
 }
 
 impl ParameterSets {

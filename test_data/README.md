@@ -93,6 +93,7 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `jpegxs_svt_70x38_rgb_rct.jxs` | SVT-JPEG-XS 0.11, 1 codestream of `testsrc2`, 70x38 RGB 8-bit, 4 bpp, `--color-transform 1` (Cpih 1, RCT), Nlx 3, Nly 1, odd size (#853) | commands below |
 | `vvc_vvenc_64x64_cra_rasl.266`, `vvc_vvenc_64x64_lowdelay.266` | vvenc 1.14, 64x64 `testsrc2`, 10-bit Main 10: 34 frames random access with an access unit delimiter and an MD5 suffix SEI per picture, IDR_W_RADL + RADL, then a CRA (SPS/PPS repeated) + RASL, STSA (types 20 15 16 7 24 2 9 3 1); 10 frames low delay, IDR_N_LP + TRAIL (15 16 8 0). (#968; `bitvue-vvc` `ffmpeg_nal_oracle_test.rs`) | commands below |
 | `vvc_vvenc_64x64_mono8_ctu32_lmcs.266`, `vvc_vvenc_128x64_tiles_wpp.266`, `vvc_vvenc_70x38_confwin_hrd_vui_ctu128.266` | vvenc 1.14, `testsrc2`, 4-6 frames each: 4:0:0 8-bit CTU 32 with LMCS and SAO, no ALF; 4:2:0 10-bit CTU 32 with 2 tile columns and WPP (3 entry points per slice); 70x38 4:2:0 8-bit CTU 128 with a conformance window, reference picture resampling, HRD and VUI (colour description, chroma location). With the two clips above and the decoder's `sample_176x144_9f_10bit.266`, the FFmpeg `trace_headers` oracle of the SPS/PPS/PH/slice header parsers (#974, #975; `sps_ffmpeg_oracle_test.rs`) | commands below |
+| `vvc_vvenc_64x48_static_ra.266`, `vvc_vvenc_96x64_tiles_wpp_noep.266`, `vvc_vvenc_64x64_pan_slow.266`, `vvc_vvenc_128x64_pan_wpp_sao.266` | vvenc 1.14, `testsrc2` 4:2:0 10-bit, CU syntax oracle against VTM 24.0 block statistics: one frame repeated 9 times, 64x48 (bottom CTU row cut by the picture edge, CTU 64), all-skip B pictures; one frame repeated 5 times, 96x64 CTU 32, 2x2 tiles with WPP and no entry points (substreams follow each other's `byte_alignment()`); 9 moving frames 64x64, `--preset slow`, single-tree I slices; a 320x64 frame panned 1 pixel per frame through a 128x64 window, 17 frames, CTU 32, WPP and SAO, merge/AMVP CUs and skipped CTUs with SAO merge flags. (#986; `bitvue-vvc` `cu_vtm_oracle_test.rs`) | commands below |
 | `av1_test.ivf` | AV1, 320x240, 25 fps, 250 frames | command not recorded |
 | `avc_test.h264`, `hevc_test.hevc`, `vp9_test.ivf` | 320x240 | x264 / x265 / libvpx; content and command not recorded |
 
@@ -550,6 +551,32 @@ vvencFFapp -i s70.yuv -s 70x38 -fr 30 -f 6 --preset faster --QP 37 --CTUSize 128
   --HrdParametersPresent 1 --VuiParametersPresent 1 --ColourDescriptionPresent 1 --ColourPrimaries bt709 \
   --TransferCharacteristics bt709 --MatrixCoefficients bt709 --ChromaLocInfoPresent 1 --ChromaSampleLocType 2 \
   -b vvc_vvenc_70x38_confwin_hrd_vui_ctu128.266
+
+# vvc_vvenc_64x48_static_ra.266        sha256 08148993cee1212d2a4465854e24684c0ac758a67f487a0c9cbbdba9c0efe38f
+# vvc_vvenc_96x64_tiles_wpp_noep.266   sha256 4edc6090bcdc108604b4e217980b35f49604541de34a05ebe44b51d4c045fcf4
+# vvc_vvenc_64x64_pan_slow.266         sha256 3eb90ad4ac71df5f6d15f8fe04c62bb00a3ad8d592ac59cf52e805c10e817cf4
+# vvc_vvenc_128x64_pan_wpp_sao.266     sha256 3db49f78ca27497d5741f73ce3101a12d7d31f8c00a486cfdc893ae7f11c084b
+ffmpeg -f lavfi -i "testsrc2=s=64x48:r=30:d=0.04" -vf "loop=loop=8:size=1:start=0" -pix_fmt yuv420p \
+  -f rawvideo static.yuv
+vvencFFapp -i static.yuv -s 64x48 -fr 30 -f 9 --preset medium --QP 32 --CTUSize 64 --ALF 1 --CCALF 1 --SAO 1 \
+  -b vvc_vvenc_64x48_static_ra.266
+ffmpeg -f lavfi -i "testsrc2=s=96x64:r=30:d=0.04" -vf "loop=loop=4:size=1:start=0" -pix_fmt yuv420p \
+  -f rawvideo static96.yuv
+vvencFFapp -i static96.yuv -s 96x64 -fr 30 -f 5 --preset faster --QP 37 --CTUSize 32 --Level 6.2 \
+  --EnablePicPartitioning 1 --TileColumnWidthArray 2 --TileRowHeightArray 1 --WaveFrontSynchro 1 \
+  --EntryPointsPresent 0 --ALF 0 --CCALF 0 --SAO 0 -b vvc_vvenc_96x64_tiles_wpp_noep.266
+ffmpeg -f lavfi -i "testsrc2=s=64x64:r=30:d=0.3" -pix_fmt yuv420p -f rawvideo pan.yuv
+vvencFFapp -i pan.yuv -s 64x64 -fr 30 -f 9 --preset slow --QP 47 --CTUSize 64 --DualITree 0 \
+  -b vvc_vvenc_64x64_pan_slow.266
+ffmpeg -f lavfi -i "testsrc2=s=320x64:r=30:d=0.04" \
+  -vf "loop=loop=16:size=1:start=0,crop=128:64:x='n':y=0,gblur=sigma=1" -pix_fmt yuv420p -f rawvideo p1.yuv
+vvencFFapp -i p1.yuv -s 128x64 -fr 30 -f 17 --preset medium --QP 42 --CTUSize 32 --SAO 1 --WaveFrontSynchro 1 \
+  -b vvc_vvenc_128x64_pan_wpp_sao.266
+
+# crates/bitvue-vvc/tests/fixtures/<clip stem>.cus: luma CUs from VTM 24.0 (commit 010584cf, built with
+# -DENABLE_TRACING=ON; its dtrace_blockstatistics.cpp throws on IBC CUs, replace that THROW with nothing)
+DecoderApp -b <clip>.266 --TraceFile=t.txt --TraceRule="D_BLOCK_STATISTICS_ALL:poc>=0"
+scripts/vvc_cu_fixture.py t.txt > crates/bitvue-vvc/tests/fixtures/<clip stem>.cus
 
 # crates/bitvue-vvc/tests/fixtures/<clip stem>.trace: FFmpeg 9.1 trace_headers per SPS/PPS/PH/slice header
 scripts/vvc_trace_fixture.py test_data/<clip>.266 > crates/bitvue-vvc/tests/fixtures/<clip stem>.trace
