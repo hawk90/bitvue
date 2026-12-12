@@ -66,7 +66,8 @@ pub(super) fn parse_slice_macroblocks(
         None => fallback_sps,
     };
 
-    let slice_qp = (26 + pps.pic_init_qp_minus26 + header.slice_qp_delta).clamp(0, 51) as i16;
+    // header.qp() saturates; the parser already holds SliceQPY to -QpBdOffsetY..=51.
+    let slice_qp = header.qp(pps).clamp(0, 51) as i16;
     let pic_width_in_mbs = sps.pic_width_in_mbs_minus1 + 1;
     let pic_height_in_mbs = sps.pic_height_in_map_units_minus1 + 1;
     let total_mbs = pic_width_in_mbs * pic_height_in_mbs;

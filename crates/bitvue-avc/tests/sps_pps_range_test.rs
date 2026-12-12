@@ -90,6 +90,8 @@ struct SpsSpec {
     scaling_lists: Option<Vec<Option<Vec<i64>>>>,
     /// chroma_format_idc 3 (12 scaling lists) instead of 1 (8 lists); High profile only.
     yuv444: bool,
+    /// > 0 selects High 10 profile syntax.
+    bit_depth_luma_minus8: u64,
 }
 
 fn write_lists(w: &mut BitWriter, lists: &[Option<Vec<i64>>]) {
@@ -103,28 +105,28 @@ fn write_lists(w: &mut BitWriter, lists: &[Option<Vec<i64>>]) {
 
 fn sps_rbsp(spec: &SpsSpec) -> Vec<u8> {
     let mut w = BitWriter::default();
-    let high = spec.scaling_lists.is_some();
-    w.u(
-        8,
-        if !high {
-            66
-        } else if spec.yuv444 {
-            244
-        } else {
-            100
-        },
-    )
-    .u(8, 0)
-    .u(8, 30)
-    .ue(0);
-    if let Some(lists) = &spec.scaling_lists {
+    let high = spec.scaling_lists.is_some() || spec.yuv444 || spec.bit_depth_luma_minus8 > 0;
+    let profile = if !high {
+        66
+    } else if spec.yuv444 {
+        244
+    } else if spec.bit_depth_luma_minus8 > 0 {
+        110
+    } else {
+        100
+    };
+    w.u(8, profile).u(8, 0).u(8, 30).ue(0);
+    if high {
         if spec.yuv444 {
             w.ue(3).flag(false); // 4:4:4, no separate colour planes
         } else {
             w.ue(1); // 4:2:0
         }
-        w.ue(0).ue(0).flag(false).flag(true); // 8-bit, no bypass, matrix present
-        write_lists(&mut w, lists);
+        w.ue(spec.bit_depth_luma_minus8).ue(0).flag(false); // bit depths, no bypass
+        w.flag(spec.scaling_lists.is_some());
+        if let Some(lists) = &spec.scaling_lists {
+            write_lists(&mut w, lists);
+        }
     }
     w.ue(spec.log2_max_frame_num_minus4).ue(spec.poc_type);
     match spec.poc_type {
@@ -149,13 +151,22 @@ fn sps_rbsp(spec: &SpsSpec) -> Vec<u8> {
 }
 
 fn pps_rbsp(lists: Option<&[Option<Vec<i64>>]>, transform_8x8: bool, second_cqp: i64) -> Vec<u8> {
+    pps_rbsp_qp([0, 0, 0], lists.map(|l| (l, transform_8x8, second_cqp)))
+}
+
+/// (scaling lists, transform_8x8_mode_flag, second_chroma_qp_index_offset).
+type PpsTail<'a> = (&'a [Option<Vec<i64>>], bool, i64);
+
+/// `qp` = [pic_init_qp_minus26, pic_init_qs_minus26, chroma_qp_index_offset]; `tail` = optional
+/// (scaling lists, transform_8x8_mode_flag, second_chroma_qp_index_offset).
+fn pps_rbsp_qp(qp: [i64; 3], tail: Option<PpsTail<'_>>) -> Vec<u8> {
     let mut w = BitWriter::default();
     w.ue(0).ue(0).flag(false).flag(false).ue(0); // ids, CAVLC, no bottom poc, 1 slice group
     w.ue(0).ue(0).flag(false).u(2, 0); // ref idx, weights
-    w.se(0).se(0).se(0); // qp, qs, chroma qp offset
+    w.se(qp[0]).se(qp[1]).se(qp[2]);
     w.flag(false).flag(false).flag(false); // deblock ctrl, constrained intra, redundant
-    if let Some(lists) = lists {
-        w.flag(transform_8x8).flag(true);
+    if let Some((lists, transform_8x8, second_cqp)) = tail {
+        w.flag(transform_8x8).flag(!lists.is_empty());
         write_lists(&mut w, lists);
         w.se(second_cqp);
     }
@@ -169,6 +180,16 @@ fn slice_rbsp(
     frame_num: u64,
     poc_bits: Option<(u32, u64)>,
 ) -> Vec<u8> {
+    slice_rbsp_qp(idr, frame_num_bits, frame_num, poc_bits, 0)
+}
+
+fn slice_rbsp_qp(
+    idr: bool,
+    frame_num_bits: u32,
+    frame_num: u64,
+    poc_bits: Option<(u32, u64)>,
+    slice_qp_delta: i64,
+) -> Vec<u8> {
     let mut w = BitWriter::default();
     w.ue(0).ue(7).ue(0).u(frame_num_bits, frame_num);
     if idr {
@@ -177,7 +198,7 @@ fn slice_rbsp(
     if let Some((n, v)) = poc_bits {
         w.u(n, v);
     }
-    w.se(0); // slice_qp_delta
+    w.se(slice_qp_delta);
     w.finish()
 }
 
@@ -561,6 +582,140 @@ fn pps_without_tail_keeps_defaults() {
 }
 
 // ---------------------------------------------------------------------------
+// #838: PPS QP fields and SliceQPY
+// ---------------------------------------------------------------------------
+
+const SE_MAX: i64 = i32::MAX as i64;
+
+fn pps_qp(qp: [i64; 3], second: Option<i64>) -> Result<bitvue_avc::Pps, AvcError> {
+    parse_pps(&pps_rbsp_qp(qp, second.map(|c| (&[][..], false, c))))
+}
+
+fn rejects_field<T>(r: &Result<T, AvcError>, field: &str, v: i64) -> bool {
+    let needle = format!("{field} {v} ");
+    matches!(r, Err(AvcError::InvalidPps(m)) if m.starts_with(&needle))
+}
+
+#[test]
+fn pps_qp_fields_accept_spec_bounds() {
+    for qp in [[-62, -26, -12], [25, 25, 12], [0, 0, 0]] {
+        for second in [None, Some(-12), Some(12)] {
+            let pps = pps_qp(qp, second).unwrap_or_else(|e| panic!("{qp:?} {second:?}: {e}"));
+            assert_eq!(pps.pic_init_qp_minus26 as i64, qp[0]);
+            assert_eq!(pps.pic_init_qs_minus26 as i64, qp[1]);
+            assert_eq!(pps.chroma_qp_index_offset as i64, qp[2]);
+            assert_eq!(
+                pps.second_chroma_qp_index_offset as i64,
+                second.unwrap_or(qp[2])
+            );
+            assert_eq!(pps.initial_qp() as i64, 26 + qp[0]);
+        }
+    }
+}
+
+#[test]
+fn pps_qp_fields_out_of_range_are_rejected() {
+    let cases: [(&str, usize, [i64; 2]); 3] = [
+        ("pic_init_qp_minus26", 0, [-63, 26]),
+        ("pic_init_qs_minus26", 1, [-27, 26]),
+        ("chroma_qp_index_offset", 2, [-13, 13]),
+    ];
+    for (field, idx, bounds) in cases {
+        for v in bounds.into_iter().chain([SE_MAX, -SE_MAX]) {
+            let mut qp = [0; 3];
+            qp[idx] = v;
+            let r = pps_qp(qp, None);
+            assert!(rejects_field(&r, field, v), "{field} {v}: {r:?}");
+        }
+    }
+    for v in [-13, 13, SE_MAX, -SE_MAX] {
+        let r = pps_qp([0; 3], Some(v));
+        assert!(
+            rejects_field(&r, "second_chroma_qp_index_offset", v),
+            "second {v}: {r:?}"
+        );
+    }
+}
+
+fn slice_qp(
+    bit_depth_luma_minus8: u64,
+    pic_init_qp_minus26: i64,
+    delta: i64,
+) -> Result<i32, AvcError> {
+    let sps = parse_sps(&sps_rbsp(&SpsSpec {
+        bit_depth_luma_minus8,
+        ..Default::default()
+    }))
+    .unwrap();
+    let pps = parse_pps(&pps_rbsp_qp([pic_init_qp_minus26, 0, 0], None)).unwrap();
+    let sps_map = HashMap::from([(0u8, sps)]);
+    let pps_map = HashMap::from([(0u8, pps.clone())]);
+    let rbsp = slice_rbsp_qp(false, 4, 1, Some((4, 2)), delta);
+    parse_slice_header(&rbsp, &sps_map, &pps_map, NalUnitType::NonIdrSlice, 0).map(|h| h.qp(&pps))
+}
+
+#[test]
+fn slice_qp_bounds_follow_bit_depth() {
+    // (bit_depth_luma_minus8, pic_init_qp_minus26, lowest valid delta, highest valid delta)
+    for (bd, init, lo, hi) in [
+        (0u64, 0i64, -26i64, 25i64),
+        (2, 0, -38, 25),
+        (6, -62, 0, 87),
+        (0, 25, -51, 0),
+    ] {
+        let min_qp = -6 * bd as i64;
+        assert_eq!(
+            slice_qp(bd, init, lo).unwrap() as i64,
+            min_qp,
+            "bd {bd} init {init} lo"
+        );
+        assert_eq!(
+            slice_qp(bd, init, hi).unwrap(),
+            51,
+            "bd {bd} init {init} hi"
+        );
+        for d in [lo - 1, hi + 1, SE_MAX, -SE_MAX] {
+            let r = slice_qp(bd, init, d);
+            assert!(
+                matches!(&r, Err(AvcError::InvalidSliceHeader(m)) if m.starts_with(&format!("slice_qp_delta {d} "))),
+                "bd {bd} init {init} delta {d}: {r:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn qp_helpers_saturate_on_hand_built_values() {
+    let mut pps = parse_pps(&pps_rbsp(None, false, 0)).unwrap();
+    pps.pic_init_qp_minus26 = i32::MAX;
+    assert_eq!(pps.initial_qp(), i32::MAX);
+    pps.pic_init_qp_minus26 = i32::MIN;
+    assert_eq!(pps.initial_qp(), i32::MIN + 26);
+
+    let sps_map = HashMap::from([(0u8, parse_sps(&sps_rbsp(&SpsSpec::default())).unwrap())]);
+    let ok_pps = parse_pps(&pps_rbsp(None, false, 0)).unwrap();
+    let pps_map = HashMap::from([(0u8, ok_pps.clone())]);
+    let rbsp = slice_rbsp_qp(false, 4, 1, Some((4, 2)), 0);
+    let mut h = parse_slice_header(&rbsp, &sps_map, &pps_map, NalUnitType::NonIdrSlice, 0).unwrap();
+    h.slice_qp_delta = i32::MAX;
+    assert_eq!(h.qp(&ok_pps), i32::MAX);
+    h.slice_qp_delta = i32::MIN;
+    pps.pic_init_qp_minus26 = -26;
+    assert_eq!(h.qp(&pps), i32::MIN);
+}
+
+#[test]
+fn slice_check_does_not_overflow_with_hand_built_pps() {
+    let sps_map = HashMap::from([(0u8, parse_sps(&sps_rbsp(&SpsSpec::default())).unwrap())]);
+    let mut pps = parse_pps(&pps_rbsp(None, false, 0)).unwrap();
+    pps.pic_init_qp_minus26 = i32::MAX;
+    let pps_map = HashMap::from([(0u8, pps)]);
+    let rbsp = slice_rbsp_qp(false, 4, 1, Some((4, 2)), SE_MAX);
+    let r = parse_slice_header(&rbsp, &sps_map, &pps_map, NalUnitType::NonIdrSlice, 0);
+    assert!(matches!(r, Err(AvcError::InvalidSliceHeader(_))), "{r:?}");
+}
+
+// ---------------------------------------------------------------------------
 // Existing clips: the new checks must not drop any real parameter set
 // ---------------------------------------------------------------------------
 
@@ -681,6 +836,19 @@ proptest! {
         let mut deltas = nonzero_prefix(&prefix);
         deltas.push(bad);
         prop_assert!(is_invalid_pps(&parse_pps(&pps_one_list(deltas))));
+    }
+
+    /// PPS QP fields over the full se(v) range: accepted exactly when inside the spec range.
+    #[test]
+    fn pps_qp_fields_match_spec_ranges(
+        v in prop_oneof![3 => -80i64..=80, 1 => -SE_MAX..=SE_MAX],
+        idx in 0usize..4,
+    ) {
+        let (lo, hi) = [(-62, 25), (-26, 25), (-12, 12), (-12, 12)][idx];
+        let mut qp = [0; 3];
+        let second = if idx == 3 { Some(v) } else { qp[idx] = v; None };
+        let r = pps_qp(qp, second);
+        prop_assert_eq!(r.is_ok(), (lo..=hi).contains(&v), "{:?}", r);
     }
 
     /// Model check over the full se(v) range: a PPS list is rejected exactly when a delta the
