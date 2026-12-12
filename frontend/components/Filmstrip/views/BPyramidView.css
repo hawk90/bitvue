@@ -128,27 +128,6 @@
   font-weight: 600;
 }
 
-.bpyramid-gop-markers {
-  position: absolute;
-  bottom: 0;
-  left: 40px;
-  right: 0;
-  display: grid;
-  gap: 2px;
-  pointer-events: none;
-}
-
-.bpyramid-gop-marker {
-  height: 16px;
-  opacity: 0;
-}
-
-.bpyramid-gop-marker.visible {
-  opacity: 1;
-  background: linear-gradient(to bottom, transparent, rgb(0 212 170 / 30%));
-  border-left: 1px solid rgb(0 212 170 / 60%);
-}
-
 .bpyramid-legend {
   display: flex;
   gap: 20px;

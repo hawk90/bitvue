@@ -10,15 +10,18 @@
   color: var(--text-primary);
 }
 
-/* Header */
+/* Header. Wraps like the player toolbar (#708): at 900x600 one row put Show Diff, the diff mode,
+   Find First Diff and Export past the window edge (#969). The title, the sync/offset controls and
+   the actions are groups that each wrap onto the next row as a whole first, then within. */
 .compare-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   padding: 8px 16px;
   background: var(--bg-secondary);
   border-bottom: 1px solid var(--border-default);
-  gap: 16px;
+  gap: 8px 16px;
 }
 
 .compare-title h2 {
@@ -36,8 +39,13 @@
 /* Actions */
 .compare-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px 12px;
+}
+
+.compare-actions > button {
+  white-space: nowrap;
 }
 
 /* View mode toggle (Side-by-Side / Split) + Split orientation (V/H) */

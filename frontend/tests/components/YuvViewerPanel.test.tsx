@@ -102,6 +102,9 @@ vi.mock("@/services/electronBridgeService", async () => {
     // component takes its error path (and logs it) on every render.
     getDebugYuvFrame: vi.fn(() => Promise.reject(new Error("Test mode"))),
     getFrameAnalysis: vi.fn(() => Promise.reject(new Error("Test mode"))),
+    // The Residuals / AV1 Features views (#962 fit tests) fetch their own data.
+    getResidualAnalysis: vi.fn(() => Promise.reject(new Error("Test mode"))),
+    getAv1Features: vi.fn(() => Promise.reject(new Error("Test mode"))),
     bridgeYuvToFrame: actualBridgeYuvToFrame,
   };
 });
@@ -2322,4 +2325,43 @@ describe("YuvViewerPanel default fit-to-area zoom (#952)", () => {
     resize();
     expect(mockCanvasInteraction.setZoom).toHaveBeenLastCalledWith(2);
   });
+
+  // #962: the Residuals and AV1 Features views used to draw at 100% whatever the toolbar said.
+  it.each([
+    ["residuals", "svg.residuals-heatmap", ".residuals-heatmap-container"],
+    [
+      "av1-features",
+      ".av1-features-visualization svg",
+      ".av1-features-visualization",
+    ],
+  ] as const)(
+    "%s: fits its own box and draws at the player's zoom",
+    async (mode, svgSelector, boxSelector) => {
+      vi.mocked(useMode).mockReturnValue({
+        ...vi.mocked(useMode)(),
+        currentMode: mode,
+      });
+      mockCanvasInteraction.zoom = 0.25;
+      try {
+        stubAreaSize(960, 232);
+        const { container } = await renderPanel(
+          <YuvViewerPanel {...mockProps} />,
+        );
+        // The fit measured the view's box (the 640x360 pre-decode size, as for VideoCanvas).
+        expect(mockCanvasInteraction.setZoom).toHaveBeenCalledWith(232 / 360);
+        expect(container.querySelector(boxSelector)).not.toBeNull();
+        expect(observers.some((o) => !o.disconnected)).toBe(true);
+        // The map is drawn at the zoom the toolbar shows (no decode: 1920x1080 view fallback).
+        for (const svg of container.querySelectorAll(svgSelector)) {
+          expect(svg.getAttribute("width")).toBe(String(1920 * 0.25));
+          expect(svg.getAttribute("height")).toBe(String(1080 * 0.25));
+        }
+        expect(container.querySelectorAll(svgSelector).length).toBeGreaterThan(
+          0,
+        );
+      } finally {
+        mockCanvasInteraction.zoom = 1;
+      }
+    },
+  );
 });

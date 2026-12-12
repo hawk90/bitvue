@@ -101,7 +101,7 @@
 .enhanced-gop-line {
   width: 2px;
   flex: 1;
-  background: linear-gradient(to bottom, transparent, #ffd43b, transparent);
+  background: #ffd43b;
 }
 
 .enhanced-gop-label {

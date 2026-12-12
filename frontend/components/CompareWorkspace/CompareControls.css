@@ -4,8 +4,9 @@
 
 .compare-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: 8px 16px;
 }
 
 /* Sync toggle */

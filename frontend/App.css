@@ -390,32 +390,6 @@ textarea,
    Loading States
    ═════════════════════════════════════════════════════════════════════════ */
 
-/* Skeleton loading animation */
-@keyframes skeletonPulse {
-  0%,
-  100% {
-    opacity: 0.4;
-    background-position: 0% 50%;
-  }
-
-  50% {
-    opacity: 0.6;
-    background-position: 100% 50%;
-  }
-}
-
-.skeleton-loader {
-  background: linear-gradient(
-    90deg,
-    rgb(255 255 255 / 3%) 0%,
-    rgb(255 255 255 / 8%) 50%,
-    rgb(255 255 255 / 3%) 100%
-  );
-  background-size: 200% 100%;
-  animation: skeletonPulse 1.5s ease-in-out infinite;
-  border-radius: 4px;
-}
-
 /* Smooth fade-in for loading content */
 @keyframes fadeIn {
   from {

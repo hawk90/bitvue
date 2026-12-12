@@ -74,7 +74,7 @@ Bitvue 같은 전문 비트스트림 분석 도구에서 접근성은 법적 컴
 - 마우스를 치우고 Tab/Shift+Tab/화살표 키만으로 전체 화면을 순회하며, 매 순간 "스크린샷만으로 지금 포커스가 어디에 있는지 알 수 있는가"를 검증하는 시나리오 테스트
 - axe-core 등 자동 접근성 린터로 `outline: none` 사용처와 `:focus-visible` 대응 여부 교차 검사
 
-**Bitvue 판정**: N/A(DOM 컨트롤) / Confirmed(canvas 컨트롤) — DOM 기반 버튼/탭/드롭다운은 `outline: none`이 항상 `:focus-visible` 대체(고대비 outline, `forced-colors` 모드 포함)와 짝지어 구현됨(`frontend/App.css:308-384`, `frontend/theme/buttons.css:174-186`, `frontend/components/common/TabContainer.css:82-85`) — 이 패턴은 부재. 그러나 순수 canvas 기반 커스텀 컨트롤(`frontend/components/panels/HRDBufferPanel.tsx:339-344`의 HRD 버퍼 차트)은 `tabIndex`/`role`/focus 전용 draw call이 전혀 없어 애초에 키보드로 포커스조차 안 됨 — 이 부분은 Confirmed.
+**Bitvue 판정**: N/A(DOM 컨트롤) / Confirmed(canvas 컨트롤) — DOM 기반 버튼/탭/드롭다운은 `outline: none`이 항상 `:focus-visible` 대체(고대비 outline, `forced-colors` 모드 포함)와 짝지어 구현됨(`frontend/App.css:308-384`, `frontend/theme/buttons.css:174-186`) — 이 패턴은 부재. 그러나 순수 canvas 기반 커스텀 컨트롤(`frontend/components/panels/HRDBufferPanel.tsx:339-344`의 HRD 버퍼 차트)은 `tabIndex`/`role`/focus 전용 draw call이 전혀 없어 애초에 키보드로 포커스조차 안 됨 — 이 부분은 Confirmed.
 
 ---
 
@@ -254,7 +254,7 @@ canvas/WebGL은 픽셀만 그리고 접근성 트리(accessibility tree)에 아�
 - 마우스를 사용하지 않고 키보드/터치만으로 각 데이터 포인트의 수치 정보에 도달 가능한지 시나리오 테스트
 - 스크린리더로 tooltip이 발생 시점에 낭독되는지 확인
 
-**Bitvue 판정**: Confirmed(일부) — 공용 `Tooltip.tsx`는 `onMouseEnter`+`onFocus`, `onMouseLeave`+`onBlur`, `role="tooltip"`을 모두 갖춰 이 패턴이 없음(`frontend/components/Tooltip.tsx:48-53`). 그러나 `FilmstripTooltip`/`TimelineTooltip`을 트리거하는 `ThumbnailsView.tsx:193-195`, `Timeline.tsx` hover 핸들러는 `onMouseEnter`/`onMouseLeave`만 바인딩되고 `onFocus`/`onBlur` 대응이 없음. `HRDBufferPanel.tsx`의 버퍼 점유율 tooltip(`:339-343`)도 `onMouseMove`/`onMouseLeave`뿐, 키보드/터치 경로가 없음. 단, QP 블록별 값은 애초에 hover tooltip 자체가 구현되어 있지 않음(canvas에 min/max만 정적으로 그려짐) — 그 특정 서브케이스는 N/A.
+**Bitvue 판정**: Confirmed(일부) — focus 경로를 갖춘 공용 Tooltip 컴포넌트는 없음(마운트된 적 없는 `Tooltip.tsx`는 #963에서 삭제). `FilmstripTooltip`/`TimelineTooltip`을 트리거하는 `ThumbnailsView.tsx:193-195`, `Timeline.tsx` hover 핸들러는 `onMouseEnter`/`onMouseLeave`만 바인딩되고 `onFocus`/`onBlur` 대응이 없음. `HRDBufferPanel.tsx`의 버퍼 점유율 tooltip(`:339-343`)도 `onMouseMove`/`onMouseLeave`뿐, 키보드/터치 경로가 없음. 단, QP 블록별 값은 애초에 hover tooltip 자체가 구현되어 있지 않음(canvas에 min/max만 정적으로 그려짐) — 그 특정 서브케이스는 N/A.
 
 ---
 

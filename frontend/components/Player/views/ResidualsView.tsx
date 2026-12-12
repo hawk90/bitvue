@@ -8,7 +8,7 @@
  * - Quantization effects on residuals
  */
 
-import { memo, useMemo } from "react";
+import { memo, useMemo, type RefObject } from "react";
 import { useBridgeQuery } from "../../../hooks/useBridgeQuery";
 import {
   residualAnalysisFromWire,
@@ -27,6 +27,11 @@ interface ResidualsViewProps {
   height: number;
   showHeatmap?: boolean;
   showHistogram?: boolean;
+  /** The player's zoom (fit-to-area by default, #952/#962): the heatmap is drawn at
+   *  `width * zoom` x `height * zoom`, like VideoCanvas and DeblockingView. Defaults to 1. */
+  zoom?: number;
+  /** The player's fit-zoom measures this box (the heatmap area). */
+  containerRef?: RefObject<HTMLDivElement | null>;
 }
 
 const NO_BLOCKS: ResidualBlock[] = [];
@@ -37,6 +42,8 @@ export const ResidualsView = memo(function ResidualsView({
   height,
   showHeatmap = true,
   showHistogram = true,
+  zoom = 1,
+  containerRef,
 }: ResidualsViewProps) {
   const { data } = useBridgeQuery(
     async () =>
@@ -93,6 +100,65 @@ export const ResidualsView = memo(function ResidualsView({
 
   return (
     <div className="residuals-view">
+      {/* Heatmap first, in a box as tall as the player area with the picture fitted and centered,
+          like F5 (#711) and the player (#952, #962); the numbers follow below. */}
+      {showHeatmap && (
+        <div className="residuals-heatmap-section">
+          <div className="residuals-heatmap-container" ref={containerRef}>
+            <svg
+              width={width * zoom}
+              height={height * zoom}
+              className="residuals-heatmap"
+              viewBox={`0 0 ${width} ${height}`}
+              preserveAspectRatio="xMidYMid meet"
+            >
+              {blockResiduals.map((block, index) => (
+                <rect
+                  key={`${block.x}-${block.y}`}
+                  x={block.x}
+                  y={block.y}
+                  width={block.width}
+                  height={block.height}
+                  fill={heatmapColors[index] || "#333"}
+                  stroke="rgba(255,255,255,0.1)"
+                  strokeWidth="0.5"
+                  opacity={0.8}
+                >
+                  <title>
+                    Block ({block.x}, {block.y}){`\n`}
+                    Energy: {block.energy.toFixed(2)}
+                    {`\n`}
+                    Max Coeff: {block.maxCoeff.toFixed(2)}
+                    {`\n`}
+                    Non-Zeros: {block.nonZeros}
+                  </title>
+                </rect>
+              ))}
+            </svg>
+          </div>
+
+          {/* Color Scale Legend */}
+          <div className="residuals-heatmap-legend">
+            <span className="residuals-heatmap-title">
+              Residual Energy Heatmap
+            </span>
+            <span>Low</span>
+            <div className="residuals-heatmap-scale">
+              {Array.from({ length: 10 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="residuals-heatmap-scale-step"
+                  style={{
+                    background: `hsl(${240 - (i / 9) * 240}, 70%, 50%)`,
+                  }}
+                />
+              ))}
+            </div>
+            <span>High</span>
+          </div>
+        </div>
+      )}
+
       <div className="residuals-header">
         <h3>Residuals Analysis</h3>
         <div className="residuals-frame-info">
@@ -146,62 +212,6 @@ export const ResidualsView = memo(function ResidualsView({
       )}
 
       <div className="residuals-content">
-        {/* Heatmap View */}
-        {showHeatmap && (
-          <div className="residuals-heatmap-section">
-            <h4>Residual Energy Heatmap</h4>
-            <div className="residuals-heatmap-container">
-              <svg
-                width={width}
-                height={height}
-                className="residuals-heatmap"
-                viewBox={`0 0 ${width} ${height}`}
-                preserveAspectRatio="xMidYMid meet"
-              >
-                {blockResiduals.map((block, index) => (
-                  <rect
-                    key={`${block.x}-${block.y}`}
-                    x={block.x}
-                    y={block.y}
-                    width={block.width}
-                    height={block.height}
-                    fill={heatmapColors[index] || "#333"}
-                    stroke="rgba(255,255,255,0.1)"
-                    strokeWidth="0.5"
-                    opacity={0.8}
-                  >
-                    <title>
-                      Block ({block.x}, {block.y}){`\n`}
-                      Energy: {block.energy.toFixed(2)}
-                      {`\n`}
-                      Max Coeff: {block.maxCoeff.toFixed(2)}
-                      {`\n`}
-                      Non-Zeros: {block.nonZeros}
-                    </title>
-                  </rect>
-                ))}
-              </svg>
-            </div>
-
-            {/* Color Scale Legend */}
-            <div className="residuals-heatmap-legend">
-              <span>Low</span>
-              <div className="residuals-heatmap-scale">
-                {Array.from({ length: 10 }).map((_, i) => (
-                  <div
-                    key={i}
-                    className="residuals-heatmap-scale-step"
-                    style={{
-                      background: `hsl(${240 - (i / 9) * 240}, 70%, 50%)`,
-                    }}
-                  />
-                ))}
-              </div>
-              <span>High</span>
-            </div>
-          </div>
-        )}
-
         {/* Histogram View */}
         {showHistogram && (
           <div className="residuals-histogram-section">
