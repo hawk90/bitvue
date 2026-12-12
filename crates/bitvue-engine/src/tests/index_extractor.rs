@@ -70,15 +70,15 @@ fn test_h264_multiple_frames() {
 
     // IDR frame (keyframe)
     data.extend_from_slice(&[0x00, 0x00, 0x00, 0x01, 0x65]);
-    data.extend_from_slice(&[0x00; 10]); // Payload
+    data.extend_from_slice(&[0x80; 10]); // first_mb_in_slice 0: a new picture each
 
     // Non-IDR frame
     data.extend_from_slice(&[0x00, 0x00, 0x00, 0x01, 0x41]);
-    data.extend_from_slice(&[0x00; 10]); // Payload
+    data.extend_from_slice(&[0x80; 10]); // first_mb_in_slice 0: a new picture each
 
     // Another Non-IDR frame
     data.extend_from_slice(&[0x00, 0x00, 0x00, 0x01, 0x41]);
-    data.extend_from_slice(&[0x00; 10]); // Payload
+    data.extend_from_slice(&[0x80; 10]); // first_mb_in_slice 0: a new picture each
 
     let mut cursor = Cursor::new(data);
     let result = extractor.extract_full_index(&mut cursor, None, None);

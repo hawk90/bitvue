@@ -467,6 +467,8 @@ pub struct AvcParserStrategy {
     base: BaseParser,
     // AVC-specific fields
     nal_prefix_length: usize,
+    /// Picture boundaries over the NAL units seen so far: a frame is a picture, not a slice.
+    pictures: bitvue_engine::annex_b::AvcPictureBoundary,
 }
 
 impl AvcParserStrategy {
@@ -475,6 +477,7 @@ impl AvcParserStrategy {
         Self {
             base: BaseParser::with_codec_type(Codec::Avc),
             nal_prefix_length: 4, // Default to 4-byte NAL prefixes
+            pictures: Default::default(),
         }
     }
 
@@ -510,6 +513,7 @@ impl ParserStrategy for AvcParserStrategy {
 
     fn reset(&mut self) {
         self.base.reset();
+        self.pictures = Default::default();
     }
 
     fn parse_header(&mut self, _data: &[u8]) -> ParseResultType<ParseResult> {
@@ -546,11 +550,11 @@ impl ParserStrategy for AvcParserStrategy {
         }
 
         let nal_data = &data[start + start_code_prefix.len()..];
-        let nal_type = nal_data[0] & 0x1F;
 
-        // Check for IDR (type 5) or non-IDR slice (type 1)
-        let is_frame = matches!(nal_type, 1 | 5);
-        if is_frame {
+        // A frame is a picture: count the first VCL NAL unit (1..=5) of each, by the picture
+        // boundaries readable without parameter sets (#966: every slice of types 1 and 5
+        // counted, and data partitions not at all)
+        if self.pictures.push(nal_data) == Some(true) {
             self.base.state.frame_index += 1;
         }
 
@@ -947,5 +951,60 @@ mod tests {
         let parser = AvcParserStrategy::new().with_nal_prefix_length(3);
         // Parser created successfully
         assert_eq!(parser.codec_type(), Codec::Avc);
+    }
+
+    /// Feed each NAL unit (start code included) to the parser; its frame count after each.
+    fn avc_counts(parser: &mut AvcParserStrategy, units: &[&[u8]]) -> Vec<usize> {
+        units
+            .iter()
+            .map(|u| {
+                parser.parse_frame(&[&[0, 0, 0, 1], *u].concat()).unwrap();
+                parser.frame_count()
+            })
+            .collect()
+    }
+
+    /// #966: a frame is a picture. The slices of one picture (first_mb_in_slice 0 only on the
+    /// first: first payload bit 1) count once; a partition A starts a picture like a slice.
+    #[test]
+    fn avc_frames_are_pictures_not_slices() {
+        let mut parser = AvcParserStrategy::new();
+        let units: [&[u8]; 8] = [
+            &[0x67, 0x42],       // SPS
+            &[0x65, 0x88],       // IDR, macroblock 0
+            &[0x65, 0x28],       // IDR, further on
+            &[0x65, 0x28],       //
+            &[0x41, 0x88],       // P, macroblock 0
+            &[0x42, 0x88],       // partition A, macroblock 0: another picture
+            &[0x43, 0x80],       // partition B: same picture
+            &[0x01, 0x28, 0x00], // non-reference slice: another picture
+        ];
+        assert_eq!(avc_counts(&mut parser, &units), [0, 1, 1, 1, 2, 3, 3, 4]);
+        // reset forgets the current picture: a slice not at macroblock 0 that would have joined
+        // it starts one
+        parser.reset();
+        assert_eq!(avc_counts(&mut parser, &[&[0x01, 0x28]]), [1]);
+    }
+
+    /// Fed the NAL units of real clips one by one, the parser counts their pictures
+    /// (`ffprobe -count_frames`; the ASO clip holds 8, test_data/README.md).
+    #[test]
+    fn avc_clips_count_their_pictures() {
+        for (name, pictures) in [
+            ("avc_x264_baseline_slices4_64x64.h264", 8),
+            ("avc_x264_baseline_aso_64x64.h264", 8),
+            ("avc_x264_slices4_mbaff_64x128.h264", 12),
+            ("avc_x264_mmco5_poc0_64x32.h264", 30),
+        ] {
+            let path = format!("{}/../../test_data/{name}", env!("CARGO_MANIFEST_DIR"));
+            let data = std::fs::read(path).unwrap();
+            let mut parser = AvcParserStrategy::new().with_nal_prefix_length(3);
+            for unit in bitvue_engine::annex_b::find_nal_ranges(&data) {
+                parser
+                    .parse_frame(&data[unit.start_code..unit.end])
+                    .unwrap();
+            }
+            assert_eq!(parser.frame_count(), pictures, "{name}");
+        }
     }
 }

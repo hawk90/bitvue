@@ -393,7 +393,9 @@ impl H264IndexExtractor {
         quick_mode: bool,
     ) -> ExtractResult<Vec<SeekPoint>> {
         let mut seek_points = Vec::new();
+        // pictures so far: the display index of the next one (decode order: no reordering here)
         let mut display_idx = 0;
+        let mut boundary = crate::annex_b::AvcPictureBoundary::default();
         let mut buffer = [0u8; 4];
 
         loop {
@@ -426,42 +428,34 @@ impl H264IndexExtractor {
                 continue;
             }
 
-            // Read NAL unit header
-            let mut nal_header = [0u8; 1];
-            if reader.read_exact(&mut nal_header).is_err() {
+            let Some((head, head_len)) = read_nal_head(reader)? else {
                 break;
+            };
+
+            // One seek point per picture, not per slice (#966): the first VCL NAL unit of each
+            // picture, by the picture boundaries readable without slice headers.
+            if boundary.push(&head[..head_len]) != Some(true) {
+                continue;
+            }
+            let is_keyframe = head[0] & 0x1F == NAL_IDR_SLICE;
+            let picture = display_idx;
+            display_idx += 1;
+
+            // In quick mode, only collect keyframes
+            if quick_mode && !is_keyframe {
+                continue;
             }
 
-            let nal_unit_type = nal_header[0] & 0x1F;
+            seek_points.push(SeekPoint {
+                display_idx: picture,
+                byte_offset: offset,
+                is_keyframe,
+                pts: None,
+            });
 
-            // NAL unit types:
-            // 1 = Non-IDR slice
-            // 5 = IDR slice (keyframe)
-            // 7 = SPS
-            // 8 = PPS
-            let is_keyframe = nal_unit_type == 5;
-            let is_frame = matches!(nal_unit_type, 1 | 5);
-
-            if is_frame {
-                // In quick mode, only collect keyframes
-                if quick_mode && !is_keyframe {
-                    // Skip to next NAL unit (simplified - would need full parsing)
-                    continue;
-                }
-
-                seek_points.push(SeekPoint {
-                    display_idx,
-                    byte_offset: offset,
-                    is_keyframe,
-                    pts: None,
-                });
-
-                display_idx += 1;
-
-                // In quick mode, limit collection
-                if quick_mode && seek_points.len() >= 100 {
-                    break;
-                }
+            // In quick mode, limit collection
+            if quick_mode && seek_points.len() >= 100 {
+                break;
             }
 
             // Note: Proper implementation would parse NAL unit size
@@ -545,6 +539,20 @@ impl H264IndexExtractor {
 
         Ok(frame)
     }
+
+    /// Leave the reader at the next start code (the end of the NAL unit it is in) and return
+    /// that position, or the file size when there is none.
+    fn skip_to_next_start_code(
+        &self,
+        reader: &mut dyn ReadSeek,
+        file_size: u64,
+    ) -> ExtractResult<u64> {
+        let next_start = self.find_next_start_code(reader, file_size)?;
+        if let Some(next_offset) = next_start {
+            reader.seek(std::io::SeekFrom::Start(next_offset))?;
+        }
+        Ok(next_start.unwrap_or(file_size))
+    }
 }
 
 impl Default for H264IndexExtractor {
@@ -553,12 +561,22 @@ impl Default for H264IndexExtractor {
     }
 }
 
-/// NAL unit types that carry a picture: non-IDR slice and IDR slice.
-const NAL_NON_IDR_SLICE: u8 = 1;
+/// nal_unit_type of a slice of an IDR picture.
 const NAL_IDR_SLICE: u8 = 5;
 
-fn is_frame_nal(unit_type: u8) -> bool {
-    matches!(unit_type, NAL_NON_IDR_SLICE | NAL_IDR_SLICE)
+/// The NAL unit header byte and the byte after it (first_mb_in_slice starts there), the reader
+/// left just after the header; `None` at the end of the data. The count is 1 when the header is
+/// the last byte.
+fn read_nal_head(reader: &mut dyn ReadSeek) -> ExtractResult<Option<([u8; 2], usize)>> {
+    let mut head = [0u8; 2];
+    if reader.read_exact(&mut head[..1]).is_err() {
+        return Ok(None);
+    }
+    if reader.read_exact(&mut head[1..]).is_err() {
+        return Ok(Some((head, 1)));
+    }
+    reader.seek(std::io::SeekFrom::Current(-1))?;
+    Ok(Some((head, 2)))
 }
 
 /// Fail with the "cancelled" error when the caller asked to stop.
@@ -577,8 +595,9 @@ enum NalProbe {
     Truncated,
     /// No start code here; the reader is now one byte past `offset`.
     NotStartCode,
-    /// A start code and its header; the reader is just after the header byte.
-    Nal { unit_type: u8 },
+    /// A start code and its header ([`read_nal_head`]); the reader is just after the header
+    /// byte.
+    Nal { head: [u8; 2], head_len: usize },
 }
 
 /// Look for a 3- or 4-byte start code at `offset` (the reader's position) and read the NAL header.
@@ -599,14 +618,9 @@ fn probe_nal_unit(reader: &mut dyn ReadSeek, offset: u64) -> ExtractResult<NalPr
         return Ok(NalProbe::NotStartCode);
     }
 
-    // Read NAL unit header
-    let mut nal_header = [0u8; 1];
-    if reader.read_exact(&mut nal_header).is_err() {
-        return Ok(NalProbe::Truncated);
-    }
-
-    Ok(NalProbe::Nal {
-        unit_type: nal_header[0] & 0x1F,
+    Ok(match read_nal_head(reader)? {
+        Some((head, head_len)) => NalProbe::Nal { head, head_len },
+        None => NalProbe::Truncated,
     })
 }
 
@@ -652,7 +666,8 @@ impl IndexExtractor for H264IndexExtractor {
         // Rewind to start
         reader.seek(std::io::SeekFrom::Start(0))?;
 
-        let mut frames = Vec::new();
+        let mut frames: Vec<FrameMetadata> = Vec::new();
+        let mut boundary = crate::annex_b::AvcPictureBoundary::default();
 
         loop {
             check_cancelled(should_cancel)?;
@@ -672,12 +687,23 @@ impl IndexExtractor for H264IndexExtractor {
             match probe_nal_unit(reader, offset)? {
                 NalProbe::Truncated => break,
                 NalProbe::NotStartCode => continue,
-                NalProbe::Nal { unit_type } if is_frame_nal(unit_type) => {
-                    let frame =
-                        self.read_frame(reader, file_size, offset, unit_type, frames.len())?;
-                    frames.push(frame);
-                }
-                NalProbe::Nal { .. } => {}
+                NalProbe::Nal { head, head_len } => match boundary.push(&head[..head_len]) {
+                    // The first VCL NAL unit of a picture: a frame (#966: one per slice before)
+                    Some(true) => {
+                        let unit_type = head[0] & 0x1F;
+                        let frame =
+                            self.read_frame(reader, file_size, offset, unit_type, frames.len())?;
+                        frames.push(frame);
+                    }
+                    // Another slice (or partition) of it: the frame runs to its end
+                    Some(false) => {
+                        let end = self.skip_to_next_start_code(reader, file_size)?;
+                        if let Some(frame) = frames.last_mut() {
+                            frame.size = end - frame.byte_offset;
+                        }
+                    }
+                    None => {}
+                },
             }
         }
 

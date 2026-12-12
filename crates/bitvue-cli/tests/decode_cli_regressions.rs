@@ -73,10 +73,160 @@ fn every_annex_b_clip_decodes_as_its_own_codec_without_a_flag() {
         assert!(out.status.success(), "{path:?}: {out:?}");
         let (codec, total) = codec_and_total(&out);
         assert_eq!(codec, want, "{path:?}");
-        assert!(total > 0, "{path:?}");
+        let name = path.file_name().unwrap().to_str().unwrap();
+        match AVC_PICTURES.iter().find(|(clip, _)| *clip == name) {
+            Some(&(_, pictures)) => assert_eq!(total, pictures, "{name}"),
+            None => assert!(total > 0, "{name}"),
+        }
         seen += 1;
     }
     assert!(seen >= 28, "{seen}");
+}
+
+// #966 ─────────────────────────────────────────────────────────────────────────
+
+/// Pictures of the H.264 clips: `ffprobe -count_frames -show_entries stream=nb_read_frames`,
+/// except the ASO clip, which FFmpeg splits at each first_mb_in_slice 0 slice into 16; it holds
+/// the 8 pictures of the ordered clip (test_data/README.md).
+const AVC_PICTURES: [(&str, usize); 10] = [
+    ("avc_test.h264", 30),
+    ("avc_x264_33x17_444.h264", 3),
+    ("avc_x264_34x18_420_10bit.h264", 3),
+    ("avc_x264_34x18_422.h264", 3),
+    ("avc_x264_baseline_aso_64x64.h264", 8),
+    ("avc_x264_baseline_slices4_64x64.h264", 8),
+    ("avc_x264_mmco5_poc0_64x32.h264", 30),
+    ("avc_x264_mmco5_poc2_64x32.h264", 15),
+    ("avc_x264_slices4_mbaff_64x128.h264", 12),
+    ("sample_h264.264", 60),
+];
+
+/// (Size, MD5) of each row of a `--md5` frame table.
+fn size_md5_rows(stdout: &[u8]) -> Vec<(usize, String)> {
+    String::from_utf8_lossy(stdout)
+        .lines()
+        .skip_while(|l| !l.starts_with("---"))
+        .skip(1)
+        .map_while(|l| {
+            let cols: Vec<_> = l.split_whitespace().collect();
+            cols.first()?.parse::<usize>().ok()?;
+            Some((cols.get(2)?.parse().ok()?, cols.last()?.to_string()))
+        })
+        .collect()
+}
+
+/// A picture of four slices is one row whose size and MD5 are its four NAL units': FFmpeg's
+/// packets (`ffmpeg -i <clip> -c copy -f framemd5 -`) of the P pictures hold exactly those
+/// bytes (the I pictures' packets also hold the SPS, PPS and SEI before them). It used to be
+/// four rows, 32 for the clip.
+#[test]
+fn a_picture_of_four_slices_is_one_row_with_ffmpeg_s_packet_size_and_md5() {
+    let out = decode(
+        &test_data("avc_x264_baseline_slices4_64x64.h264"),
+        &["--avc", "--md5"],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let rows = size_md5_rows(&out.stdout);
+    assert_eq!(rows.len(), 8);
+    let ffmpeg = [
+        (1, 260, "f50003ab34785f79d7c06d9994508aa5"),
+        (2, 241, "3faee790f6c8b8866d349ce5c1261f49"),
+        (3, 180, "024614d6e41a049aa89b9d6b6661c042"),
+        (5, 272, "3d760435c5eb6eec1f2ea0a1a12a46d5"),
+        (6, 247, "2fb9afcd1f4db1ae592c4b7651eb4ede"),
+        (7, 168, "85f0ae72b6bc241cea8bd122b9327bbc"),
+    ];
+    for (row, size, md5) in ffmpeg {
+        assert_eq!(rows[row], (size, md5.to_string()), "row {row}");
+    }
+    // the I pictures: FFmpeg's packet less the SPS, PPS and SEI in front (1843 - 668, 1342 - 36)
+    assert_eq!((rows[0].0, rows[4].0), (1175, 1306));
+}
+
+/// The same pictures with their slices in arbitrary order: 8 rows of the same sizes, POC
+/// 0 2 4 6 0 2 4 6 (FFmpeg `-debug pict` on the ordered clip).
+#[test]
+fn arbitrary_slice_order_gives_the_same_pictures() {
+    let ordered = decode(&test_data("avc_x264_baseline_slices4_64x64.h264"), &[]);
+    let aso = decode(&test_data("avc_x264_baseline_aso_64x64.h264"), &[]);
+    let (o, a) = (table_rows(&ordered.stdout), table_rows(&aso.stdout));
+    assert_eq!(a, o);
+    let pts: Vec<_> = a.iter().map(|(_, p)| *p).collect();
+    assert_eq!(pts, [0, 2, 4, 6, 0, 2, 4, 6]);
+    let sizes =
+        |out: &Output| -> Vec<usize> { size_md5_rows(&out.stdout).iter().map(|r| r.0).collect() };
+    let with_md5 = |name| decode(&test_data(name), &["--md5"]);
+    assert_eq!(
+        sizes(&with_md5("avc_x264_baseline_aso_64x64.h264")),
+        sizes(&with_md5("avc_x264_baseline_slices4_64x64.h264"))
+    );
+}
+
+/// MBAFF, four slices per picture, B pyramid: in display order the picture types are FFmpeg's
+/// (`ffprobe -show_entries frame=pict_type`), one per picture.
+#[test]
+fn mbaff_pictures_in_display_order_have_ffprobe_s_types() {
+    let out = decode(
+        &test_data("avc_x264_slices4_mbaff_64x128.h264"),
+        &["--display-order"],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let types: Vec<_> = table_rows(&out.stdout)
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect();
+    assert_eq!(
+        types,
+        ["I", "P", "B", "B", "B", "P", "B", "B", "B", "P", "B", "P"]
+    );
+}
+
+/// `bitvue export` lists the same 8 pictures (it listed 32 slices), the IDR ones as key frames.
+#[test]
+fn export_lists_pictures() {
+    let tmp = tempfile::tempdir().unwrap();
+    let csv = tmp.path().join("frames.csv");
+    for clip in [
+        "avc_x264_baseline_slices4_64x64.h264",
+        "avc_x264_baseline_aso_64x64.h264",
+    ] {
+        let out = bitvue(&[
+            "export",
+            "--file",
+            test_data(clip).to_str().unwrap(),
+            "--output",
+            csv.to_str().unwrap(),
+            "--format",
+            "csv",
+        ]);
+        assert!(out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).starts_with("Exported 8 frames"));
+        let text = std::fs::read_to_string(&csv).unwrap();
+        let keys: Vec<_> = text
+            .lines()
+            .skip(1)
+            .map(|l| l.split(',').nth(5).unwrap() == "true")
+            .collect();
+        assert_eq!(
+            keys,
+            [true, false, false, false, true, false, false, false],
+            "{clip}"
+        );
+    }
+}
+
+/// `--regress` counts pictures too.
+#[test]
+fn regress_counts_pictures() {
+    let out = decode(
+        &test_data("avc_x264_baseline_slices4_64x64.h264"),
+        &["--regress"],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "REGRESS OK: 8 frames, 0 errors"
+    );
 }
 
 /// The bytes decide over the name: an H.264 clip saved as `.hevc` or with no known extension.

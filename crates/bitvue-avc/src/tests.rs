@@ -794,7 +794,9 @@ fn test_parse_avc_quick_returns_idr_count() {
     let result = parse_avc_quick(&data);
     assert!(result.is_ok());
     let info = result.unwrap();
-    assert_eq!(info.idr_count, 2);
+    // Neither slice header parses (no PPS): two IDR slices with nothing to tell them apart are
+    // one IDR picture, the P slice another (#966: one per slice NAL unit before)
+    assert_eq!((info.idr_count, info.frame_count), (1, 2));
 }
 
 #[test]
@@ -812,7 +814,8 @@ fn test_parse_avc_quick_returns_frame_count() {
     let result = parse_avc_quick(&data);
     assert!(result.is_ok());
     let info = result.unwrap();
-    assert!(info.frame_count >= 5);
+    // Five slices whose headers do not parse, all non-IDR: one picture (#966)
+    assert_eq!(info.frame_count, 1);
 }
 
 #[test]

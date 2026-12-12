@@ -44,7 +44,7 @@ pub use bitreader::{remove_emulation_prevention_bytes, BitReader};
 pub use error::{AvcError, Result};
 pub use frames::{
     avc_frame_to_unit_node, avc_frames_to_unit_nodes, extract_annex_b_frames,
-    extract_frame_at_index, AvcFrame, AvcFrameType,
+    extract_frame_at_index, pictures, AvcFrame, AvcFrameType, Picture,
 };
 pub use nal::{
     find_nal_units, parse_nal_header, parse_nal_units, NalUnit, NalUnitHeader, NalUnitType,
@@ -422,48 +422,38 @@ fn slice_poc(
     (value, true)
 }
 
-/// Quick parse to extract basic stream info without full parsing.
+/// Stream info without the per-picture details: NAL unit and parameter set counts, the first
+/// SPS's size, profile and level, and the pictures of [`frames::pictures`] (#966: it used to
+/// count one frame per slice NAL unit, so a picture of four slices counted four). Like
+/// [`extract_annex_b_frames`] and unlike [`AvcStream::frame_count`], which counts the pictures
+/// with a parsed slice, a picture whose slice headers do not parse counts too.
 pub fn parse_avc_quick(data: &[u8]) -> Result<AvcQuickInfo> {
-    let nal_units = parse_nal_units(data)?;
-
-    let mut info = AvcQuickInfo {
-        nal_count: nal_units.len(),
-        sps_count: 0,
-        pps_count: 0,
-        idr_count: 0,
-        frame_count: 0,
-        width: None,
-        height: None,
-        profile: None,
-        level: None,
+    let stream = parse_avc(data)?;
+    let count = |t: NalUnitType| {
+        stream
+            .nal_units
+            .iter()
+            .filter(|nal| nal.nal_type() == t)
+            .count()
     };
+    let first_sps = stream
+        .nal_units
+        .iter()
+        .find(|nal| nal.nal_type() == NalUnitType::Sps)
+        .and_then(|nal| sps::parse_sps(&nal.payload).ok());
+    let pictures = frames::pictures(&stream);
 
-    for nal in &nal_units {
-        match nal.header.nal_unit_type {
-            NalUnitType::Sps => {
-                info.sps_count += 1;
-                if info.width.is_none() {
-                    if let Ok(sps) = sps::parse_sps(&nal.payload) {
-                        info.width = Some(sps.display_width());
-                        info.height = Some(sps.display_height());
-                        info.profile = Some(sps.profile_idc as u8);
-                        info.level = Some(sps.level_idc);
-                    }
-                }
-            }
-            NalUnitType::Pps => info.pps_count += 1,
-            NalUnitType::IdrSlice => {
-                info.idr_count += 1;
-                info.frame_count += 1;
-            }
-            NalUnitType::NonIdrSlice | NalUnitType::SliceDataA => {
-                info.frame_count += 1;
-            }
-            _ => {}
-        }
-    }
-
-    Ok(info)
+    Ok(AvcQuickInfo {
+        nal_count: stream.nal_units.len(),
+        sps_count: count(NalUnitType::Sps),
+        pps_count: count(NalUnitType::Pps),
+        idr_count: pictures.iter().filter(|p| p.is_idr).count(),
+        frame_count: pictures.len(),
+        width: first_sps.as_ref().map(|sps| sps.display_width()),
+        height: first_sps.as_ref().map(|sps| sps.display_height()),
+        profile: first_sps.as_ref().map(|sps| sps.profile_idc as u8),
+        level: first_sps.as_ref().map(|sps| sps.level_idc),
+    })
 }
 
 /// Quick stream info without full parsing.
@@ -475,9 +465,9 @@ pub struct AvcQuickInfo {
     pub sps_count: usize,
     /// PPS count.
     pub pps_count: usize,
-    /// IDR frame count.
+    /// IDR pictures.
     pub idr_count: usize,
-    /// Total frame count.
+    /// Pictures (frames or fields; [`frames::pictures`]).
     pub frame_count: usize,
     /// Video width.
     pub width: Option<u32>,

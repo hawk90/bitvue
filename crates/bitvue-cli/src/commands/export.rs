@@ -220,49 +220,71 @@ fn resolve_mkv_frame_type(data: &[u8], codec: &str, key_frame: bool) -> String {
 
 /// Collect frames from an Annex B byte-stream of `codec` (H.264 or HEVC raw bitstream).
 ///
-/// Finds the NAL units between the start codes (see [`bitvue_engine::annex_b`]) and reports one
-/// frame per slice NAL unit of that codec: the NAL unit header is read the way `codec` lays it
-/// out, never both ways at once (an H.264 byte can read as an HEVC slice type and the other way
-/// round, #965). `offset` is where its start code begins, `size` runs to the end of the unit
-/// (without the zero bytes in front of the next start code).
+/// The NAL unit header is read the way `codec` lays it out, never both ways at once (an H.264
+/// byte can read as an HEVC slice type and the other way round, #965). `offset` is where the
+/// frame's first start code begins.
+///
+/// - H.264: one frame per picture of [`bitvue_avc::frames::pictures`] (#966: it was one per
+///   slice NAL unit, and data partitions were no frame), typed by its first parsed slice (`?`
+///   when none parses); `size` is the bytes of its VCL NAL units, start codes included.
+/// - HEVC: one frame per slice NAL unit of type TRAIL_R or IDR (the other slice types are
+///   #515); `size` runs to the end of the unit (without the zero bytes in front of the next
+///   start code).
 fn collect_annex_b_frames(codec: Codec, data: &[u8]) -> Result<Vec<ExportFrame>> {
-    let slice_kind: fn(u8) -> Option<bool> = match codec {
-        // nal_unit_type 1 (non-IDR) or 5 (IDR); Some(is IDR)
-        Codec::Avc => |b| match b & 0x1F {
-            1 => Some(false),
-            5 => Some(true),
-            _ => None,
-        },
-        // TRAIL_R or an IDR type (the other slice types are #515)
-        Codec::Hevc => |b| match (b >> 1) & 0x3F {
-            1 => Some(false),
-            19..=21 => Some(true),
-            _ => None,
-        },
+    let records = match codec {
+        Codec::Avc => collect_avc_pictures(data)?,
+        Codec::Hevc => collect_hevc_slices(data),
         other => anyhow::bail!("Export is not yet supported for {other} Annex B streams"),
     };
-    let mut records = Vec::new();
-
-    for unit in bitvue_engine::annex_b::find_nal_ranges(data) {
-        if let Some(key_frame) = slice_kind(data[unit.start]) {
-            let frame_type = if key_frame { "I" } else { "P" }.to_string();
-            records.push(ExportFrame {
-                index: records.len(),
-                frame_type,
-                size: unit.end - unit.start_code,
-                pts: None, // Annex B has no PTS
-                offset: unit.start_code as u64,
-                key_frame,
-                temporal_id: None,
-            });
-        }
-    }
-
     if records.is_empty() {
         anyhow::bail!("No slice NAL units found in Annex B stream");
     }
-
     Ok(records)
+}
+
+fn collect_avc_pictures(data: &[u8]) -> Result<Vec<ExportFrame>> {
+    use bitvue_avc::frames::{pictures, AvcFrameType};
+    let stream =
+        bitvue_avc::parse_avc(data).map_err(|e| anyhow::anyhow!("AVC parse error: {e}"))?;
+    Ok(pictures(&stream)
+        .iter()
+        .enumerate()
+        .map(|(index, picture)| ExportFrame {
+            index,
+            frame_type: picture
+                .first_slice(&stream)
+                .map_or("?", |s| {
+                    AvcFrameType::from_slice_type(s.header.slice_type).as_str()
+                })
+                .to_string(),
+            size: picture.size(&stream),
+            pts: None, // Annex B has no PTS
+            offset: picture.offset(&stream) as u64,
+            key_frame: picture.is_idr,
+            temporal_id: None,
+        })
+        .collect())
+}
+
+fn collect_hevc_slices(data: &[u8]) -> Vec<ExportFrame> {
+    let mut records = Vec::new();
+    for unit in bitvue_engine::annex_b::find_nal_ranges(data) {
+        let key_frame = match (data[unit.start] >> 1) & 0x3F {
+            1 => false,
+            19..=21 => true,
+            _ => continue,
+        };
+        records.push(ExportFrame {
+            index: records.len(),
+            frame_type: if key_frame { "I" } else { "P" }.to_string(),
+            size: unit.end - unit.start_code,
+            pts: None, // Annex B has no PTS
+            offset: unit.start_code as u64,
+            key_frame,
+            temporal_id: None,
+        });
+    }
+    records
 }
 
 fn resolve_av1_frame_type(frame_data: &[u8]) -> (String, Option<u8>) {
@@ -342,16 +364,53 @@ mod tests {
             0, 0, 0, 1, 0x41, 0x9A, 0,
             0, // P: the 0 before `00 00 01` is its zero_byte, 2 trailing
         ];
+        // no parameter sets: the slices do not parse, so their type is unknown; IdrPicFlag
+        // differs, so they are two pictures
         assert_eq!(
             frames(&data),
-            vec![("I".to_string(), 7, 6), ("P".to_string(), 6, 13)]
+            vec![("?".to_string(), 7, 6), ("?".to_string(), 6, 13)]
         );
     }
 
     #[test]
     fn annex_b_frame_after_back_to_back_start_codes_is_not_lost() {
         let data = [0, 0, 1, 0, 0, 1, 0x65, 0x88];
-        assert_eq!(frames(&data), vec![("I".to_string(), 5, 3)]);
+        assert_eq!(frames(&data), vec![("?".to_string(), 5, 3)]);
+    }
+
+    fn clip_frames(name: &str) -> Vec<ExportFrame> {
+        let path = format!("{}/../../test_data/{name}", env!("CARGO_MANIFEST_DIR"));
+        collect_annex_b_frames(Codec::Avc, &std::fs::read(path).unwrap()).unwrap()
+    }
+
+    /// #966: one frame per picture. The clip's 8 pictures of 4 slices each used to be 32 frames.
+    /// Sizes of the P pictures are FFmpeg's packet sizes (`ffprobe -show_entries packet=size`:
+    /// 1843 260 241 180 1342 272 247 168; the I packets also hold the SPS, PPS and SEI).
+    #[test]
+    fn h264_frames_are_pictures() {
+        let frames = clip_frames("avc_x264_baseline_slices4_64x64.h264");
+        let rows: Vec<_> = frames
+            .iter()
+            .map(|f| (f.frame_type.as_str(), f.size, f.key_frame))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("I", 1175, true),
+                ("P", 260, false),
+                ("P", 241, false),
+                ("P", 180, false),
+                ("I", 1306, true),
+                ("P", 272, false),
+                ("P", 247, false),
+                ("P", 168, false),
+            ]
+        );
+        assert!(frames.iter().enumerate().all(|(i, f)| f.index == i));
+        // the same pictures with their slices reordered: same frames, other offsets
+        let aso = clip_frames("avc_x264_baseline_aso_64x64.h264");
+        let sizes = |f: &[ExportFrame]| f.iter().map(|f| f.size).collect::<Vec<_>>();
+        assert_eq!(sizes(&aso), sizes(&frames));
     }
 
     /// Oracle: `ffprobe -select_streams v -show_entries packet=pts,flags,size -of csv` on
@@ -407,7 +466,7 @@ mod tests {
     }
 
     /// #965: each codec's header is read only its own way. `02 01` is an HEVC TRAIL_R slice and,
-    /// read as H.264, a partition A (2) of no frame; `26 01` is an HEVC IDR_W_RADL and an H.264
+    /// read as H.264, a slice data partition A (2); `26 01` is an HEVC IDR_W_RADL and an H.264
     /// SEI (6); `41 9A` is an H.264 P slice and an HEVC VPS (32).
     #[test]
     fn annex_b_nal_headers_are_read_as_the_stream_codec_only() {
@@ -428,9 +487,11 @@ mod tests {
             types(Codec::Hevc),
             [("I".to_string(), 0), ("P".to_string(), 6)]
         );
+        // H.264: the partition A and the P slice (neither parses: no parameter sets) are one
+        // non-IDR picture, the IDR slice another
         assert_eq!(
             types(Codec::Avc),
-            [("P".to_string(), 12), ("I".to_string(), 18)]
+            [("?".to_string(), 6), ("?".to_string(), 18)]
         );
         let e = collect_annex_b_frames(Codec::Vvc, &data).unwrap_err();
         assert!(e.to_string().contains("H.266"), "{e}");

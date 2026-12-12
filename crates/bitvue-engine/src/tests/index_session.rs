@@ -179,7 +179,7 @@ fn test_h264_quick_index_session() {
     let mut data = Vec::new();
     for _ in 0..3 {
         data.extend_from_slice(&[0x00, 0x00, 0x00, 0x01, 0x65]);
-        data.extend_from_slice(&[0x00; 20]);
+        data.extend_from_slice(&[0x80; 20]); // first_mb_in_slice 0: a picture each
     }
 
     let session = IndexSession::new();

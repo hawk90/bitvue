@@ -113,8 +113,13 @@ pub fn run(cfg: DecodeConfig) -> Result<()> {
     if cfg.md5 {
         records.par_iter_mut().for_each(|r| {
             let start = r.offset as usize;
-            let end = (start + r.size).min(file_data.len());
-            r.md5_hex = Some(md5_hex(&file_data[start..end]));
+            let whole = [(start, (start + r.size).min(file_data.len()))];
+            let parts = if r.parts.is_empty() {
+                &whole[..]
+            } else {
+                &r.parts
+            };
+            r.md5_hex = Some(md5_hex(parts.iter().map(|&(s, e)| &file_data[s..e])));
         });
     }
 
@@ -233,8 +238,8 @@ pub(super) fn codec_name(c: Codec) -> &'static str {
 }
 
 /// Presentation order: by (POC period, PTS/POC), since POC restarts at each IDR (#856); records
-/// without a PTS keep their index. The sort is stable, so the slices of one picture stay in
-/// decode order. Indices are renumbered to the new order.
+/// without a PTS keep their index. The sort is stable, so records of equal key (the slice
+/// segments of one HEVC picture) stay in decode order. Indices are renumbered to the new order.
 fn sort_display_order(records: &mut [extract::FrameRecord]) {
     records.sort_by_key(|r| (r.poc_period, r.pts.unwrap_or(r.index as i64)));
     for (new_idx, r) in records.iter_mut().enumerate() {

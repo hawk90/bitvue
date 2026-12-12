@@ -391,6 +391,8 @@ fn av1_read_errors_never_panic() {
 
 #[test]
 fn h264_quick_ignores_parameter_sets_and_non_idr_slices() {
+    // every slice at macroblock 0 (payload 0xAB): one picture each. A seek point's display
+    // index is its picture's, so the IDRs are pictures 1 and 3 (#966: 0 and 1 before)
     let parts = [
         h264_nal(7, 3),
         h264_nal(8, 2),
@@ -408,7 +410,7 @@ fn h264_quick_ignores_parameter_sets_and_non_idr_slices() {
         .iter()
         .map(|s| (s.display_idx, s.byte_offset, s.is_keyframe))
         .collect();
-    assert_eq!(got, vec![(0, at[3], true), (1, at[5], true)]);
+    assert_eq!(got, vec![(1, at[3], true), (3, at[5], true)]);
     assert_eq!(qi.estimated_frame_count, Some(2 * 45));
 }
 
