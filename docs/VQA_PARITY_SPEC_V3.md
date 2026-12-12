@@ -2,7 +2,7 @@
 > 작성일: 2026-04-08 (경쟁 제품 조사 추가: 2026-07-31, features.yaml 이전: 2026-10-05)
 > 기준: VQ Analyzer User Guide (https://cdn.vicuesoft.com/vqAnalyzer/docs/VQAnalyzerUserGuide.html)
 > 추가 조사 대상: ViCueSoft VQ Probe, Interra VEGA Media Analyzer, Elecard StreamEye, Codecian CodecVisa — §1.5
-> 현재 Bitvue 버전: v0.12.0
+> 현재 Bitvue 버전: v0.21.0
 > **See also:** `docs/specs/features.yaml` (**기능/상태의 유일한 source of truth**), `COMPETITOR_FEATURE_MATRIX.md`,
 > `PARITY_CHECKLIST.md`, `UX_PARITY_MATRIX.md` (메뉴 구조 §10, 오버레이 색상 스케일 §11, 단축키/마우스), `DEVELOPMENT_PHASES.md`
 
