@@ -1231,6 +1231,26 @@ mod tests {
         }
     }
 
+    /// `stream_byte_cache` takes only the stream's read lock (it answers while another reader
+    /// holds it) and has released it on return, success or failure: a writer gets in right after,
+    /// while the returned cache is still alive.
+    #[test]
+    fn stream_byte_cache_reads_under_a_shared_lock_and_releases_it() {
+        let core = Core::new();
+        let state = core.get_stream(StreamId::A);
+        {
+            let _reader = state.read();
+            assert!(stream_byte_cache(&core, StreamId::A, 1).is_err());
+        }
+        assert!(state.try_write().is_some());
+        crate::test_support::open_fixture_bytes(&core, "A", b"bytes");
+        let reader = state.read();
+        let cache = stream_byte_cache(&core, StreamId::A, 2).unwrap();
+        drop(reader);
+        assert!(state.try_write().is_some(), "lock still held");
+        assert_eq!(read_all(&cache), b"bytes");
+    }
+
     /// State transitions of `stream_byte_cache`: B alone open leaves A not found; closing a
     /// stream makes it not found again, yet a cache handed out before the close keeps reading the
     /// same bytes (it owns them); reopening hands out the new bytes. The request id is echoed at

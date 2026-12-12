@@ -1,0 +1,96 @@
+no_such_method|unknown|{"id":9,"ok":false,"error":{"code":"INTERNAL","message":"method not implemented yet: no_such_method"}}
+set_debug_yuv_offset|none-loaded|{"id":9,"ok":false,"error":{"code":"NOT_FOUND","message":"no debug YUV file loaded"}}
+set_debug_yuv_crop|none-loaded|{"id":9,"ok":false,"error":{"code":"NOT_FOUND","message":"no debug YUV file loaded"}}
+get_yuv_diff_metrics|none-loaded|{"id":9,"ok":false,"error":{"code":"NOT_FOUND","message":"no debug YUV file loaded"}}
+get_yuv_diff_metrics_all|none-loaded|{"id":9,"ok":false,"error":{"code":"NOT_FOUND","message":"no debug YUV file loaded"}}
+find_first_diff_frame|none-loaded|{"id":9,"ok":false,"error":{"code":"NOT_FOUND","message":"no debug YUV file loaded"}}
+get_debug_yuv_frame|none-loaded|{"id":9,"ok":false,"error":{"code":"NOT_FOUND","message":"no debug YUV file loaded"}}
+unload_debug_yuv|unloaded|{"id":9,"ok":true,"result":{}}
+get_aligned_frame|no-workspace|{"id":9,"ok":false,"error":{"code":"NOT_FOUND","message":"no compare workspace -- call create_compare_workspace first"}}
+set_sync_mode|no-workspace|{"id":9,"ok":false,"error":{"code":"INVALID_DATA","message":"unknown variant `off`, expected one of `Off`, `Playhead`, `Full`"}}
+set_manual_offset|no-workspace|{"id":9,"ok":false,"error":{"code":"NOT_FOUND","message":"no compare workspace -- call create_compare_workspace first"}}
+reset_offset|no-workspace|{"id":9,"ok":false,"error":{"code":"NOT_FOUND","message":"no compare workspace -- call create_compare_workspace first"}}
+get_diff_frame|no-workspace|{"id":9,"ok":false,"error":{"code":"NOT_FOUND","message":"no compare workspace -- call create_compare_workspace first"}}
+find_first_diff_frame_ab|no-workspace|{"id":9,"ok":false,"error":{"code":"NOT_FOUND","message":"no compare workspace -- call create_compare_workspace first"}}
+create_compare_workspace|no-workspace|{"id":9,"ok":false,"error":{"code":"NOT_FOUND","message":"No units indexed for this stream -- has index_stream run?"}}
+get_frame_syntax|not-open|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","message":"No unit found for frame_index 0 -- has index_stream run for this stream?"}}
+get_timeline|not-open|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","message":"No units indexed for this stream -- has index_stream run?"}}
+get_stream_info|not-open|{"id":9,"ok":true,"result":{"container":null,"indexed":false}}
+get_frames_chunk|not-open|{"id":9,"ok":true,"result":{"indexed":false,"total_count":0,"units":[]}}
+export_evidence_bundle|bad-dir|{"id":9,"ok":false,"error":{"code":"INTERNAL","message":"Failed to create bundle directory: Not a directory (os error 20)"}}
+load_debug_yuv|missing-file|{"id":9,"ok":true,"result":{"error":"cannot open /nonexistent/bitvue.yuv: No such file or directory (os error 2)","frame_count":0,"frame_size":0,"success":false}}
+hello|ok|{"id":9,"ok":true,"result":{"capabilities":[],"protocol_version":"0.1.0"}}
+load_debug_yuv|ok|{"id":9,"ok":true,"result":{"error":null,"frame_count":3,"frame_size":115200,"success":true}}
+set_debug_yuv_offset|ok|{"id":9,"ok":true,"result":{}}
+set_debug_yuv_crop|ok|{"id":9,"ok":true,"result":{}}
+set_debug_yuv_crop|too-big|{"id":9,"ok":false,"error":{"code":"INVALID_RANGE","message":"crop L320 R0 T0 B0 leaves nothing of a 320x240 frame"}}
+get_yuv_diff_metrics|a-not-open|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","message":"stream A not open"}}
+get_yuv_diff_metrics_all|a-not-open|{"id":9,"ok":false,"error":{"code":"INTERNAL","message":"stream A not open"}}
+find_first_diff_frame|a-not-open|{"id":9,"ok":false,"error":{"code":"INTERNAL","message":"stream A not open"}}
+get_debug_yuv_frame|a-not-open|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","message":"stream A not open"}}
+get_frame_analysis|ok|Control:86866:ccd7e46039fa4fab + Data:9600:96896f81d9bd4d25
+get_frame_analysis|far-frame|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","message":"frame_index 100000 out of range (stream has 250 frames)"}}
+get_av1_features|ok|Control:63067:a319ce754ab872c2
+get_av1_features|far-frame|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","message":"frame_index 100000 out of range (stream has 250 frames)"}}
+get_coding_flow_analysis|ok|Control:823:5be82dd09f4e26b0
+get_coding_flow_analysis|far-frame|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","message":"frame_index 100000 out of range (stream has 250 frames)"}}
+get_deblocking_analysis|ok|Control:73587:6f7307fb3d3e1dd0
+get_deblocking_analysis|far-frame|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","message":"frame_index 100000 out of range (stream has 250 frames)"}}
+get_codec_extended_info|ok|{"id":9,"ok":true,"result":{"frame_index":0,"l0_refs":[],"l1_refs":[],"provenance":"verified","qp_histogram":[{"count":4800,"qp":42}]}}
+get_codec_extended_info|far-frame|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","message":"frame_index 100000 out of range (stream has 250 frames)"}}
+get_residual_analysis|ok|Control:84134:4d6ed2d972f5a344
+get_residual_analysis|far-frame|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","message":"frame_index 100000 out of range (stream has 250 frames)"}}
+get_hrd_info|ok|Control:413:4423ce27c23c35d6
+get_hrd_info|far-frame|Control:413:4423ce27c23c35d6
+get_frame_syntax|ok|Control:2656:771a344fbf23c7fc
+get_frame_syntax|far-frame|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","message":"No unit found for frame_index 100000 -- has index_stream run for this stream?"}}
+get_decoded_frame_yuv|ok|{"id":9,"ok":true,"result":{"bit_depth":8,"chroma_subsampling":"420","height":240,"u_len":19200,"u_stride":160,"v_len":19200,"v_stride":160,"width":320,"y_len":76800,"y_stride":320}} + Data:115200:badf3a42d8cdadb9
+get_decoded_frame_yuv|far-frame|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","message":"frame_index 100000 out of range (stream has 250 frames)"}}
+get_thumbnails|ok|Control:16264:3312385106e9ddeb
+get_thumbnails|far-frame|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","message":"frame_index 100000 out of range (stream has 250 frames)"}}
+get_decoded_frame_yuv|cancelled|{"id":9,"ok":false,"error":{"code":"CANCELLED","message":"cancelled"}}
+get_thumbnails|cancelled|{"id":9,"ok":false,"error":{"code":"CANCELLED","message":"cancelled"}}
+get_thumbnails|zero-width|{"id":9,"ok":false,"error":{"code":"INVALID_DATA","message":"target_width 0 is out of range (1..=4096)"}}
+get_hex_range|ok|{"id":9,"ok":true,"result":{"len":16,"offset":0}} + Data:16:2e41ae582e6c9b0c
+get_hex_range|past-end|{"id":9,"ok":false,"error":{"code":"INVALID_RANGE","message":"Invalid range: offset=0, length=1000000000"}}
+get_timeline|ok|Control:30195:03b199e9529658ad
+get_stream_info|ok|{"id":9,"ok":true,"result":{"container":{"bit_depth":null,"bitrate_bps":null,"codec":"av1","duration_ms":null,"format":"Ivf","frame_rate_den":1,"frame_rate_num":25,"height":240,"track_count":1,"width":320},"indexed":true}}
+get_frames_chunk|ok|Control:702:e4d6c6232568fc8b
+index_stream|cancelled|{"id":9,"ok":false,"error":{"code":"CANCELLED","message":"cancelled"}}
+index_stream|ok|{"id":9,"ok":true,"result":{"events":[{"kind":"Container","stream":"A","type":"ModelUpdated"},{"kind":"Units","stream":"A","type":"ModelUpdated"}]}}
+select_frame|ok|{"id":9,"ok":true,"result":{"events":[{"bit_range":null,"stream":"A","syntax_node":null,"type":"SelectionUpdated"}]}}
+get_context_menu_items|ok|Control:455:8fa2b99e626956ec
+get_yuv_diff_metrics|ok|{"id":9,"ok":true,"result":{"frame_index":0,"has_mismatch":true,"max_diff_y":239,"psnr_avg":8.045565999458486,"psnr_u":7.126483973682042,"psnr_v":7.1211925598124095,"psnr_y":8.352808577028906,"ssim_y":0.4974078660762468}}
+get_yuv_diff_metrics|far-frame|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","message":"frame_index 100000 out of range (stream has 250 frames)"}}
+get_debug_yuv_frame|ok|{"id":9,"ok":true,"result":{"bit_depth":8,"chroma_subsampling":"420","height":240,"u_len":19200,"u_stride":160,"v_len":19200,"v_stride":160,"width":320,"y_len":76800,"y_stride":320}} + Data:115200:dd3e5f19f293ce2a
+get_debug_yuv_frame|bad-mode|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","message":"unknown debug YUV display mode: nope"}}
+find_first_diff_frame|ok|{"id":9,"ok":true,"result":{"frame_index":0,"total_checked":1}}
+find_first_diff_frame|cancelled|{"id":9,"ok":false,"error":{"code":"CANCELLED","message":"cancelled"}}
+get_yuv_diff_metrics_all|ok|Control:710:671e3f8a669215fc
+get_yuv_diff_metrics_all|cancelled|{"id":9,"ok":false,"error":{"code":"CANCELLED","message":"cancelled"}}
+create_compare_workspace|ok|Control:405:ba54f8978034fc4f
+get_aligned_frame|ok|{"id":9,"ok":true,"result":{"quality":"Exact","stream_b_frame_idx":0}}
+set_manual_offset|ok|{"id":9,"ok":true,"result":{"manual_offset":0}}
+set_sync_mode|ok|{"id":9,"ok":true,"result":{"sync_mode":"Off"}}
+reset_offset|ok|{"id":9,"ok":true,"result":{"manual_offset":0}}
+get_diff_frame|ok|Control:76963:aecf480cec5de79c
+get_diff_frame|cancelled|{"id":9,"ok":false,"error":{"code":"CANCELLED","message":"cancelled"}}
+find_first_diff_frame_ab|ok|{"id":9,"ok":true,"result":{"frame_index":null,"total_checked":250}}
+find_first_diff_frame_ab|cancelled|{"id":9,"ok":false,"error":{"code":"CANCELLED","message":"cancelled"}}
+close_stream|ok|{"id":9,"ok":true,"result":{"events":[{"kind":"Container","stream":"A","type":"ModelUpdated"}]}}
+get_diff_frame|a-closed|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","message":"stream not indexed -- has index_stream run?"}}
+find_first_diff_frame_ab|a-closed|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","message":"stream not indexed -- has index_stream run?"}}
+get_yuv_diff_metrics|a-closed|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","message":"stream A not open"}}
+find_first_diff_frame|a-closed|{"id":9,"ok":false,"error":{"code":"INTERNAL","message":"stream A not open"}}
+get_decoded_frame_yuv|a-closed|{"id":9,"ok":false,"error":{"code":"NOT_FOUND","message":"stream not open"}}
+get_frame_analysis|a-closed|{"id":9,"ok":false,"error":{"code":"NOT_FOUND","message":"stream not open"}}
+get_hrd_info|no-sequence-header|{"id":9,"ok":false,"error":{"code":"INVALID_DATA","message":"no sequence header found in the first few frames"}}
+get_frame_analysis|no-sequence-header|{"id":9,"ok":true,"result":{"frame_index":0,"height":1080,"provenance":"scaffold","width":1920}} + Data:0:cbf29ce484222325
+get_av1_features|no-sequence-header|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","message":"no sequence header found in the first few frames"}}
+get_hrd_info|not-ivf|{"id":9,"ok":false,"error":{"code":"INVALID_DATA","message":"IVF parse error: Insufficient data: needed 32 bytes, available 15"}}
+get_codec_extended_info|not-ivf|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","message":"IVF parse error: Insufficient data: needed 32 bytes, available 15"}}
+cancel_request|junk-string|{"id":9,"ok":false,"error":{"code":"INVALID_DATA","message":"invalid type: string \"junk\", expected struct CancelParams"}}
+cancel_request|empty-object|{"id":9,"ok":false,"error":{"code":"INVALID_DATA","message":"missing field `target_id`"}}
+cancel_request|wrong-type|{"id":9,"ok":false,"error":{"code":"INVALID_DATA","message":"invalid type: string \"x\", expected u32"}}
+cancel_request|absent|{"id":9,"ok":true,"result":{"found":false}}
+cancel_request|found|{"id":9,"ok":true,"result":{"found":true}}

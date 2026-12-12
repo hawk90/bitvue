@@ -210,6 +210,15 @@ fn a_frame_that_is_not_a_request_is_answered_with_invalid_data_and_the_sidecar_s
             .unwrap_or_else(|_| panic!("no reply within 20s for {what}: dropped or process gone"))
     };
 
+    const REJECTIONS: [&str; 7] = [
+        "malformed request: key must be a string at line 1 column 2",
+        "malformed request: missing field `method` at line 1 column 8",
+        "malformed request: invalid type: integer `2`, expected a string at line 1 column 4",
+        "malformed request: invalid type: null, expected struct Request at line 1 column 4",
+        "malformed request: EOF while parsing a value at line 1 column 0",
+        "malformed request: invalid value: integer `99999999999`, expected u32 at line 1 column 17",
+        "unknown frame kind byte: 9",
+    ];
     let bad_frames: [(u8, &[u8]); 7] = [
         (0, b"{{{{"),
         (0, br#"{"id":7}"#),
@@ -236,6 +245,15 @@ fn a_frame_that_is_not_a_request_is_answered_with_invalid_data_and_the_sidecar_s
         let error = response.error.unwrap();
         assert_eq!(error.code, WireErrorCode::InvalidData, "frame {n}");
         assert!(!error.message.is_empty(), "frame {n}");
+        // The exact bytes (#556 characterization): code, message and no offset.
+        assert_eq!(
+            String::from_utf8(payload).unwrap(),
+            format!(
+                r#"{{"id":{cid},"ok":false,"error":{{"code":"INVALID_DATA","message":"{}"}}}}"#,
+                REJECTIONS[n]
+            ),
+            "frame {n}"
+        );
     }
 
     // Still alive and in step with the stream: a real request after all seven is answered.
