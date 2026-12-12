@@ -402,15 +402,12 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
             } else {
                 12
             };
-            for _ in 0..num_scaling_lists {
+            for i in 0..num_scaling_lists {
                 let scaling_list_present_flag = reader.read_flag()?;
                 if scaling_list_present_flag {
-                    // Skip scaling list
-                    skip_scaling_list(
-                        &mut reader,
-                        if num_scaling_lists <= 6 { 16 } else { 64 },
-                        AvcError::InvalidSps,
-                    )?;
+                    // Lists 0..5 are 4x4 (16 entries), the rest 8x8 (64) (7.3.2.1.1).
+                    let size = if i < 6 { 16 } else { 64 };
+                    skip_scaling_list(&mut reader, size, AvcError::InvalidSps)?;
                 }
             }
         }

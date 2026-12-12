@@ -88,6 +88,8 @@ struct SpsSpec {
     log2_max_poc_lsb_minus4: u64,
     /// High profile with a scaling matrix: each entry is one list's deltas, `None` = not present.
     scaling_lists: Option<Vec<Option<Vec<i64>>>>,
+    /// chroma_format_idc 3 (12 scaling lists) instead of 1 (8 lists); High profile only.
+    yuv444: bool,
 }
 
 fn write_lists(w: &mut BitWriter, lists: &[Option<Vec<i64>>]) {
@@ -102,9 +104,26 @@ fn write_lists(w: &mut BitWriter, lists: &[Option<Vec<i64>>]) {
 fn sps_rbsp(spec: &SpsSpec) -> Vec<u8> {
     let mut w = BitWriter::default();
     let high = spec.scaling_lists.is_some();
-    w.u(8, if high { 100 } else { 66 }).u(8, 0).u(8, 30).ue(0);
+    w.u(
+        8,
+        if !high {
+            66
+        } else if spec.yuv444 {
+            244
+        } else {
+            100
+        },
+    )
+    .u(8, 0)
+    .u(8, 30)
+    .ue(0);
     if let Some(lists) = &spec.scaling_lists {
-        w.ue(1).ue(0).ue(0).flag(false).flag(true); // 4:2:0, 8-bit, matrix present
+        if spec.yuv444 {
+            w.ue(3).flag(false); // 4:4:4, no separate colour planes
+        } else {
+            w.ue(1); // 4:2:0
+        }
+        w.ue(0).ue(0).flag(false).flag(true); // 8-bit, no bypass, matrix present
         write_lists(&mut w, lists);
     }
     w.ue(spec.log2_max_frame_num_minus4).ue(spec.poc_type);
@@ -160,6 +179,15 @@ fn slice_rbsp(
     }
     w.se(0); // slice_qp_delta
     w.finish()
+}
+
+/// Entries in SPS/PPS scaling list `i`: 4x4 for 0..5, 8x8 after (7.3.2.1.1).
+fn list_size(i: usize) -> usize {
+    if i < 6 {
+        16
+    } else {
+        64
+    }
 }
 
 /// The deltas the parser actually reads for a list of `size` entries: it stops once next_scale is 0.
@@ -388,6 +416,111 @@ fn sps_delta_scale_out_of_range_is_rejected() {
 }
 
 // ---------------------------------------------------------------------------
+// #837: SPS scaling list length depends on the list index
+// ---------------------------------------------------------------------------
+
+fn sps_with_lists(lists: Vec<Option<Vec<i64>>>, yuv444: bool) -> Result<bitvue_avc::Sps, AvcError> {
+    parse_sps(&sps_rbsp(&SpsSpec {
+        log2_max_frame_num_minus4: 7,
+        log2_max_poc_lsb_minus4: 9,
+        scaling_lists: Some(lists),
+        yuv444,
+        ..Default::default()
+    }))
+}
+
+fn assert_aligned(r: Result<bitvue_avc::Sps, AvcError>, what: &str) {
+    let sps = r.unwrap_or_else(|e| panic!("{what}: {e}"));
+    assert!(sps.seq_scaling_matrix_present_flag, "{what}");
+    assert_eq!(sps.log2_max_frame_num_minus4, 7, "{what}");
+    assert_eq!(sps.log2_max_pic_order_cnt_lsb_minus4, 9, "{what}");
+    assert_eq!(sps.max_num_ref_frames, 1, "{what}");
+    assert_eq!(sps.pic_width_in_mbs_minus1, 1, "{what}");
+    assert_eq!(sps.pic_height_in_map_units_minus1, 1, "{what}");
+}
+
+#[test]
+fn sps_full_4x4_list_of_sixteen_deltas_parses() {
+    // The #837 reproduction: 16 deltas of 1 never reach next_scale == 0, so all 16 are coded.
+    let mut lists = vec![None; 8];
+    lists[0] = Some(consumed(&[1], 16));
+    assert_aligned(sps_with_lists(lists, false), "list 0 full");
+}
+
+#[test]
+fn sps_every_list_written_to_full_length() {
+    for (yuv444, n) in [(false, 8), (true, 12)] {
+        let lists: Vec<_> = (0..n)
+            .map(|i| Some(consumed(&[1, -1, 2], list_size(i))))
+            .collect();
+        for (i, l) in lists.iter().enumerate() {
+            assert_eq!(l.as_ref().unwrap().len(), list_size(i), "no early stop");
+        }
+        assert_aligned(sps_with_lists(lists, yuv444), &format!("444={yuv444} full"));
+    }
+}
+
+#[test]
+fn sps_each_single_full_list_keeps_alignment() {
+    // One list at a time pins the size of every index separately.
+    for (yuv444, n) in [(false, 8), (true, 12)] {
+        for i in 0..n {
+            let mut lists = vec![None; n];
+            lists[i] = Some(consumed(&[3], list_size(i)));
+            assert_aligned(
+                sps_with_lists(lists, yuv444),
+                &format!("444={yuv444} list {i}"),
+            );
+        }
+    }
+}
+
+#[test]
+fn sps_lists_ending_early_keep_alignment() {
+    for (yuv444, n) in [(false, 8), (true, 12)] {
+        let lists: Vec<_> = (0..n)
+            .map(|i| Some(terminator(&[(i as i64) + 1, 5])))
+            .collect();
+        assert_aligned(
+            sps_with_lists(lists, yuv444),
+            &format!("444={yuv444} early"),
+        );
+        // next_scale = 0 on the very first delta: useDefaultScalingMatrixFlag.
+        let lists = vec![Some(vec![-8]); n];
+        assert_aligned(
+            sps_with_lists(lists, yuv444),
+            &format!("444={yuv444} default"),
+        );
+    }
+}
+
+#[test]
+fn sps_fall_back_lists_read_no_deltas() {
+    for (yuv444, n) in [(false, 8), (true, 12)] {
+        assert_aligned(
+            sps_with_lists(vec![None; n], yuv444),
+            &format!("444={yuv444} none"),
+        );
+    }
+}
+
+#[test]
+fn sps_full_4x4_list_has_exactly_sixteen_entries() {
+    // One delta too many or too few desyncs everything after the list.
+    for len in [15, 17] {
+        let mut lists = vec![None; 8];
+        lists[0] = Some(consumed(&[1], len));
+        let r = sps_with_lists(lists, false);
+        assert!(
+            r.as_ref().map_or(true, |s| s.log2_max_frame_num_minus4 != 7
+                || s.log2_max_pic_order_cnt_lsb_minus4 != 9
+                || s.pic_width_in_mbs_minus1 != 1),
+            "len {len} parsed as aligned: {r:?}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Existing clips: the new checks must not drop any real parameter set
 // ---------------------------------------------------------------------------
 
@@ -538,18 +671,27 @@ proptest! {
         }
     }
 
-    /// In-range SPS deltas (lists terminated by next_scale = 0) parse and keep later fields aligned.
+    /// In-range SPS deltas parse and keep later fields aligned. Each list is absent, written to its
+    /// full length (16 or 64), or ended early by next_scale = 0.
     #[test]
     fn sps_scaling_list_round_trip(
         deltas in proptest::collection::vec(-128i64..=127, 1..12),
+        kinds in proptest::collection::vec(0u8..3, 12),
+        yuv444 in any::<bool>(),
         frame in 0u64..=12,
     ) {
-        let mut lists = vec![None; 8];
-        lists[1] = Some(terminator(&deltas));
-        lists[6] = Some(terminator(&deltas[deltas.len() / 2..]));
+        let n = if yuv444 { 12 } else { 8 };
+        let lists: Vec<_> = (0..n)
+            .map(|i| match kinds[i] {
+                0 => None,
+                1 => Some(consumed(&deltas[i % deltas.len()..], list_size(i))),
+                _ => Some(terminator(&deltas[i % deltas.len()..])),
+            })
+            .collect();
         let sps = parse_sps(&sps_rbsp(&SpsSpec {
             log2_max_frame_num_minus4: frame,
             scaling_lists: Some(lists),
+            yuv444,
             ..Default::default()
         })).unwrap();
         prop_assert_eq!(sps.log2_max_frame_num_minus4 as u64, frame);
