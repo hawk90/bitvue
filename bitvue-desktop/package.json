@@ -1,6 +1,6 @@
 {
   "name": "bitvue-desktop",
-  "version": "0.0.1",
+  "version": "0.21.0",
   "description": "Electron main-process side of the bitvue-sidecar bridge (Node child_process client for bitvue-protocol over stdio). Standalone package, not an npm workspace member.",
   "private": true,
   "type": "module",

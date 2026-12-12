@@ -272,7 +272,7 @@ dependencies = [
 
 [[package]]
 name = "bitvue"
-version = "0.12.0"
+version = "0.21.0"
 dependencies = [
  "bitvue-codecs",
  "bitvue-codecs-parser",
@@ -285,7 +285,7 @@ dependencies = [
 
 [[package]]
 name = "bitvue-av1-codec"
-version = "0.12.0"
+version = "0.21.0"
 dependencies = [
  "abseil",
  "bitvue-engine",
@@ -302,7 +302,7 @@ dependencies = [
 
 [[package]]
 name = "bitvue-avc"
-version = "0.12.0"
+version = "0.21.0"
 dependencies = [
  "abseil",
  "bitvue-engine",
@@ -317,7 +317,7 @@ dependencies = [
 
 [[package]]
 name = "bitvue-avs3"
-version = "0.12.0"
+version = "0.21.0"
 dependencies = [
  "abseil",
  "bitvue-engine",
@@ -342,7 +342,7 @@ dependencies = [
 
 [[package]]
 name = "bitvue-cli"
-version = "0.12.0"
+version = "0.21.0"
 dependencies = [
  "abseil",
  "anyhow",
@@ -372,7 +372,7 @@ dependencies = [
 
 [[package]]
 name = "bitvue-codecs"
-version = "0.12.0"
+version = "0.21.0"
 dependencies = [
  "bitvue-av1-codec",
  "bitvue-avc",
@@ -385,7 +385,7 @@ dependencies = [
 
 [[package]]
 name = "bitvue-codecs-parser"
-version = "0.12.0"
+version = "0.21.0"
 dependencies = [
  "bitvue-av1-codec",
  "bitvue-engine",
@@ -396,7 +396,7 @@ dependencies = [
 
 [[package]]
 name = "bitvue-decode"
-version = "0.12.0"
+version = "0.21.0"
 dependencies = [
  "abseil",
  "bitvue-av1-codec",
@@ -415,7 +415,7 @@ dependencies = [
 
 [[package]]
 name = "bitvue-engine"
-version = "0.12.0"
+version = "0.21.0"
 dependencies = [
  "bitvue-test-alloc",
  "bytes",
@@ -433,7 +433,7 @@ dependencies = [
 
 [[package]]
 name = "bitvue-formats"
-version = "0.12.0"
+version = "0.21.0"
 dependencies = [
  "bitvue-avc",
  "bitvue-engine",
@@ -446,7 +446,7 @@ dependencies = [
 
 [[package]]
 name = "bitvue-hevc"
-version = "0.12.0"
+version = "0.21.0"
 dependencies = [
  "abseil",
  "bitvue-engine",
@@ -461,7 +461,7 @@ dependencies = [
 
 [[package]]
 name = "bitvue-indexer"
-version = "0.12.0"
+version = "0.21.0"
 dependencies = [
  "bitvue-av1-codec",
  "bitvue-engine",
@@ -471,7 +471,7 @@ dependencies = [
 
 [[package]]
 name = "bitvue-jpegxs"
-version = "0.12.0"
+version = "0.21.0"
 dependencies = [
  "bitvue-test-alloc",
  "proptest",
@@ -482,7 +482,7 @@ dependencies = [
 
 [[package]]
 name = "bitvue-mcp"
-version = "0.12.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "bitvue-av1-codec",
@@ -497,7 +497,7 @@ dependencies = [
 
 [[package]]
 name = "bitvue-metrics"
-version = "0.12.0"
+version = "0.21.0"
 dependencies = [
  "bitvue-engine",
  "bitvue-test-alloc",
@@ -508,7 +508,7 @@ dependencies = [
 
 [[package]]
 name = "bitvue-mpeg2-codec"
-version = "0.12.0"
+version = "0.21.0"
 dependencies = [
  "bitvue-engine",
  "bitvue-test-alloc",
@@ -521,7 +521,7 @@ dependencies = [
 
 [[package]]
 name = "bitvue-protocol"
-version = "0.12.0"
+version = "0.21.0"
 dependencies = [
  "bitvue-test-alloc",
  "serde",
@@ -531,7 +531,7 @@ dependencies = [
 
 [[package]]
 name = "bitvue-sidecar"
-version = "0.12.0"
+version = "0.21.0"
 dependencies = [
  "base64",
  "bitvue-av1-codec",
@@ -550,11 +550,11 @@ dependencies = [
 
 [[package]]
 name = "bitvue-test-alloc"
-version = "0.12.0"
+version = "0.21.0"
 
 [[package]]
 name = "bitvue-vc3"
-version = "0.12.0"
+version = "0.21.0"
 dependencies = [
  "bitvue-test-alloc",
  "serde",
@@ -564,7 +564,7 @@ dependencies = [
 
 [[package]]
 name = "bitvue-vp9"
-version = "0.12.0"
+version = "0.21.0"
 dependencies = [
  "abseil",
  "bitvue-engine",
@@ -579,7 +579,7 @@ dependencies = [
 
 [[package]]
 name = "bitvue-vvc"
-version = "0.12.0"
+version = "0.21.0"
 dependencies = [
  "abseil",
  "bitvue-engine",

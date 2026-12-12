@@ -1,6 +1,6 @@
 {
   "name": "bitvue",
-  "version": "0.2.0",
+  "version": "0.21.0",
   "description": "Open-source video bitstream analyzer",
   "type": "module",
   "packageManager": "npm@12.2.3",
