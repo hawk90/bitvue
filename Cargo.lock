@@ -558,6 +558,7 @@ name = "bitvue-vc3"
 version = "0.21.0"
 dependencies = [
  "bitvue-test-alloc",
+ "proptest",
  "serde",
  "tempfile",
  "thiserror",
