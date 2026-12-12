@@ -10,7 +10,7 @@
 
 use bitvue_vp9::{
     parse_frame_header, parse_frame_header_with_state, parse_vp9_with_state, ColorSpace,
-    Vp9HeaderState,
+    InterpolationFilter, Vp9HeaderState,
 };
 use proptest::prelude::*;
 
@@ -363,6 +363,17 @@ fn intra_only(width: u32, height: u32, refresh: u8) -> Vec<u8> {
 
 /// Inter frame: `found` is the index of the first set found_ref (None = explicit `size`).
 fn inter(refs: [u8; 3], found: Option<usize>, size: (u32, u32), refresh: u8) -> Vec<u8> {
+    inter_with_filter(refs, found, size, refresh, None)
+}
+
+/// Inter frame with `filter` = None (is_filter_switchable 1) or Some(raw_interpolation_filter).
+fn inter_with_filter(
+    refs: [u8; 3],
+    found: Option<usize>,
+    size: (u32, u32),
+    refresh: u8,
+    filter: Option<u64>,
+) -> Vec<u8> {
     let mut w = BitWriter::default();
     w.u(2, 2).u(1, 0).u(1, 0);
     w.flag(false).flag(true).flag(true).flag(false); // show_existing, inter, shown, !error_res
@@ -384,7 +395,11 @@ fn inter(refs: [u8; 3], found: Option<usize>, size: (u32, u32), refresh: u8) -> 
         }
     }
     w.flag(false); // render_and_frame_size_different
-    w.flag(false).flag(true); // allow_high_precision_mv, is_filter_switchable
+    w.flag(false); // allow_high_precision_mv
+    match filter {
+        None => w.flag(true),                 // is_filter_switchable
+        Some(raw) => w.flag(false).u(2, raw), // raw_interpolation_filter
+    };
     header_tail(&mut w, size.0);
     w.finish()
 }
@@ -489,6 +504,64 @@ fn stateless_parse_has_no_reference_sizes() {
     let h = parse_frame_header(&inter([0, 0, 0], Some(0), (64, 64), 0)).unwrap();
     assert_eq!((h.width, h.height), (0, 0));
     assert_eq!(Vp9HeaderState::default().ref_frame_size(0), None);
+}
+
+// ─── #921: read_interpolation_filter() ─────────────────────────────────────────
+
+/// literal_to_type (spec 6.2 read_interpolation_filter / 7.2; libvpx `literal_to_filter`):
+/// the 2-bit literal is not the filter type, 0 is the smooth filter and 1 the regular one.
+const LITERAL_TO_TYPE: [InterpolationFilter; 4] = [
+    InterpolationFilter::EightTapSmooth,
+    InterpolationFilter::EightTap,
+    InterpolationFilter::EightTapSharp,
+    InterpolationFilter::Bilinear,
+];
+
+#[test]
+fn interpolation_filter_literal_to_type() {
+    let mut st = Vp9HeaderState::default();
+    parse_frame_header_with_state(&key(64, 64), &mut st).unwrap();
+    for (raw, want) in LITERAL_TO_TYPE.into_iter().enumerate() {
+        let data = inter_with_filter([0, 0, 0], Some(0), (64, 64), 0, Some(raw as u64));
+        let h = parse_frame_header_with_state(&data, &mut st).unwrap();
+        assert_eq!(h.interpolation_filter, want, "literal {raw}");
+        // The two filter bits are consumed: the next field still lines up.
+        assert_eq!(
+            u64::from(h.header_size_in_bytes),
+            HEADER_SIZE,
+            "literal {raw}"
+        );
+    }
+    let data = inter_with_filter([0, 0, 0], Some(0), (64, 64), 0, None);
+    let h = parse_frame_header_with_state(&data, &mut st).unwrap();
+    assert_eq!(h.interpolation_filter, InterpolationFilter::Switchable);
+}
+
+/// Inter frames of the real clips, from `trace_headers` (`is_filter_switchable`,
+/// `raw_interpolation_filter_type`): 'S' switchable, '0'..'3' the literal. Frame 0 is the key frame.
+const CLIP_FILTERS: [(&str, &str); 4] = [
+    (
+        "sample_vp9.ivf",
+        "S1SSSSSSSSSSSSSSSSS1SSSSSSSSS1SSSSSSSSS1SSSSSSSSS1SSSSSSSSS",
+    ),
+    ("vp9_test.ivf", "S1SSS111SSS11111111S111110000"),
+    ("vp9_libvpx_576x32_resize.ivf", "SS1S1"),
+    ("vp9_libvpx_4160x16_tiles.ivf", "S"),
+];
+
+#[test]
+fn interpolation_filter_matches_ffmpeg() {
+    for (clip, filters) in CLIP_FILTERS {
+        let frames = parse_clip(clip);
+        assert_eq!(frames.len(), filters.len() + 1, "{clip}");
+        for (i, (h, c)) in frames[1..].iter().zip(filters.chars()).enumerate() {
+            let want = match c {
+                'S' => InterpolationFilter::Switchable,
+                d => LITERAL_TO_TYPE[d.to_digit(10).unwrap() as usize],
+            };
+            assert_eq!(h.interpolation_filter, want, "{clip} frame {}", i + 1);
+        }
+    }
 }
 
 bitvue_test_alloc::install!();

@@ -51,6 +51,17 @@ pub enum InterpolationFilter {
     Switchable = 4,
 }
 
+/// literal_to_type (VP9 spec v0.6, read_interpolation_filter(); libvpx `literal_to_filter` in
+/// vp9_decodeframe.c): the coded 2-bit literal is not the filter type, literal 0 is the smooth
+/// filter and 1 the regular one (#921).
+const LITERAL_TO_TYPE: [InterpolationFilter; 4] = [
+    InterpolationFilter::EightTapSmooth,
+    InterpolationFilter::EightTap,
+    InterpolationFilter::EightTapSharp,
+    InterpolationFilter::Bilinear,
+];
+
+/// From the filter type value (the enum discriminant), not the coded literal.
 impl From<u8> for InterpolationFilter {
     fn from(value: u8) -> Self {
         match value {
@@ -499,14 +510,14 @@ pub fn parse_frame_header_with_state(
             // allow_high_precision_mv (1 bit)
             header.allow_high_precision_mv = reader.read_literal(1)? != 0;
 
-            // interpolation_filter
+            // read_interpolation_filter(): is_filter_switchable f(1), else
+            // raw_interpolation_filter f(2) mapped through literal_to_type.
             let is_filter_switchable = reader.read_literal(1)? != 0;
-            if is_filter_switchable {
-                header.interpolation_filter = InterpolationFilter::Switchable;
+            header.interpolation_filter = if is_filter_switchable {
+                InterpolationFilter::Switchable
             } else {
-                header.interpolation_filter =
-                    InterpolationFilter::from(reader.read_literal(2)? as u8);
-            }
+                LITERAL_TO_TYPE[reader.read_literal(2)? as usize]
+            };
         }
     }
 
