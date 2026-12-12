@@ -100,7 +100,10 @@ impl ChromaFormat {
         }
     }
 
-    /// Detect chroma format from plane dimensions
+    /// Guesses the chroma format from the chroma plane size, for a caller that does not know
+    /// it. A decoder or file that says its format must pass that instead (#842): the sizes
+    /// coincide on a picture one pixel wide (4:2:2 is 4:4:4's size) or tall (4:2:0 is 4:2:2's),
+    /// and the guess there is the larger format.
     pub fn from_frame_data(
         width: u32,
         height: u32,
@@ -280,6 +283,16 @@ impl crate::traits::Decoder for Av1Decoder {
         let new_decoder = Self::new()?;
         *self = new_decoder;
         Ok(())
+    }
+}
+
+/// The chroma format of a dav1d picture layout (#842).
+fn chroma_format_of(layout: dav1d::PixelLayout) -> ChromaFormat {
+    match layout {
+        dav1d::PixelLayout::I420 => ChromaFormat::Yuv420,
+        dav1d::PixelLayout::I422 => ChromaFormat::Yuv422,
+        dav1d::PixelLayout::I444 => ChromaFormat::Yuv444,
+        dav1d::PixelLayout::I400 => ChromaFormat::Monochrome,
     }
 }
 
@@ -488,20 +501,18 @@ impl Av1Decoder {
             bit_depth,
         )?;
 
+        // dav1d says the format: the label and the chroma plane sizes both follow it (#842).
+        let chroma_format = chroma_format_of(picture.pixel_layout());
+
         // Extract U and V planes (if not monochrome)
         let (u_plane, u_stride, v_plane, v_stride): (
             Option<Vec<u8>>,
             usize,
             Option<Vec<u8>>,
             usize,
-        ) = if picture.pixel_layout() != dav1d::PixelLayout::I400 {
-            let layout = match picture.pixel_layout() {
-                dav1d::PixelLayout::I420 => ChromaFormat::Yuv420,
-                dav1d::PixelLayout::I422 => ChromaFormat::Yuv422,
-                dav1d::PixelLayout::I444 => ChromaFormat::Yuv444,
-                dav1d::PixelLayout::I400 => ChromaFormat::Monochrome,
-            };
-            let (chroma_width, chroma_height) = layout.plane_dims(width as usize, height as usize);
+        ) = if chroma_format != ChromaFormat::Monochrome {
+            let (chroma_width, chroma_height) =
+                chroma_format.plane_dims(width as usize, height as usize);
 
             // Extract U plane references
             let u_plane_ref = picture.plane(PlanarImageComponent::U);
@@ -559,15 +570,6 @@ impl Av1Decoder {
         // dav1d's Rust binding does not expose the frame type of a picture; it comes from the
         // packet that was sent (see `av1_headers`), `None` when that does not say.
         let frame_type = self.shown_type;
-
-        // Detect chroma format once at frame creation
-        let chroma_format = ChromaFormat::from_frame_data(
-            width,
-            height,
-            bit_depth,
-            u_plane.as_deref(),
-            v_plane.as_deref(),
-        );
 
         // Nor the quantiser: `base_q_idx` of the shown frame, from the same packet.
         let qp_avg = self.shown_qp;
@@ -1809,6 +1811,21 @@ mod tests {
                 }
             }
             proptest::prop_assert_eq!(failures(&report), expected);
+        }
+    }
+
+    /// Every dav1d layout to its own format (#842): the label is not guessed from plane sizes.
+    #[test]
+    fn each_dav1d_layout_is_its_own_chroma_format() {
+        use dav1d::PixelLayout as L;
+        let pairs = [
+            (L::I400, ChromaFormat::Monochrome),
+            (L::I420, ChromaFormat::Yuv420),
+            (L::I422, ChromaFormat::Yuv422),
+            (L::I444, ChromaFormat::Yuv444),
+        ];
+        for (layout, format) in pairs {
+            assert_eq!(chroma_format_of(layout), format, "{layout:?}");
         }
     }
 

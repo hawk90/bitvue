@@ -243,7 +243,18 @@ fn raw_yuv_files_of_odd_size_read_back_plane_by_plane() {
     let dir = tempfile::TempDir::new().unwrap();
     for (depth, bits) in [(BitDepth::Bit8, 8u8), (BitDepth::Bit10, 10)] {
         let bytes = if bits > 8 { 2 } else { 1 };
-        for (w, h) in [(1usize, 1usize), (1, 2), (2, 1), (3, 3), (5, 2), (33, 17)] {
+        for (w, h) in [
+            (1usize, 1usize),
+            (1, 2),
+            (2, 1),
+            (1, 5),
+            (6, 1),
+            (3, 3),
+            (5, 2),
+            (33, 1),
+            (1, 17),
+            (33, 17),
+        ] {
             for format in FORMATS {
                 let (cw, ch) = format.plane_dims(w, h);
                 let params = YuvFileParams {
@@ -287,11 +298,41 @@ fn raw_yuv_files_of_odd_size_read_back_plane_by_plane() {
                     assert_eq!(f.u_plane.as_deref().unwrap_or(&[]), &u[..], "{case}");
                     assert_eq!(f.v_plane.as_deref().unwrap_or(&[]), &v[..], "{case}");
                     assert_eq!((f.u_stride, f.v_stride), (cw, cw), "{case}");
+                    // the file's own format, not one guessed from the plane sizes, which
+                    // coincide at one pixel wide or tall (#842)
+                    assert_eq!(f.chroma_format, format, "{case}");
                     assert!(validate_frame(&f).is_ok(), "{case}");
                 }
                 assert!(loader.read_frame().unwrap().is_none(), "{case}");
             }
         }
+    }
+}
+
+/// A Y4M file's label is its `C` tag at one pixel tall or wide too, where the chroma plane of
+/// 4:2:0 is the size of 4:2:2's (33x1) and 4:2:2's the size of 4:4:4's (1x5) (#842).
+#[test]
+fn a_one_pixel_y4m_file_is_labelled_by_its_header() {
+    let dir = tempfile::TempDir::new().unwrap();
+    for (w, h, tag, format) in [
+        (33usize, 1usize, "C420jpeg", ChromaFormat::Yuv420),
+        (1, 1, "C420jpeg", ChromaFormat::Yuv420),
+        (1, 5, "C422", ChromaFormat::Yuv422),
+        (1, 1, "C422", ChromaFormat::Yuv422),
+        (1, 5, "C444", ChromaFormat::Yuv444),
+        (33, 1, "Cmono", ChromaFormat::Monochrome),
+    ] {
+        let (cw, ch) = format.plane_dims(w, h);
+        let mut file = format!("YUV4MPEG2 W{w} H{h} F30:1 Ip A1:1 {tag}\nFRAME\n").into_bytes();
+        file.extend(std::iter::repeat_n(7u8, w * h + 2 * cw * ch));
+        let path = dir.path().join("clip.y4m");
+        std::fs::write(&path, &file).unwrap();
+        let f = YuvLoader::open(&path, None)
+            .unwrap()
+            .read_frame()
+            .unwrap()
+            .unwrap();
+        assert_eq!(f.chroma_format, format, "{w}x{h} {tag}");
     }
 }
 
@@ -566,6 +607,81 @@ fn dav1d_odd_sized_clips_decode_to_dav1d_s_own_planes() {
                 .copied()
                 .collect::<Vec<u8>>()
         });
+        assert_eq!(fnv1a(all), dav1d_hash, "{name}");
+    }
+}
+
+/// dav1d on self-encoded clips one pixel tall, one wide and both (#842): the label is dav1d's
+/// `pixel_layout` (the `C` tag of `dav1d -o out.y4m`), where the plane sizes alone name another
+/// format (33x1 4:2:0 is 4:2:2's size, 1x17 4:2:2 and 1x1 4:2:0 / 4:2:2 are 4:4:4's); the
+/// planes are dav1d's own (FNV-1a 64 of `dav1d -o out.yuv`, dav1d 1.5.5).
+#[test]
+fn dav1d_one_pixel_clips_are_labelled_by_their_pixel_layout() {
+    let clips = [
+        (
+            "33x1_420",
+            33,
+            1,
+            ChromaFormat::Yuv420,
+            0x6688_80f4_962a_16d0u64,
+        ),
+        (
+            "33x1_422",
+            33,
+            1,
+            ChromaFormat::Yuv422,
+            0x89d1_0f7b_ab26_7572,
+        ),
+        (
+            "33x1_444",
+            33,
+            1,
+            ChromaFormat::Yuv444,
+            0x986c_4e6a_034d_a6e2,
+        ),
+        (
+            "1x17_420",
+            1,
+            17,
+            ChromaFormat::Yuv420,
+            0x209e_41cb_cff3_9560,
+        ),
+        (
+            "1x17_422",
+            1,
+            17,
+            ChromaFormat::Yuv422,
+            0xd1a7_4f2a_b790_9850,
+        ),
+        (
+            "1x17_444",
+            1,
+            17,
+            ChromaFormat::Yuv444,
+            0x6984_5854_e1b4_e7fc,
+        ),
+        ("1x1_420", 1, 1, ChromaFormat::Yuv420, 0x66ff_5318_2ad6_8608),
+        ("1x1_422", 1, 1, ChromaFormat::Yuv422, 0x66ff_5318_2ad6_8608),
+        ("1x1_444", 1, 1, ChromaFormat::Yuv444, 0x6889_8f18_2c25_7b68),
+    ];
+    for (name, w, h, format, dav1d_hash) in clips {
+        let path = format!(
+            "{}/../../test_data/av1_aomenc_{name}.ivf",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let frames = Av1Decoder::new().unwrap().decode_all(&data).unwrap();
+        assert_eq!(frames.len(), 1, "{name}");
+        let f = &frames[0];
+        let (cw, ch) = format.plane_dims(w, h);
+        assert_eq!((f.width, f.height), (w as u32, h as u32), "{name}");
+        assert_eq!(f.chroma_format, format, "{name}");
+        assert_eq!(f.u_plane.as_ref().unwrap().len(), cw * ch, "{name}");
+        assert_eq!(f.v_plane.as_ref().unwrap().len(), cw * ch, "{name}");
+        assert!(validate_frame(f).is_ok(), "{name}");
+        let u = f.u_plane.as_deref().unwrap();
+        let v = f.v_plane.as_deref().unwrap();
+        let all = f.y_plane.iter().chain(u).chain(v).copied();
         assert_eq!(fnv1a(all), dav1d_hash, "{name}");
     }
 }

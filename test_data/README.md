@@ -68,6 +68,7 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `av1_aomenc_timing_constant.ivf` | aomenc, 128x128, 12 frames of `testsrc2`, CBR, `--timing-info=constant`: `timing_info` with an equal picture interval and no `decoder_model_info`, the stream the decoder model's resource availability mode runs on (spec E.3.1, #587) | commands below |
 | `hevc_x265_cra_rasl_64x32.hevc` | x265 4.3, 64x32, 9 frames of `testsrc2`, `--open-gop --keyint 6`: a CRA (POC 6) mid-stream followed by RASL pictures POC 5 and 4; POC runs on through the CRA (#856; CLI `decode/extract.rs`) | commands below |
 | `hevc_x265_radl_64x32.hevc` | x265 4.3, 64x32, 7 frames of `testsrc2`, `--radl 2`: the second IDR (`IDR_W_RADL`) is followed by two RADL pictures with POC -1 and -2, the only clip with a negative POC (#840; CLI `decode/extract.rs`, `decode_golden.rs`) | commands below |
+| `av1_aomenc_33x1_420.ivf`, `_422.ivf`, `_444.ivf` and the same three for `1x17` and `1x1` | aomenc 3.15.3, one frame of `testsrc2` scaled to one pixel tall, wide or both, per chroma layout (profile 0, 2, 1): chroma plane sizes that coincide with another layout's (33x1 4:2:0 is 4:2:2's size, 1x17 4:2:2 is 4:4:4's), so the label must be dav1d's `pixel_layout` (#842; `bitvue-decode/tests/odd_dimensions_test.rs`) | commands below |
 | `av1_test.ivf` | AV1, 320x240, 25 fps, 250 frames | command not recorded |
 | `avc_test.h264`, `hevc_test.hevc`, `vp9_test.ivf` | 320x240 | x264 / x265 / libvpx; content and command not recorded |
 
@@ -245,6 +246,18 @@ x265 --input src.yuv --input-res 64x32 --fps 30 --output hevc_x265_radl_64x32.he
 # hevc_x265_cra_rasl_64x32.hevc, same src.yuv (0.3 s = 9 frames)
 x265 --input src.yuv --input-res 64x32 --fps 30 --output hevc_x265_cra_rasl_64x32.hevc --preset ultrafast \
   --bframes 2 --b-adapt 0 --keyint 6 --min-keyint 6 --open-gop --no-info --frames 9
+```
+
+`av1_aomenc_{33x1,1x17,1x1}_{420,422,444}.ivf` (FFmpeg 9.1, aomenc 3.15.3; #842). dav1d 1.5.5 writes `C420jpeg`, `C422`,
+`C444` for them; FNV-1a 64 of `dav1d -i <clip> -o out.yuv` in `odd_dimensions_test.rs`:
+
+```bash
+enc() { # <WxH> <pix_fmt> <profile> <suffix>
+  ffmpeg -y -f lavfi -i "testsrc2=s=64x32:r=30:d=0.1,scale=${1/x/:}" -pix_fmt "$2" -strict -1 -f yuv4mpegpipe src.y4m
+  aomenc -q --cpu-used=8 --profile=$3 --bit-depth=8 --limit=1 --lag-in-frames=0 \
+    --end-usage=q --cq-level=30 --ivf -o "av1_aomenc_$1_$4.ivf" src.y4m
+}
+for s in 33x1 1x17 1x1; do enc $s yuv420p 0 420; enc $s yuv422p 2 422; enc $s yuv444p 1 444; done
 ```
 
 The dav1d digests in `oracle_test.rs` come from a dav1d build whose `ctx_norm` in `src/msac.c` prints
