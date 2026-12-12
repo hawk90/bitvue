@@ -475,6 +475,11 @@ impl<'a> LsbBitReader<'a> {
             });
         }
 
+        // Fail before consuming anything, like the MSB reader.
+        if self.remaining_bits() < u64::from(n) {
+            return Err(BitvueError::UnexpectedEof(self.position()));
+        }
+
         let mut result: u32 = 0;
         for i in 0..n {
             if self.read_bit()? {
@@ -745,9 +750,11 @@ impl Leb128Reader for BitReader<'_> {
             }
         }
 
-        // Sign extend
-        if shift < 64 && (byte & 0x40) != 0 {
-            value |= -1i64 << shift;
+        // Sign extend from bit 6 of the last byte: the payload ends 7 bits after the last
+        // byte's shift. `shift` is at most 56 here, so `bits` is at most 63.
+        let bits = shift + 7;
+        if (byte & 0x40) != 0 {
+            value |= -1i64 << bits;
         }
 
         Ok(value)

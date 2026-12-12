@@ -70,6 +70,21 @@ fn leb128(mut v: u64) -> Vec<u8> {
     }
 }
 
+/// Reference signed LEB128 encoder (two's complement, sign bit is bit 6 of the last byte).
+fn sleb128(mut v: i64) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        let byte = (v & 0x7F) as u8;
+        v >>= 7;
+        let done = (v == 0 && byte & 0x40 == 0) || (v == -1 && byte & 0x40 != 0);
+        if done {
+            out.push(byte);
+            return out;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
 fn eof_at(r: Result<impl std::fmt::Debug, BitvueError>) -> u64 {
     match r {
         Err(BitvueError::UnexpectedEof(at)) => at,
@@ -334,6 +349,32 @@ fn leb128_i64_sign_bit_with_all_ones_payload() {
 }
 
 #[test]
+fn leb128_i64_sign_extends_from_the_last_payload_bit() {
+    // #874: the sign bit is bit 6 of the last byte, so the extension starts after its 7 bits.
+    for (bytes, want) in [
+        (&[0x40][..], -64i64),
+        (&[0x7E][..], -2),
+        (&[0x80, 0x40][..], -8192),
+        (&[0xC0, 0xBB, 0x78][..], -123_456),
+    ] {
+        let mut r = BitReader::new(bytes);
+        assert_eq!(r.read_leb128_i64().unwrap(), want, "{bytes:02X?}");
+        assert_eq!(r.position(), bytes.len() as u64 * 8);
+    }
+}
+
+#[test]
+fn lsb_read_bits_eof_leaves_the_position_unchanged() {
+    // #874: a read that runs out of data fails before consuming the bits that do exist.
+    let data = [0xA5u8];
+    let mut r = LsbBitReader::new(&data);
+    r.read_bits(3).unwrap();
+    assert!(matches!(r.read_bits(6), Err(BitvueError::UnexpectedEof(3))));
+    assert_eq!(r.position(), 3);
+    assert_eq!(r.read_bits(5).unwrap(), 0xA5 >> 3);
+}
+
+#[test]
 fn leb128_i64_truncated_and_overlong() {
     let mut r = BitReader::new(&[0x80, 0x80]);
     assert_eq!(eof_at(r.read_leb128_i64()), 16);
@@ -581,9 +622,10 @@ proptest! {
                     prop_assert_eq!(v, want);
                     pos += n;
                 }
-                Err(_) => {
+                Err(e) => {
                     prop_assert!(pos + n > bits.len());
-                    break;
+                    prop_assert!(matches!(e, BitvueError::UnexpectedEof(at) if at == pos as u64));
+                    prop_assert_eq!(r.position(), pos as u64);
                 }
             }
         }
@@ -662,6 +704,19 @@ proptest! {
             let mut r = BitReader::new(&enc);
             prop_assert_eq!(r.read_leb128_i64().unwrap(), v as i64);
         }
+    }
+
+    /// Signed LEB128 round trip against the reference encoder for every value whose encoding
+    /// fits in 9 bytes (63 payload bits).
+    #[test]
+    fn prop_leb128_i64_round_trip(v in -(1i64 << 62)..(1i64 << 62), tail in any::<u8>()) {
+        let mut enc = sleb128(v);
+        let len = enc.len();
+        prop_assert!(len <= 9);
+        enc.push(tail);
+        let mut r = BitReader::new(&enc);
+        prop_assert_eq!(r.read_leb128_i64().unwrap(), v);
+        prop_assert_eq!(r.position(), len as u64 * 8);
     }
 
     /// Arbitrary bytes never panic any reader and an error never moves past the data.
