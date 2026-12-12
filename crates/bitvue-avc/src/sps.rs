@@ -406,7 +406,11 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
                 let scaling_list_present_flag = reader.read_flag()?;
                 if scaling_list_present_flag {
                     // Skip scaling list
-                    skip_scaling_list(&mut reader, if num_scaling_lists <= 6 { 16 } else { 64 })?;
+                    skip_scaling_list(
+                        &mut reader,
+                        if num_scaling_lists <= 6 { 16 } else { 64 },
+                        AvcError::InvalidSps,
+                    )?;
                 }
             }
         }
@@ -565,14 +569,32 @@ fn read_log2_minus4(reader: &mut BitReader, name: &str) -> Result<u8> {
     Ok(value as u8)
 }
 
-/// Skip a scaling list.
-fn skip_scaling_list(reader: &mut BitReader, size: usize) -> Result<()> {
+/// Range of a scaling list `delta_scale` (7.4.2.1.1.1).
+const DELTA_SCALE_RANGE: std::ops::RangeInclusive<i32> = -128..=127;
+
+/// Skip a scaling_list() of `size` entries (7.3.2.1.1.1), shared by SPS and PPS.
+///
+/// `delta_scale` outside -128..=127 is reported through `invalid` (`AvcError::InvalidSps` or
+/// `AvcError::InvalidPps`): unchecked, `last_scale + delta_scale + 256` overflows i32.
+pub(crate) fn skip_scaling_list(
+    reader: &mut BitReader,
+    size: usize,
+    invalid: fn(String) -> AvcError,
+) -> Result<()> {
     let mut last_scale = 8i32;
     let mut next_scale = 8i32;
 
     for _ in 0..size {
         if next_scale != 0 {
             let delta_scale = reader.read_se()?;
+            if !DELTA_SCALE_RANGE.contains(&delta_scale) {
+                return Err(invalid(format!(
+                    "delta_scale {} outside {}..={}",
+                    delta_scale,
+                    DELTA_SCALE_RANGE.start(),
+                    DELTA_SCALE_RANGE.end()
+                )));
+            }
             next_scale = (last_scale + delta_scale + 256) % 256;
         }
         last_scale = if next_scale == 0 {

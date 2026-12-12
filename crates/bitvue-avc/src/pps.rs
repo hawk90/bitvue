@@ -2,6 +2,7 @@
 
 use crate::bitreader::BitReader;
 use crate::error::{AvcError, Result};
+use crate::sps::skip_scaling_list;
 use serde::{Deserialize, Serialize};
 
 /// Picture Parameter Set.
@@ -150,7 +151,7 @@ pub fn parse_pps(data: &[u8]) -> Result<Pps> {
                 let scaling_list_present_flag = reader.read_flag()?;
                 if scaling_list_present_flag {
                     let size = if i < 6 { 16 } else { 64 };
-                    skip_scaling_list(&mut reader, size)?;
+                    skip_scaling_list(&mut reader, size, AvcError::InvalidPps)?;
                 }
             }
         }
@@ -179,26 +180,6 @@ pub fn parse_pps(data: &[u8]) -> Result<Pps> {
         pic_scaling_matrix_present_flag,
         second_chroma_qp_index_offset,
     })
-}
-
-/// Skip a scaling list.
-fn skip_scaling_list(reader: &mut BitReader, size: usize) -> Result<()> {
-    let mut last_scale = 8i32;
-    let mut next_scale = 8i32;
-
-    for _ in 0..size {
-        if next_scale != 0 {
-            let delta_scale = reader.read_se()?;
-            next_scale = (last_scale + delta_scale + 256) % 256;
-        }
-        last_scale = if next_scale == 0 {
-            last_scale
-        } else {
-            next_scale
-        };
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]

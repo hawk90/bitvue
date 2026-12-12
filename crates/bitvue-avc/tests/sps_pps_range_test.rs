@@ -1,6 +1,7 @@
-//! Range checks on SPS/PPS syntax elements that later feed shifts and additions (#811).
+//! Range checks on SPS/PPS syntax elements that later feed shifts and additions (#811, #812).
 //!
 //! - `log2_max_frame_num_minus4`, `log2_max_pic_order_cnt_lsb_minus4`: 0..=12 (7.4.2.1.1).
+//! - scaling list `delta_scale`: -128..=127 (7.4.2.1.1.1).
 //!
 //! Streams are built bit by bit so every test controls exactly which value reaches the parser.
 
@@ -161,8 +162,66 @@ fn slice_rbsp(
     w.finish()
 }
 
+/// The deltas the parser actually reads for a list of `size` entries: it stops once next_scale is 0.
+fn consumed(deltas: &[i64], size: usize) -> Vec<i64> {
+    let (mut last, mut next) = (8i64, 8i64);
+    let mut out = Vec::new();
+    for i in 0..size {
+        if next != 0 {
+            let d = deltas[i % deltas.len()];
+            out.push(d);
+            next = (last + d + 256) % 256;
+        }
+        if next != 0 {
+            last = next;
+        }
+    }
+    out
+}
+
+/// A delta in range that sends `last` to 0, so the parser stops reading the list.
+fn terminator(deltas: &[i64]) -> Vec<i64> {
+    let mut last = 8i64;
+    let mut out = Vec::new();
+    for &d in deltas {
+        let next = (last + d + 256) % 256;
+        out.push(d);
+        if next == 0 {
+            return out;
+        }
+        last = next;
+    }
+    out.push(if last <= 128 { -last } else { 256 - last });
+    out
+}
+
+/// The longest prefix of `deltas` that keeps next_scale != 0, so the parser reads one more delta.
+fn nonzero_prefix(deltas: &[i64]) -> Vec<i64> {
+    let mut last = 8i64;
+    let mut out = Vec::new();
+    for &d in deltas {
+        let next = (last + d + 256) % 256;
+        if next == 0 {
+            break;
+        }
+        out.push(d);
+        last = next;
+    }
+    out
+}
+
 fn is_invalid_sps(r: &Result<bitvue_avc::Sps, AvcError>) -> bool {
     matches!(r, Err(AvcError::InvalidSps(_)))
+}
+
+/// The error names the out-of-range value itself, so a desync that fails later does not count.
+fn rejects_delta<T>(r: &Result<T, AvcError>, d: i64) -> bool {
+    let needle = format!("delta_scale {d} ");
+    matches!(r, Err(AvcError::InvalidSps(m) | AvcError::InvalidPps(m)) if m.starts_with(&needle))
+}
+
+fn is_invalid_pps(r: &Result<bitvue_avc::Pps, AvcError>) -> bool {
+    matches!(r, Err(AvcError::InvalidPps(_)))
 }
 
 // ---------------------------------------------------------------------------
@@ -254,6 +313,81 @@ fn slice_reads_frame_num_and_poc_lsb_with_max_length() {
 }
 
 // ---------------------------------------------------------------------------
+// #812: scaling list delta_scale
+// ---------------------------------------------------------------------------
+
+/// PPS lists 0..5 hold 16 entries, so a full list exercises every read.
+fn pps_one_list(deltas: Vec<i64>) -> Vec<u8> {
+    let mut lists = vec![None; 6];
+    lists[0] = Some(deltas);
+    pps_rbsp(Some(&lists), false, 5)
+}
+
+#[test]
+fn pps_delta_scale_bounds_are_accepted() {
+    for d in [-128i64, 127] {
+        let pps = parse_pps(&pps_one_list(consumed(&[d], 16))).unwrap();
+        assert!(pps.pic_scaling_matrix_present_flag);
+        assert_eq!(pps.second_chroma_qp_index_offset, 5, "delta {d} desynced");
+    }
+}
+
+#[test]
+fn pps_delta_scale_out_of_range_is_rejected() {
+    // i32::MAX overflowed `last + delta + 256`; -(2^31 - 1) is the most negative se the reader returns.
+    for d in [-129i64, 128, i32::MAX as i64, -(i32::MAX as i64)] {
+        let r = parse_pps(&pps_one_list(vec![d]));
+        assert!(
+            is_invalid_pps(&r) && rejects_delta(&r, d),
+            "delta {d}: {r:?}"
+        );
+    }
+}
+
+#[test]
+fn pps_delta_scale_out_of_range_late_in_list_is_rejected() {
+    // A bad value after valid ones, in an 8x8 list (index 6, 64 entries).
+    let mut deltas = consumed(&[1], 10);
+    deltas.push(128);
+    let mut lists = vec![None; 8];
+    lists[6] = Some(deltas);
+    let r = parse_pps(&pps_rbsp(Some(&lists), true, 0));
+    assert!(is_invalid_pps(&r) && rejects_delta(&r, 128), "{r:?}");
+}
+
+#[test]
+fn sps_delta_scale_bounds_are_accepted() {
+    // Each list ends with next_scale = 0, so the list length the parser assumes does not matter.
+    let mut lists = vec![None; 8];
+    lists[0] = Some(terminator(&[127, -128]));
+    lists[7] = Some(terminator(&[-128, 127]));
+    let sps = parse_sps(&sps_rbsp(&SpsSpec {
+        log2_max_frame_num_minus4: 3,
+        scaling_lists: Some(lists),
+        ..Default::default()
+    }))
+    .unwrap();
+    assert!(sps.seq_scaling_matrix_present_flag);
+    assert_eq!(sps.log2_max_frame_num_minus4, 3);
+}
+
+#[test]
+fn sps_delta_scale_out_of_range_is_rejected() {
+    for d in [-129i64, 128, i32::MAX as i64, -(i32::MAX as i64)] {
+        let mut lists = vec![None; 8];
+        lists[2] = Some(vec![d]);
+        let r = parse_sps(&sps_rbsp(&SpsSpec {
+            scaling_lists: Some(lists),
+            ..Default::default()
+        }));
+        assert!(
+            is_invalid_sps(&r) && rejects_delta(&r, d),
+            "delta {d}: {r:?}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Existing clips: the new checks must not drop any real parameter set
 // ---------------------------------------------------------------------------
 
@@ -299,6 +433,8 @@ proptest! {
             prop_assert!(sps.log2_max_frame_num_minus4 <= 12);
             prop_assert!(sps.log2_max_pic_order_cnt_lsb_minus4 <= 12);
         }
+        // parse_pps on raw bytes is left out: BitReader::more_rbsp_data has its own u8 shift
+        // overflow when the reader sits on a byte boundary (separate bug, not in this range check).
     }
 
     /// Arbitrary stream bodies behind a valid start code: parse_avc (SPS -> slice -> POC) never panics.
@@ -338,6 +474,87 @@ proptest! {
         prop_assert!(is_invalid_sps(&parse_sps(&sps_rbsp(&spec))));
     }
 
+    /// In-range PPS deltas parse and leave the reader on second_chroma_qp_index_offset.
+    #[test]
+    fn pps_scaling_list_round_trip(
+        deltas in proptest::collection::vec(-128i64..=127, 1..64),
+        cqp in -12i64..=12,
+        transform_8x8 in any::<bool>(),
+    ) {
+        let n = if transform_8x8 { 8 } else { 6 };
+        let lists: Vec<_> = (0..n)
+            .map(|i| (i % 2 == 0).then(|| consumed(&deltas[i % deltas.len()..], if i < 6 { 16 } else { 64 })))
+            .collect();
+        let pps = parse_pps(&pps_rbsp(Some(&lists), transform_8x8, cqp)).unwrap();
+        prop_assert_eq!(pps.transform_8x8_mode_flag, transform_8x8);
+        prop_assert_eq!(pps.second_chroma_qp_index_offset as i64, cqp);
+    }
+
+    /// Any out-of-range delta, wherever it appears in a PPS list, is an InvalidPps error.
+    #[test]
+    fn pps_scaling_list_out_of_range_rejected(
+        prefix in proptest::collection::vec(-128i64..=127, 0..15),
+        bad in prop_oneof![(-(i32::MAX as i64))..=-129, 128i64..=(i32::MAX as i64)],
+    ) {
+        let mut deltas = nonzero_prefix(&prefix);
+        deltas.push(bad);
+        prop_assert!(is_invalid_pps(&parse_pps(&pps_one_list(deltas))));
+    }
+
+    /// Model check over the full se(v) range: a PPS list is rejected exactly when a delta the
+    /// parser reads falls outside -128..=127, and otherwise parses with the reader still aligned.
+    #[test]
+    fn pps_scaling_list_matches_model(
+        deltas in proptest::collection::vec(
+            prop_oneof![4 => -128i64..=127, 1 => -(i32::MAX as i64)..=(i32::MAX as i64)],
+            1..20,
+        ),
+    ) {
+        let (mut last, mut next) = (8i64, 8i64);
+        let mut read = Vec::new();
+        let mut bad = false;
+        for &d in deltas.iter().take(16) {
+            if next == 0 {
+                break;
+            }
+            read.push(d);
+            if !(-128..=127).contains(&d) {
+                bad = true;
+                break;
+            }
+            next = (last + d + 256) % 256;
+            if next != 0 {
+                last = next;
+            }
+        }
+        // Too few deltas for a 16-entry list that never reached next_scale == 0: pad with zeros.
+        let pad = if !bad && next != 0 { 16 - read.len() } else { 0 };
+        read.extend(std::iter::repeat_n(0, pad));
+        let r = parse_pps(&pps_one_list(read));
+        if bad {
+            prop_assert!(is_invalid_pps(&r), "{:?}", r);
+        } else {
+            prop_assert_eq!(r.unwrap().second_chroma_qp_index_offset, 5);
+        }
+    }
+
+    /// In-range SPS deltas (lists terminated by next_scale = 0) parse and keep later fields aligned.
+    #[test]
+    fn sps_scaling_list_round_trip(
+        deltas in proptest::collection::vec(-128i64..=127, 1..12),
+        frame in 0u64..=12,
+    ) {
+        let mut lists = vec![None; 8];
+        lists[1] = Some(terminator(&deltas));
+        lists[6] = Some(terminator(&deltas[deltas.len() / 2..]));
+        let sps = parse_sps(&sps_rbsp(&SpsSpec {
+            log2_max_frame_num_minus4: frame,
+            scaling_lists: Some(lists),
+            ..Default::default()
+        })).unwrap();
+        prop_assert_eq!(sps.log2_max_frame_num_minus4 as u64, frame);
+        prop_assert_eq!(sps.pic_width_in_mbs_minus1, 1);
+    }
 }
 
 bitvue_test_alloc::install!();
