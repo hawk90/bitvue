@@ -4,6 +4,8 @@
 
 use crate::bitreader::BitReader;
 use crate::error::{HevcError, Result};
+use crate::scaling_list::{parse_scaling_list_data, ScalingListData};
+use crate::st_ref_pic_set::{parse_st_ref_pic_set, ShortTermRefPicSet};
 use serde::{Deserialize, Serialize};
 
 // Re-export ChromaFormat from bitvue_engine for backward compatibility
@@ -157,6 +159,9 @@ pub struct Sps {
     pub max_transform_hierarchy_depth_intra: u8,
     /// Scaling list enabled.
     pub scaling_list_enabled_flag: bool,
+    /// scaling_list_data() of the SPS (sps_scaling_list_data_present_flag).
+    #[serde(default)]
+    pub scaling_list_data: Option<ScalingListData>,
     /// AMP (asymmetric motion partition) enabled.
     pub amp_enabled_flag: bool,
     /// Sample adaptive offset enabled.
@@ -165,10 +170,19 @@ pub struct Sps {
     pub pcm_enabled_flag: bool,
     /// Number of short-term reference picture sets.
     pub num_short_term_ref_pic_sets: u8,
+    /// The short-term reference picture sets, st_ref_pic_set(0..num_short_term_ref_pic_sets).
+    #[serde(default)]
+    pub st_ref_pic_sets: Vec<ShortTermRefPicSet>,
     /// Long-term reference pics present.
     pub long_term_ref_pics_present_flag: bool,
     /// Number of long-term reference pics in SPS.
     pub num_long_term_ref_pics_sps: u8,
+    /// lt_ref_pic_poc_lsb_sps[i].
+    #[serde(default)]
+    pub lt_ref_pic_poc_lsb_sps: Vec<u32>,
+    /// used_by_curr_pic_lt_sps_flag[i].
+    #[serde(default)]
+    pub used_by_curr_pic_lt_sps_flag: Vec<bool>,
     /// Temporal MVP enabled.
     pub sps_temporal_mvp_enabled_flag: bool,
     /// Strong intra smoothing enabled.
@@ -237,6 +251,15 @@ impl Sps {
     /// Get max POC LSB value.
     pub fn max_poc_lsb(&self) -> u32 {
         1 << (self.log2_max_pic_order_cnt_lsb_minus4 + 4)
+    }
+
+    /// sps_max_dec_pic_buffering_minus1[sps_max_sub_layers_minus1]: the bound on the size of a
+    /// short-term RPS (7.4.8).
+    pub fn max_dec_pic_buffering_minus1(&self) -> u32 {
+        self.sps_max_dec_pic_buffering_minus1
+            .last()
+            .copied()
+            .map_or(0, u32::from)
     }
 }
 
@@ -378,7 +401,9 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
     let mut sps_max_latency_increase_plus1 = vec![0u32; sps_max_sub_layers_minus1 as usize + 1];
 
     for i in start_idx..=sps_max_sub_layers_minus1 {
-        sps_max_dec_pic_buffering_minus1[i as usize] = reader.read_ue()? as u8;
+        // MaxDpbSize is at most 16 (A.4.2).
+        sps_max_dec_pic_buffering_minus1[i as usize] =
+            read_ue_max(&mut reader, "sps_max_dec_pic_buffering_minus1", 15)?;
         sps_max_num_reorder_pics[i as usize] = reader.read_ue()? as u8;
         sps_max_latency_increase_plus1[i as usize] = reader.read_ue()?;
     }
@@ -403,13 +428,11 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
     let max_transform_hierarchy_depth_intra = reader.read_ue()? as u8;
 
     let scaling_list_enabled_flag = reader.read_bit()?;
-    if scaling_list_enabled_flag {
-        let sps_scaling_list_data_present_flag = reader.read_bit()?;
-        if sps_scaling_list_data_present_flag {
-            // Skip scaling list data (complex structure)
-            // For now, we don't fully parse this
-        }
-    }
+    let scaling_list_data = if scaling_list_enabled_flag && reader.read_bit()? {
+        Some(parse_scaling_list_data(&mut reader)?)
+    } else {
+        None
+    };
 
     let amp_enabled_flag = reader.read_bit()?;
     let sample_adaptive_offset_enabled_flag = reader.read_bit()?;
@@ -423,17 +446,32 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
         let _pcm_loop_filter_disabled_flag = reader.read_bit()?;
     }
 
-    let num_short_term_ref_pic_sets = reader.read_ue()? as u8;
-    // Skip short-term RPS parsing (complex)
-    // This would require full st_ref_pic_set parsing
+    // num_short_term_ref_pic_sets: 0..=64, num_long_term_ref_pics_sps: 0..=32 (7.4.3.2.1).
+    let num_short_term_ref_pic_sets = read_ue_max(&mut reader, "num_short_term_ref_pic_sets", 64)?;
+    let max_dpb_minus1 = sps_max_dec_pic_buffering_minus1
+        .last()
+        .copied()
+        .map_or(0, u32::from);
+    let mut st_ref_pic_sets = Vec::with_capacity(num_short_term_ref_pic_sets as usize);
+    for idx in 0..num_short_term_ref_pic_sets as usize {
+        let set = parse_st_ref_pic_set(
+            &mut reader,
+            idx,
+            num_short_term_ref_pic_sets as usize,
+            &st_ref_pic_sets,
+            max_dpb_minus1,
+        )?;
+        st_ref_pic_sets.push(set);
+    }
 
     let long_term_ref_pics_present_flag = reader.read_bit()?;
+    let mut lt_ref_pic_poc_lsb_sps = Vec::new();
+    let mut used_by_curr_pic_lt_sps_flag = Vec::new();
     let num_long_term_ref_pics_sps = if long_term_ref_pics_present_flag {
-        let count = reader.read_ue()? as u8;
+        let count = read_ue_max(&mut reader, "num_long_term_ref_pics_sps", 32)?;
         for _ in 0..count {
-            let _lt_ref_pic_poc_lsb_sps =
-                reader.read_bits(log2_max_pic_order_cnt_lsb_minus4 + 4)?;
-            let _used_by_curr_pic_lt_sps_flag = reader.read_bit()?;
+            lt_ref_pic_poc_lsb_sps.push(reader.read_bits(log2_max_pic_order_cnt_lsb_minus4 + 4)?);
+            used_by_curr_pic_lt_sps_flag.push(reader.read_bit()?);
         }
         count
     } else {
@@ -479,12 +517,16 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
         max_transform_hierarchy_depth_inter,
         max_transform_hierarchy_depth_intra,
         scaling_list_enabled_flag,
+        scaling_list_data,
         amp_enabled_flag,
         sample_adaptive_offset_enabled_flag,
         pcm_enabled_flag,
         num_short_term_ref_pic_sets,
+        st_ref_pic_sets,
         long_term_ref_pics_present_flag,
         num_long_term_ref_pics_sps,
+        lt_ref_pic_poc_lsb_sps,
+        used_by_curr_pic_lt_sps_flag,
         sps_temporal_mvp_enabled_flag,
         strong_intra_smoothing_enabled_flag,
         vui_parameters_present_flag,
@@ -658,6 +700,10 @@ mod tests {
             num_short_term_ref_pic_sets: 0,
             long_term_ref_pics_present_flag: false,
             num_long_term_ref_pics_sps: 0,
+            scaling_list_data: None,
+            st_ref_pic_sets: Vec::new(),
+            lt_ref_pic_poc_lsb_sps: Vec::new(),
+            used_by_curr_pic_lt_sps_flag: Vec::new(),
             sps_temporal_mvp_enabled_flag: true,
             strong_intra_smoothing_enabled_flag: true,
             vui_parameters_present_flag: false,

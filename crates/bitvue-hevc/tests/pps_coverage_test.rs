@@ -54,6 +54,7 @@ fn test_pps_create_minimal() {
         pps_beta_offset_div2: 0,
         pps_tc_offset_div2: 0,
         pps_scaling_list_data_present_flag: false,
+        scaling_list_data: None,
         lists_modification_present_flag: false,
         log2_parallel_merge_level_minus2: 0,
         slice_segment_header_extension_present_flag: false,
@@ -62,6 +63,7 @@ fn test_pps_create_minimal() {
         pps_multilayer_extension_flag: false,
         pps_3d_extension_flag: false,
         pps_scc_extension_flag: false,
+        chroma_qp_offset_list_enabled_flag: false,
     };
 
     assert_eq!(pps.pps_pic_parameter_set_id, 0);
@@ -343,6 +345,7 @@ fn test_pps_deblocking_filter() {
 fn test_pps_scaling_list() {
     let pps = Pps {
         pps_scaling_list_data_present_flag: true,
+        scaling_list_data: None,
         ..Pps::default()
     };
     assert!(pps.pps_scaling_list_data_present_flag);
@@ -368,6 +371,7 @@ fn test_pps_extensions() {
         pps_multilayer_extension_flag: true,
         pps_3d_extension_flag: true,
         pps_scc_extension_flag: true,
+        chroma_qp_offset_list_enabled_flag: false,
         ..Pps::default()
     };
     assert!(pps.slice_segment_header_extension_present_flag);

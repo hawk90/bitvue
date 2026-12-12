@@ -3,10 +3,11 @@
 //! Functions for extracting individual frames from HEVC bitstreams
 
 use crate::nal::{find_nal_units, parse_nal_header, NalUnitType};
-use crate::parse_hevc;
 use crate::slice::SliceHeader;
+use crate::{parse_hevc, ParsedSlice};
 use bitvue_engine::BitvueError;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 /// HEVC frame data extracted from the bitstream
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -277,24 +278,18 @@ pub fn extract_annex_b_frames(data: &[u8]) -> Result<Vec<HevcFrame>, BitvueError
     let mut current_temporal_id: Option<u8> = None;
     let mut current_slice_header: Option<SliceHeader> = None;
 
-    // POC unwrapping state (H.265 spec §8.3.1)
-    let mut prev_poc_msb: i32 = 0;
-    let mut prev_poc_lsb: i32 = 0;
+    // Slice headers and POCs come from parse_hevc, keyed by the NAL unit's offset: the same
+    // NAL header skip, emulation prevention removal, dependent segment handling and POC
+    // derivation as the rest of the crate.
+    let parsed_slices: HashMap<usize, &ParsedSlice> = stream
+        .slices
+        .iter()
+        .map(|s| (stream.nal_units[s.nal_index].offset as usize, s))
+        .collect();
 
     for (nal_start, nal_end) in nal_ranges {
-        // Find the first byte after start code (actual NAL data)
-        let nal_data_start =
-            if nal_end - nal_start >= 4 && data[nal_start..nal_start + 4] == [0, 0, 0, 1] {
-                nal_start + 4
-            } else if nal_end - nal_start >= 3 && data[nal_start..nal_start + 3] == [0, 0, 1] {
-                nal_start + 3
-            } else {
-                nal_start
-            };
-
-        if nal_data_start >= nal_end {
-            continue;
-        }
+        // find_nal_units gives the range past the start code: the NAL unit header comes first.
+        let nal_data_start = nal_start;
 
         // Parse NAL header from NAL data (need at least 2 bytes for header)
         if nal_data_start + 2 > nal_end {
@@ -329,17 +324,10 @@ pub fn extract_annex_b_frames(data: &[u8]) -> Result<Vec<HevcFrame>, BitvueError
                 if current_frame_nals.is_empty() || is_idr != current_is_idr || first_slice_flag {
                     true // First VCL NAL, IDR boundary, or first_slice flag
                 } else if let Some(slice) = &current_slice_header {
-                    // Try to parse slice header for additional checks
-                    if let Ok(new_slice) = crate::slice::parse_slice_header(
-                        &data[nal_data_start + 1..nal_end],
-                        &stream.sps_map,
-                        &stream.pps_map,
-                        nal_type,
-                    ) {
-                        new_slice.slice_pic_parameter_set_id != slice.slice_pic_parameter_set_id
-                    } else {
-                        false
-                    }
+                    parsed_slices.get(&nal_data_start).is_some_and(|new_slice| {
+                        new_slice.header.slice_pic_parameter_set_id
+                            != slice.slice_pic_parameter_set_id
+                    })
                 } else {
                     false
                 };
@@ -373,65 +361,12 @@ pub fn extract_annex_b_frames(data: &[u8]) -> Result<Vec<HevcFrame>, BitvueError
             current_is_ref = is_ref;
             current_temporal_id = temporal_id;
 
-            // Try to parse slice header for frame type and POC
-            if let Ok(slice) = crate::slice::parse_slice_header(
-                &data[nal_data_start + 1..nal_end],
-                &stream.sps_map,
-                &stream.pps_map,
-                nal_type,
-            ) {
+            if let Some(parsed) = parsed_slices.get(&nal_data_start) {
+                let slice = &parsed.header;
                 if current_frame_nals.is_empty() {
                     current_frame_num = Some(slice.slice_pic_order_cnt_lsb);
                     current_slice_header = Some(slice.clone());
-
-                    // Calculate POC per H.265 spec §8.3.1
-                    current_poc = if is_idr {
-                        // IDR resets POC to 0
-                        prev_poc_msb = 0;
-                        prev_poc_lsb = 0;
-                        0
-                    } else if is_irap {
-                        // Other IRAP frames: POC = poc_lsb (no MSB wrap)
-                        let poc_lsb = slice.slice_pic_order_cnt_lsb as i32;
-                        prev_poc_msb = 0;
-                        prev_poc_lsb = poc_lsb;
-                        poc_lsb
-                    } else {
-                        // Non-IRAP: unwrap poc_lsb using MaxPicOrderCntLsb from SPS
-                        let sps = stream
-                            .pps_map
-                            .get(&slice.slice_pic_parameter_set_id)
-                            .and_then(|pps| stream.sps_map.get(&pps.pps_seq_parameter_set_id));
-
-                        if let Some(sps) = sps {
-                            let max_poc_lsb =
-                                1i32 << (sps.log2_max_pic_order_cnt_lsb_minus4 as i32 + 4);
-                            let poc_lsb = slice.slice_pic_order_cnt_lsb as i32;
-
-                            let poc_msb = if poc_lsb < prev_poc_lsb
-                                && (prev_poc_lsb - poc_lsb) >= (max_poc_lsb / 2)
-                            {
-                                prev_poc_msb + max_poc_lsb
-                            } else if poc_lsb > prev_poc_lsb
-                                && (poc_lsb - prev_poc_lsb) > (max_poc_lsb / 2)
-                            {
-                                prev_poc_msb - max_poc_lsb
-                            } else {
-                                prev_poc_msb
-                            };
-
-                            // Only reference frames update the prev POC state
-                            if is_ref {
-                                prev_poc_msb = poc_msb;
-                                prev_poc_lsb = poc_lsb;
-                            }
-
-                            poc_msb + poc_lsb
-                        } else {
-                            // SPS not found — fall back to raw lsb
-                            slice.slice_pic_order_cnt_lsb as i32
-                        }
-                    };
+                    current_poc = parsed.poc;
                 }
 
                 // Determine frame type from slice type
@@ -594,6 +529,10 @@ fn build_minimal_sps(width: u32, height: u32) -> crate::sps::Sps {
         num_short_term_ref_pic_sets: 0,
         long_term_ref_pics_present_flag: false,
         num_long_term_ref_pics_sps: 0,
+        scaling_list_data: None,
+        st_ref_pic_sets: Vec::new(),
+        lt_ref_pic_poc_lsb_sps: Vec::new(),
+        used_by_curr_pic_lt_sps_flag: Vec::new(),
         sps_temporal_mvp_enabled_flag: false,
         strong_intra_smoothing_enabled_flag: false,
         vui_parameters_present_flag: false,

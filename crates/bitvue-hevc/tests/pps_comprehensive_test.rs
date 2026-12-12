@@ -431,6 +431,7 @@ fn test_pps_all_true_flags() {
         deblocking_filter_override_enabled_flag: true,
         pps_deblocking_filter_disabled_flag: true,
         pps_scaling_list_data_present_flag: true,
+        scaling_list_data: None,
         lists_modification_present_flag: true,
         slice_segment_header_extension_present_flag: true,
         pps_extension_present_flag: true,
@@ -438,6 +439,7 @@ fn test_pps_all_true_flags() {
         pps_multilayer_extension_flag: true,
         pps_3d_extension_flag: true,
         pps_scc_extension_flag: true,
+        chroma_qp_offset_list_enabled_flag: false,
         ..Default::default()
     };
 

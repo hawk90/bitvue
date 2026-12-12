@@ -4,7 +4,8 @@
 //! It is defined in ITU-T H.265 Section 7.3.2.3.
 
 use crate::bitreader::BitReader;
-use crate::error::Result;
+use crate::error::{HevcError, Result};
+use crate::scaling_list::{parse_scaling_list_data, ScalingListData};
 use serde::{Deserialize, Serialize};
 
 /// HEVC Picture Parameter Set.
@@ -72,6 +73,9 @@ pub struct Pps {
     pub pps_tc_offset_div2: i8,
     /// Scaling list data present.
     pub pps_scaling_list_data_present_flag: bool,
+    /// scaling_list_data() of the PPS.
+    #[serde(default)]
+    pub scaling_list_data: Option<ScalingListData>,
     /// Lists modification present.
     pub lists_modification_present_flag: bool,
     /// Log2 parallel merge level.
@@ -88,6 +92,10 @@ pub struct Pps {
     pub pps_3d_extension_flag: bool,
     /// PPS SCC extension flag.
     pub pps_scc_extension_flag: bool,
+    /// chroma_qp_offset_list_enabled_flag of pps_range_extension(): slice headers carry
+    /// cu_chroma_qp_offset_enabled_flag.
+    #[serde(default)]
+    pub chroma_qp_offset_list_enabled_flag: bool,
 }
 
 /// Tile configuration from PPS.
@@ -156,6 +164,7 @@ impl Default for Pps {
             pps_beta_offset_div2: 0,
             pps_tc_offset_div2: 0,
             pps_scaling_list_data_present_flag: false,
+            scaling_list_data: None,
             lists_modification_present_flag: false,
             log2_parallel_merge_level_minus2: 0,
             slice_segment_header_extension_present_flag: false,
@@ -164,6 +173,7 @@ impl Default for Pps {
             pps_multilayer_extension_flag: false,
             pps_3d_extension_flag: false,
             pps_scc_extension_flag: false,
+            chroma_qp_offset_list_enabled_flag: false,
         }
     }
 }
@@ -326,8 +336,7 @@ pub fn parse_pps(data: &[u8]) -> Result<Pps> {
     pps.pps_scaling_list_data_present_flag = reader.read_bit()?;
 
     if pps.pps_scaling_list_data_present_flag {
-        // Skip scaling_list_data() - complex structure
-        // Full implementation would parse this
+        pps.scaling_list_data = Some(parse_scaling_list_data(&mut reader)?);
     }
 
     // lists_modification_present_flag (1 bit)
@@ -357,9 +366,39 @@ pub fn parse_pps(data: &[u8]) -> Result<Pps> {
 
         // Skip extension bits (4 bits)
         let _ = reader.read_bits(4)?;
+
+        if pps.pps_range_extension_flag {
+            parse_pps_range_extension(&mut reader, &mut pps)?;
+        }
     }
 
     Ok(pps)
+}
+
+/// pps_range_extension() (7.3.2.3.2), up to the fields a slice header depends on.
+fn parse_pps_range_extension(reader: &mut BitReader, pps: &mut Pps) -> Result<()> {
+    if pps.transform_skip_enabled_flag {
+        let _log2_max_transform_skip_block_size_minus2 = reader.read_ue()?;
+    }
+    let _cross_component_prediction_enabled_flag = reader.read_bit()?;
+    pps.chroma_qp_offset_list_enabled_flag = reader.read_bit()?;
+    if pps.chroma_qp_offset_list_enabled_flag {
+        let _diff_cu_chroma_qp_offset_depth = reader.read_ue()?;
+        let len_minus1 = reader.read_ue()?;
+        if len_minus1 > 5 {
+            return Err(HevcError::InvalidData(format!(
+                "chroma_qp_offset_list_len_minus1 {} exceeds maximum 5",
+                len_minus1
+            )));
+        }
+        for _ in 0..=len_minus1 {
+            let _cb_qp_offset_list = reader.read_se()?;
+            let _cr_qp_offset_list = reader.read_se()?;
+        }
+    }
+    let _log2_sao_offset_scale_luma = reader.read_ue()?;
+    let _log2_sao_offset_scale_chroma = reader.read_ue()?;
+    Ok(())
 }
 
 #[cfg(test)]

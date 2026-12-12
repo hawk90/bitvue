@@ -968,6 +968,10 @@ mod tests {
             num_short_term_ref_pic_sets: 0,
             long_term_ref_pics_present_flag: false,
             num_long_term_ref_pics_sps: 0,
+            scaling_list_data: None,
+            st_ref_pic_sets: Vec::new(),
+            lt_ref_pic_poc_lsb_sps: Vec::new(),
+            used_by_curr_pic_lt_sps_flag: Vec::new(),
             sps_temporal_mvp_enabled_flag: false,
             strong_intra_smoothing_enabled_flag: false,
             vui_parameters_present_flag: false,
@@ -976,7 +980,8 @@ mod tests {
     }
 
     /// A PPS payload up to `init_qp_minus26` (ids 0, flags 0, ref counts 0) with that value
-    /// se(v)-coded, then 1-bits so every later field reads as ue(0) / flag 1.
+    /// se(v)-coded, then 1-bits so every later field reads as ue(0) / flag 1 (enough of them for
+    /// the scaling_list_data() that pps_scaling_list_data_present_flag = 1 brings in).
     fn pps_payload(init_qp_minus26: i32) -> Vec<u8> {
         let mut bits = String::from("110000000"); // ue(0) ue(0) 2 flags, 3-bit extra, 2 flags
         bits.push_str("11"); // num_ref_idx_l0/l1_default_active_minus1 = ue(0)
@@ -989,7 +994,7 @@ mod tests {
         let n = 32 - code.leading_zeros();
         bits.push_str(&"0".repeat(n as usize - 1));
         bits.push_str(&format!("{code:b}"));
-        bits.push_str(&"1".repeat(200));
+        bits.push_str(&"1".repeat(1200));
         while bits.len() % 8 != 0 {
             bits.push('1');
         }

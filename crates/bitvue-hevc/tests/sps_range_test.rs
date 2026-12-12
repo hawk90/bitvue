@@ -164,6 +164,7 @@ fn trail_slice_rbsp(poc_bits: u32, poc_lsb: u64) -> Vec<u8> {
     w.flag(true).ue(0).ue(2); // first slice, pps id, slice_type I
     w.u(poc_bits, poc_lsb);
     w.flag(false); // short_term_ref_pic_set_sps_flag
+    w.ue(0).ue(0); // st_ref_pic_set(0): no negative, no positive pictures
     w.ue(0); // slice_qp_delta = se(0)
     w.finish()
 }
