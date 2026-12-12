@@ -91,7 +91,8 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `vp9_libvpx_576x32_resize.ivf` | libvpx 1.17.0 through `scripts/vp9_resize_enc.c`, 6 frames of `testsrc2`, no hidden frames: 3 at 576x32 (`tile_cols_log2` 1), then `vpx_codec_enc_config_set` to 288x16, which the 4th frame (inter) codes with `found_ref` 0 0 0 and the 5th and 6th take from slot 0 (`found_ref[0]` 1) (#849; `bitvue-vp9` `header_oracle_test.rs`) | commands below |
 | `jpegxs_svt_64x32_422_10bit.jxs` | SVT-JPEG-XS 0.11 (`ee54e70`), 2 codestreams of `testsrc2`, 64x32 4:2:2 10-bit, 3 bpp: Ppih 0x4A44, Nlx 5, Nly 2, Hsl 4, Lcod 768 (#853; `bitvue-jpegxs` `codestream_test.rs`) | commands below |
 | `jpegxs_svt_70x38_rgb_rct.jxs` | SVT-JPEG-XS 0.11, 1 codestream of `testsrc2`, 70x38 RGB 8-bit, 4 bpp, `--color-transform 1` (Cpih 1, RCT), Nlx 3, Nly 1, odd size (#853) | commands below |
-| `vvc_vvenc_64x64_cra_rasl.266`, `vvc_vvenc_64x64_lowdelay.266` | vvenc 1.14, 64x64 `testsrc2`, 10-bit Main 10: 34 frames random access with an access unit delimiter and an MD5 suffix SEI per picture, IDR_W_RADL + RADL, then a CRA (SPS/PPS repeated) + RASL, STSA (types 20 15 16 7 24 2 9 3 1); 10 frames low delay, IDR_N_LP + TRAIL (15 16 8 0). The only H.266 clips besides the decoder's `sample_176x144_9f_10bit.266` (#968; `bitvue-vvc` `ffmpeg_nal_oracle_test.rs`) | commands below |
+| `vvc_vvenc_64x64_cra_rasl.266`, `vvc_vvenc_64x64_lowdelay.266` | vvenc 1.14, 64x64 `testsrc2`, 10-bit Main 10: 34 frames random access with an access unit delimiter and an MD5 suffix SEI per picture, IDR_W_RADL + RADL, then a CRA (SPS/PPS repeated) + RASL, STSA (types 20 15 16 7 24 2 9 3 1); 10 frames low delay, IDR_N_LP + TRAIL (15 16 8 0). (#968; `bitvue-vvc` `ffmpeg_nal_oracle_test.rs`) | commands below |
+| `vvc_vvenc_64x64_mono8_ctu32_lmcs.266`, `vvc_vvenc_128x64_tiles_wpp.266`, `vvc_vvenc_70x38_confwin_hrd_vui_ctu128.266` | vvenc 1.14, `testsrc2`, 4-6 frames each: 4:0:0 8-bit CTU 32 with LMCS and SAO, no ALF; 4:2:0 10-bit CTU 32 with 2 tile columns and WPP (3 entry points per slice); 70x38 4:2:0 8-bit CTU 128 with a conformance window, reference picture resampling, HRD and VUI (colour description, chroma location). With the two clips above and the decoder's `sample_176x144_9f_10bit.266`, the FFmpeg `trace_headers` oracle of the SPS/PPS/PH/slice header parsers (#974, #975; `sps_ffmpeg_oracle_test.rs`) | commands below |
 | `av1_test.ivf` | AV1, 320x240, 25 fps, 250 frames | command not recorded |
 | `avc_test.h264`, `hevc_test.hevc`, `vp9_test.ivf` | 320x240 | x264 / x265 / libvpx; content and command not recorded |
 
@@ -532,6 +533,30 @@ vvencapp -i src.yuv -s 64x64 -r 30 -f 34 --preset faster -q 37 -ip 16 -rt cra -a
   -o vvc_vvenc_64x64_cra_rasl.266
 vvencFFapp -i src.yuv --SourceWidth 64 --SourceHeight 64 -fr 30 -f 10 --preset faster --QP 37 --GOPSize 8 \
   --PicReordering 0 --IntraPeriod 0 --POC0IDR 1 -dr none -b vvc_vvenc_64x64_lowdelay.266
+
+# vvc_vvenc_64x64_mono8_ctu32_lmcs.266         sha256 bc1e5f60f3beaa316271dc169a91bccfdc1bd9a998deb15e61346277a296b3d6
+# vvc_vvenc_128x64_tiles_wpp.266               sha256 e5a0575ca27865ff08f3217a99b838295e0308f372a24547ade807f716092033
+# vvc_vvenc_70x38_confwin_hrd_vui_ctu128.266   sha256 091fc0dd783b45c05dfe7f6eca4a19f940964c37c6b42919466a7ed13b0cba49
+ffmpeg -f lavfi -i "testsrc2=s=64x64:r=30:d=0.2" -pix_fmt gray -f rawvideo src400.yuv
+vvencFFapp -fr 30 -f 4 --preset faster --QP 37 -i src400.yuv -s 64x64 --InputChromaFormat 400 \
+  --ChromaFormatIDC 400 --InternalBitDepth 8 --CTUSize 32 --ALF 0 --CCALF 0 --SAO 1 --LMCSEnable 1 --GOPSize 8 \
+  --PicReordering 0 --IntraPeriod 0 --POC0IDR 1 -dr none -b vvc_vvenc_64x64_mono8_ctu32_lmcs.266
+ffmpeg -f lavfi -i "testsrc2=s=128x64:r=30:d=0.2" -pix_fmt yuv420p -f rawvideo w128.yuv
+vvencFFapp -fr 30 -f 4 --preset faster --QP 37 -i w128.yuv -s 128x64 --CTUSize 32 --Level 6.2 \
+  --EnablePicPartitioning 1 --TileColumnWidthArray 2 --TileRowHeightArray 1 --WaveFrontSynchro 1 \
+  -b vvc_vvenc_128x64_tiles_wpp.266
+ffmpeg -f lavfi -i "testsrc2=s=70x38:r=30:d=0.2" -pix_fmt yuv420p -f rawvideo s70.yuv
+vvencFFapp -i s70.yuv -s 70x38 -fr 30 -f 6 --preset faster --QP 37 --CTUSize 128 --InternalBitDepth 8 --RPR 1 \
+  --HrdParametersPresent 1 --VuiParametersPresent 1 --ColourDescriptionPresent 1 --ColourPrimaries bt709 \
+  --TransferCharacteristics bt709 --MatrixCoefficients bt709 --ChromaLocInfoPresent 1 --ChromaSampleLocType 2 \
+  -b vvc_vvenc_70x38_confwin_hrd_vui_ctu128.266
+
+# crates/bitvue-vvc/tests/fixtures/<clip stem>.trace: FFmpeg 9.1 trace_headers per SPS/PPS/PH/slice header
+scripts/vvc_trace_fixture.py test_data/<clip>.266 > crates/bitvue-vvc/tests/fixtures/<clip stem>.trace
+# fixtures/sps_synthetic.trace: the hand-built SPSs of sps_synthetic_test.rs, each in a one-picture stream
+VVC_SYNTH_DIR=$PWD/synth cargo test -p bitvue-vvc --test sps_synthetic_test -- --ignored dump
+for f in synth/*.266; do scripts/vvc_trace_fixture.py --sps-only "$f"; done \
+  > crates/bitvue-vvc/tests/fixtures/sps_synthetic.trace
 ```
 
 The dav1d digests in `oracle_test.rs` come from a dav1d build whose `ctx_norm` in `src/msac.c` prints

@@ -154,6 +154,86 @@ impl<'a> BitReader<'a> {
     pub fn peek_bits(&self, n: u8) -> Result<u32> {
         self.inner.peek_bits_mapped(n)
     }
+
+    /// ue(v) whose value must lie in `min..=max` (a semantics range check); `name` is the
+    /// syntax element for the error message.
+    pub fn read_ue_in(&mut self, name: &str, min: u32, max: u32) -> Result<u32> {
+        let v = self.read_ue()?;
+        check_range(name, i64::from(v), i64::from(min), i64::from(max))?;
+        Ok(v)
+    }
+
+    /// se(v) whose value must lie in `min..=max`.
+    pub fn read_se_in(&mut self, name: &str, min: i32, max: i32) -> Result<i32> {
+        let v = self.read_se()?;
+        check_range(name, i64::from(v), i64::from(min), i64::from(max))?;
+        Ok(v)
+    }
+
+    /// u(n) whose value must lie in `min..=max`.
+    pub fn read_u_in(&mut self, name: &str, n: u8, min: u32, max: u32) -> Result<u32> {
+        let v = self.read_bits(n)?;
+        check_range(name, i64::from(v), i64::from(min), i64::from(max))?;
+        Ok(v)
+    }
+
+    /// `byte_alignment()` (H.266 7.3.2.22): one bit equal to 1, then zero bits up to the next
+    /// byte boundary.
+    pub fn read_byte_alignment(&mut self) -> Result<()> {
+        if !self.read_bit()? {
+            return Err(VvcError::InvalidData(
+                "byte_alignment_bit_equal_to_one is 0".to_string(),
+            ));
+        }
+        self.read_zero_bits_to_byte_boundary("byte_alignment_bit_equal_to_zero")
+    }
+
+    /// Zero bits up to the next byte boundary (alignment bits that shall be 0).
+    pub fn read_zero_bits_to_byte_boundary(&mut self, name: &str) -> Result<()> {
+        while !self.is_byte_aligned() {
+            if self.read_bit()? {
+                return Err(VvcError::InvalidData(format!("{name} is 1")));
+            }
+        }
+        Ok(())
+    }
+
+    /// `rbsp_trailing_bits()` at the current position and nothing but zero bits after it: the
+    /// syntax structure was read to its last bit (H.266 7.3.2.21).
+    pub fn expect_rbsp_trailing_bits(&self, data: &[u8], what: &str) -> Result<()> {
+        match rbsp_stop_bit_position(data) {
+            Some(stop) if stop == self.position() => Ok(()),
+            Some(stop) => Err(VvcError::InvalidData(format!(
+                "{what}: syntax ends at bit {} but rbsp_stop_one_bit is at bit {stop}",
+                self.position()
+            ))),
+            None => Err(VvcError::InvalidData(format!(
+                "{what}: no rbsp_stop_one_bit"
+            ))),
+        }
+    }
+
+    /// `more_rbsp_data()` (H.266 7.2): a bit other than the rbsp_stop_one_bit is left.
+    pub fn more_rbsp_data_in(&self, data: &[u8]) -> bool {
+        rbsp_stop_bit_position(data).is_some_and(|stop| self.position() < stop)
+    }
+}
+
+/// Bit position of the last bit equal to 1 in `data` (the rbsp_stop_one_bit of an RBSP whose
+/// trailing zero bytes are ignored), or `None` when every bit is 0.
+pub fn rbsp_stop_bit_position(data: &[u8]) -> Option<u64> {
+    let (i, byte) = data.iter().enumerate().rev().find(|(_, b)| **b != 0)?;
+    Some(i as u64 * 8 + 7 - u64::from(byte.trailing_zeros()))
+}
+
+/// Range check of a decoded syntax element value.
+pub fn check_range(name: &str, v: i64, min: i64, max: i64) -> Result<()> {
+    if v < min || v > max {
+        return Err(VvcError::InvalidData(format!(
+            "{name} {v} out of range {min}..={max}"
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

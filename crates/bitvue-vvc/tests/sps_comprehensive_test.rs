@@ -22,63 +22,66 @@ use bitvue_vvc::sps::{
 // Profile Tests
 // ============================================================================
 
+/// `general_profile_idc` values of H.266 Table A.1 (the same as vvenc's `vvencProfile`): the
+/// still-picture profiles are the base value + 64, 4:4:4 + 32, multilayer + 16.
+const PROFILE_IDC: [(Profile, u8); 17] = [
+    (Profile::Main10, 1),
+    (Profile::Main12, 2),
+    (Profile::Main12Intra, 10),
+    (Profile::MultilayerMain10, 17),
+    (Profile::Main10444, 33),
+    (Profile::Main12444, 34),
+    (Profile::Main16444, 35),
+    (Profile::Main12444Intra, 42),
+    (Profile::Main16444Intra, 43),
+    (Profile::MultilayerMain10444, 49),
+    (Profile::Main10StillPicture, 65),
+    (Profile::Main12StillPicture, 66),
+    (Profile::MultilayerMain10StillPicture, 81),
+    (Profile::Main10444StillPicture, 97),
+    (Profile::Main12444StillPicture, 98),
+    (Profile::Main16444StillPicture, 99),
+    (Profile::MultilayerMain10444StillPicture, 113),
+];
+
 #[test]
-fn test_profile_main10() {
-    let profile = Profile::Main10;
-    assert_eq!(profile.idc(), 1);
+fn test_profile_idc_table_a1() {
+    for (profile, idc) in PROFILE_IDC {
+        assert_eq!(profile.idc(), idc, "{profile:?}");
+        assert_eq!(Profile::from(idc), profile, "{idc}");
+    }
+}
+
+/// Every 7-bit value round-trips; the ones outside Table A.1 are `Unknown`.
+#[test]
+fn test_profile_from_u8_round_trips_every_value() {
+    for v in 0u8..=127 {
+        let p = Profile::from(v);
+        assert_eq!(p.idc(), v);
+        let known = PROFILE_IDC.iter().any(|(_, idc)| *idc == v);
+        assert_eq!(!matches!(p, Profile::Unknown(_)), known, "{v}");
+    }
 }
 
 #[test]
-fn test_profile_main10_still_picture() {
-    let profile = Profile::Main10StillPicture;
-    assert_eq!(profile.idc(), 2);
-}
-
-#[test]
-fn test_profile_main10444() {
-    let profile = Profile::Main10444;
-    assert_eq!(profile.idc(), 3);
-}
-
-#[test]
-fn test_profile_main10444_still_picture() {
-    let profile = Profile::Main10444StillPicture;
-    assert_eq!(profile.idc(), 4);
-}
-
-#[test]
-fn test_profile_multilayer() {
-    let profile = Profile::Multilayer;
-    assert_eq!(profile.idc(), 17);
-}
-
-#[test]
-fn test_profile_multilayer_main10() {
-    let profile = Profile::MultilayerMain10;
-    assert_eq!(profile.idc(), 65);
+fn test_profile_names() {
+    let mut sps = Sps::default();
+    for (profile, _) in PROFILE_IDC {
+        sps.profile_tier_level.general_profile_idc = profile;
+        assert_ne!(sps.profile_name(), "Unknown", "{profile:?}");
+    }
+    sps.profile_tier_level.general_profile_idc = Profile::Main10444StillPicture;
+    assert_eq!(sps.profile_name(), "Main 10 4:4:4 Still Picture");
+    sps.profile_tier_level.general_profile_idc = Profile::MultilayerMain10;
+    assert_eq!(sps.profile_name(), "Multilayer Main 10");
+    sps.profile_tier_level.general_profile_idc = Profile::Unknown(5);
+    assert_eq!(sps.profile_name(), "Unknown");
 }
 
 #[test]
 fn test_profile_unknown() {
     let profile = Profile::Unknown(99);
     assert_eq!(profile.idc(), 99);
-}
-
-#[test]
-fn test_profile_from_u8_valid() {
-    assert_eq!(Profile::from(1u8), Profile::Main10);
-    assert_eq!(Profile::from(2u8), Profile::Main10StillPicture);
-    assert_eq!(Profile::from(3u8), Profile::Main10444);
-    assert_eq!(Profile::from(4u8), Profile::Main10444StillPicture);
-    assert_eq!(Profile::from(17u8), Profile::Multilayer);
-    assert_eq!(Profile::from(65u8), Profile::MultilayerMain10);
-}
-
-#[test]
-fn test_profile_from_u8_invalid() {
-    assert_eq!(Profile::from(0u8), Profile::Unknown(0));
-    assert_eq!(Profile::from(10u8), Profile::Unknown(10));
-    assert_eq!(Profile::from(100u8), Profile::Unknown(100));
 }
 
 #[test]
@@ -91,7 +94,7 @@ fn test_profile_copy() {
 
 #[test]
 fn test_profile_clone() {
-    let profile = Profile::Multilayer;
+    let profile = Profile::MultilayerMain10;
     let cloned = profile;
     assert_eq!(cloned, profile);
 }
