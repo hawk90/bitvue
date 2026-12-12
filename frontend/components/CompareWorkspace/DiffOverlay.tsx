@@ -4,12 +4,12 @@
  * Real per-pixel A/B diff heatmap (`bitvue_engine::diff_heatmap`, via the `get_diff_frame`
  * sidecar command -- docs/DEVELOPMENT_PHASES.md Phase 7.5), with the same QP-delta / frame-size
  * graceful-degrade fallback chain as before for when a compare workspace isn't ready (no
- * `create_compare_workspace` call yet) or the streams' resolutions don't exactly match. Used to
- * do its own ad-hoc client-side 16x16-block pixel diff here (re-fetching both streams' raw YUV
- * and computing deltas in TS) -- replaced with the real engine call, which also gets real PTS-
- * based A/B frame alignment for free (`get_diff_frame` resolves the aligned B frame itself, so
- * this component no longer needs `frameB`'s frame_index at all for the real-diff tier, only for
- * the QP/size fallback tiers below).
+ * `create_compare_workspace` call yet) or the streams' resolutions don't exactly match.
+ *
+ * `frameA`/`frameB` are the frames the two players show, and both indices go to the sidecar: the
+ * map compares exactly that pair (#714). It used to pass only A's index and let the sidecar pick
+ * the PTS-aligned B frame, so with Sync Off the map compared A with a frame not on screen (the
+ * same clip as A and B gave an all-zero map for two different pictures).
  */
 
 import { memo, useMemo } from "react";
@@ -48,11 +48,14 @@ function diffColor(delta: number, maxDelta: number): string {
 }
 
 function DiffOverlay({ frameA, frameB, mode }: DiffOverlayProps) {
-  // Real A/B diff heatmap from the engine -- resolves the aligned B frame itself.
+  // Real A/B diff heatmap from the engine for the displayed pair.
   // A failed call (e.g. no compare workspace yet) resolves to null so the QP/size fallbacks apply.
   const { data: diffFrame } = useBridgeQuery<DiffHeatmapResult | null>(
-    () => getDiffFrame(frameA.frame_index, mode).catch(() => null),
-    [frameA.frame_index, mode],
+    () =>
+      getDiffFrame(frameA.frame_index, mode, frameB.frame_index).catch(
+        () => null,
+      ),
+    [frameA.frame_index, frameB.frame_index, mode],
   );
 
   // Build block-level delta grid: prefer the real diff heatmap → QP grid → size approx
@@ -184,6 +187,9 @@ function DiffOverlay({ frameA, frameB, mode }: DiffOverlayProps) {
     <div className="diff-overlay">
       <div className="diff-header">
         <span>{header}</span>
+        <span className="diff-pair-note" data-testid="diff-pair">
+          A {frameA.frame_index} vs B {frameB.frame_index}
+        </span>
         {diffBlocks.source === "size" && (
           <span className="diff-approx-note">Size-based approximation</span>
         )}

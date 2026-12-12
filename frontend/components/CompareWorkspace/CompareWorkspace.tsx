@@ -34,6 +34,7 @@ import { useCompare } from "../../contexts/CompareContext";
 import type { DiffMode } from "../../services/electronBridgeService";
 import { useExportEvidenceBundle } from "../../hooks/useExportEvidenceBundle";
 import { useBridgeQuery } from "../../hooks/useBridgeQuery";
+import { displayedDiffPair } from "../../utils/comparePair";
 import "./CompareWorkspace.css";
 
 /** PARITY_CHECKLIST.md CMP-02 -- "Side-by-side" (two independent panels, optional diff column)
@@ -161,8 +162,13 @@ function CompareWorkspace({
     return null;
   }
 
-  const currentFrameAData = framesA[currentFrameA] || null;
-  const currentFrameBData = framesB[currentFrameB] || null;
+  // The diff compares exactly the two frames on screen (#714).
+  const diffPair = displayedDiffPair(
+    framesA,
+    framesB,
+    currentFrameA,
+    currentFrameB,
+  );
 
   return (
     <div className="compare-workspace">
@@ -355,16 +361,13 @@ function CompareWorkspace({
             </div>
 
             {/* Diff overlay */}
-            {showDiff &&
-              workspace.diff_enabled &&
-              currentFrameAData &&
-              currentFrameBData && (
-                <DiffOverlay
-                  frameA={currentFrameAData}
-                  frameB={currentFrameBData}
-                  mode={diffMode}
-                />
-              )}
+            {showDiff && workspace.diff_enabled && diffPair && (
+              <DiffOverlay
+                frameA={diffPair.frameA}
+                frameB={diffPair.frameB}
+                mode={diffMode}
+              />
+            )}
           </>
         ) : (
           <SplitView

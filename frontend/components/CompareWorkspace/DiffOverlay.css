@@ -28,6 +28,12 @@
   font-weight: 600;
 }
 
+.diff-overlay .diff-pair-note {
+  font-family: "SF Mono", Monaco, Consolas, monospace;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
 .diff-legend {
   display: flex;
   align-items: center;

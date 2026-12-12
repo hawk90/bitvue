@@ -59,8 +59,13 @@ contextBridge.exposeInMainWorld("bitvue", {
   setManualOffset: (offset) =>
     ipcRenderer.invoke("bitvue:setManualOffset", offset),
   resetOffset: () => ipcRenderer.invoke("bitvue:resetOffset"),
-  getDiffFrame: (streamAFrameIdx, mode) =>
-    ipcRenderer.invoke("bitvue:getDiffFrame", streamAFrameIdx, mode),
+  getDiffFrame: (streamAFrameIdx, mode, streamBFrameIdx) =>
+    ipcRenderer.invoke(
+      "bitvue:getDiffFrame",
+      streamAFrameIdx,
+      mode,
+      streamBFrameIdx,
+    ),
   findFirstDiffFrameAb: () => ipcRenderer.invoke("bitvue:findFirstDiffFrameAb"),
   getDebugYuvFrame: (frameIndex, mode, amplify) =>
     ipcRenderer.invoke("bitvue:getDebugYuvFrame", frameIndex, mode, amplify),
@@ -127,8 +132,7 @@ contextBridge.exposeInMainWorld("bitvue", {
     ipcRenderer.invoke("bitvue:getSamplePath", filename),
   closeWindow: () => ipcRenderer.invoke("bitvue:closeWindow"),
   minimizeWindow: () => ipcRenderer.invoke("bitvue:minimizeWindow"),
-  toggleMaximizeWindow: () =>
-    ipcRenderer.invoke("bitvue:toggleMaximizeWindow"),
+  toggleMaximizeWindow: () => ipcRenderer.invoke("bitvue:toggleMaximizeWindow"),
   // Fires after the sidecar process crashed and was automatically respawned (see
   // sidecarClient.ts's crash-recovery doc) — application state (open streams, selection) was
   // lost and is NOT restored automatically. A real UI should use this to prompt the user to

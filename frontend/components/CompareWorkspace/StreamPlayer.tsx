@@ -18,6 +18,7 @@ import {
 } from "../../services/electronBridgeService";
 import { useBridgeQuery } from "../../hooks/useBridgeQuery";
 import { formatFramePosition } from "../../utils/frameNumber";
+import { isOffAlignment } from "../../utils/comparePair";
 import "./StreamPlayer.css";
 
 interface StreamPlayerProps {
@@ -34,7 +35,7 @@ function StreamPlayer({
   currentFrame,
   onFrameChange,
   streamLabel,
-  alignedFrame: _alignedFrame,
+  alignedFrame,
   alignmentQuality,
 }: StreamPlayerProps) {
   const currentFrameData = frames[currentFrame] || null;
@@ -93,20 +94,33 @@ function StreamPlayer({
           </div>
         )}
 
-        {/* Alignment indicator for stream B */}
-        {streamLabel === "B" && alignmentQuality !== undefined && (
+        {/* Alignment indicator for stream B. The quality describes the PTS-aligned B frame for
+            A's current frame; when B shows another frame (Sync Off, or B moved), say so instead
+            of an EXACT badge over a picture that is not the aligned one (#714). */}
+        {streamLabel === "B" && isOffAlignment(alignedFrame, currentFrame) && (
           <div
             className="alignment-indicator"
-            style={{ borderColor: getAlignmentColor(alignmentQuality) }}
-            title={`Alignment: ${alignmentQuality}`}
+            style={{ borderColor: getAlignmentColor(undefined) }}
+            title={`B shows frame ${currentFrame}; the PTS-aligned B frame for A is ${alignedFrame}`}
           >
-            <span
-              className="alignment-dot"
-              style={{ backgroundColor: getAlignmentColor(alignmentQuality) }}
-            />
-            {alignmentQuality}
+            Aligned B: {alignedFrame}
           </div>
         )}
+        {streamLabel === "B" &&
+          alignmentQuality !== undefined &&
+          !isOffAlignment(alignedFrame, currentFrame) && (
+            <div
+              className="alignment-indicator"
+              style={{ borderColor: getAlignmentColor(alignmentQuality) }}
+              title={`Alignment: ${alignmentQuality}`}
+            >
+              <span
+                className="alignment-dot"
+                style={{ backgroundColor: getAlignmentColor(alignmentQuality) }}
+              />
+              {alignmentQuality}
+            </div>
+          )}
 
         {/* Frame info overlay */}
         {currentFrameData && (

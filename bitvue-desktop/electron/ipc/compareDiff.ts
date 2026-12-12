@@ -100,12 +100,9 @@ export function registerCompareDiffIpcHandlers(
     },
   );
 
-  ipcMain.handle(
-    "bitvue:setManualOffset",
-    async (_event, offset: number) => {
-      return requireSidecar().request("set_manual_offset", { offset });
-    },
-  );
+  ipcMain.handle("bitvue:setManualOffset", async (_event, offset: number) => {
+    return requireSidecar().request("set_manual_offset", { offset });
+  });
 
   ipcMain.handle("bitvue:resetOffset", async () => {
     return requireSidecar().request("reset_offset");
@@ -113,10 +110,19 @@ export function registerCompareDiffIpcHandlers(
 
   ipcMain.handle(
     "bitvue:getDiffFrame",
-    async (_event, streamAFrameIdx: number, mode: "abs" | "signed") => {
+    async (
+      _event,
+      streamAFrameIdx: number,
+      mode: "abs" | "signed",
+      streamBFrameIdx?: number,
+    ) => {
+      // The B frame on screen (#714); omitted, the sidecar diffs against the PTS-aligned one.
       return requireSidecar().request("get_diff_frame", {
         stream_a_frame_idx: streamAFrameIdx,
         mode,
+        ...(streamBFrameIdx === undefined
+          ? {}
+          : { stream_b_frame_idx: streamBFrameIdx }),
       });
     },
   );

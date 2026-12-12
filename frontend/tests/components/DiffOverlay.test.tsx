@@ -49,7 +49,7 @@ describe("DiffOverlay get_diff_frame call", () => {
     getDiffFrame.mockReturnValue(d.promise);
     render(<DiffOverlay frameA={frame(2)} frameB={frame(2)} mode="abs" />);
     expect(screen.getByText(/size approx/)).toBeInTheDocument();
-    expect(getDiffFrame).toHaveBeenCalledWith(2, "abs");
+    expect(getDiffFrame).toHaveBeenCalledWith(2, "abs", 2);
     await act(async () => d.resolve(heat(7)));
     expect(screen.getByText(/real diff heatmap/)).toBeInTheDocument();
     expect(screen.getByText(/max:/).textContent).toContain("7.0");
@@ -87,7 +87,7 @@ describe("DiffOverlay get_diff_frame call", () => {
     expect(screen.getByText(/real diff heatmap/)).toBeInTheDocument();
   });
 
-  it("re-fetches on frame index and mode change, not on unrelated re-render", async () => {
+  it("re-fetches on A/B frame index and mode change, not on unrelated re-render", async () => {
     getDiffFrame.mockResolvedValue(heat(1));
     const { rerender } = render(
       <DiffOverlay frameA={frame(0)} frameB={frame(0)} mode="abs" />,
@@ -95,14 +95,17 @@ describe("DiffOverlay get_diff_frame call", () => {
     await act(async () => {});
     rerender(<DiffOverlay frameA={frame(0)} frameB={frame(0)} mode="abs" />);
     expect(getDiffFrame).toHaveBeenCalledTimes(1);
-    // New frame object, same index: no re-fetch.
-    rerender(<DiffOverlay frameA={frame(0)} frameB={frame(5)} mode="abs" />);
+    // New frame objects, same indices: no re-fetch.
+    rerender(<DiffOverlay frameA={frame(0)} frameB={frame(0)} mode="abs" />);
     expect(getDiffFrame).toHaveBeenCalledTimes(1);
+    // Only B moved (Sync Off): the displayed pair changed, so re-fetch (#714).
+    rerender(<DiffOverlay frameA={frame(0)} frameB={frame(5)} mode="abs" />);
+    expect(getDiffFrame).toHaveBeenLastCalledWith(0, "abs", 5);
     rerender(<DiffOverlay frameA={frame(1)} frameB={frame(1)} mode="abs" />);
-    expect(getDiffFrame).toHaveBeenLastCalledWith(1, "abs");
+    expect(getDiffFrame).toHaveBeenLastCalledWith(1, "abs", 1);
     rerender(<DiffOverlay frameA={frame(1)} frameB={frame(1)} mode="signed" />);
-    expect(getDiffFrame).toHaveBeenLastCalledWith(1, "signed");
-    expect(getDiffFrame).toHaveBeenCalledTimes(3);
+    expect(getDiffFrame).toHaveBeenLastCalledWith(1, "signed", 1);
+    expect(getDiffFrame).toHaveBeenCalledTimes(4);
   });
 
   it("ignores a stale response that resolves after the frame changed", async () => {
