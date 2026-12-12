@@ -13,7 +13,8 @@ use super::parser::ParsedFrame;
 use super::{DecodeOutcome, ParsedCodingUnits};
 use crate::sequence::SequenceHeader;
 use crate::symbol::CdfContext;
-use crate::tile::{CodingUnit, MotionFieldState, ProjectedMotionField};
+use crate::tile::segment_map::{load_previous_segment_ids, saved_segment_ids};
+use crate::tile::{CodingUnit, MotionFieldState, ProjectedMotionField, SegmentMap};
 use bitvue_engine::BitvueError;
 use std::sync::Arc;
 
@@ -113,8 +114,14 @@ impl StreamDecodeState {
         };
         let initial_cdf = self.initial_cdf(&parsed);
         let temporal = self.temporal_candidates(&parsed, &order_hints);
-        let (units, outcome, final_cdf) = self.decode_tile(&parsed, temporal, &initial_cdf);
+        let prev_segment_ids = self.prev_segment_ids(&parsed);
+        let (units, outcome, final_cdf) =
+            self.decode_tile(&parsed, temporal, &initial_cdf, prev_segment_ids.clone());
         self.record_frame(&parsed, &order_hints, &units, &initial_cdf, &final_cdf);
+        self.motion.store_segment_ids(
+            parsed.refresh_frame_flags,
+            saved_frame_segment_ids(&parsed, prev_segment_ids.as_ref(), &units),
+        );
 
         parsed.decoded = Some(ParsedCodingUnits {
             units: Arc::new(units),
@@ -137,6 +144,17 @@ impl StreamDecodeState {
                 .unwrap_or_else(|| CdfContext::new_with_qcat(qcat)),
             _ => CdfContext::new_with_qcat(qcat),
         }
+    }
+
+    /// `PrevSegmentIds` of the frame (see [`prev_segment_ids`]).
+    fn prev_segment_ids(&self, parsed: &ParsedFrame) -> Option<Arc<SegmentMap>> {
+        prev_segment_ids(
+            &self.motion,
+            parsed.primary_ref_frame,
+            parsed.ref_frame_idx,
+            parsed.segmentation.enabled,
+            mi_size(&parsed.dimensions),
+        )
     }
 
     /// Temporal motion-vector candidates, projected from the motion fields of the references,
@@ -185,12 +203,14 @@ impl StreamDecodeState {
         parsed: &ParsedFrame,
         temporal: Option<(ProjectedMotionField, [i32; 7])>,
         initial_cdf: &CdfContext,
+        prev_segment_ids: Option<Arc<SegmentMap>>,
     ) -> (Vec<CodingUnit>, DecodeOutcome, CdfContext) {
         let decode = decode_frame(
             parsed,
             FrameDecodeInputs {
                 temporal: temporal.as_ref().map(|(field, pocdiff)| (field, *pocdiff)),
                 initial_cdf: Some(initial_cdf.clone()),
+                prev_segment_ids,
             },
         );
         #[cfg(test)]
@@ -254,6 +274,51 @@ impl StreamDecodeState {
             }
         }
     }
+}
+
+/// `(MiCols, MiRows)` of a frame (spec `compute_image_size`: `2 * ((FrameWidth + 7) >> 3)`).
+fn mi_size(dims: &super::parser::FrameDimensions) -> (u32, u32) {
+    (2 * dims.width.div_ceil(8), 2 * dims.height.div_ceil(8))
+}
+
+/// `PrevSegmentIds` (spec 7.21 `load_previous_segment_ids`): the map saved in the slot of the
+/// primary reference frame (`ref_frame_idx[primary_ref_frame]`), when segmentation is on and that
+/// frame had the same `MiCols` x `MiRows`. `None` (zeros) otherwise, and for a frame without a
+/// primary reference frame (`primary_ref_frame = PRIMARY_REF_NONE`: `setup_past_independence`).
+fn prev_segment_ids(
+    motion: &MotionFieldState,
+    primary_ref_frame: u32,
+    ref_frame_idx: Option<[u8; 7]>,
+    segmentation_enabled: bool,
+    mi_size: (u32, u32),
+) -> Option<Arc<SegmentMap>> {
+    let (slot @ 0..=6, Some(idx)) = (primary_ref_frame, ref_frame_idx) else {
+        return None;
+    };
+    load_previous_segment_ids(
+        motion.saved_segment_ids(idx[slot as usize]),
+        segmentation_enabled,
+        mi_size,
+    )
+}
+
+/// The segmentation map the frame saves in the slots it refreshes (spec 7.20). A frame too large
+/// to decode saves none (zeros), like its motion field.
+fn saved_frame_segment_ids(
+    parsed: &ParsedFrame,
+    prev: Option<&Arc<SegmentMap>>,
+    units: &[CodingUnit],
+) -> Option<Arc<SegmentMap>> {
+    if !frame_within_decode_limit(&parsed.dimensions) {
+        return None;
+    }
+    saved_segment_ids(
+        parsed.segmentation.enabled,
+        parsed.segmentation.update_map,
+        prev,
+        units,
+        mi_size(&parsed.dimensions),
+    )
 }
 
 /// The order-hint parameters of the sequence and the order hints the reference slots held before
@@ -370,6 +435,67 @@ mod tests {
             ));
             assert!(!state.motion.has_motion_field(slot));
         }
+    }
+
+    // ---- PrevSegmentIds (load_previous_segment_ids) -------------------------------------
+
+    /// Slot 3 holds a 4x2-unit map, slot 5 a 2x2-unit one; `ref_frame_idx` maps LAST..ALTREF to
+    /// slots 0, 3, 5, 1, 2, 4, 6.
+    fn state_with_saved_maps() -> (MotionFieldState, Arc<SegmentMap>, Arc<SegmentMap>, [u8; 7]) {
+        let mut motion = MotionFieldState::new();
+        let wide = Arc::new(SegmentMap::zeros(4, 2));
+        let small = Arc::new(SegmentMap::zeros(2, 2));
+        motion.store_segment_ids(1 << 3, Some(Arc::clone(&wide)));
+        motion.store_segment_ids(1 << 5, Some(Arc::clone(&small)));
+        (motion, wide, small, [0, 3, 5, 1, 2, 4, 6])
+    }
+
+    #[test]
+    fn the_previous_map_comes_from_the_primary_reference_frame_s_slot() {
+        let (motion, wide, small, idx) = state_with_saved_maps();
+        let got = prev_segment_ids(&motion, 1, Some(idx), true, (4, 2)).unwrap();
+        assert!(Arc::ptr_eq(&got, &wide), "primary_ref_frame 1 -> slot 3");
+        let got = prev_segment_ids(&motion, 2, Some(idx), true, (2, 2)).unwrap();
+        assert!(Arc::ptr_eq(&got, &small), "primary_ref_frame 2 -> slot 5");
+        // primary_ref_frame 0 -> slot 0, which holds zeros.
+        assert_eq!(prev_segment_ids(&motion, 0, Some(idx), true, (4, 2)), None);
+    }
+
+    #[test]
+    fn no_previous_map_without_primary_reference_frame_segmentation_or_matching_size() {
+        let (motion, _, _, idx) = state_with_saved_maps();
+        // PRIMARY_REF_NONE (7) and anything past it: setup_past_independence.
+        for none in [7, 8, u32::MAX] {
+            assert_eq!(
+                prev_segment_ids(&motion, none, Some(idx), true, (4, 2)),
+                None
+            );
+        }
+        // No reference frame mapping (an intra frame's header).
+        assert_eq!(prev_segment_ids(&motion, 1, None, true, (4, 2)), None);
+        // Segmentation off.
+        assert_eq!(prev_segment_ids(&motion, 1, Some(idx), false, (4, 2)), None);
+        // The reference frame had a different MiCols or MiRows.
+        assert_eq!(prev_segment_ids(&motion, 1, Some(idx), true, (2, 2)), None);
+        assert_eq!(prev_segment_ids(&motion, 1, Some(idx), true, (4, 4)), None);
+        // Every primary reference frame index reaches its slot (6 -> slot 6, empty).
+        assert_eq!(prev_segment_ids(&motion, 6, Some(idx), true, (4, 2)), None);
+        let last = [3; 7];
+        assert!(prev_segment_ids(&motion, 6, Some(last), true, (4, 2)).is_some());
+    }
+
+    #[test]
+    fn mi_size_is_twice_the_8x8_count() {
+        let dims = |width, height| super::super::parser::FrameDimensions {
+            width,
+            height,
+            ..Default::default()
+        };
+        assert_eq!(mi_size(&dims(192, 128)), (48, 32));
+        // spec: MiCols = 2 * ((frame_width + 7) >> 3) -- a 4-pixel tail still makes 2 units.
+        assert_eq!(mi_size(&dims(1, 1)), (2, 2));
+        assert_eq!(mi_size(&dims(9, 17)), (4, 6));
+        assert_eq!(mi_size(&dims(0, 0)), (0, 0));
     }
 
     /// Showing an inter frame again changes nothing.

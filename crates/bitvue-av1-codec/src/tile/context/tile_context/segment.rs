@@ -74,9 +74,25 @@ impl TileContext {
         }
     }
 
+    /// Sets `PrevSegmentIds` (spec 7.21 `load_previous_segment_ids`); `None` = zeros.
+    pub fn set_prev_segment_ids(&mut self, prev: Option<std::sync::Arc<crate::tile::SegmentMap>>) {
+        self.prev_segment_ids = prev;
+    }
+
+    /// `predictedSegmentId = get_segment_id()` (spec 5.11.19/5.11.21) for the block at `mi`: the
+    /// smallest id of `PrevSegmentIds` under the block's 4x4 units inside the frame.
+    pub fn predicted_segment_id(&self, mi: crate::tile::MiRect) -> u8 {
+        crate::tile::segment_map::get_segment_id(
+            self.prev_segment_ids.as_deref(),
+            (mi.x4, mi.y4),
+            (mi.width, mi.height),
+            (self.mi_cols, self.mi_rows),
+        )
+    }
+
     /// Record a CU's real decoded `segment_id` across its 4x4-unit footprint, for future
-    /// `segment_id_context` lookups (and any later frame's temporal prediction, when that lands --
-    /// see `SegmentationInfo`'s doc for the cross-frame gap this doesn't yet close).
+    /// `segment_id_context` lookups (the map a later frame predicts from is built from the frame's
+    /// coding units, `crate::tile::SegmentMap::from_units`).
     pub fn set_segment_id(
         &mut self,
         x4: u32,
@@ -160,6 +176,43 @@ mod tests {
         assert_eq!(ctx.seg_pred_context(0, 4), 1, "only the column flag");
         assert_eq!(ctx.seg_pred_context(4, 4), 0);
         assert_eq!(ctx.seg_pred_context(u32::MAX, u32::MAX), 0);
+    }
+
+    // ---- predicted_segment_id ----
+
+    fn mi_rect(x4: u32, y4: u32, width: u32, height: u32) -> crate::tile::MiRect {
+        crate::tile::MiRect {
+            x4,
+            y4,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn the_prediction_reads_the_previous_map_clipped_to_the_frame() {
+        // A 12x8-pixel frame (MiCols 4 -- rounded up to 8 pixels -- MiRows 2) in a 16x16-unit
+        // tile. The previous map: 5 everywhere, 1 at unit (3, 1).
+        let mut cus = vec![crate::tile::CodingUnit::new(0, 0, 16, 8)];
+        cus[0].segment_id = 5;
+        let mut low = crate::tile::CodingUnit::new(12, 4, 4, 4);
+        low.segment_id = 1;
+        cus.push(low);
+        let map = std::sync::Arc::new(crate::tile::SegmentMap::from_units(&cus, 4, 2));
+        let mut ctx = TileContext::new(16, 16);
+        ctx.set_frame_extent(12, 8);
+        assert_eq!(
+            ctx.predicted_segment_id(mi_rect(0, 0, 4, 4)),
+            0,
+            "no map: zeros"
+        );
+        ctx.set_prev_segment_ids(Some(map));
+        assert_eq!(ctx.predicted_segment_id(mi_rect(0, 0, 2, 2)), 5);
+        assert_eq!(ctx.predicted_segment_id(mi_rect(2, 0, 2, 2)), 1);
+        // A 16x16-unit block over the whole frame: the minimum of what is inside, 1.
+        assert_eq!(ctx.predicted_segment_id(mi_rect(0, 0, 16, 16)), 1);
+        ctx.set_prev_segment_ids(None);
+        assert_eq!(ctx.predicted_segment_id(mi_rect(2, 0, 2, 2)), 0);
     }
 
     // ---- set_segment_id / segment_id_context ----

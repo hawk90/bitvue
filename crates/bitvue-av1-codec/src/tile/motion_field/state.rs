@@ -35,6 +35,8 @@ pub struct MotionFieldState {
     /// slot -> the CDFs the frame that last refreshed this slot saved (spec `save_cdfs`), which a
     /// later frame with that slot as its `primary_ref_frame` starts from.
     cdfs: [Option<std::sync::Arc<crate::symbol::CdfContext>>; 8],
+    /// slot -> `SavedSegmentIds` (spec 7.20) of the frame that last refreshed it; `None` = zeros.
+    segment_ids: [Option<std::sync::Arc<crate::tile::SegmentMap>>; 8],
 }
 
 impl MotionFieldState {
@@ -62,15 +64,35 @@ impl MotionFieldState {
         }
     }
 
+    /// The segmentation map saved in `slot` (spec `SavedSegmentIds`); `None` = zeros.
+    pub fn saved_segment_ids(&self, slot: u8) -> Option<&std::sync::Arc<crate::tile::SegmentMap>> {
+        self.segment_ids[slot as usize & 7].as_ref()
+    }
+
+    /// Saves `map` (`None` = zeros) into every slot set in `refresh_frame_flags` (spec 7.20).
+    pub fn store_segment_ids(
+        &mut self,
+        refresh_frame_flags: u8,
+        map: Option<std::sync::Arc<crate::tile::SegmentMap>>,
+    ) {
+        for (index, slot) in self.segment_ids.iter_mut().enumerate() {
+            if refresh_frame_flags & (1 << index) != 0 {
+                slot.clone_from(&map);
+            }
+        }
+    }
+
     /// What a `show_existing_frame` of a key frame in `slot` does to the other slots (spec 7.21,
-    /// dav1d `obu.c`): they all take the shown frame's CDFs, and none of them keeps motion vectors
-    /// (`refmvs` is dropped). The header state (`ref_state`) the parser already refreshed when it
-    /// read the `show_existing_frame` header.
+    /// dav1d `obu.c`): they all take the shown frame's CDFs and segmentation map, and none of
+    /// them keeps motion vectors (`refmvs` is dropped). The header state (`ref_state`) the parser
+    /// already refreshed when it read the `show_existing_frame` header.
     pub fn refresh_all_from(&mut self, slot: u8) {
         let slot = slot as usize & 7;
         let (cdf, hints) = (self.cdfs[slot].clone(), self.ref_ref_order_hint[slot]);
+        let segment_ids = self.segment_ids[slot].clone();
         for i in 0..8 {
             self.cdfs[i] = cdf.clone();
+            self.segment_ids[i] = segment_ids.clone();
             self.ref_ref_order_hint[i] = hints;
             self.grids[i] = None;
         }
@@ -192,4 +214,56 @@ pub fn select_motion_field_sources(
         });
     }
     sources
+}
+
+#[cfg(test)]
+mod segment_ids_tests {
+    use super::*;
+    use crate::tile::SegmentMap;
+    use std::sync::Arc;
+
+    fn map(first: u8) -> Arc<SegmentMap> {
+        let mut cu = crate::tile::CodingUnit::new(0, 0, 4, 4);
+        cu.segment_id = first;
+        Arc::new(SegmentMap::from_units(&[cu], 2, 2))
+    }
+
+    #[test]
+    fn a_frame_s_map_goes_into_exactly_the_slots_it_refreshes() {
+        let mut state = MotionFieldState::new();
+        assert!((0..8).all(|slot| state.saved_segment_ids(slot).is_none()));
+        let a = map(3);
+        state.store_segment_ids(0b1000_0101, Some(Arc::clone(&a)));
+        for slot in 0..8u8 {
+            let held = state.saved_segment_ids(slot);
+            if [0, 2, 7].contains(&slot) {
+                assert!(Arc::ptr_eq(held.unwrap(), &a), "slot {slot}");
+            } else {
+                assert!(held.is_none(), "slot {slot}");
+            }
+        }
+        // A later frame without a map (zeros) clears the slots it refreshes, keeps the rest.
+        state.store_segment_ids(0b0000_0100, None);
+        assert!(state.saved_segment_ids(2).is_none());
+        assert!(Arc::ptr_eq(state.saved_segment_ids(0).unwrap(), &a));
+        // `refresh_frame_flags = 0` touches nothing; the slot index wraps like the other getters.
+        state.store_segment_ids(0, Some(map(1)));
+        assert!(Arc::ptr_eq(state.saved_segment_ids(8).unwrap(), &a));
+    }
+
+    #[test]
+    fn showing_a_key_frame_again_copies_its_map_into_every_slot() {
+        let mut state = MotionFieldState::new();
+        let (a, b) = (map(3), map(5));
+        state.store_segment_ids(0b0000_0001, Some(Arc::clone(&a)));
+        state.store_segment_ids(0b0000_0010, Some(Arc::clone(&b)));
+        state.refresh_all_from(1);
+        for slot in 0..8u8 {
+            assert!(Arc::ptr_eq(state.saved_segment_ids(slot).unwrap(), &b));
+        }
+        // From a slot holding zeros, every slot holds zeros.
+        state.store_segment_ids(0b0000_0100, None);
+        state.refresh_all_from(2);
+        assert!((0..8).all(|slot| state.saved_segment_ids(slot).is_none()));
+    }
 }

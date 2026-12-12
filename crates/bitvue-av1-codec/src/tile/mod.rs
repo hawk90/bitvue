@@ -29,6 +29,7 @@ pub mod motion_field;
 pub mod partition;
 pub mod position;
 pub mod restoration;
+pub mod segment_map;
 pub mod superblock;
 pub mod tile_state;
 
@@ -45,6 +46,7 @@ pub use motion_field::{
 pub use partition::{BlockSize, PartitionNode, PartitionType};
 pub use position::{BlockRect, MiRect, SuperblockCtx};
 pub use restoration::{RestorationParams, RestorationRef};
+pub use segment_map::SegmentMap;
 pub use superblock::{parse_superblock, Superblock};
 pub use tile_state::TileState;
 

@@ -7,7 +7,8 @@
 //! clip below the AC dequantizer the block used (`ts->dq[seg_id][0][1]`) is `Ac_Qlookup` of that
 //! qindex, so the oracle is the value the decoder dequantizes with. Each frame entry is the block
 //! count and the FNV-1a digest of the blocks' `"{x} {y} {qindex}\n"` lines sorted by (y, x), with
-//! the frame's qindex range in the comment.
+//! the frame's qindex range in the comment. The segment-id entries are the same over
+//! `"{x} {y} {segment_id}\n"` (dav1d's `b->seg_id`), with the id range in the comment (#1007).
 
 use super::super::cu_parser::test_support::decode_clip_frames;
 use super::*;
@@ -37,11 +38,24 @@ fn qindex(frame: &ParsedFrame, cu: &CodingUnit) -> u8 {
 
 /// `(block count, digest)` of the first `limit` blocks in decode order (all when `None`).
 fn frame_digest(frame: &ParsedFrame, limit: Option<usize>) -> (usize, u64) {
+    digest_of(frame, limit, |cu| qindex(frame, cu))
+}
+
+/// The same over the blocks' segment ids.
+fn segment_digest(frame: &ParsedFrame, limit: Option<usize>) -> (usize, u64) {
+    digest_of(frame, limit, |cu| cu.segment_id)
+}
+
+fn digest_of(
+    frame: &ParsedFrame,
+    limit: Option<usize>,
+    value: impl Fn(&CodingUnit) -> u8,
+) -> (usize, u64) {
     let units = units(frame);
     let mut blocks: Vec<(u32, u32, u8)> = units
         .iter()
         .take(limit.unwrap_or(units.len()))
-        .map(|cu| (cu.x, cu.y, qindex(frame, cu)))
+        .map(|cu| (cu.x, cu.y, value(cu)))
         .collect();
     blocks.sort_by_key(|&(x, y, _)| (y, x));
     let lines: String = blocks
@@ -181,23 +195,40 @@ fn mixed_lossless_segments_block_qindex_matches_dav1d_while_the_data_lasts() {
 
 /// aomenc `--deltaq-mode=1 --aq-mode=1`: frame OBUs 0-2 have `delta_q_present` and ALT_Q
 /// segments, so a block's qindex is `CurrentQIndex + ALT_Q`; OBU 3 has segmentation only.
-/// OBUs 4-6 (`segmentation_update_map = 0`) take their segment ids from the previous frame's map,
-/// which the parser does not keep (#1007): they are left out until it does.
+/// OBUs 4-6 (`segmentation_update_map = 0`) take their segment ids from the previous frame's map
+/// (#1007): OBUs 4 and 5 predict from maps of segment 0 only, OBU 6 (`primary_ref_frame` 6,
+/// ALTREF) from one with segments 0..7.
 #[test]
 fn delta_q_with_segmentation_block_qindex_matches_dav1d() {
-    const ORACLE: [(usize, u64); 4] = [
+    const ORACLE: [(usize, u64); 7] = [
         (95, 0x100d_7a2c_8bfc_9fb9),  // 15..=117
         (222, 0xb5e2_cb7e_20ca_6937), // 32..=132
         (182, 0x56f6_9541_87c9_d403), // 97..=117
         (152, 0x4e9f_ef08_372a_9a8c), // 118..=118
+        (150, 0x7023_c70d_2e98_d425), // 117..=117
+        (6, 0x61d5_2232_ef0d_fb6d),   // 120..=120
+        (185, 0x251a_ac08_928c_2ef2), // 60..=146
     ];
     let frames = decode_clip_frames(DELTAQ_SEGMENTATION);
     assert_eq!(frames.len(), 7);
     for (index, (frame, expected)) in frames.iter().zip(&ORACLE).enumerate() {
-        assert!(frame.segmentation.update_map, "frame {index}");
+        assert_eq!(frame.segmentation.update_map, index < 4, "frame {index}");
         assert_eq!(frame_digest(frame, None), *expected, "frame {index}");
     }
-    assert!(frames[4..].iter().all(|f| !f.segmentation.update_map));
+
+    // OBU 6, block by block as dav1d has it: 102 of its 185 blocks are outside segment 0 (all
+    // were reported in segment 0 at qindex 60 before #1007); the block at (0, 0) is in segment 7.
+    let last = &frames[6];
+    assert!(last.segmentation.enabled && !last.delta_q_enabled);
+    assert_eq!(
+        units(last).iter().filter(|cu| cu.segment_id != 0).count(),
+        102
+    );
+    let origin = units(last)
+        .iter()
+        .find(|cu| (cu.x, cu.y) == (0, 0))
+        .unwrap();
+    assert_eq!((origin.segment_id, qindex(last, origin)), (7, 146));
 
     // Blocks where both terms count: `CurrentQIndex` moved off `base_q_idx` by delta-Q *and* the
     // segment's ALT_Q moved the qindex off `CurrentQIndex` (dav1d: 95 and 176).
@@ -230,5 +261,90 @@ fn delta_q_only_block_qindex_matches_dav1d() {
             (6, 0x61d5_2232_ef0d_fb6d),   // 120..=120
             (151, 0x9537_a6fb_3168_db59), // 120..=120
         ],
+    );
+}
+
+/// Every block's segment id against dav1d's `b->seg_id`, on every frame of every clip with
+/// segmentation (#1007). The ids of `segmentation_update_map = 0` frames come from the previous
+/// frame's map: OBUs 4-6 of the delta-Q clip, 5 inter frames of `segmentation_palette` and frames
+/// 4-6 of the lossless clips (whose maps are all segment 0).
+#[test]
+fn block_segment_ids_match_dav1d_on_every_segmentation_clip() {
+    let check = |clip: &[u8], oracle: &[(usize, u64)]| {
+        let frames = decode_clip_frames(clip);
+        assert_eq!(frames.len(), oracle.len());
+        for (index, (frame, expected)) in frames.iter().zip(oracle).enumerate() {
+            assert_eq!(segment_digest(frame, None), *expected, "frame {index}");
+        }
+    };
+    check(
+        DELTAQ_SEGMENTATION,
+        &[
+            (95, 0x1df3_cf0c_73b8_72a1),  // 0..=7
+            (222, 0x3d5d_6ebe_cfa3_5e31), // 0..=7
+            (182, 0x6be9_c3f2_c41f_1c7c), // 0..=0
+            (152, 0xdbd8_61a0_e330_0990), // 0..=0
+            (150, 0x8dcc_153a_cf7e_2d23), // 0..=0
+            (6, 0x866c_9257_8d57_0acf),   // 0..=0
+            (185, 0x9461_27db_c85f_6d4b), // 0..=7
+        ],
+    );
+    check(
+        SEGMENTATION_PALETTE,
+        &[
+            (112, 0xbbb6_7730_82a4_8779), // 0..=7
+            (127, 0x7f55_5e15_1bd6_c193), // 0..=0
+            (175, 0x68b4_df38_44c6_8001), // 0..=0
+            (152, 0x4b93_e597_019e_9f3d), // 0..=0
+            (144, 0xc1c9_68f4_ceea_15fa), // 0..=0
+            (143, 0xd672_0426_1f83_223d), // 0..=0
+            (139, 0xd911_47c0_f5c3_0e7f), // 0..=0
+            (165, 0x0b7b_05a8_0858_47a1), // 0..=0
+        ],
+    );
+    check(
+        include_bytes!("../../../../test_data/av1_rav1e_testsrc2.ivf"),
+        &[
+            (377, 0x1c18_596b_25f9_df59), // 0..=4
+            (353, 0xe0c9_fc5a_8a20_ee91), // 0..=4
+            (236, 0x8600_e6b6_86da_8caf), // 0..=4
+            (197, 0x6cbe_c74e_774b_63b6), // 2..=3
+            (188, 0x3ac9_51fa_d382_2095), // 0..=3
+            (398, 0x5210_008d_3be4_e040), // 0..=4
+            (254, 0x38dd_ffb4_6e25_6f3c), // 0..=4
+            (212, 0x0937_f636_512f_b4ac), // 0..=3
+            (194, 0x1f5b_f24f_c9e2_a313), // 0..=3
+            (293, 0x6da8_0728_7607_9616), // 0..=3
+            (173, 0xd5c6_b128_e622_47cd), // 0..=3
+            (188, 0x8595_baca_6c92_b628), // 0..=3
+        ],
+    );
+    // Every block of the lossless clips is in segment 0 (the digests equal the qindex ones, whose
+    // qindex is 0 everywhere too).
+    const LOSSLESS: [(usize, u64); 9] = [
+        (45, 0x0cf8_52ec_9a9a_70ea),
+        (74, 0xe8ad_fca7_76a3_9eaf),
+        (72, 0x8d6e_908e_8f34_b98e),
+        (22, 0x2378_5217_d0ca_3061),
+        (34, 0xc96c_2232_16a5_9212),
+        (60, 0x496f_8e67_37bc_43b3),
+        (37, 0xbe2b_3a37_60bb_36bb),
+        (46, 0x9ece_e37a_311f_eb2d),
+        (1, 0x8e2e_48ec_12f5_92cf),
+    ];
+    check(
+        include_bytes!("../../../../test_data/av1_aomenc_lossless_segq_all_zero.ivf"),
+        &LOSSLESS,
+    );
+    check(
+        include_bytes!("../../../../test_data/av1_aomenc_lossless_segq_lossy_segment.ivf"),
+        &LOSSLESS,
+    );
+    let mixed = decode_clip_frames(include_bytes!(
+        "../../../../test_data/av1_aomenc_lossless_segq_mixed.ivf"
+    ));
+    assert_eq!(
+        segment_digest(&mixed[0], Some(77)),
+        (77, 0xe3bb_c148_03d8_4f96) // 0..=7
     );
 }
