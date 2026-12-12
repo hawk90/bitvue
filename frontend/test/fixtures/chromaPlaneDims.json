@@ -1,0 +1,491 @@
+{
+  "_comment": "Chroma plane size = ceil(luma / subsampling ratio), the rule of bitvue-decode ChromaFormat::plane_dims and the sidecar's debug_yuv frame_byte_size (#757, #845). Read by frontend/tests/utils/yuv/planeDims.test.ts and bitvue-sidecar's debug_yuv planes tests.",
+  "cases": [
+    {
+      "width": 1,
+      "height": 1,
+      "subsampling": "420",
+      "bitDepth": 8,
+      "chromaWidth": 1,
+      "chromaHeight": 1,
+      "frameBytes": 3
+    },
+    {
+      "width": 1,
+      "height": 1,
+      "subsampling": "420",
+      "bitDepth": 10,
+      "chromaWidth": 1,
+      "chromaHeight": 1,
+      "frameBytes": 6
+    },
+    {
+      "width": 1,
+      "height": 1,
+      "subsampling": "422",
+      "bitDepth": 8,
+      "chromaWidth": 1,
+      "chromaHeight": 1,
+      "frameBytes": 3
+    },
+    {
+      "width": 1,
+      "height": 1,
+      "subsampling": "422",
+      "bitDepth": 10,
+      "chromaWidth": 1,
+      "chromaHeight": 1,
+      "frameBytes": 6
+    },
+    {
+      "width": 1,
+      "height": 1,
+      "subsampling": "444",
+      "bitDepth": 8,
+      "chromaWidth": 1,
+      "chromaHeight": 1,
+      "frameBytes": 3
+    },
+    {
+      "width": 1,
+      "height": 1,
+      "subsampling": "444",
+      "bitDepth": 10,
+      "chromaWidth": 1,
+      "chromaHeight": 1,
+      "frameBytes": 6
+    },
+    {
+      "width": 1,
+      "height": 7,
+      "subsampling": "420",
+      "bitDepth": 8,
+      "chromaWidth": 1,
+      "chromaHeight": 4,
+      "frameBytes": 15
+    },
+    {
+      "width": 1,
+      "height": 7,
+      "subsampling": "420",
+      "bitDepth": 10,
+      "chromaWidth": 1,
+      "chromaHeight": 4,
+      "frameBytes": 30
+    },
+    {
+      "width": 1,
+      "height": 7,
+      "subsampling": "422",
+      "bitDepth": 8,
+      "chromaWidth": 1,
+      "chromaHeight": 7,
+      "frameBytes": 21
+    },
+    {
+      "width": 1,
+      "height": 7,
+      "subsampling": "422",
+      "bitDepth": 10,
+      "chromaWidth": 1,
+      "chromaHeight": 7,
+      "frameBytes": 42
+    },
+    {
+      "width": 1,
+      "height": 7,
+      "subsampling": "444",
+      "bitDepth": 8,
+      "chromaWidth": 1,
+      "chromaHeight": 7,
+      "frameBytes": 21
+    },
+    {
+      "width": 1,
+      "height": 7,
+      "subsampling": "444",
+      "bitDepth": 10,
+      "chromaWidth": 1,
+      "chromaHeight": 7,
+      "frameBytes": 42
+    },
+    {
+      "width": 7,
+      "height": 1,
+      "subsampling": "420",
+      "bitDepth": 8,
+      "chromaWidth": 4,
+      "chromaHeight": 1,
+      "frameBytes": 15
+    },
+    {
+      "width": 7,
+      "height": 1,
+      "subsampling": "420",
+      "bitDepth": 10,
+      "chromaWidth": 4,
+      "chromaHeight": 1,
+      "frameBytes": 30
+    },
+    {
+      "width": 7,
+      "height": 1,
+      "subsampling": "422",
+      "bitDepth": 8,
+      "chromaWidth": 4,
+      "chromaHeight": 1,
+      "frameBytes": 15
+    },
+    {
+      "width": 7,
+      "height": 1,
+      "subsampling": "422",
+      "bitDepth": 10,
+      "chromaWidth": 4,
+      "chromaHeight": 1,
+      "frameBytes": 30
+    },
+    {
+      "width": 7,
+      "height": 1,
+      "subsampling": "444",
+      "bitDepth": 8,
+      "chromaWidth": 7,
+      "chromaHeight": 1,
+      "frameBytes": 21
+    },
+    {
+      "width": 7,
+      "height": 1,
+      "subsampling": "444",
+      "bitDepth": 10,
+      "chromaWidth": 7,
+      "chromaHeight": 1,
+      "frameBytes": 42
+    },
+    {
+      "width": 2,
+      "height": 2,
+      "subsampling": "420",
+      "bitDepth": 8,
+      "chromaWidth": 1,
+      "chromaHeight": 1,
+      "frameBytes": 6
+    },
+    {
+      "width": 2,
+      "height": 2,
+      "subsampling": "420",
+      "bitDepth": 10,
+      "chromaWidth": 1,
+      "chromaHeight": 1,
+      "frameBytes": 12
+    },
+    {
+      "width": 2,
+      "height": 2,
+      "subsampling": "422",
+      "bitDepth": 8,
+      "chromaWidth": 1,
+      "chromaHeight": 2,
+      "frameBytes": 8
+    },
+    {
+      "width": 2,
+      "height": 2,
+      "subsampling": "422",
+      "bitDepth": 10,
+      "chromaWidth": 1,
+      "chromaHeight": 2,
+      "frameBytes": 16
+    },
+    {
+      "width": 2,
+      "height": 2,
+      "subsampling": "444",
+      "bitDepth": 8,
+      "chromaWidth": 2,
+      "chromaHeight": 2,
+      "frameBytes": 12
+    },
+    {
+      "width": 2,
+      "height": 2,
+      "subsampling": "444",
+      "bitDepth": 10,
+      "chromaWidth": 2,
+      "chromaHeight": 2,
+      "frameBytes": 24
+    },
+    {
+      "width": 3,
+      "height": 3,
+      "subsampling": "420",
+      "bitDepth": 8,
+      "chromaWidth": 2,
+      "chromaHeight": 2,
+      "frameBytes": 17
+    },
+    {
+      "width": 3,
+      "height": 3,
+      "subsampling": "420",
+      "bitDepth": 10,
+      "chromaWidth": 2,
+      "chromaHeight": 2,
+      "frameBytes": 34
+    },
+    {
+      "width": 3,
+      "height": 3,
+      "subsampling": "422",
+      "bitDepth": 8,
+      "chromaWidth": 2,
+      "chromaHeight": 3,
+      "frameBytes": 21
+    },
+    {
+      "width": 3,
+      "height": 3,
+      "subsampling": "422",
+      "bitDepth": 10,
+      "chromaWidth": 2,
+      "chromaHeight": 3,
+      "frameBytes": 42
+    },
+    {
+      "width": 3,
+      "height": 3,
+      "subsampling": "444",
+      "bitDepth": 8,
+      "chromaWidth": 3,
+      "chromaHeight": 3,
+      "frameBytes": 27
+    },
+    {
+      "width": 3,
+      "height": 3,
+      "subsampling": "444",
+      "bitDepth": 10,
+      "chromaWidth": 3,
+      "chromaHeight": 3,
+      "frameBytes": 54
+    },
+    {
+      "width": 33,
+      "height": 17,
+      "subsampling": "420",
+      "bitDepth": 8,
+      "chromaWidth": 17,
+      "chromaHeight": 9,
+      "frameBytes": 867
+    },
+    {
+      "width": 33,
+      "height": 17,
+      "subsampling": "420",
+      "bitDepth": 10,
+      "chromaWidth": 17,
+      "chromaHeight": 9,
+      "frameBytes": 1734
+    },
+    {
+      "width": 33,
+      "height": 17,
+      "subsampling": "422",
+      "bitDepth": 8,
+      "chromaWidth": 17,
+      "chromaHeight": 17,
+      "frameBytes": 1139
+    },
+    {
+      "width": 33,
+      "height": 17,
+      "subsampling": "422",
+      "bitDepth": 10,
+      "chromaWidth": 17,
+      "chromaHeight": 17,
+      "frameBytes": 2278
+    },
+    {
+      "width": 33,
+      "height": 17,
+      "subsampling": "444",
+      "bitDepth": 8,
+      "chromaWidth": 33,
+      "chromaHeight": 17,
+      "frameBytes": 1683
+    },
+    {
+      "width": 33,
+      "height": 17,
+      "subsampling": "444",
+      "bitDepth": 10,
+      "chromaWidth": 33,
+      "chromaHeight": 17,
+      "frameBytes": 3366
+    },
+    {
+      "width": 34,
+      "height": 18,
+      "subsampling": "420",
+      "bitDepth": 8,
+      "chromaWidth": 17,
+      "chromaHeight": 9,
+      "frameBytes": 918
+    },
+    {
+      "width": 34,
+      "height": 18,
+      "subsampling": "420",
+      "bitDepth": 10,
+      "chromaWidth": 17,
+      "chromaHeight": 9,
+      "frameBytes": 1836
+    },
+    {
+      "width": 34,
+      "height": 18,
+      "subsampling": "422",
+      "bitDepth": 8,
+      "chromaWidth": 17,
+      "chromaHeight": 18,
+      "frameBytes": 1224
+    },
+    {
+      "width": 34,
+      "height": 18,
+      "subsampling": "422",
+      "bitDepth": 10,
+      "chromaWidth": 17,
+      "chromaHeight": 18,
+      "frameBytes": 2448
+    },
+    {
+      "width": 34,
+      "height": 18,
+      "subsampling": "444",
+      "bitDepth": 8,
+      "chromaWidth": 34,
+      "chromaHeight": 18,
+      "frameBytes": 1836
+    },
+    {
+      "width": 34,
+      "height": 18,
+      "subsampling": "444",
+      "bitDepth": 10,
+      "chromaWidth": 34,
+      "chromaHeight": 18,
+      "frameBytes": 3672
+    },
+    {
+      "width": 352,
+      "height": 288,
+      "subsampling": "420",
+      "bitDepth": 8,
+      "chromaWidth": 176,
+      "chromaHeight": 144,
+      "frameBytes": 152064
+    },
+    {
+      "width": 352,
+      "height": 288,
+      "subsampling": "420",
+      "bitDepth": 10,
+      "chromaWidth": 176,
+      "chromaHeight": 144,
+      "frameBytes": 304128
+    },
+    {
+      "width": 352,
+      "height": 288,
+      "subsampling": "422",
+      "bitDepth": 8,
+      "chromaWidth": 176,
+      "chromaHeight": 288,
+      "frameBytes": 202752
+    },
+    {
+      "width": 352,
+      "height": 288,
+      "subsampling": "422",
+      "bitDepth": 10,
+      "chromaWidth": 176,
+      "chromaHeight": 288,
+      "frameBytes": 405504
+    },
+    {
+      "width": 352,
+      "height": 288,
+      "subsampling": "444",
+      "bitDepth": 8,
+      "chromaWidth": 352,
+      "chromaHeight": 288,
+      "frameBytes": 304128
+    },
+    {
+      "width": 352,
+      "height": 288,
+      "subsampling": "444",
+      "bitDepth": 10,
+      "chromaWidth": 352,
+      "chromaHeight": 288,
+      "frameBytes": 608256
+    },
+    {
+      "width": 353,
+      "height": 289,
+      "subsampling": "420",
+      "bitDepth": 8,
+      "chromaWidth": 177,
+      "chromaHeight": 145,
+      "frameBytes": 153347
+    },
+    {
+      "width": 353,
+      "height": 289,
+      "subsampling": "420",
+      "bitDepth": 10,
+      "chromaWidth": 177,
+      "chromaHeight": 145,
+      "frameBytes": 306694
+    },
+    {
+      "width": 353,
+      "height": 289,
+      "subsampling": "422",
+      "bitDepth": 8,
+      "chromaWidth": 177,
+      "chromaHeight": 289,
+      "frameBytes": 204323
+    },
+    {
+      "width": 353,
+      "height": 289,
+      "subsampling": "422",
+      "bitDepth": 10,
+      "chromaWidth": 177,
+      "chromaHeight": 289,
+      "frameBytes": 408646
+    },
+    {
+      "width": 353,
+      "height": 289,
+      "subsampling": "444",
+      "bitDepth": 8,
+      "chromaWidth": 353,
+      "chromaHeight": 289,
+      "frameBytes": 306051
+    },
+    {
+      "width": 353,
+      "height": 289,
+      "subsampling": "444",
+      "bitDepth": 10,
+      "chromaWidth": 353,
+      "chromaHeight": 289,
+      "frameBytes": 612102
+    }
+  ]
+}
