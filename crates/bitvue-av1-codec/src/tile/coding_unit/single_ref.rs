@@ -38,8 +38,13 @@ pub(super) fn read_single_ref_mode_info(
 
     let ctx =
         tile_ctx.inter_mode_context(x4, y4, width_4x4, height_4x4, rav1d_ref0, use_ref_frame_mvs);
-    let mode_symbol = decoder.read_inter_mode(ctx)?;
-    cu.mode = inter_mode_from_symbol(mode_symbol)?;
+    // A `SEG_LVL_SKIP`/`SEG_LVL_GLOBALMV` segment's block is GLOBALMV with no `inter_mode` read
+    // (spec 5.11.23 `inter_block_mode_info`).
+    cu.mode = if frame.segmentation.forces_global_mv(cu.segment_id) {
+        PredictionMode::GlobalMv
+    } else {
+        inter_mode_from_symbol(decoder.read_inter_mode(ctx)?)?
+    };
 
     if cu.mode == PredictionMode::NewMv {
         read_new_mv(decoder, tile_ctx, rect, mi, frame, rav1d_ref0, cu)?;
@@ -200,5 +205,86 @@ fn inter_mode_from_symbol(symbol: u8) -> Result<PredictionMode> {
             "Invalid INTER mode symbol: {}",
             symbol
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame_header_full::{SegmentationInfo, SEG_LVL_GLOBALMV, SEG_LVL_SKIP};
+    use crate::tile::coding_unit::types::RefFrame;
+
+    fn noise(seed: u64) -> Vec<u8> {
+        let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        (0..96)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x >> 24) as u8
+            })
+            .collect()
+    }
+
+    const RECT: BlockRect = BlockRect {
+        x: 16,
+        y: 32,
+        width: 16,
+        height: 16,
+    };
+    const MI: MiRect = MiRect {
+        x4: 4,
+        y4: 8,
+        width: 4,
+        height: 4,
+    };
+
+    /// `(mode, bits after the read)` for a LAST-referenced block in `segment_id`, segment 3
+    /// having `feature` active.
+    fn read(seed: u64, feature: Option<usize>, segment_id: u8) -> (PredictionMode, u32) {
+        let mut frame = FrameCodingParams::for_tests();
+        let mut seg = SegmentationInfo {
+            enabled: true,
+            update_map: true,
+            seg_id_pre_skip: true,
+            last_active_seg_id: 3,
+            ..SegmentationInfo::default()
+        };
+        if let Some(feature) = feature {
+            seg.feature_enabled[3][feature] = true;
+        }
+        frame.segmentation = seg;
+        let data = noise(seed);
+        let mut d = SymbolDecoder::new(&data).unwrap();
+        let mut ctx = TileContext::new(32, 32);
+        let mut cu = CodingUnit::new(RECT.x, RECT.y, RECT.width, RECT.height);
+        cu.ref_frames = [RefFrame::Last, RefFrame::Intra];
+        cu.segment_id = segment_id;
+        read_single_ref_mode_info(&mut d, &mut ctx, RECT, MI, &frame, &mut cu).unwrap();
+        (cu.mode, d.read_bools_n(24).unwrap())
+    }
+
+    #[test]
+    fn a_skip_or_globalmv_segment_block_is_globalmv_without_reading_inter_mode() {
+        let mut read_modes = std::collections::BTreeSet::new();
+        for seed in 1..=32 {
+            let untouched = SymbolDecoder::new(&noise(seed))
+                .unwrap()
+                .read_bools_n(24)
+                .unwrap();
+            for feature in [SEG_LVL_SKIP, SEG_LVL_GLOBALMV] {
+                assert_eq!(
+                    read(seed, Some(feature), 3),
+                    (PredictionMode::GlobalMv, untouched),
+                    "seed {seed} feature {feature}"
+                );
+            }
+            // The same block outside that segment, or with no such feature, reads its mode.
+            let (mode, after) = read(seed, Some(SEG_LVL_SKIP), 2);
+            assert_ne!(after, untouched, "seed {seed}");
+            assert_eq!(read(seed, None, 3), (mode, after), "seed {seed}");
+            read_modes.insert(format!("{mode:?}"));
+        }
+        assert!(read_modes.len() >= 3, "{read_modes:?}");
     }
 }

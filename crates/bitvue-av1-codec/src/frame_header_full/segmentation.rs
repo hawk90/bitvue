@@ -90,6 +90,21 @@ impl SegmentationInfo {
                 .is_some_and(|f| f[feature])
     }
 
+    /// Whether the segment's blocks read no `skip_mode` (spec 5.11.10 `read_skip_mode`: any of
+    /// `SEG_LVL_SKIP`, `SEG_LVL_REF_FRAME`, `SEG_LVL_GLOBALMV` active gives `skip_mode = 0`).
+    pub fn disables_skip_mode(&self, segment_id: u8) -> bool {
+        [SEG_LVL_SKIP, SEG_LVL_REF_FRAME, SEG_LVL_GLOBALMV]
+            .into_iter()
+            .any(|feature| self.seg_feature_active(segment_id, feature))
+    }
+
+    /// Whether the segment's single-reference inter blocks are `GLOBALMV` with no `inter_mode`
+    /// read (spec 5.11.23 `inter_block_mode_info`: `SEG_LVL_SKIP` or `SEG_LVL_GLOBALMV` active).
+    pub fn forces_global_mv(&self, segment_id: u8) -> bool {
+        self.seg_feature_active(segment_id, SEG_LVL_SKIP)
+            || self.seg_feature_active(segment_id, SEG_LVL_GLOBALMV)
+    }
+
     /// `FeatureData[segment_id][feature]` -- `0` if segmentation is off or the feature isn't
     /// active for this segment (real spec never reads a value in that case either).
     pub fn seg_feature_data(&self, segment_id: u8, feature: usize) -> i16 {

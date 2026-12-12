@@ -126,7 +126,14 @@ pub fn parse_coding_unit(
     }
 
     // skip_mode then skip (spec 5.11.5) -- see `skip`.
-    cu.skip_mode = skip::read_skip_mode(decoder, tile_ctx, mi, !is_key_frame && skip_mode_present)?;
+    cu.skip_mode = skip::read_skip_mode(
+        decoder,
+        tile_ctx,
+        mi,
+        !is_key_frame && skip_mode_present,
+        segmentation,
+        cu.segment_id,
+    )?;
     cu.skip = skip::read_skip(
         decoder,
         tile_ctx,

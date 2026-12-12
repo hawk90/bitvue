@@ -68,6 +68,7 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `av1_aomenc_decoder_model.ivf` | aomenc, 128x128, 3 frames of `testsrc2`, CBR, `--timing-info=model`: the sequence header signals a decoder model (`decoder_model_info`, `decoder_model_present_for_this_op`), so every frame header carries `temporal_point_info()` and `buffer_removal_time` (spec 5.9.2). dav1d decodes 3/3; every frame is `Verified` (`tests/tool_fixtures.rs`, #538) | commands below |
 | `av1_aomenc_delta_lf.ivf` | aomenc, 192x128, 6 frames of `testsrc2`, `--deltaq-mode=1 --delta-lf-mode=1`: the key frame signals `delta_lf_present` (`delta_lf_res = 1`, not multi) and is `Verified`; 67 of its 93 blocks carry a non-zero `DeltaLF` (`tests/tool_fixtures.rs`, #591) | commands below |
 | `av1_aomenc_deltaq_segmentation.ivf` | aomenc 3.15.3, 192x128, 6 frames (7 frame OBUs, one hidden) of `testsrc2`, `--deltaq-mode=1 --enable-tpl-model=1 --aq-mode=1`: the only clip with `delta_q_present` and `SEG_LVL_ALT_Q` on the same frames (OBUs 0-2; every key-frame block's qindex is `CurrentQIndex` plus its segment's ALT_Q, 15 to 117), segmentation without delta-Q on OBUs 3-6, `segmentation_update_map = 0` on OBUs 4-6. Per-block qindex and segment id compared with dav1d on every OBU (#998, #1007; `qp_extractor` oracle test): OBUs 4-6 take their ids from the previous frame's segment map | commands below |
+| `av1_libaom_activemap_cyclic_refresh.ivf` | libaom 3.15.3 through `scripts/av1_activemap_enc.c`, 192x128, 14 frames of `testsrc2`, real-time mode, CBR 60 kbit/s, `AV1E_SET_AQ_MODE` 3 (cyclic refresh) and an active map whose inactive 48x64 window at (0, 32) is coded in segment 7 with `SEG_LVL_SKIP`: the only clip with a skip segment (`SegIdPreSkip`, 41 segment-7 blocks) and with `segmentation_temporal_update = 1` (frame 12, predicted ids taken from the previous frame's map). Per-block qindex and segment id compared with dav1d on every frame (#1011, #1007; `qp_extractor` oracle test) | commands below |
 | `av1_aomenc_decoder_model_underflow.ivf` | `av1_aomenc_decoder_model.ivf` with `decoder_buffer_delay` and `encoder_buffer_delay` cut from 45000 to 600 (6.7 ms) in the sequence header: the key frame (14 240 bits, 9.5 ms at the level's 1.5 Mbit/s) is not complete at its removal time, so the decoder model reports a smoothing buffer underflow at frame 0 (spec E.6.4, #587). Same slice data, dav1d decodes 3/3 | commands below |
 | `av1_aomenc_timing_constant.ivf` | aomenc, 128x128, 12 frames of `testsrc2`, CBR, `--timing-info=constant`: `timing_info` with an equal picture interval and no `decoder_model_info`, the stream the decoder model's resource availability mode runs on (spec E.3.1, #587) | commands below |
 | `hevc_x265_cra_rasl_64x32.hevc` | x265 4.3, 64x32, 9 frames of `testsrc2`, `--open-gop --keyint 6`: a CRA (POC 6) mid-stream followed by RASL pictures POC 5 and 4; POC runs on through the CRA (#856; CLI `decode/extract.rs`) | commands below |
@@ -295,6 +296,16 @@ python3 scripts/patch_av1_segment_lossless.py aq.ivf av1_aomenc_lossless_segq_mi
 ffmpeg -y -f lavfi -i "testsrc2=size=192x128:rate=10:duration=1.2" -pix_fmt yuv420p -f yuv4mpegpipe s192.y4m
 aomenc s192.y4m --ivf -o av1_aomenc_deltaq_segmentation.ivf --limit=6 --cpu-used=6 --threads=1 --end-usage=q \
   --cq-level=30 --deltaq-mode=1 --enable-tpl-model=1 --aq-mode=1
+```
+
+`av1_libaom_activemap_cyclic_refresh.ivf` (FFmpeg 9.1, libaom 3.15.3; #1011, #1007; aomenc has no option for an
+active map). SHA-256 `dd8fd25e5f73698f02914d0b0564c153637605ec69250f031bf4a5276452506e`, source `s14.y4m`
+`c3c051c8622aedf7a9f2109a57194a113d67c039bfd2b0f547231f9bd2625caa`:
+
+```bash
+ffmpeg -y -f lavfi -i "testsrc2=size=192x128:rate=30" -frames:v 14 -pix_fmt yuv420p s14.y4m
+cc -O2 -o av1_activemap_enc ../scripts/av1_activemap_enc.c $(pkg-config --cflags --libs aom)
+./av1_activemap_enc s14.y4m av1_libaom_activemap_cyclic_refresh.ivf 14 60 10   # frames, kbit/s, cpu-used
 ```
 
 `av1_aomenc_intrabc_glyphs.ivf` (the sources above never made an encoder pick intra block copy; a text-like page of repeated glyphs does):

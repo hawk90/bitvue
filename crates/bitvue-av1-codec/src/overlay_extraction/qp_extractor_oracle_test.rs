@@ -348,3 +348,86 @@ fn block_segment_ids_match_dav1d_on_every_segmentation_clip() {
         (77, 0xe3bb_c148_03d8_4f96) // 0..=7
     );
 }
+
+/// libaom real-time mode with an active map and cyclic refresh (`scripts/av1_activemap_enc.c`):
+/// the inactive window is segment 7 with `SEG_LVL_SKIP` (so `SegIdPreSkip`), cyclic refresh
+/// puts blocks in segments 1 and 2 with ALT_Q, and frame 12 has `segmentation_temporal_update`.
+/// Before #1011 the parser read `inter_mode` for the first segment-7 block of frame 1 and lost
+/// its place (65 blocks against dav1d's 63); before #1007 frame 12's temporally predicted
+/// blocks took segment 0 and the parser lost its place there too.
+#[test]
+fn skip_segment_and_temporal_update_clip_matches_dav1d_block_by_block() {
+    let frames = decode_clip_frames(include_bytes!(
+        "../../../../test_data/av1_libaom_activemap_cyclic_refresh.ivf"
+    ));
+    const QINDEX: [(usize, u64); 14] = [
+        (177, 0xbe29_e512_a593_8f96), // 76..=76
+        (63, 0x8e61_9484_918a_6081),  // 111..=190
+        (57, 0x2792_17bb_532f_e295),  // 134..=210
+        (42, 0xd294_defc_683b_d234),  // 156..=230
+        (24, 0xa0fe_8e5f_138b_7d21),  // 160..=234
+        (30, 0x33b4_4fdf_4751_fdb8),  // 162..=236
+        (48, 0x974e_6513_e9b1_b1b1),  // 158..=232
+        (45, 0x6520_594e_122d_b17f),  // 172..=245
+        (45, 0x0c2e_c1d3_681e_ad21),  // 169..=242
+        (51, 0x5a3d_41d9_7a0c_2800),  // 177..=249
+        (48, 0x066d_48f9_8bd8_bc76),  // 174..=246
+        (51, 0x9155_4daf_dc19_1968),  // 175..=246
+        (33, 0xe782_7a13_5d58_93f9),  // 176..=247
+        (60, 0x0b45_f881_42be_b719),  // 189..=246
+    ];
+    const SEGMENT: [(usize, u64); 14] = [
+        (177, 0x40e7_7049_67a7_d17f), // 0..=0
+        (63, 0xd9e3_feb2_5c38_2765),  // 0..=7
+        (57, 0x4f97_b786_6397_d3fa),  // 0..=7
+        (42, 0x9a68_bcd2_3fac_0d39),  // 0..=7
+        (24, 0x4e94_7bbc_7f59_a848),  // 0..=7
+        (30, 0xa02d_e761_ea82_a778),  // 0..=7
+        (48, 0xf3f9_68d5_8a01_1f36),  // 0..=7
+        (45, 0x3838_fc87_fb18_cd7b),  // 0..=2
+        (45, 0xf7bc_1f42_1678_fb40),  // 0..=7
+        (51, 0x102a_ad4a_0328_d7cb),  // 0..=7
+        (48, 0x6a37_c67f_3a83_3d9d),  // 0..=7
+        (51, 0xa904_317b_c284_3b58),  // 0..=7
+        (33, 0x06e0_e4ba_678f_0fc0),  // 0..=7
+        (60, 0x7001_12c0_46c6_9104),  // 0..=7
+    ];
+    assert_eq!(frames.len(), 14);
+    for (index, frame) in frames.iter().enumerate() {
+        assert_eq!(frame_digest(frame, None), QINDEX[index], "frame {index}");
+        assert_eq!(segment_digest(frame, None), SEGMENT[index], "frame {index}");
+        let seg = &frame.segmentation;
+        assert_eq!(seg.enabled, index > 0, "frame {index}");
+        assert_eq!(seg.temporal_update, index == 12, "frame {index}");
+        if seg.enabled {
+            assert!(seg.seg_id_pre_skip && seg.forces_global_mv(7) && seg.disables_skip_mode(7));
+        }
+    }
+    // dav1d's segment-7 blocks: 41, one on frame 1 at (0, 64). Every one is skipped, and every
+    // inter one is GLOBALMV with no mode read.
+    let skip_segment: Vec<(usize, &CodingUnit)> = frames
+        .iter()
+        .enumerate()
+        .flat_map(|(i, f)| units(f).iter().map(move |cu| (i, cu)))
+        .filter(|(_, cu)| cu.segment_id == 7)
+        .collect();
+    assert_eq!(skip_segment.len(), 41);
+    assert_eq!(
+        skip_segment
+            .iter()
+            .filter(|(i, _)| *i == 1)
+            .map(|(_, cu)| (cu.x, cu.y))
+            .collect::<Vec<_>>(),
+        vec![(0, 64)]
+    );
+    assert!(skip_segment.iter().all(|(_, cu)| cu.skip && !cu.skip_mode));
+    let inter = skip_segment
+        .iter()
+        .filter(|(_, cu)| cu.ref_frames[0] != crate::tile::RefFrame::Intra)
+        .count();
+    assert!(inter > 0);
+    assert!(skip_segment
+        .iter()
+        .filter(|(_, cu)| cu.ref_frames[0] != crate::tile::RefFrame::Intra)
+        .all(|(_, cu)| cu.mode == crate::tile::PredictionMode::GlobalMv));
+}
