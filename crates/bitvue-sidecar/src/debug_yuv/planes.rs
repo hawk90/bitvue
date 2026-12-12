@@ -370,6 +370,45 @@ mod tests {
         assert_eq!(frame_byte_size(4, 4, YuvFormat::I420, 10), Some(48));
     }
 
+    /// #845: the frontend's raw-YUV plane sizes (`frontend/utils/yuv/planeDims.ts`) are checked
+    /// against this same table by `frontend/tests/utils/yuv/planeDims.test.ts`; here it is checked
+    /// against `ChromaFormat::plane_dims` and `frame_byte_size`, so all three agree.
+    #[test]
+    fn chroma_plane_dims_table_matches_the_frontend() {
+        use bitvue_decode::decoder::ChromaFormat;
+        let table: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../frontend/test/fixtures/chromaPlaneDims.json"
+        ))
+        .unwrap();
+        let cases = table["cases"].as_array().unwrap();
+        assert_eq!(cases.len(), 54);
+        let mut odd = 0;
+        for c in cases {
+            let n = |k: &str| c[k].as_u64().unwrap_or_else(|| panic!("{k} in {c}"));
+            let (w, h, bd) = (n("width"), n("height"), n("bitDepth"));
+            let (chroma, format) = match c["subsampling"].as_str().unwrap() {
+                "420" => (ChromaFormat::Yuv420, YuvFormat::I420),
+                "422" => (ChromaFormat::Yuv422, YuvFormat::I422),
+                "444" => (ChromaFormat::Yuv444, YuvFormat::I444),
+                s => panic!("subsampling {s}"),
+            };
+            assert_eq!(
+                chroma.plane_dims(w as usize, h as usize),
+                (n("chromaWidth") as usize, n("chromaHeight") as usize),
+                "{c}"
+            );
+            assert_eq!(
+                frame_byte_size(w as u32, h as u32, format, bd as u8),
+                Some(n("frameBytes") as usize),
+                "{c}"
+            );
+            if w % 2 == 1 || h % 2 == 1 {
+                odd += 1;
+            }
+        }
+        assert!(odd >= 30, "the table must keep its odd sizes, got {odd}");
+    }
+
     /// The size in exact (u128) arithmetic, with the chroma ratios written out here rather than
     /// taken from the code under test.
     fn true_frame_size(width: u32, height: u32, format: YuvFormat, bitdepth: u8) -> u128 {

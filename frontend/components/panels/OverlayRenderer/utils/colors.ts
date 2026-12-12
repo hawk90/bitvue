@@ -19,28 +19,28 @@ export const QP_COLOR_STOPS: ColorStop[] = [
 ];
 
 /**
- * Prediction mode color palette
- * Based on AV1 prediction modes from bitvue_av1::tile::coding_unit::PredictionMode
+ * Prediction mode color palette, keyed by the sidecar's wire code (`prediction_mode_to_wire`,
+ * frame_analysis.rs). Names for the same codes: `AV1_PREDICTION_MODE_NAMES`.
  *
- * INTRA modes (0-13): Blue/Purple tones
- * INTER modes (14+): Green/Yellow tones
+ * INTRA modes (0-13, AV1 spec `y_mode`/`uv_mode` numbers): Blue/Purple tones
+ * INTER modes (64+): Green/Yellow tones
  */
 export const PREDICTION_MODE_COLORS: Record<number, string> = {
   // INTRA modes
-  0: "#4a90d9", // DcPred - DC prediction
-  1: "#5a9fe8", // VPred - Vertical prediction
-  2: "#6aaff7", // HPred - Horizontal prediction
-  3: "#7abfd0", // D45Pred - Diagonal 45°
-  4: "#8acff9", // D135Pred - Diagonal 135°
-  5: "#9adf08", // D113Pred - Diagonal 113°
-  6: "#aaef17", // D157Pred - Diagonal 157°
-  7: "#baff26", // D203Pred - Diagonal 203°
-  8: "#caff35", // SmoothPred - Smooth prediction
-  9: "#daff44", // SmoothV - Vertical smooth
-  10: "#eaff53", // SmoothH - Horizontal smooth
-  11: "#faff62", // PaethPred - Paeth predictor
-  12: "#0a9f71", // PredCFL - Chroma from Luma
-  13: "#1aaf80", // Other INTRA modes
+  0: "#4a90d9", // DC_PRED
+  1: "#5a9fe8", // V_PRED
+  2: "#6aaff7", // H_PRED
+  3: "#7abfd0", // D45_PRED
+  4: "#8acff9", // D135_PRED
+  5: "#9adf08", // D113_PRED
+  6: "#aaef17", // D157_PRED
+  7: "#baff26", // D203_PRED
+  8: "#caff35", // D67_PRED
+  9: "#daff44", // SMOOTH_PRED
+  10: "#eaff53", // SMOOTH_V_PRED
+  11: "#faff62", // SMOOTH_H_PRED
+  12: "#0a9f71", // PAETH_PRED
+  13: "#1aaf80", // UV_CFL_PRED (chroma only; the sidecar sends luma modes)
 
   // INTER modes
   64: "#2da44e", // NewMv - New motion vector
@@ -49,6 +49,35 @@ export const PREDICTION_MODE_COLORS: Record<number, string> = {
   67: "#5dd47b", // unused (AV1 has no ZeroMV)
   68: "#6de48a", // GlobalMv - Global motion
   69: "#7df499", // Compound modes
+};
+
+/**
+ * Display name per wire code. Intra codes are the AV1 spec's `intra_frame_y_mode`/`uv_mode`
+ * numbers (6.10.22) with `_PRED` dropped; inter codes come from the sidecar's
+ * `prediction_mode_to_wire` (frame_analysis.rs). AV1 has no "ZeroMV" mode, so 67 is unused; all 8
+ * compound modes share 69. The sidecar test
+ * `prediction_mode_names_match_the_rust_enum` checks this table against `PredictionMode`.
+ */
+export const AV1_PREDICTION_MODE_NAMES: Record<number, string> = {
+  0: "DC",
+  1: "V",
+  2: "H",
+  3: "D45",
+  4: "D135",
+  5: "D113",
+  6: "D157",
+  7: "D203",
+  8: "D67",
+  9: "SMOOTH",
+  10: "SMOOTH_V",
+  11: "SMOOTH_H",
+  12: "PAETH",
+  13: "UV_CFL",
+  64: "NEWMV",
+  65: "NEARESTMV",
+  66: "NEARMV",
+  68: "GLOBALMV",
+  69: "Compound",
 };
 
 /**
@@ -82,38 +111,13 @@ export function getFrameTypeColor(frameType: string): string {
 }
 
 /**
- * Get prediction mode name for display
+ * Get prediction mode name for display. A code outside `AV1_PREDICTION_MODE_NAMES` gets
+ * `Mode<n>`, never a neighbouring mode's name.
  */
 export function getPredictionModeName(mode: number): string {
-  // INTRA modes
-  if (mode <= 13) {
-    const intraNames = [
-      "DC",
-      "V",
-      "H",
-      "D45",
-      "D135",
-      "D113",
-      "D157",
-      "D203",
-      "Smooth",
-      "SmoothV",
-      "SmoothH",
-      "Paeth",
-      "CFL",
-      "Intra",
-    ];
-    return intraNames[mode] || `Intra${mode}`;
-  }
-  // INTER modes
-  // Wire codes come from the sidecar's `prediction_mode_to_wire` (frame_analysis.rs). AV1 has no
-  // "ZeroMV" mode, so 67 is unused; all 8 compound modes share 69.
-  if (mode === 64) return "NEWMV";
-  if (mode === 65) return "NEARESTMV";
-  if (mode === 66) return "NEARMV";
-  if (mode === 68) return "GLOBALMV";
-  if (mode === 69) return "Compound";
-  return `Inter${mode}`;
+  return Object.prototype.hasOwnProperty.call(AV1_PREDICTION_MODE_NAMES, mode)
+    ? AV1_PREDICTION_MODE_NAMES[mode]
+    : `Mode${mode}`;
 }
 
 /**

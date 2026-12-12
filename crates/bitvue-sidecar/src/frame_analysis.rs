@@ -1053,6 +1053,80 @@ globalmotion/2/bit_grid d5915201b123675a 1265";
             .collect()
     }
 
+    /// `key: "value"` entries of `export const {name}: Record<number, string> = { ... };`.
+    fn ts_record(source: &str, name: &str) -> Vec<(u64, String)> {
+        let start = source
+            .find(&format!("export const {name}: Record<number, string> = {{"))
+            .unwrap_or_else(|| panic!("{name} not found"));
+        let body = &source[start..];
+        let body = &body[body.find('{').unwrap() + 1..body.find("};").unwrap()];
+        body.lines()
+            .map(|line| line.split("//").next().unwrap().trim())
+            .filter_map(|line| line.trim_end_matches(',').split_once(':'))
+            .map(|(k, v)| {
+                (
+                    k.trim().parse().unwrap(),
+                    v.trim().trim_matches('"').to_string(),
+                )
+            })
+            .collect()
+    }
+
+    /// The AV1 spec name of an intra `PredictionMode` without `_PRED`, built from its Rust name:
+    /// `SmoothVPred` -> `SMOOTH_V`, `D67Pred` -> `D67`, `DcPred` -> `DC`.
+    fn spec_intra_name(mode: PredictionMode) -> String {
+        let debug = format!("{mode:?}");
+        let stem = debug.strip_suffix("Pred").unwrap();
+        let mut out = String::new();
+        for (i, c) in stem.chars().enumerate() {
+            if i > 0 && c.is_ascii_uppercase() {
+                out.push('_');
+            }
+            out.push(c.to_ascii_uppercase());
+        }
+        out
+    }
+
+    /// `AV1_PREDICTION_MODE_NAMES` (colors.ts) names each wire code after the `PredictionMode`
+    /// that produces it, with exactly the codes the sidecar can send plus 13 (UV_CFL_PRED, the
+    /// spec's chroma-only mode). Regression for #763: the frontend table had no D67, so every
+    /// intra name from 8 on was one mode off.
+    #[test]
+    fn prediction_mode_names_match_the_rust_enum() {
+        let names = ts_record(COLORS_TS, "AV1_PREDICTION_MODE_NAMES");
+        let name_of = |code: u8| {
+            names
+                .iter()
+                .find(|(k, _)| *k == u64::from(code))
+                .map(|(_, v)| v.as_str())
+                .unwrap_or_else(|| panic!("no name for wire code {code}"))
+        };
+        for mode in ALL_PREDICTION_MODES {
+            let code = prediction_mode_to_wire(mode);
+            let expected = if code <= 12 {
+                spec_intra_name(mode)
+            } else if mode.is_compound() {
+                "Compound".to_string()
+            } else {
+                format!("{mode:?}").to_ascii_uppercase()
+            };
+            assert_eq!(name_of(code), expected, "{mode:?} (wire {code})");
+        }
+        assert_eq!(name_of(13), "UV_CFL");
+        let mut expected_codes: Vec<u64> = wire_values().into_iter().map(u64::from).collect();
+        expected_codes.push(13);
+        expected_codes.sort_unstable();
+        let mut codes: Vec<u64> = names.iter().map(|(k, _)| *k).collect();
+        codes.sort_unstable();
+        assert_eq!(codes, expected_codes);
+        // Spot checks independent of `spec_intra_name`.
+        assert_eq!(name_of(7), "D203");
+        assert_eq!(name_of(8), "D67");
+        assert_eq!(name_of(9), "SMOOTH");
+        assert_eq!(name_of(10), "SMOOTH_V");
+        assert_eq!(name_of(12), "PAETH");
+    }
+
     /// `Name = N` members of `export enum {name} { ... }` in a TS file.
     fn ts_enum(source: &str, name: &str) -> Vec<(String, u64)> {
         let start = source

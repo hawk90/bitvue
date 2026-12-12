@@ -6,9 +6,7 @@
  */
 
 import type { YUVFrame, YUVFormat, ChromaSubsampling } from "../../types/yuv";
-
-/** Chroma subsampling divisor for YUV420 (2:1 horizontal and vertical) */
-const CHROMA_420_DIVISOR = 2;
+import { chromaPlaneDims } from "./planeDims";
 
 /**
  * Parse YUV frame from ArrayBuffer
@@ -39,17 +37,18 @@ export function parseYUVFromBuffer(
   let chromaSubsampling: ChromaSubsampling;
 
   const ySize = width * height;
-  const chromaSize =
-    (width / CHROMA_420_DIVISOR) * (height / CHROMA_420_DIVISOR);
+  // Rounded up: an odd width or height still has a chroma sample for its last column/row (#845).
+  const chroma = chromaPlaneDims(width, height, "420");
+  const chromaSize = chroma.width * chroma.height;
 
   if (format === "I420" || format === "YV12") {
     // Planar YUV420
     ({ y, u, v, yStride, uStride, vStride, chromaSubsampling } =
-      parsePlanarYUV420(data, width, ySize, chromaSize, format));
+      parsePlanarYUV420(data, width, ySize, chroma.width, chromaSize, format));
   } else if (format === "NV12") {
     // Semi-planar YUV420 (UV interleaved)
     ({ y, u, v, yStride, uStride, vStride, chromaSubsampling } =
-      parseSemiPlanarYUV420(data, width, ySize, chromaSize));
+      parseSemiPlanarYUV420(data, width, ySize, chroma.width, chromaSize));
   } else if (format === "YUY2" || format === "UYVY") {
     // Packed YUV422
     ({ y, u, v, yStride, uStride, vStride, chromaSubsampling } =
@@ -78,6 +77,7 @@ function parsePlanarYUV420(
   data: Uint8Array,
   width: number,
   ySize: number,
+  chromaWidth: number,
   chromaSize: number,
   format: "I420" | "YV12",
 ): {
@@ -90,8 +90,8 @@ function parsePlanarYUV420(
   chromaSubsampling: ChromaSubsampling;
 } {
   const yStride = width;
-  const uStride = width / CHROMA_420_DIVISOR;
-  const vStride = width / CHROMA_420_DIVISOR;
+  const uStride = chromaWidth;
+  const vStride = chromaWidth;
   const chromaSubsampling: ChromaSubsampling = "420";
 
   const y = data.subarray(0, ySize);
@@ -110,6 +110,7 @@ function parseSemiPlanarYUV420(
   data: Uint8Array,
   width: number,
   ySize: number,
+  chromaWidth: number,
   chromaSize: number,
 ): {
   y: Uint8Array;
@@ -121,8 +122,9 @@ function parseSemiPlanarYUV420(
   chromaSubsampling: ChromaSubsampling;
 } {
   const yStride = width;
-  const uStride = width;
-  const vStride = width;
+  // U and V are de-interleaved below into planes of their own, one chroma row per stride.
+  const uStride = chromaWidth;
+  const vStride = chromaWidth;
   const chromaSubsampling: ChromaSubsampling = "420";
 
   const y = data.subarray(0, ySize);
@@ -190,8 +192,8 @@ function parsePackedYUV422(
  */
 export function createBlackYUVFrame(width: number, height: number): YUVFrame {
   const ySize = width * height;
-  const chromaSize =
-    (width / CHROMA_420_DIVISOR) * (height / CHROMA_420_DIVISOR);
+  const chroma = chromaPlaneDims(width, height, "420");
+  const chromaSize = chroma.width * chroma.height;
 
   return {
     y: new Uint8Array(ySize), // All zeros = black
@@ -200,8 +202,8 @@ export function createBlackYUVFrame(width: number, height: number): YUVFrame {
     width,
     height,
     yStride: width,
-    uStride: width / CHROMA_420_DIVISOR,
-    vStride: width / CHROMA_420_DIVISOR,
+    uStride: chroma.width,
+    vStride: chroma.width,
     chromaSubsampling: "420",
   };
 }

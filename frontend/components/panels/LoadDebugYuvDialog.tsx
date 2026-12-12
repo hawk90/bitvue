@@ -14,6 +14,8 @@
 
 import { memo, useState, useCallback } from "react";
 import type { YuvFormat } from "../../contexts/YuvDiffContext";
+import type { ChromaSubsampling } from "../../types/yuv";
+import { rawYuvFrameBytes } from "../../utils/yuv/planeDims";
 import "./YuvDiffPanel.css";
 
 interface LoadDebugYuvDialogProps {
@@ -34,6 +36,14 @@ const FORMAT_OPTIONS: { value: YuvFormat; label: string }[] = [
   { value: "i422", label: "I422  (4:2:2 planar)" },
   { value: "i444", label: "I444  (4:4:4 planar)" },
 ];
+
+const YUV_FORMAT_SUBSAMPLING: Record<YuvFormat, ChromaSubsampling> = {
+  i420: "420",
+  nv12: "420",
+  nv21: "420",
+  i422: "422",
+  i444: "444",
+};
 
 const BITDEPTH_OPTIONS = [8, 10, 12, 16];
 
@@ -85,18 +95,13 @@ export const LoadDebugYuvDialog = memo(function LoadDebugYuvDialog({
 
   const filename = filePath.split(/[\\/]/).pop() ?? filePath;
 
-  // Estimate frame count from file size (display only)
-  const frameSize = (() => {
-    const bps = bitdepth > 8 ? 2 : 1;
-    const luma = width * height * bps;
-    const chroma =
-      format === "i444"
-        ? luma * 2
-        : format === "i422"
-          ? luma
-          : Math.round(luma * 0.5);
-    return luma + chroma;
-  })();
+  // Per-frame size (display only), chroma rounded up as the sidecar reads the file (#845).
+  const frameSize = rawYuvFrameBytes(
+    width,
+    height,
+    YUV_FORMAT_SUBSAMPLING[format],
+    bitdepth,
+  );
 
   const handleConfirm = useCallback(() => {
     onConfirm({ width, height, format, bitdepth });
