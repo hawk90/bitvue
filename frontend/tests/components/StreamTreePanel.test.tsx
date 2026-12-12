@@ -674,7 +674,7 @@ describe("StreamTreePanel", () => {
       render(<StreamTreePanel {...defaultProps} units={mockUnits} />);
 
       const label = screen.getByText(/SEQUENCE_HEADER/);
-      expect(label).toHaveStyle({ color: "#64c864" });
+      expect(label.style.color).toBe("var(--color-success)");
     });
 
     it("should apply correct color for FRAME", () => {
@@ -692,7 +692,7 @@ describe("StreamTreePanel", () => {
       render(<StreamTreePanel {...defaultProps} units={mockUnits} />);
 
       const label = screen.getByText(/FRAME/);
-      expect(label).toHaveStyle({ color: "#6496ff" });
+      expect(label.style.color).toBe("var(--text-link)");
     });
 
     it("should apply correct color for TILE_GROUP", () => {
@@ -709,7 +709,7 @@ describe("StreamTreePanel", () => {
       render(<StreamTreePanel {...defaultProps} units={mockUnits} />);
 
       const label = screen.getByText(/TILE_GROUP/);
-      expect(label).toHaveStyle({ color: "#c89664" });
+      expect(label.style.color).toBe("var(--color-warning)");
     });
 
     it("should apply correct color for TEMPORAL_DELIMITER", () => {
@@ -726,8 +726,33 @@ describe("StreamTreePanel", () => {
       render(<StreamTreePanel {...defaultProps} units={mockUnits} />);
 
       const label = screen.getByText(/TEMPORAL_DELIMITER/);
-      expect(label).toHaveStyle({ color: "#969696" });
+      expect(label.style.color).toBe("var(--text-tertiary)");
     });
+
+    // Frame rows carry the frame type ("I"/"P"/"B") as unit_type, which is not in the colour
+    // map: they used to get a literal white and vanished on the light theme's white panel (#960).
+    it.each(["I", "P", "B"])(
+      "frame row of type %s uses the theme text token",
+      (frameType) => {
+        render(
+          <StreamTreePanel
+            {...defaultProps}
+            units={[
+              {
+                key: `f-${frameType}`,
+                unit_type: frameType,
+                offset: 32,
+                size: 10,
+                frame_index: 3,
+                children: [],
+              },
+            ]}
+          />,
+        );
+        const label = screen.getByText(/Frame #3/);
+        expect(label.style.color).toBe("var(--text-primary)");
+      },
+    );
 
     it("should apply default color for unknown unit types", () => {
       const mockUnits = [
@@ -743,7 +768,7 @@ describe("StreamTreePanel", () => {
       render(<StreamTreePanel {...defaultProps} units={mockUnits} />);
 
       const label = screen.getByText(/UNKNOWN_TYPE/);
-      expect(label).toHaveStyle({ color: "#ffffff" });
+      expect(label.style.color).toBe("var(--text-primary)");
     });
   });
 

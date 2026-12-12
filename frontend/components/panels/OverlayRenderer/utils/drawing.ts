@@ -271,8 +271,8 @@ export function drawLegend(
   items: LegendItem[],
   width: number,
   height: number,
-): void {
-  if (items.length === 0) return;
+): LegendLayout | null {
+  if (items.length === 0) return null;
   ctx.font = LEGEND_FONT;
   const { box, cells, scale } = layoutLegend(
     (t) => ctx.measureText(t).width,
@@ -303,6 +303,94 @@ export function drawLegend(
       cell.y + 10 * scale,
     );
   }
+  return { box, cells, scale };
+}
+
+type Rect = { x: number; y: number; width: number; height: number };
+
+const BADGE_MARGIN = 10; // gap between the badge and the canvas's top-left corner
+const BADGE_GAP = 2; // minimum gap between the badge and the legend box
+// 6px text: the overlay canvas is the picture's own size, so a smaller font is a few blurred
+// pixels on a tiny picture (checked on 136x72 at 0.27: unreadable) -- omit it instead.
+const BADGE_MIN_SCALE = 0.5;
+
+export interface BadgeLayout {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Size factor for the badge's font and text offsets (1 = full size). */
+  scale: number;
+}
+
+function intersects(a: Rect, b: Rect): boolean {
+  return (
+    a.x < b.x + b.width &&
+    b.x < a.x + a.width &&
+    a.y < b.y + b.height &&
+    b.y < a.y + a.height
+  );
+}
+
+/**
+ * Top-left info badge ("Blocks: N / Modes: N") that never covers the legend (#961). At full size
+ * when it clears the legend box; otherwise shrunk to fit the free strip above the legend or left
+ * of it, whichever allows the larger badge. `null` (badge omitted) when neither leaves room for
+ * at least `BADGE_MIN_SCALE` -- the legend is what reads the colours; the counts are also in the
+ * Stats panel.
+ */
+export function layoutModeStatsBadge(
+  baseW: number,
+  baseH: number,
+  legend: Rect | null,
+  width: number,
+): BadgeLayout | null {
+  const full = {
+    x: BADGE_MARGIN,
+    y: BADGE_MARGIN,
+    width: baseW,
+    height: baseH,
+  };
+  if (!legend || !intersects(full, legend)) return { ...full, scale: 1 };
+  const fitWidth = width / (BADGE_MARGIN + baseW);
+  const above = Math.min(
+    fitWidth,
+    (legend.y - BADGE_GAP) / (BADGE_MARGIN + baseH),
+  );
+  const left = (legend.x - BADGE_GAP) / (BADGE_MARGIN + baseW);
+  const scale = Math.min(1, Math.max(above, left));
+  if (!(scale >= BADGE_MIN_SCALE)) return null;
+  return {
+    x: BADGE_MARGIN * scale,
+    y: BADGE_MARGIN * scale,
+    width: baseW * scale,
+    height: baseH * scale,
+    scale,
+  };
+}
+
+/**
+ * Draw the stats badge (`lines`, 12px monospace, 20px apart, dark box) in the top-left corner,
+ * clear of `legend` (see `layoutModeStatsBadge`).
+ */
+export function drawModeStatsBadge(
+  ctx: CanvasRenderingContext2D,
+  lines: string[],
+  legend: Rect | null,
+  width: number,
+  baseW = 160,
+): void {
+  const baseH = 10 + lines.length * 20;
+  const badge = layoutModeStatsBadge(baseW, baseH, legend, width);
+  if (!badge) return;
+  const s = badge.scale;
+  ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
+  ctx.fillRect(badge.x, badge.y, badge.width, badge.height);
+  ctx.fillStyle = getCssVar("--text-tooltip", "#fff");
+  ctx.font = `${12 * s}px monospace`;
+  lines.forEach((line, i) =>
+    ctx.fillText(line, badge.x + 10 * s, badge.y + (18 + i * 20) * s),
+  );
 }
 
 export interface NoDataNoticeStyle {

@@ -198,11 +198,14 @@ export async function resetOffset(): Promise<{ manual_offset: number }> {
   return requireBridge().resetOffset();
 }
 
+/** Diff heatmap of stream A's frame against stream B's `streamBFrameIdx` (the B frame on screen,
+ *  #714), or against the PTS-aligned B frame when omitted. */
 export async function getDiffFrame(
   streamAFrameIdx: number,
   mode: DiffMode,
+  streamBFrameIdx?: number,
 ): Promise<DiffHeatmapResult> {
-  return requireBridge().getDiffFrame(streamAFrameIdx, mode);
+  return requireBridge().getDiffFrame(streamAFrameIdx, mode, streamBFrameIdx);
 }
 
 /** PARITY_CHECKLIST.md CMP-04 -- scans stream A frame by frame for the first real pixel

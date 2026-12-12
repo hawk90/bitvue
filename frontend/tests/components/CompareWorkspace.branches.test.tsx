@@ -51,8 +51,13 @@ vi.mock("@/components/CompareWorkspace/StreamPlayer", () => ({
   ),
 }));
 vi.mock("@/components/CompareWorkspace/DiffOverlay", () => ({
-  default: (p: { mode: string }) => (
-    <div data-testid="diff-overlay">{p.mode}</div>
+  default: (p: { mode: string; frameA: FrameInfo; frameB: FrameInfo }) => (
+    <div
+      data-testid="diff-overlay"
+      data-pair={`${p.frameA.frame_index},${p.frameB.frame_index}`}
+    >
+      {p.mode}
+    </div>
   ),
 }));
 vi.mock("@/components/CompareWorkspace/SplitView", () => ({
@@ -269,6 +274,32 @@ describe("CompareWorkspace — only one stream has frames", () => {
       target: { value: "signed" },
     });
     expect(screen.getByTestId("diff-overlay").textContent).toBe("signed");
+  });
+});
+
+describe("CompareWorkspace — the diff compares the displayed pair (#714)", () => {
+  const pairShown = () =>
+    screen.getByTestId("diff-overlay").getAttribute("data-pair");
+
+  it("Sync Off, B moved on its own: the overlay gets (A 0, B 5), not the aligned B", async () => {
+    await mount(summary(), 6);
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(pairShown()).toBe("0,0");
+    await act(async () => {
+      fireEvent.click(screen.getByText("goto5-B"));
+    });
+    expect(screen.getByTestId("player-B").textContent).toContain("current=5");
+    expect(pairShown()).toBe("0,5");
+  });
+
+  it("B moved past its last frame (end of stream): no overlay", async () => {
+    await mount(summary(), 3);
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(pairShown()).toBe("0,0");
+    await act(async () => {
+      fireEvent.click(screen.getByText("goto5-B"));
+    });
+    expect(screen.queryByTestId("diff-overlay")).toBeNull();
   });
 });
 

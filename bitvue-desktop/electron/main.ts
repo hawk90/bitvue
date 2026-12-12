@@ -30,6 +30,7 @@ import { fileURLToPath } from "node:url";
 import { SidecarClient } from "../src/sidecarClient.js";
 import { isQuitConfirmed, requestQuit, setMainWindow } from "./quitGuard.js";
 import { installNativeMacMenu } from "./nativeMenu.js";
+import { MENU_EVENTS } from "./menuEvents.js";
 import { registerStreamIpcHandlers } from "./ipc/stream.js";
 import { registerFrameDecodeIpcHandlers } from "./ipc/frameDecode.js";
 import { registerFrameAnalysisIpcHandlers } from "./ipc/frameAnalysis.js";
@@ -799,6 +800,10 @@ async function waitForFrames(win: BrowserWindow): Promise<void> {
  * second dialog too, so the resulting compare workspace is the same fixture opened as both A
  * and B (a real, useful state: exact resolution match, `diff_enabled: true`).
  *
+ * `BITVUE_ELECTRON_SCREENSHOT_THEME=light|dark` (optional): runs after the file (and stream B /
+ * debug YUV) open, before CLICK_TAB -- switches the theme first so every later hook, including
+ * F-key canvas modes, is captured in it (#960).
+ *
  * `BITVUE_ELECTRON_SCREENSHOT_KEY=<key>[,<key>...]` (optional): runs after CLICK_SELECTOR --
  * dispatches a real `keydown` (bubbling, on `window`) for each key, e.g. `"F5"` to switch the
  * player mode or `"F1"` with a `Ctrl` prefix written as `"ctrl+F1"` for an overlay toggle. This
@@ -916,6 +921,23 @@ async function runScreenshotAndExit(
           tick();
         })
       `);
+      await settle(win);
+    }
+    // `BITVUE_ELECTRON_SCREENSHOT_THEME=light|dark` (optional): switches the theme (the same
+    // CustomEvent the View > Theme menu sends) before every click/key hook, so a state reached by a
+    // key (F-key modes, canvas views) is captured in that theme from the start. DISPATCH runs after
+    // KEY, so `DISPATCH=menu-theme-change:light` repainted only what re-renders on a theme change
+    // and canvas modes kept the colours they were drawn with (#960).
+    const theme = process.env.BITVUE_ELECTRON_SCREENSHOT_THEME?.trim();
+    if (theme) {
+      if (theme !== "light" && theme !== "dark") {
+        throw new Error(
+          `BITVUE_ELECTRON_SCREENSHOT_THEME must be light or dark: ${theme}`,
+        );
+      }
+      await win.webContents.executeJavaScript(
+        `window.dispatchEvent(new CustomEvent(${JSON.stringify(MENU_EVENTS.themeChange)}, { detail: ${JSON.stringify(theme)} }));`,
+      );
       await settle(win);
     }
     const clickTabs = process.env.BITVUE_ELECTRON_SCREENSHOT_CLICK_TAB?.split(

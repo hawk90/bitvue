@@ -337,7 +337,9 @@ impl DiffFrameError {
     }
 }
 
-/// Resolves the aligned B frame for `stream_a_frame_idx`, fetches both streams' decoded luma
+/// Resolves the B frame for `stream_a_frame_idx` -- `stream_b_frame_idx` when the caller names one
+/// (the desktop passes the B frame it shows, #714), else the PTS-aligned one -- fetches both
+/// streams' decoded luma
 /// planes from `frames` (the same decode `decode_bridge::get_decoded_frame_yuv` runs, continued
 /// where the stream's cursor left off), and returns a real `DiffHeatmapData` (half-res, per
 /// `diff_heatmap.rs`'s existing spec).
@@ -351,6 +353,7 @@ fn resolve_diff_heatmap(
     frames: &mut FrameSource,
     workspace: &CompareWorkspace,
     stream_a_frame_idx: usize,
+    stream_b_frame_idx: Option<usize>,
     mode: DiffMode,
     cancel_flag: &AtomicBool,
 ) -> Result<DiffHeatmapData, DiffFrameError> {
@@ -362,9 +365,12 @@ fn resolve_diff_heatmap(
                 .to_string(),
         ));
     }
-    let Some((stream_b_frame_idx, _quality)) = workspace.get_aligned_frame(stream_a_frame_idx)
-    else {
-        return Err(DiffFrameError::NoAlignedFrame);
+    let stream_b_frame_idx = match stream_b_frame_idx {
+        Some(index) => index,
+        None => match workspace.get_aligned_frame(stream_a_frame_idx) {
+            Some((index, _quality)) => index,
+            None => return Err(DiffFrameError::NoAlignedFrame),
+        },
     };
 
     let (width, height) = stream_dimensions(core, StreamId::A).map_err(DiffFrameError::Other)?;
@@ -392,6 +398,11 @@ fn resolve_diff_heatmap(
 #[derive(serde::Deserialize)]
 pub struct GetDiffFrameParams {
     stream_a_frame_idx: usize,
+    /// The B frame to diff against. Omitted: the PTS-aligned B frame. The desktop always passes
+    /// the B frame on screen, so with Sync Off or a moved B the map compares the pair the user
+    /// sees, not A against itself (#714).
+    #[serde(default)]
+    stream_b_frame_idx: Option<usize>,
     mode: DiffMode,
 }
 
@@ -417,6 +428,7 @@ pub fn get_diff_frame(
             &mut frames,
             workspace,
             params.stream_a_frame_idx,
+            params.stream_b_frame_idx,
             params.mode,
             cancel_flag,
         )
@@ -476,6 +488,7 @@ pub fn find_first_diff_frame(
                 &mut frames,
                 workspace,
                 stream_a_frame_idx,
+                None,
                 DiffMode::Abs,
                 cancel_flag,
             )
@@ -739,6 +752,100 @@ mod tests {
             );
             let values = result["values"].as_array().unwrap();
             assert!(values.iter().all(|v| v.as_f64().unwrap() == 0.0));
+        }
+    }
+
+    /// #714: with Sync Off the desktop shows A at frame 7 and B at frame 0. Same clip as both
+    /// streams, so the PTS-aligned B frame for A=7 is 7 and the old call (no B index) diffed A
+    /// against itself: all zero while the screen showed two different pictures.
+    #[test]
+    fn get_diff_frame_uses_the_named_stream_b_frame() {
+        let core = Core::new();
+        open_and_index_real_fixture_as_both_streams(&core);
+        let compare_state = fresh_compare_state();
+        create_compare_workspace(
+            &core,
+            &compare_state,
+            &Request {
+                id: 540,
+                method: "create_compare_workspace".to_string(),
+                params: serde_json::json!({}),
+            },
+        );
+        let diff = |params: serde_json::Value| {
+            get_diff_frame(
+                &core,
+                &compare_state,
+                &DecodeSessions::new(),
+                &Request {
+                    id: 541,
+                    method: "get_diff_frame".to_string(),
+                    params,
+                },
+                &AtomicBool::new(false),
+            )
+        };
+        let max_of = |response: Response| {
+            assert!(response.ok, "{response:?}");
+            response.result.unwrap()["max_value"].as_f64().unwrap()
+        };
+
+        // Omitted: the PTS-aligned B frame (itself) -- unchanged behaviour.
+        assert_eq!(
+            max_of(diff(
+                serde_json::json!({"stream_a_frame_idx": 7, "mode": "abs"})
+            )),
+            0.0
+        );
+        // Named and equal to A: still zero.
+        assert_eq!(
+            max_of(diff(serde_json::json!(
+                {"stream_a_frame_idx": 7, "stream_b_frame_idx": 7, "mode": "abs"}
+            ))),
+            0.0
+        );
+        // Named and different (the pair on screen): a real, non-zero difference, both ways.
+        let a7_b0 = max_of(diff(serde_json::json!(
+            {"stream_a_frame_idx": 7, "stream_b_frame_idx": 0, "mode": "abs"}
+        )));
+        let a0_b7 = max_of(diff(serde_json::json!(
+            {"stream_a_frame_idx": 0, "stream_b_frame_idx": 7, "mode": "abs"}
+        )));
+        assert!(a7_b0 > 0.0, "A=7 vs B=0 must differ, got max {a7_b0}");
+        // |a - b| is symmetric: swapping the pair gives the same abs heatmap maximum.
+        assert_eq!(a7_b0, a0_b7);
+        // Signed mode flips sign when the pair is swapped (metamorphic).
+        let signed = |a: usize, b: usize| {
+            let response = diff(serde_json::json!(
+                {"stream_a_frame_idx": a, "stream_b_frame_idx": b, "mode": "signed"}
+            ));
+            assert!(response.ok, "{response:?}");
+            let r = response.result.unwrap();
+            (
+                r["min_value"].as_f64().unwrap(),
+                r["max_value"].as_f64().unwrap(),
+            )
+        };
+        let (min_ab, max_ab) = signed(7, 0);
+        let (min_ba, max_ba) = signed(0, 7);
+        assert_eq!((min_ab, max_ab), (-max_ba, -min_ba));
+
+        // Past B's last frame (end of stream): an error, not a silent zero map.
+        let response = diff(serde_json::json!(
+            {"stream_a_frame_idx": 0, "stream_b_frame_idx": 10_000, "mode": "abs"}
+        ));
+        assert!(!response.ok, "{response:?}");
+        // A negative or non-integer B index is a parameter error.
+        for bad in [
+            serde_json::json!(-1),
+            serde_json::json!("0"),
+            serde_json::json!(1.5),
+        ] {
+            let response = diff(serde_json::json!(
+                {"stream_a_frame_idx": 0, "stream_b_frame_idx": bad, "mode": "abs"}
+            ));
+            assert!(!response.ok);
+            assert_eq!(response.error.unwrap().code, WireErrorCode::InvalidData);
         }
     }
 

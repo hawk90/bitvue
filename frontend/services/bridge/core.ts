@@ -109,6 +109,7 @@ declare global {
       getDiffFrame: (
         streamAFrameIdx: number,
         mode: DiffMode,
+        streamBFrameIdx?: number,
       ) => Promise<DiffHeatmapResult>;
       findFirstDiffFrameAb: () => Promise<FindFirstDiffFrameResult>;
       getDebugYuvFrame: (

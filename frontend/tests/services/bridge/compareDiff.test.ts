@@ -81,7 +81,8 @@ const FORWARDING: Array<[keyof Bridge, () => Promise<unknown>, unknown[]]> = [
   ["setSyncMode", () => setSyncMode(SyncMode.Full), [SyncMode.Full]],
   ["setManualOffset", () => setManualOffset(0), [0]],
   ["resetOffset", () => resetOffset(), []],
-  ["getDiffFrame", () => getDiffFrame(7, "signed"), [7, "signed"]],
+  ["getDiffFrame", () => getDiffFrame(7, "signed"), [7, "signed", undefined]],
+  ["getDiffFrame", () => getDiffFrame(7, "abs", 0), [7, "abs", 0]],
   ["findFirstDiffFrameAb", () => findFirstDiffFrameAb(), []],
 ];
 

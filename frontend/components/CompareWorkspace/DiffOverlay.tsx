@@ -4,12 +4,12 @@
  * Real per-pixel A/B diff heatmap (`bitvue_engine::diff_heatmap`, via the `get_diff_frame`
  * sidecar command -- docs/DEVELOPMENT_PHASES.md Phase 7.5), with the same QP-delta / frame-size
  * graceful-degrade fallback chain as before for when a compare workspace isn't ready (no
- * `create_compare_workspace` call yet) or the streams' resolutions don't exactly match. Used to
- * do its own ad-hoc client-side 16x16-block pixel diff here (re-fetching both streams' raw YUV
- * and computing deltas in TS) -- replaced with the real engine call, which also gets real PTS-
- * based A/B frame alignment for free (`get_diff_frame` resolves the aligned B frame itself, so
- * this component no longer needs `frameB`'s frame_index at all for the real-diff tier, only for
- * the QP/size fallback tiers below).
+ * `create_compare_workspace` call yet) or the streams' resolutions don't exactly match.
+ *
+ * `frameA`/`frameB` are the frames the two players show, and both indices go to the sidecar: the
+ * map compares exactly that pair (#714). It used to pass only A's index and let the sidecar pick
+ * the PTS-aligned B frame, so with Sync Off the map compared A with a frame not on screen (the
+ * same clip as A and B gave an all-zero map for two different pictures).
  */
 
 import { memo, useMemo } from "react";
@@ -20,6 +20,11 @@ import {
   type DiffMode,
 } from "../../services/electronBridgeService";
 import { useBridgeQuery } from "../../hooks/useBridgeQuery";
+import {
+  diffColor,
+  diffLegendStops,
+  formatDiffValue,
+} from "../../utils/diffColor";
 import "./DiffOverlay.css";
 
 interface DiffOverlayProps {
@@ -28,31 +33,15 @@ interface DiffOverlayProps {
   mode: DiffMode;
 }
 
-function lerp(a: number, b: number, t: number) {
-  return a + (b - a) * Math.max(0, Math.min(1, t));
-}
-
-function diffColor(delta: number, maxDelta: number): string {
-  if (maxDelta === 0) return "rgba(0,100,200,0.25)";
-  const t = Math.abs(delta) / maxDelta;
-  // Blue (low diff) → yellow → red (high diff)
-  if (t < 0.5) {
-    const r = Math.round(lerp(0, 255, t * 2));
-    const g = Math.round(lerp(100, 220, t * 2));
-    return `rgba(${r},${g},20,${0.3 + t * 0.5})`;
-  } else {
-    const r = 255;
-    const g = Math.round(lerp(220, 0, (t - 0.5) * 2));
-    return `rgba(${r},${g},0,${0.55 + (t - 0.5) * 0.45})`;
-  }
-}
-
 function DiffOverlay({ frameA, frameB, mode }: DiffOverlayProps) {
-  // Real A/B diff heatmap from the engine -- resolves the aligned B frame itself.
+  // Real A/B diff heatmap from the engine for the displayed pair.
   // A failed call (e.g. no compare workspace yet) resolves to null so the QP/size fallbacks apply.
   const { data: diffFrame } = useBridgeQuery<DiffHeatmapResult | null>(
-    () => getDiffFrame(frameA.frame_index, mode).catch(() => null),
-    [frameA.frame_index, mode],
+    () =>
+      getDiffFrame(frameA.frame_index, mode, frameB.frame_index).catch(
+        () => null,
+      ),
+    [frameA.frame_index, frameB.frame_index, mode],
   );
 
   // Build block-level delta grid: prefer the real diff heatmap → QP grid → size approx
@@ -169,6 +158,11 @@ function DiffOverlay({ frameA, frameB, mode }: DiffOverlayProps) {
     ));
   }, [diffBlocks]);
 
+  const legendStops = useMemo(
+    () => diffLegendStops(diffBlocks.maxDelta),
+    [diffBlocks.maxDelta],
+  );
+
   const sourceLabel =
     diffBlocks.source === "pixel"
       ? "real diff heatmap"
@@ -184,6 +178,9 @@ function DiffOverlay({ frameA, frameB, mode }: DiffOverlayProps) {
     <div className="diff-overlay">
       <div className="diff-header">
         <span>{header}</span>
+        <span className="diff-pair-note" data-testid="diff-pair">
+          A {frameA.frame_index} vs B {frameB.frame_index}
+        </span>
         {diffBlocks.source === "size" && (
           <span className="diff-approx-note">Size-based approximation</span>
         )}
@@ -198,13 +195,28 @@ function DiffOverlay({ frameA, frameB, mode }: DiffOverlayProps) {
             {diffFrame.max_value.toFixed(1)}
           </span>
         )}
-        <span className="diff-legend">
-          <span className="legend-item">
-            <span className="legend-color diff-none"></span> Low
-          </span>
-          <span className="legend-item">
-            <span className="legend-color diff-high"></span> High
-          </span>
+        {/* Stops from the map's own colour function, over the map's background (#715). The map
+            colours |difference|, so the Subtraction map's legend is the magnitude too. */}
+        <span
+          className="diff-legend"
+          role="list"
+          aria-label={`Colour scale, |difference| 0 to ${formatDiffValue(diffBlocks.maxDelta, diffBlocks.maxDelta)}`}
+        >
+          {mode === "signed" && (
+            <span className="diff-legend-caption">|Δ|</span>
+          )}
+          {legendStops.map((stop) => (
+            <span key={stop.value} className="diff-legend-stop" role="listitem">
+              <span className="diff-legend-swatch">
+                <span
+                  className="diff-legend-fill"
+                  data-testid="diff-legend-swatch"
+                  style={{ backgroundColor: stop.color }}
+                />
+              </span>
+              {formatDiffValue(stop.value, diffBlocks.maxDelta)}
+            </span>
+          ))}
         </span>
       </div>
       <div className="diff-canvas">
