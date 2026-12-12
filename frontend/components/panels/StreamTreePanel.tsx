@@ -47,16 +47,18 @@ const FRAME_FILTERS: { value: FrameFilter; label: string }[] = [
   { value: "HeadersOnly", label: "Headers" },
 ];
 
-// Color map for unit types — kept external so it's never recreated
+// Color map for unit types — kept external so it's never recreated. Theme tokens, not literals:
+// a literal white default made every frame row (unit types "I"/"P"/"B" are not in the map) white
+// on the light theme's white panel, so the tree looked empty (#960).
 const UNIT_COLOR_MAP: Record<string, string> = {
-  SEQUENCE_HEADER: "#64c864",
-  FRAME: "#6496ff",
-  FRAME_HEADER: "#6496ff",
-  TILE_GROUP: "#c89664",
-  TEMPORAL_DELIMITER: "#969696",
+  SEQUENCE_HEADER: "var(--color-success)",
+  FRAME: "var(--text-link)",
+  FRAME_HEADER: "var(--text-link)",
+  TILE_GROUP: "var(--color-warning)",
+  TEMPORAL_DELIMITER: "var(--text-tertiary)",
 };
 
-const DEFAULT_UNIT_COLOR = "#ffffff";
+const DEFAULT_UNIT_COLOR = "var(--text-primary)";
 
 // Derive color from the map without creating a function inside the component
 function getUnitColor(unitType: string): string {

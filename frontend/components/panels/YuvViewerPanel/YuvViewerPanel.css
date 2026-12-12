@@ -79,8 +79,8 @@
 }
 
 .yuv-toolbar button:hover:not(:disabled) {
-  background: rgb(255 255 255 / 8%);
-  border-color: rgb(255 255 255 / 12%);
+  background: var(--bg-button-hover);
+  border-color: var(--border-default);
 }
 
 .yuv-toolbar button:active:not(:disabled) {
@@ -107,8 +107,8 @@
 .yuv-frame-input {
   width: 52px;
   padding: 3px 8px;
-  background: rgb(30 30 35 / 80%);
-  border: 1px solid rgb(255 255 255 / 12%);
+  background: var(--bg-input);
+  border: 1px solid var(--border-default);
   border-radius: 4px;
   color: var(--bitvue-fg, #fff);
   font-size: 12px;
@@ -118,22 +118,22 @@
 }
 
 .yuv-frame-input:hover {
-  border-color: rgb(255 255 255 / 20%);
-  background: rgb(35 35 40 / 90%);
+  border-color: var(--border-focus);
+  background: var(--bg-input-hover);
 }
 
 .yuv-frame-input:focus {
   outline: none;
   border-color: var(--bitvue-accent, #007acc);
-  background: rgb(35 35 40 / 95%);
+  background: var(--bg-input-focus);
   box-shadow: 0 0 0 3px rgb(0 122 204 / 15%);
 }
 
 /* Speed selector - Polished */
 .yuv-speed-select {
   padding: 3px 8px;
-  background: rgb(30 30 35 / 80%);
-  border: 1px solid rgb(255 255 255 / 12%);
+  background: var(--bg-input);
+  border: 1px solid var(--border-default);
   border-radius: 4px;
   color: var(--bitvue-fg, #fff);
   font-size: 12px;
@@ -142,8 +142,8 @@
 }
 
 .yuv-speed-select:hover {
-  border-color: rgb(255 255 255 / 20%);
-  background: rgb(35 35 40 / 90%);
+  border-color: var(--border-focus);
+  background: var(--bg-input-hover);
 }
 
 .yuv-speed-select:focus {
@@ -153,7 +153,7 @@
 }
 
 .yuv-speed-select option {
-  background: var(--bitvue-bg, #1e1e1e);
+  background: var(--bg-input);
   color: var(--bitvue-fg, #fff);
 }
 
@@ -166,8 +166,8 @@
 
 .yuv-mode-select {
   padding: 3px 8px;
-  background: rgb(30 30 35 / 80%);
-  border: 1px solid rgb(255 255 255 / 12%);
+  background: var(--bg-input);
+  border: 1px solid var(--border-default);
   border-radius: 4px;
   color: var(--bitvue-fg, #fff);
   font-size: 11px;
@@ -178,8 +178,8 @@
 }
 
 .yuv-mode-select:hover {
-  border-color: rgb(255 255 255 / 20%);
-  background: rgb(35 35 40 / 90%);
+  border-color: var(--border-focus);
+  background: var(--bg-input-hover);
 }
 
 .yuv-mode-select:focus {
@@ -189,7 +189,7 @@
 }
 
 .yuv-mode-select option {
-  background: var(--bitvue-bg, #1e1e1e);
+  background: var(--bg-input);
   color: var(--bitvue-fg, #fff);
 }
 
@@ -255,10 +255,10 @@
   flex-direction: column;
   align-items: center;
   gap: 12px;
-  color: var(--bitvue-fg-dim, #ccc);
+  color: var(--text-tooltip);
   font-size: 12px;
   padding: 20px;
-  background: rgb(30 30 35 / 90%);
+  background: var(--bg-tooltip);
   border-radius: 8px;
   z-index: 10;
   pointer-events: none;
@@ -321,8 +321,8 @@
   justify-content: space-between;
   align-items: center;
   padding: 6px 12px;
-  background: rgb(37 37 38 / 95%);
-  border-top: 1px solid rgb(255 255 255 / 8%);
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border-light);
   font-size: 11px;
   color: var(--bitvue-fg-dim, #ccc);
   flex-shrink: 0;
@@ -359,8 +359,8 @@
   color: var(--bitvue-fg, #ccc);
   font-size: 11px;
   padding: 3px 8px;
-  background: rgb(255 255 255 / 5%);
-  border: 1px solid rgb(255 255 255 / 8%);
+  background: var(--bg-button);
+  border: 1px solid var(--border-light);
   border-radius: 3px;
   font-weight: 500;
 }
@@ -499,15 +499,15 @@
 .player-pixel-tooltip {
   position: fixed;
   z-index: 100;
-  background: rgb(30 30 30 / 95%);
-  border: 1px solid rgb(255 255 255 / 10%);
+  background: var(--bg-tooltip);
+  border: 1px solid var(--border-default);
   border-radius: 6px;
   padding: 6px 10px;
   font-size: 10px;
   line-height: 1.5;
-  color: var(--text-primary, #ccc);
+  color: var(--text-tooltip);
   white-space: nowrap;
-  box-shadow: 0 4px 12px rgb(0 0 0 / 50%);
+  box-shadow: var(--shadow-md);
   pointer-events: none;
 }
 
@@ -516,5 +516,6 @@
 }
 
 .player-pixel-tooltip-overlays {
-  color: var(--text-secondary, #999);
+  color: var(--text-tooltip);
+  opacity: 0.75;
 }

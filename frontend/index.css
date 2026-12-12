@@ -16,6 +16,12 @@
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* Native controls (checkboxes, selects, scrollbars) follow the theme: with only the dark scheme the
+   light theme drew black checkboxes and dark dropdown lists (#960). */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
 * {
   margin: 0;
   padding: 0;

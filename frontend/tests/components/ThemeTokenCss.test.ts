@@ -75,3 +75,58 @@ describe("themed panel CSS uses tokens (#947)", () => {
     },
   );
 });
+
+/** Rules inside a file that still has intentional literals (the black picture area, the red
+ *  error overlay): the player toolbar controls, status bar and hover tooltip follow the theme
+ *  (#960 -- they stayed dark in the light theme). */
+const THEMED_RULES: Record<string, string[]> = {
+  "components/panels/YuvViewerPanel/YuvViewerPanel.css": [
+    ".yuv-toolbar button:hover:not(:disabled)",
+    ".yuv-frame-input",
+    ".yuv-frame-input:hover",
+    ".yuv-frame-input:focus",
+    ".yuv-speed-select",
+    ".yuv-speed-select:hover",
+    ".yuv-speed-select option",
+    ".yuv-mode-select",
+    ".yuv-mode-select:hover",
+    ".yuv-mode-select option",
+    ".yuv-loading-overlay",
+    ".yuv-status-bar,\n.yuv-status",
+    ".yuv-mode-indicator",
+    ".player-pixel-tooltip",
+    ".player-pixel-tooltip-overlays",
+  ],
+};
+
+describe("themed player rules use tokens (#960)", () => {
+  for (const [path, selectors] of Object.entries(THEMED_RULES)) {
+    const file = sources.find((f) => f.path === path);
+    it(`${path} exists and has every listed rule`, () => {
+      expect(file, path).toBeDefined();
+      const present = Array.from(
+        stripCssComments(file!.text).matchAll(/([^{}]+)\{/g),
+        (m) => m[1].trim(),
+      );
+      for (const selector of selectors) expect(present).toContain(selector);
+    });
+    it.each(selectors)(`${path}: %s has no literal colour`, (selector) => {
+      const hits = literalColours(file!.text).filter(
+        (hit) => hit.split(" -> ")[0] === selector,
+      );
+      // Focus rings keep the accent-blue literal shadow; that is not a surface colour.
+      expect(hits.filter((h) => !/box-shadow: 0 0 0 3px/.test(h))).toEqual([]);
+    });
+  }
+});
+
+describe("native controls follow the theme (#960)", () => {
+  it("index.css switches color-scheme to light for the light theme", () => {
+    const css = stripCssComments(
+      sources.find((f) => f.path === "index.css")!.text,
+    );
+    expect(css).toMatch(
+      /:root\[data-theme="light"\]\s*\{[^}]*color-scheme:\s*light;/,
+    );
+  });
+});
