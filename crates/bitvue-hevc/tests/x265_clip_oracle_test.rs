@@ -608,4 +608,74 @@ fn a_cra_after_end_of_sequence_has_msb_zero() {
     assert_eq!(pocs(&early_eos), CRA_CLIP_POCS);
 }
 
+/// Indices of the slices whose picture has NoRaslOutputFlag 1.
+fn no_rasl(data: &[u8]) -> Vec<usize> {
+    parse_hevc(data)
+        .unwrap()
+        .slices
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.no_rasl_output_flag)
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// NoRaslOutputFlag (8.1.3) per slice, for each #861 case: the IDR only; the IDR and the CRA
+/// rewritten to a BLA; the CRA that is the first picture of the cut stream; the CRA after an
+/// end of sequence NAL unit; an EOS before the IDR (the IDR has the flag anyway, the mid-stream
+/// CRA still does not); two EOS before the CRA (one flag); an EOS before a trailing picture
+/// (not IRAP, so no flag, and the next IRAP does not inherit it); an EOS at the end.
+#[test]
+fn no_rasl_output_flag_follows_8_1_3() {
+    let data = clip(CRA_CLIP);
+    let cra = cra_offset(&data) - 3;
+    let eos = [0u8, 0, 1, 36 << 1, 1];
+    let splice = |at: usize, insert: &[u8]| {
+        let mut out = data[..at].to_vec();
+        out.extend_from_slice(insert);
+        out.extend_from_slice(&data[at..]);
+        out
+    };
+    assert_eq!(no_rasl(&data), [0]);
+
+    let mut bla = data.clone();
+    bla[cra + 3] = 16 << 1;
+    assert_eq!(no_rasl(&bla), [0, 100]);
+
+    let idr = data
+        .windows(4)
+        .position(|w| w == [0, 0, 1, 20 << 1])
+        .unwrap();
+    let mut cut = data[..idr].to_vec();
+    cut.extend_from_slice(&data[cra..]);
+    assert_eq!(no_rasl(&cut), [0]);
+
+    assert_eq!(no_rasl(&splice(cra, &eos)), [0, 100]);
+    assert_eq!(no_rasl(&splice(idr, &eos)), [0]);
+    assert_eq!(no_rasl(&splice(cra, &[eos, eos].concat())), [0, 100]);
+
+    // The NAL unit after the IDR is a trailing picture (POC 3).
+    let second = idr
+        + 4
+        + data[idr + 4..]
+            .windows(3)
+            .position(|w| w == [0, 0, 1])
+            .unwrap();
+    assert_eq!(data[second + 3] >> 1, 1, "TRAIL_R after the IDR");
+    let trail_after_eos = splice(second, &eos);
+    assert_eq!(no_rasl(&trail_after_eos), [0]);
+    assert_eq!(pocs(&trail_after_eos), CRA_CLIP_POCS);
+
+    let mut eos_at_end = data.clone();
+    eos_at_end.extend_from_slice(&eos);
+    assert_eq!(no_rasl(&eos_at_end), [0]);
+}
+
+/// Every slice segment of a picture carries its first segment's NoRaslOutputFlag: in the
+/// `--slices 2` clip both segments of the IDR have it, none of the CRA's (POC 4, mid-stream).
+#[test]
+fn later_slice_segments_carry_the_picture_s_no_rasl_output_flag() {
+    assert_eq!(no_rasl(&clip("hevc_x265_slices_64x64.hevc")), [0, 1]);
+}
+
 bitvue_test_alloc::install!();
