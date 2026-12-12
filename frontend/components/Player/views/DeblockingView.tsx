@@ -169,18 +169,9 @@ export const DeblockingView = memo(function DeblockingView({
 
   return (
     <div className="deblocking-view">
-      <div className="deblocking-header">
-        <h3>Loop Filter</h3>
-        <div className="deblocking-frame-info">
-          <span>Frame {frame.frame_index}</span>
-          <span className={frame.frame_type.toLowerCase()}>
-            {frame.frame_type}
-          </span>
-          <span className="codec-badge">{codec}</span>
-        </div>
-      </div>
-
-      {/* Boundary Visualization: first, so it is never pushed below the fold by the numbers */}
+      {/* Boundary Visualization: first, in a box as tall as the player area and with the picture
+          centered like VideoCanvas, so switching to F5 does not move the picture (#711). The
+          frame number, type and codec are already in the toolbar; this view has no header. */}
       <div className="deblocking-visualization">
         <div className="deblocking-canvas-container">
           <svg

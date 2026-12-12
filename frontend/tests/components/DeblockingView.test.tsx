@@ -36,11 +36,11 @@ describe("DeblockingView", () => {
         codec="hevc"
       />,
     );
-    expect(screen.getByText("Loop Filter")).toBeInTheDocument();
+    expect(screen.getByText("Loop Filter Parameters")).toBeInTheDocument();
   });
 
-  it("displays frame information", async () => {
-    await renderAct(
+  it("has no card header: frame, type and codec are in the toolbar already (#711)", async () => {
+    const { container } = await renderAct(
       <DeblockingView
         frame={mockFrame}
         width={TEST_WIDTH}
@@ -49,9 +49,15 @@ describe("DeblockingView", () => {
       />,
     );
 
-    expect(screen.getByText("Frame 100")).toBeInTheDocument();
-    expect(screen.getByText("P")).toBeInTheDocument();
-    expect(screen.getByText("hevc")).toBeInTheDocument();
+    expect(screen.queryByText("Loop Filter")).toBeNull();
+    expect(screen.queryByText("Frame 100")).toBeNull();
+    expect(screen.queryByText("hevc")).toBeNull();
+    // the picture is the view's first child, so it starts at the top of the player area
+    const view = container.querySelector(".deblocking-view");
+    expect(view?.firstElementChild?.className).toBe("deblocking-visualization");
+    expect(view?.firstElementChild?.firstElementChild?.className).toBe(
+      "deblocking-canvas-container",
+    );
   });
 
   it("displays deblocking statistics", async () => {

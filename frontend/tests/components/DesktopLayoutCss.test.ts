@@ -1,0 +1,55 @@
+/**
+ * Layout guards for the desktop window (#718 list). jsdom does no layout, so these pin the CSS
+ * declarations each fix depends on; the fixes themselves were checked with real screenshots at
+ * 1280x800 and 900x600 (see docs/USER_MANUAL.md).
+ */
+import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { FRONTEND_ROOT, stripCssComments } from "../../test/cssSources";
+
+function css(path: string): string {
+  return stripCssComments(readFileSync(join(FRONTEND_ROOT, path), "utf8"));
+}
+
+/** Declarations of the rule whose selector list is exactly `selector` (first match). */
+function rule(path: string, selector: string): Record<string, string> {
+  const text = css(path);
+  const re = /([^{}]+)\{([^{}]*)\}/g;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const sel = m[1].trim().replace(/\s+/g, " ");
+    if (sel !== selector) continue;
+    const decls: Record<string, string> = {};
+    for (const d of m[2].split(";")) {
+      const i = d.indexOf(":");
+      if (i > 0) decls[d.slice(0, i).trim()] = d.slice(i + 1).trim();
+    }
+    return decls;
+  }
+  throw new Error(`${selector} not found in ${path}`);
+}
+
+describe("F5 Loop Filter view sits like the other modes (#711)", () => {
+  const VIEW = "components/Player/views/DeblockingView.css";
+  const PANEL = "components/panels/YuvViewerPanel/YuvViewerPanel.css";
+
+  it("the picture box is the player area's height, black, picture centered", () => {
+    expect(rule(PANEL, ".yuv-analysis-view-container")["container-type"]).toBe(
+      "size",
+    );
+    const box = rule(VIEW, ".deblocking-canvas-container");
+    expect(box["min-height"]).toBe("100cqh");
+    expect(box["place-items"]).toBe("center");
+    expect(box.background).toBe(
+      rule(PANEL, ".yuv-canvas-container").background,
+    );
+  });
+
+  it("no card: the view has no padding above the picture and no header rule", () => {
+    const view = rule(VIEW, ".deblocking-view");
+    expect(view.padding).toBeUndefined();
+    expect(view["padding-top"]).toBeUndefined();
+    expect(view["border-radius"]).toBeUndefined();
+    expect(css(VIEW)).not.toContain(".deblocking-header");
+  });
+});

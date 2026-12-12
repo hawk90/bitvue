@@ -424,6 +424,9 @@
   flex: 1;
   overflow: auto;
   position: relative;
+
+  /* Lets a view size a box to the player area's height (100cqh): DeblockingView, #711. */
+  container-type: size;
   background: var(--vscode-editor-background, #1e1e1e);
 }
 
