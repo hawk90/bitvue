@@ -557,6 +557,11 @@ scripts/vvc_trace_fixture.py test_data/<clip>.266 > crates/bitvue-vvc/tests/fixt
 VVC_SYNTH_DIR=$PWD/synth cargo test -p bitvue-vvc --test sps_synthetic_test -- --ignored dump
 for f in synth/*.266; do scripts/vvc_trace_fixture.py --sps-only "$f"; done \
   > crates/bitvue-vvc/tests/fixtures/sps_synthetic.trace
+# fixtures/slice_synthetic.trace: the hand-built pictures of slice_synthetic_test.rs, in scenario order
+VVC_SYNTH_DIR=$PWD/synth cargo test -p bitvue-vvc --test slice_synthetic_test -- --ignored dump
+for n in tiles_rect_ph raster_slices_pb subpics_info_in_ph gdr_ph_in_sh wpp_tiles; do
+  scripts/vvc_trace_fixture.py --label "synth/$n.266"; done \
+  > crates/bitvue-vvc/tests/fixtures/slice_synthetic.trace
 ```
 
 The dav1d digests in `oracle_test.rs` come from a dav1d build whose `ctx_norm` in `src/msac.c` prints

@@ -120,36 +120,23 @@ fn test_v0_6_advanced_features_present() {
 
 #[test]
 fn test_vvc_overlay_extraction() {
-    // Test VVC overlay extraction API
-    let data = create_minimal_vvc_stream();
-
-    if let Ok(nal_units) = parse_nal_units(&data) {
-        // Find SPS for overlay extraction
-        if let Some(nal_with_sps) = nal_units
-            .iter()
-            .find(|nal| nal.header.nal_unit_type == NalUnitType::SpsNut)
-        {
-            if let Ok(sps) = bitvue_vvc::sps::parse_sps(&nal_with_sps.payload) {
-                // Test QP grid extraction
-                let qp_result = bitvue_vvc::extract_qp_grid(&nal_units, &sps, 26);
-                assert!(qp_result.is_ok(), "QP grid extraction should not crash");
-
-                // Test MV grid extraction
-                let mv_result = bitvue_vvc::extract_mv_grid(&nal_units, &sps);
-                assert!(mv_result.is_ok(), "MV grid extraction should not crash");
-
-                // Test partition grid extraction
-                let part_result = bitvue_vvc::extract_partition_grid(&nal_units, &sps);
-                assert!(
-                    part_result.is_ok(),
-                    "Partition grid extraction should not crash"
-                );
-            }
-        }
-    }
+    // A real stream: the SPS/PPS NAL units in the list are enough, no params needed.
+    let data = include_bytes!("../../../test_data/vvc_vvenc_64x64_lowdelay.266");
+    let nal_units = parse_nal_units(data).unwrap();
+    let params = bitvue_vvc::ParameterSets::default();
+    let qp = bitvue_vvc::extract_qp_grid(&nal_units, &params, 0).unwrap();
+    assert_eq!((qp.grid_w, qp.grid_h), (1, 1));
+    // The IDR slice: SliceQpY = 26 + pps_init_qp_minus26 + sh_qp_delta, not the base QP.
+    assert_ne!(qp.qp[0], 0);
+    let mv = bitvue_vvc::extract_mv_grid(&nal_units, &params).unwrap();
+    assert_eq!((mv.coded_width, mv.coded_height), (64, 64));
+    let part = bitvue_vvc::extract_partition_grid(&nal_units, &params).unwrap();
+    assert_eq!((part.coded_width, part.coded_height), (64, 64));
+    // The fake stream below has no parsable parameter sets: no picture, an error, no panic.
+    let fake = parse_nal_units(&create_minimal_vvc_stream()).unwrap();
+    assert!(bitvue_vvc::extract_qp_grid(&fake, &params, 26).is_err());
 }
 
-/// Create a minimal VVC byte stream for testing
 fn create_minimal_vvc_stream() -> Vec<u8> {
     let mut data = Vec::new();
 
