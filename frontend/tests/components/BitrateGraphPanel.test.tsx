@@ -62,7 +62,9 @@ describe("BitrateGraphPanel", () => {
     render(<BitrateGraphPanel />);
 
     await waitFor(() =>
-      expect(screen.getByText("Bitrate Graph")).toBeInTheDocument(),
+      expect(
+        screen.getByRole("button", { name: "Frame Size" }),
+      ).toBeInTheDocument(),
     );
   });
 
@@ -77,19 +79,25 @@ describe("BitrateGraphPanel", () => {
     const { rerender } = render(<BitrateGraphPanel />);
 
     await waitFor(() =>
-      expect(screen.getByText("Bitrate Graph")).toBeInTheDocument(),
+      expect(
+        screen.getByRole("button", { name: "Frame Size" }),
+      ).toBeInTheDocument(),
     );
 
     rerender(<BitrateGraphPanel />);
 
-    expect(screen.getByText("Bitrate Graph")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Frame Size" }),
+    ).toBeInTheDocument();
   });
 
   it("should render frame type legend", async () => {
     const { container } = render(<BitrateGraphPanel />);
 
     await waitFor(() =>
-      expect(screen.getByText("Bitrate Graph")).toBeInTheDocument(),
+      expect(
+        screen.getByRole("button", { name: "Frame Size" }),
+      ).toBeInTheDocument(),
     );
     // Legend renders I/P/B swatches in the theme colours (frameTypeColor) --
     // "I"/"P"/"B" also appear as stat labels above, so scope to the legend container.
@@ -104,7 +112,9 @@ describe("BitrateGraphPanel", () => {
     render(<BitrateGraphPanel />);
 
     await waitFor(() =>
-      expect(screen.getByText("Bitrate Graph")).toBeInTheDocument(),
+      expect(
+        screen.getByRole("button", { name: "Frame Size" }),
+      ).toBeInTheDocument(),
     );
     expect(getFramesChunk).toHaveBeenCalledTimes(1);
     expect(getFramesChunk).toHaveBeenCalledWith("A", 0, expect.any(Number));
@@ -114,7 +124,9 @@ describe("BitrateGraphPanel", () => {
     const { container } = render(<BitrateGraphPanel />);
 
     await waitFor(() =>
-      expect(screen.getByText("Bitrate Graph")).toBeInTheDocument(),
+      expect(
+        screen.getByRole("button", { name: "Frame Size" }),
+      ).toBeInTheDocument(),
     );
     expect(container.querySelectorAll(".bitrate-bar")).toHaveLength(3);
     // 12000 + 4000 + 3500 bytes
@@ -198,7 +210,9 @@ describe("BitrateGraphPanel", () => {
     await waitFor(() =>
       expect(screen.getByText("No stream loaded")).toBeInTheDocument(),
     );
-    expect(screen.queryByText("Bitrate Graph")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Frame Size" }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the empty state for an indexed stream without frames", async () => {
@@ -217,14 +231,18 @@ describe("BitrateGraphPanel", () => {
     await waitFor(() =>
       expect(screen.getByText("sidecar not running")).toBeInTheDocument(),
     );
-    expect(screen.queryByText("Bitrate Graph")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Frame Size" }),
+    ).not.toBeInTheDocument();
 
     act(() => {
       screen.getByText("Retry").click();
     });
 
     await waitFor(() =>
-      expect(screen.getByText("Bitrate Graph")).toBeInTheDocument(),
+      expect(
+        screen.getByRole("button", { name: "Frame Size" }),
+      ).toBeInTheDocument(),
     );
     expect(screen.queryByText("sidecar not running")).not.toBeInTheDocument();
     expect(getFramesChunk).toHaveBeenCalledTimes(2);
@@ -255,14 +273,18 @@ describe("BitrateGraphPanel", () => {
       resolve(chunkOf(mockUnits));
     });
     await waitFor(() =>
-      expect(screen.getByText("Bitrate Graph")).toBeInTheDocument(),
+      expect(
+        screen.getByRole("button", { name: "Frame Size" }),
+      ).toBeInTheDocument(),
     );
   });
 
   it("Reload fetches the frames again", async () => {
     render(<BitrateGraphPanel />);
     await waitFor(() =>
-      expect(screen.getByText("Bitrate Graph")).toBeInTheDocument(),
+      expect(
+        screen.getByRole("button", { name: "Frame Size" }),
+      ).toBeInTheDocument(),
     );
 
     act(() => {
@@ -271,7 +293,9 @@ describe("BitrateGraphPanel", () => {
 
     await waitFor(() => expect(getFramesChunk).toHaveBeenCalledTimes(2));
     await waitFor(() =>
-      expect(screen.getByText("Bitrate Graph")).toBeInTheDocument(),
+      expect(
+        screen.getByRole("button", { name: "Frame Size" }),
+      ).toBeInTheDocument(),
     );
   });
 });

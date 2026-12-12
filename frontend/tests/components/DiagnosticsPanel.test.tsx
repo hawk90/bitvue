@@ -87,12 +87,14 @@ const mockDiagnostics = [
 ];
 
 describe("DiagnosticsPanel", () => {
-  it("should render diagnostics panel header", () => {
+  it("starts with the filter row, no title repeating the dock tab (#717)", () => {
     render(<DiagnosticsPanel diagnostics={[]} />);
 
-    expect(screen.getByText("Diagnostics")).toBeInTheDocument();
-    // The warning icon is in the title, not a button
-    expect(document.querySelector(".codicon-warning")).toBeInTheDocument();
+    expect(screen.queryByText("Diagnostics")).toBeNull();
+    expect(document.querySelector(".diagnostics-title")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /All \(0\)/ }),
+    ).toBeInTheDocument();
   });
 
   it("should render empty state when no diagnostics", () => {
@@ -257,7 +259,7 @@ describe("DiagnosticsPanel", () => {
 
     rerender(<DiagnosticsPanel diagnostics={mockDiagnostics} />);
 
-    expect(screen.getByText("Diagnostics")).toBeInTheDocument();
+    expect(document.querySelector(".diagnostics-panel")).toBeInTheDocument();
   });
 });
 

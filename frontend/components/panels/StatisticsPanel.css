@@ -11,21 +11,6 @@
   overflow: hidden;
 }
 
-.statistics-panel .panel-header {
-  padding: 8px 12px;
-  background: var(--bitvue-panel-header-bg, #252526);
-  border-bottom: 1px solid var(--bitvue-border, #3c3c3c);
-  flex-shrink: 0;
-}
-
-.statistics-panel .panel-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--bitvue-fg, #ccc);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
 .statistics-content {
   flex: 1;
   overflow-y: auto;

@@ -94,11 +94,8 @@ export const StatisticsPanel = memo(function StatisticsPanel({
   }, [frameSizes]);
 
   return (
+    // No title inside: the dock tab already says STATS (#717).
     <div className="statistics-panel">
-      <div className="panel-header">
-        <span className="panel-title">Statistics</span>
-      </div>
-
       <div className="statistics-content">
         {/* Frame Type Distribution */}
         <section className="stats-section">

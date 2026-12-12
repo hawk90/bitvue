@@ -15,27 +15,13 @@
   align-items: center;
   justify-content: space-between;
 
-  /* the filters drop below the title when the panel is narrow, instead of being clipped */
+  /* the filter buttons wrap when the panel is narrow, instead of being clipped */
   flex-wrap: wrap;
   gap: 4px 8px;
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-panel-secondary);
   flex-shrink: 0;
-}
-
-.diagnostics-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-primary);
-}
-
-.diagnostics-title .codicon {
-  font-size: 14px;
-  color: var(--warning-fg);
 }
 
 /* Filters */

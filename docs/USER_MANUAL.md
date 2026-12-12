@@ -181,6 +181,8 @@ Below it a drop-down switches the lower panel between four views:
 | `BITRATE` | Size of every frame as a bar, along a time axis (see below) | Sample clip: 12 bars, the first two (3.7 KB, 6.0 KB) clearly taller than the rest |
 | `DIAGNOSTICS` | Errors, warnings and notes found in the stream (`All`, errors, warnings, info) | No problems: all `0` and a check mark |
 
+The tab is each panel's only title: the panels start with their content (`STATS` with `Frame Types`, `BITRATE` with its `Frame Size` / `Smoothed` / `QP` buttons, `DIAGNOSTICS` with its filter buttons), like `INFO` and `DETAILS` (#717). When the bottom row is narrower than 950 px (five panels of at least 190 px), it shows one panel at a time with a tab strip (900x600 window, #628).
+
 ### Bitrate panel
 
 The `BITRATE` panel sits between `STATS` and `DIAGNOSTICS` in the bottom row. It is always visible once a file is open; drag the dividers in the bottom row, or enlarge the window, to give it more room. If the panel is cut off, scroll inside it.

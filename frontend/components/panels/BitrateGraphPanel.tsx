@@ -169,8 +169,8 @@ export const BitrateGraphPanel = memo(function BitrateGraphPanel({
 
   return (
     <div className="bitrate-panel">
+      {/* No title: the dock tab already says BITRATE (#717). */}
       <div className="bitrate-header">
-        <h3>Bitrate Graph</h3>
         <div className="bitrate-controls">
           <button
             className={`bitrate-mode-btn${viewMode === "size" ? " active" : ""}`}
