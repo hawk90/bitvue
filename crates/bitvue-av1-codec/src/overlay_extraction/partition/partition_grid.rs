@@ -2,7 +2,7 @@
 
 use super::super::cu_parser::parse_all_coding_units;
 use super::super::parser::ParsedFrame;
-use crate::tile::PredictionMode;
+use crate::tile::PartitionType as Av1Partition;
 use bitvue_engine::{partition_grid::PartitionGrid, partition_grid::PartitionType, BitvueError};
 
 /// Extract Partition Grid from AV1 bitstream data
@@ -43,6 +43,12 @@ pub fn extract_partition_grid_from_parsed(
 /// The partition grid of a decoded frame: one block per coding unit of the canonical parse (the
 /// same cached one every other extractor uses, so the grids always agree with each other).
 ///
+/// Each block carries the partition decision that produced it (`CodingUnit::partition`: `None`
+/// for a whole square, `Horz`..`Vert4` for their sub-blocks, `Split` for the 4x4 quadrants of an
+/// 8x8 split) and that decision's depth (the `Split`s above it, 0 = superblock). Both used to be
+/// made up: the type from the block's prediction mode (`H_PRED` -> `Horz`), the depth always 0
+/// (#762).
+///
 /// This used to run its own parse, with a fresh MV context per superblock, smaller superblocks
 /// at the frame edge, and an invented block wherever a superblock failed -- a second decoder
 /// that disagreed with the real one. A frame the decode does not complete simply has no blocks
@@ -62,19 +68,29 @@ fn parse_partition_trees_from_tile_data(
             cu.y,
             cu.width,
             cu.height,
-            partition_type_from_prediction_mode(cu.mode),
-            0,
+            grid_partition_type(cu.partition),
+            cu.partition_depth,
         ));
     }
     Ok(grid)
 }
 
-/// Convert prediction mode to partition type for visualization
-fn partition_type_from_prediction_mode(mode: PredictionMode) -> PartitionType {
-    match mode {
-        PredictionMode::DcPred => PartitionType::None,
-        PredictionMode::VPred => PartitionType::Vert,
-        PredictionMode::HPred => PartitionType::Horz,
-        _ => PartitionType::None,
+/// The codec-agnostic grid's partition type for an AV1 partition (same ten values, same order).
+fn grid_partition_type(partition: Av1Partition) -> PartitionType {
+    match partition {
+        Av1Partition::None => PartitionType::None,
+        Av1Partition::Horz => PartitionType::Horz,
+        Av1Partition::Vert => PartitionType::Vert,
+        Av1Partition::Split => PartitionType::Split,
+        Av1Partition::HorzA => PartitionType::HorzA,
+        Av1Partition::HorzB => PartitionType::HorzB,
+        Av1Partition::VertA => PartitionType::VertA,
+        Av1Partition::VertB => PartitionType::VertB,
+        Av1Partition::Horz4 => PartitionType::Horz4,
+        Av1Partition::Vert4 => PartitionType::Vert4,
     }
 }
+
+#[cfg(test)]
+#[path = "partition_grid_test.rs"]
+mod partition_grid_test;

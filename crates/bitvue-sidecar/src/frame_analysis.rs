@@ -521,77 +521,77 @@ mod tests {
     const GOLDEN_GRID_DIGESTS: &str = "\
 av1_test/0/qp_grid 4c84f7a660c2845d 140
 av1_test/0/mv_grid 3bea8643d6bdfb28 1915
-av1_test/0/partition_grid bed3cf820d0c435b 82207
+av1_test/0/partition_grid b267b656243031ec 82207
 av1_test/0/prediction_mode_grid fb545073114b7802 721
 av1_test/0/transform_grid eef6ee7e1e9b4312 701
 av1_test/0/energy_grid d2d0190d87cc3b0a 196
 av1_test/0/bit_grid 8858286e27d7be0d 840
 av1_test/2/qp_grid fc6bfc43db6f5387 162
 av1_test/2/mv_grid 834b11cabedb87e0 1555
-av1_test/2/partition_grid 6c3d72b273b0a458 4224
+av1_test/2/partition_grid 0a5ec56aa224b30e 4224
 av1_test/2/prediction_mode_grid 60ba79d7fed1b488 985
 av1_test/2/transform_grid 518d688b481b19c7 701
 av1_test/2/energy_grid 5fd438ed094c0f1b 144
 av1_test/2/bit_grid f2b70227892ec605 892
 av1_test/5/qp_grid bd344d9a701da45f 162
 av1_test/5/mv_grid 834b11cabedb87e0 1555
-av1_test/5/partition_grid 606595cc8f9e5de6 8176
+av1_test/5/partition_grid 856e884941212b87 8176
 av1_test/5/prediction_mode_grid 26d588b4d66e7f31 997
 av1_test/5/transform_grid 4a148be7caa37491 701
 av1_test/5/energy_grid 5fd438ed094c0f1b 144
 av1_test/5/bit_grid 58b9154fc7e3c2fe 890
 av1_test/65/qp_grid dfa1847d1660dd05 140
 av1_test/65/mv_grid 038f4eadfca3c0c2 1555
-av1_test/65/partition_grid c5956ba17986ceaf 12104
+av1_test/65/partition_grid 6e8dedde7d50c9d9 12104
 av1_test/65/prediction_mode_grid e0f1f9e13ef73628 996
 av1_test/65/transform_grid 6235adc7bbc9502f 701
 av1_test/65/energy_grid 1100701bf1713092 149
 av1_test/65/bit_grid 195ff0416c1935d6 885
 tiles5/0/qp_grid a5fb9725f5d1c96e 153
 tiles5/0/mv_grid 3bea8643d6bdfb28 1915
-tiles5/0/partition_grid 1fd41d10c37be132 14667
+tiles5/0/partition_grid 37f922fbec5f24b4 14667
 tiles5/0/prediction_mode_grid 73c3f1b32184339c 737
 tiles5/0/transform_grid dc5ef83c031fe0ef 701
 tiles5/0/energy_grid 92db6f305c3fe023 236
 tiles5/0/bit_grid 19fe79e0d0b7fd1d 851
 tiles5/1/qp_grid 801110163b045d8f 162
 tiles5/1/mv_grid 47ab41f77c437fb0 1564
-tiles5/1/partition_grid a7296e740d1286cc 16945
+tiles5/1/partition_grid b1d8bf0495012c8d 16945
 tiles5/1/prediction_mode_grid 4851bfded57f2618 995
 tiles5/1/transform_grid cf621fe8a356ab97 701
 tiles5/1/energy_grid bce3a8d094229aa3 149
 tiles5/1/bit_grid 00b7b0afd3d2057a 883
 testsrc2/0/qp_grid 8b4a5f0443c1b726 140
 testsrc2/0/mv_grid cf84f9c0ddc83a66 1915
-testsrc2/0/partition_grid 8073353a2a33551d 24940
+testsrc2/0/partition_grid a41690d1adda1524 24940
 testsrc2/0/prediction_mode_grid b30971900b13fed0 819
 testsrc2/0/transform_grid bb6e94c5297ec48a 701
 testsrc2/0/energy_grid aaff38166157be33 166
 testsrc2/0/bit_grid 0f025f47769db746 865
 testsrc2/1/qp_grid e882057706995091 140
 testsrc2/1/mv_grid 8b808d8e4c099d26 1548
-testsrc2/1/partition_grid 1a4eb7113ba787c3 18250
+testsrc2/1/partition_grid 8de544f30426c523 18250
 testsrc2/1/prediction_mode_grid e12063efa542ce67 993
 testsrc2/1/transform_grid 9318a8f440854197 701
 testsrc2/1/energy_grid 2c3591cf2c621b7b 147
 testsrc2/1/bit_grid adbeccc81e349ef5 876
 globalmotion/0/qp_grid b4b9e89c5a639433 170
 globalmotion/0/mv_grid 65270ff315cb1061 2815
-globalmotion/0/partition_grid 4ff47453974746ab 37040
+globalmotion/0/partition_grid b680968e6da32ea7 37040
 globalmotion/0/prediction_mode_grid a973688a60bff05b 906
 globalmotion/0/transform_grid 8ce84ac38cca22bd 893
 globalmotion/0/energy_grid 56f44fb6e8863061 208
 globalmotion/0/bit_grid add4d302e750b5ad 1260
 globalmotion/1/qp_grid 6f0ab899c54c9707 202
 globalmotion/1/mv_grid 0ff9d2719157564b 2461
-globalmotion/1/partition_grid 0f410d7a1472f118 31550
+globalmotion/1/partition_grid ca2bd7e1237b836d 31550
 globalmotion/1/prediction_mode_grid 1b255b74a9c4e378 1277
 globalmotion/1/transform_grid db9249ddb22a7836 893
 globalmotion/1/energy_grid bb65f601e950ab90 189
 globalmotion/1/bit_grid 56874dbb3774fecb 1265
 globalmotion/2/qp_grid 6f0ab899c54c9707 202
 globalmotion/2/mv_grid 11210f35e9b1c177 2316
-globalmotion/2/partition_grid 4894569478333576 26607
+globalmotion/2/partition_grid 7418c9af77993b48 26607
 globalmotion/2/prediction_mode_grid 07ed680672cb16e0 1284
 globalmotion/2/transform_grid c58cf523195a63f5 893
 globalmotion/2/energy_grid 5a7bad9a6f6ac129 195
@@ -638,6 +638,34 @@ globalmotion/2/bit_grid d5915201b123675a 1265";
         // pins the enum-as-u8 mapping, not the default Serialize-as-name-string behavior.
         let first_partition = blocks[0]["partition"].as_u64().unwrap();
         assert!(first_partition <= 9);
+    }
+
+    /// #762: `partition`/`depth` are the parsed partition tree, not the prediction mode and 0.
+    /// Ground truth from dav1d's `decode_b(bl, bs, bp)` on this frame (see the av1-codec
+    /// `partition_grid_test`'s `DAV1D_LEAVES`): its first block is the 8x16 left half of a
+    /// `VERT_B` 16x16 node (`bl = 3` on a 128x128 superblock), and the frame has 1035 blocks,
+    /// 360 of them the 4x4 quadrants of an 8x8 split.
+    #[test]
+    fn get_frame_analysis_partition_grid_carries_the_parsed_partition_tree() {
+        let result = get_frame_analysis(AV1_IVF_FIXTURE, 0).unwrap();
+        let blocks = result["partition_grid"]["blocks"].as_array().unwrap();
+        let first = &blocks[0];
+        assert_eq!(
+            [&first["x"], &first["y"], &first["width"], &first["height"]],
+            [0, 0, 8, 16]
+        );
+        assert_eq!(first["partition"], 7, "VERT_B");
+        assert_eq!(first["depth"], 3);
+
+        let mut per_partition = [0usize; 10];
+        let mut depths = std::collections::BTreeSet::new();
+        for b in blocks {
+            per_partition[b["partition"].as_u64().unwrap() as usize] += 1;
+            depths.insert(b["depth"].as_u64().unwrap());
+        }
+        assert_eq!(blocks.len(), 1035);
+        assert_eq!(per_partition[3], 360, "4x4 blocks of 8x8 splits");
+        assert_eq!(depths.into_iter().collect::<Vec<_>>(), vec![1, 2, 3, 4]);
     }
 
     #[test]

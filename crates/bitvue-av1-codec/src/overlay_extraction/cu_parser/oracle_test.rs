@@ -52,7 +52,7 @@ fn frame_0_blocks_are_decoded_between_partition_symbols_like_dav1d() {
         params.mi_rows,
         params.mi_cols,
         0,
-        &mut |state, leaf| {
+        &mut |state, leaf, _origin| {
             first_leaf = Some((leaf.x, leaf.y, leaf.size, state.decoder.decoder.range));
             Err(bitvue_engine::BitvueError::InvalidData(
                 "stop at the first leaf".to_string(),
@@ -130,7 +130,7 @@ fn frame_0_first_block_matches_the_dav1d_trace_through_its_end_of_block_token() 
         params.mi_rows,
         params.mi_cols,
         0,
-        &mut |state, leaf| {
+        &mut |state, leaf, _origin| {
             let rect = crate::tile::BlockRect {
                 x: leaf.x,
                 y: leaf.y,

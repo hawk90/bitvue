@@ -5,6 +5,43 @@ use super::types::{BlockSize, PartitionType};
 use crate::tile::TileState;
 use bitvue_engine::{BitvueError, Result};
 
+/// The partition decision that produced a leaf block, as dav1d's `decode_b(bl, bs, bp)` reports
+/// it: the `partition` of the `decode_partition` call (spec 5.11.4) whose square the leaf is part
+/// of, and that call's depth.
+///
+/// One case differs from a literal reading of the spec: the four 4x4 blocks of an 8x8 `Split`.
+/// The spec recurses into `decode_partition` for each and infers `PARTITION_NONE` there
+/// (`bSize < BLOCK_8X8`, no symbol); dav1d decodes them from the 8x8 level with `bp = SPLIT`.
+/// This takes dav1d's view, so every leaf names a partition that was read (or forced by the frame
+/// edge), never an inferred one: those blocks are `(Split, depth of the 8x8)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LeafOrigin {
+    /// `None` when the leaf is the call's whole square, `Split` for the 4x4 blocks above, and
+    /// otherwise the terminal partition (`Horz`..`Vert4`) whose sub-block the leaf is.
+    pub partition: PartitionType,
+    /// The number of `Split`s between the superblock and that call (0 = the superblock's own).
+    pub depth: u8,
+}
+
+impl LeafOrigin {
+    /// The origin of a `None` leaf of `block_size` found at recursion depth `depth`. A 4x4 one is
+    /// a quadrant of an 8x8 `Split` (the only way the recursion reaches 4x4), so it reports that
+    /// split, one level up.
+    fn of_none_leaf(block_size: BlockSize, depth: u8) -> Self {
+        if block_size.width() < 8 && depth > 0 {
+            Self {
+                partition: PartitionType::Split,
+                depth: depth - 1,
+            }
+        } else {
+            Self {
+                partition: PartitionType::None,
+                depth,
+            }
+        }
+    }
+}
+
 /// Recursively parse partition tree using symbol decoder.
 ///
 /// This is the sole partition-tree walker in the crate (a duplicate, weaker copy used to live in
@@ -53,7 +90,7 @@ pub(crate) fn parse_partition_recursive<V>(
     visit_leaf: &mut V,
 ) -> Result<Option<PartitionNode>>
 where
-    V: FnMut(&mut TileState<'_>, &PartitionNode) -> Result<()>,
+    V: FnMut(&mut TileState<'_>, &PartitionNode, LeafOrigin) -> Result<()>,
 {
     // Prevent infinite recursion from malformed bitstreams
     if depth >= MAX_PARTITION_DEPTH {
@@ -95,9 +132,9 @@ where
     if partition == PartitionType::Split {
         parse_split_children(state, &mut node, (mi_rows, mi_cols), depth, visit_leaf)?;
     } else if partition != PartitionType::None {
-        visit_terminal_children(state, &mut node, (mi_rows, mi_cols), visit_leaf)?;
+        visit_terminal_children(state, &mut node, (mi_rows, mi_cols), depth, visit_leaf)?;
     } else {
-        visit_leaf(state, &node)?;
+        visit_leaf(state, &node, LeafOrigin::of_none_leaf(block_size, depth))?;
     }
     state.decoder.partition_density = outer_density;
 
@@ -222,7 +259,7 @@ fn parse_split_children<V>(
     visit_leaf: &mut V,
 ) -> Result<()>
 where
-    V: FnMut(&mut TileState<'_>, &PartitionNode) -> Result<()>,
+    V: FnMut(&mut TileState<'_>, &PartitionNode, LeafOrigin) -> Result<()>,
 {
     let (x, y, block_size) = (node.x, node.y, node.size);
     let sub_sizes = block_size.sub_block_size(PartitionType::Split);
@@ -253,18 +290,20 @@ fn visit_terminal_children<V>(
     state: &mut TileState<'_>,
     node: &mut PartitionNode,
     (mi_rows, mi_cols): (u32, u32),
+    depth: u8,
     visit_leaf: &mut V,
 ) -> Result<()>
 where
-    V: FnMut(&mut TileState<'_>, &PartitionNode) -> Result<()>,
+    V: FnMut(&mut TileState<'_>, &PartitionNode, LeafOrigin) -> Result<()>,
 {
     let (x, y, block_size, partition) = (node.x, node.y, node.size, node.partition);
     let sub_sizes = block_size.sub_block_size(partition);
+    let origin = LeafOrigin { partition, depth };
     for (i, sub_size) in sub_sizes.iter().enumerate() {
         let (child_x, child_y) = child_position(x, y, i, partition, block_size);
         if child_y / 4 < mi_rows && child_x / 4 < mi_cols {
             let leaf = PartitionNode::new(child_x, child_y, *sub_size, PartitionType::None);
-            visit_leaf(state, &leaf)?;
+            visit_leaf(state, &leaf, origin)?;
             node.children.push(leaf);
         }
     }

@@ -227,7 +227,7 @@ mod tests {
             mi_rows,
             mi_cols,
             depth,
-            &mut |_, _| Ok(()),
+            &mut |_, _, _| Ok(()),
         )
     }
 

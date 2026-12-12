@@ -138,7 +138,7 @@ pub fn parse_superblock(
         frame.mi_rows,
         frame.mi_cols,
         0, // depth
-        &mut |state, leaf| {
+        &mut |state, leaf, origin| {
             let rect = BlockRect {
                 x: leaf.x,
                 y: leaf.y,
@@ -156,6 +156,8 @@ pub fn parse_superblock(
             );
             cu.partition_bits = state.decoder.partition_density.bits_per_px * area;
             cu.partition_symbols = state.decoder.partition_density.symbols_per_px * area;
+            cu.partition = origin.partition;
+            cu.partition_depth = origin.depth;
             final_qp = new_qp;
             coding_units.push(cu);
             Ok(())
