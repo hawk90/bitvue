@@ -247,14 +247,15 @@ pub fn export_evidence_bundle(
 ) -> EvidenceBundleExportResult {
     let timestamp = jiff::Timestamp::now().strftime("%Y%m%d_%H%M%S").to_string();
     let bundle_name = format!("bitvue_evidence_{}", timestamp);
-    let bundle_dir = request.output_dir.join(&bundle_name);
-
-    if let Err(e) = std::fs::create_dir_all(&bundle_dir) {
-        return EvidenceBundleExportResult::error(&format!(
-            "Failed to create bundle directory: {}",
-            e
-        ));
-    }
+    let bundle_dir = match create_new_bundle_dir(&request.output_dir, &bundle_name) {
+        Ok(dir) => dir,
+        Err(e) => {
+            return EvidenceBundleExportResult::error(&format!(
+                "Failed to create bundle directory: {}",
+                e
+            ))
+        }
+    };
 
     let manifest = build_manifest(request);
     let mut writer = BundleWriter::new(&bundle_dir);
@@ -268,6 +269,28 @@ pub fn export_evidence_bundle(
             writer.total_bytes,
         ),
         Err(message) => EvidenceBundleExportResult::error(&message),
+    }
+}
+
+/// Creates a bundle directory named `base` under `output_dir` (and `output_dir` itself if
+/// missing), or `base_2`, `base_3`, ... when that name is taken: the name has one-second
+/// resolution, and a second export within the same second must not write into the first
+/// bundle (#752). `create_dir`, not `create_dir_all`, so an existing directory is never reused.
+fn create_new_bundle_dir(output_dir: &Path, base: &str) -> std::io::Result<std::path::PathBuf> {
+    std::fs::create_dir_all(output_dir)?;
+    let mut n = 1u32;
+    loop {
+        let name = if n == 1 {
+            base.to_string()
+        } else {
+            format!("{base}_{n}")
+        };
+        let dir = output_dir.join(name);
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < u32::MAX => n += 1,
+            Err(e) => return Err(e),
+        }
     }
 }
 
@@ -764,6 +787,148 @@ mod tests {
         let nested = dir.path().join("a").join("b");
         let result = export(&request(&nested), &[], &[]);
         assert!(Path::new(&result.bundle_path.unwrap()).starts_with(&nested));
+    }
+
+    /// The names `create_new_bundle_dir` gives, in order, in a directory where none is taken.
+    fn bundle_names(dir: &Path, base: &str, count: usize) -> Vec<String> {
+        (0..count)
+            .map(|_| {
+                let made = create_new_bundle_dir(dir, base).unwrap();
+                assert_eq!(made.parent().unwrap(), dir);
+                assert!(made.is_dir());
+                made.file_name().unwrap().to_str().unwrap().to_string()
+            })
+            .collect()
+    }
+
+    /// #752, same second: the same base name three times gives three new directories, the
+    /// first under the plain name, then `_2`, `_3` -- never an existing one.
+    #[test]
+    fn a_taken_bundle_name_gets_the_next_free_suffix() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            bundle_names(dir.path(), "b", 3),
+            ["b", "b_2", "b_3"].map(String::from)
+        );
+        // Different seconds are different bases: no suffix.
+        assert_eq!(bundle_names(dir.path(), "c", 1), ["c"]);
+    }
+
+    /// #752, pre-existing entries: a directory with a stale file is left alone, a plain file
+    /// under the name counts as taken too, and a gap is filled from the lowest free suffix.
+    #[test]
+    fn existing_entries_are_skipped_and_never_written_into() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("b")).unwrap();
+        std::fs::write(dir.path().join("b").join("stale.png"), b"old").unwrap();
+        std::fs::create_dir(dir.path().join("b_3")).unwrap();
+        std::fs::write(dir.path().join("f"), b"file").unwrap();
+        assert_eq!(
+            bundle_names(dir.path(), "b", 2),
+            ["b_2", "b_4"].map(String::from)
+        );
+        assert_eq!(bundle_names(dir.path(), "f", 1), ["f_2"]);
+        assert_eq!(
+            std::fs::read(dir.path().join("b").join("stale.png")).unwrap(),
+            b"old"
+        );
+        assert_eq!(std::fs::read_dir(dir.path().join("b")).unwrap().count(), 1);
+    }
+
+    /// Error injection: a failure other than "already exists" is reported, not retried under
+    /// another name (a missing parent is created; a file as the parent cannot be).
+    #[test]
+    fn a_bundle_directory_error_other_than_a_taken_name_is_returned() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(create_new_bundle_dir(&file, "b").is_err());
+        assert!(create_new_bundle_dir(&file.join("sub"), "b").is_err());
+        let nested = dir.path().join("x").join("y");
+        assert_eq!(
+            create_new_bundle_dir(&nested, "b").unwrap(),
+            nested.join("b")
+        );
+    }
+
+    /// #752 end to end: two exports back to back into one folder leave two bundles, each with
+    /// its own manifest and exactly the files its result lists -- the second does not inherit
+    /// the first one's screenshot. Holds whether or not the two land in the same second.
+    #[test]
+    fn two_exports_into_one_folder_leave_two_separate_bundles() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut first_req = request(dir.path());
+        first_req.include_screenshots = true;
+        first_req.stream_fingerprint = "first".to_string();
+        let first = export(&first_req, &[], &[vec![1, 2, 3]]);
+        let mut second_req = request(dir.path());
+        second_req.stream_fingerprint = "second".to_string();
+        let second = export(&second_req, &[], &[]);
+
+        let (a, b) = (first.bundle_path.unwrap(), second.bundle_path.unwrap());
+        assert_ne!(a, b);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+        for (bundle, result_files, fingerprint) in [
+            (&a, &first.files_created, "first"),
+            (&b, &second.files_created, "second"),
+        ] {
+            assert_eq!(
+                json(bundle, "bundle_manifest.json")["stream_fingerprint"],
+                fingerprint
+            );
+            let mut on_disk = Vec::new();
+            for entry in walk(Path::new(bundle)) {
+                on_disk.push(entry);
+            }
+            on_disk.sort();
+            let mut listed = result_files.clone();
+            listed.sort();
+            assert_eq!(on_disk, listed, "{bundle}");
+        }
+    }
+
+    /// #752 deterministic same-second case end to end: directories for this second and the
+    /// next two already exist (the export lands in one of them), so the export takes `_2` of
+    /// its own second and leaves the existing ones untouched.
+    #[test]
+    fn an_export_whose_second_is_taken_writes_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = jiff::Timestamp::now();
+        let mut taken = Vec::new();
+        for s in 0..3 {
+            let t = now + jiff::SignedDuration::from_secs(s);
+            let name = format!("bitvue_evidence_{}", t.strftime("%Y%m%d_%H%M%S"));
+            std::fs::create_dir(dir.path().join(&name)).unwrap();
+            taken.push(name);
+        }
+        let result = export(&request(dir.path()), &[], &[]);
+        let bundle = PathBuf::from(result.bundle_path.unwrap());
+        let name = bundle.file_name().unwrap().to_str().unwrap().to_string();
+        assert!(
+            taken.iter().any(|t| name == format!("{t}_2")),
+            "{name} not one of {taken:?} + _2"
+        );
+        for t in &taken {
+            assert_eq!(std::fs::read_dir(dir.path().join(t)).unwrap().count(), 0);
+        }
+    }
+
+    /// Every file under `root`, relative and with `/` separators.
+    fn walk(root: &Path) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for entry in std::fs::read_dir(&d).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else {
+                    let rel = path.strip_prefix(root).unwrap();
+                    out.push(rel.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+        out
     }
 
     /// Pre-creating a directory where a file should go makes exactly that write fail.
