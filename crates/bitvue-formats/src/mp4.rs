@@ -1352,12 +1352,8 @@ fn parse_trun(
         info.sample_durations.push(duration);
         info.timestamps.push(*dts);
         info.composition_offsets.push(composition);
-        let pts = if composition < 0 {
-            dts.saturating_sub(composition.unsigned_abs() as u64)
-        } else {
-            dts.saturating_add(composition as u64)
-        };
-        info.presentation_timestamps.push(pts);
+        info.presentation_timestamps
+            .push(pts_from_dts(*dts, composition));
         if sample_flags & SAMPLE_IS_NON_SYNC == 0 {
             info.key_frames.push(info.sample_sizes.len() as u32); // 1-based
         }
@@ -1379,6 +1375,12 @@ fn calculate_timestamps(info: &mut Mp4Info) {
     }
 }
 
+/// PTS = DTS + composition offset, saturating at 0 and `u64::MAX` (`i32::MIN` included: it is a
+/// plain negative offset, not a value to negate).
+fn pts_from_dts(dts: u64, composition_offset: i32) -> u64 {
+    dts.saturating_add_signed(composition_offset as i64)
+}
+
 /// Calculate presentation timestamps (PTS = DTS + composition_offset)
 fn calculate_presentation_timestamps(info: &mut Mp4Info) {
     // If no composition offsets, PTS = DTS
@@ -1390,14 +1392,7 @@ fn calculate_presentation_timestamps(info: &mut Mp4Info) {
     // Calculate PTS for each sample
     for (i, &dts) in info.timestamps.iter().enumerate() {
         let offset = info.composition_offsets.get(i).copied().unwrap_or(0);
-        // PTS = DTS + composition_offset
-        // Handle potential negative offsets
-        let pts = if offset < 0 {
-            dts.saturating_sub((-offset) as u64)
-        } else {
-            dts.saturating_add(offset as u64)
-        };
-        info.presentation_timestamps.push(pts);
+        info.presentation_timestamps.push(pts_from_dts(dts, offset));
     }
 }
 

@@ -572,8 +572,10 @@ fn parse_simple_block(
         .read_exact(&mut frame_data)
         .map_err(|_| BitvueError::UnexpectedEof(cursor.position()))?;
 
-    // Calculate absolute timestamp
-    let timestamp = (cluster_timecode as i64 + relative_timecode) as u64;
+    // Absolute timestamp: the cluster timecode is unsigned, the block's is a signed offset. Saturate
+    // (a block before 0 is 0) instead of going through `i64`, which overflowed and wrapped timecodes
+    // of 2^63 and up (#887).
+    let timestamp = cluster_timecode.saturating_add_signed(relative_timecode);
 
     // Store frame number (1-indexed) as key frame if keyframe flag is set
     if is_keyframe {
@@ -1010,12 +1012,12 @@ mod element_tests {
     }
 
     #[test]
-    fn simple_block_timestamp_arithmetic_wraps_below_zero_like_the_cast_says() {
-        // cluster timecode 0 with a negative relative timecode: (0 + -4) as u64
+    fn simple_block_timestamp_below_zero_saturates_at_zero() {
+        // cluster timecode 0 with a negative relative timecode: 0, not (0 + -4) as u64 (#887)
         let mut info = video_info();
         let b = block(1, -4, 0x00, &[1]);
         parse_simple_block(&mut cur(&b), b.len(), 0, &mut info).unwrap();
-        assert_eq!(info.timestamps, vec![(-4i64) as u64]);
+        assert_eq!(info.timestamps, vec![0]);
     }
 
     #[test]
