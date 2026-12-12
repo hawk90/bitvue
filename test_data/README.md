@@ -69,6 +69,9 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `av1_aomenc_timing_constant.ivf` | aomenc, 128x128, 12 frames of `testsrc2`, CBR, `--timing-info=constant`: `timing_info` with an equal picture interval and no `decoder_model_info`, the stream the decoder model's resource availability mode runs on (spec E.3.1, #587) | commands below |
 | `hevc_x265_cra_rasl_64x32.hevc` | x265 4.3, 64x32, 9 frames of `testsrc2`, `--open-gop --keyint 6`: a CRA (POC 6) mid-stream followed by RASL pictures POC 5 and 4; POC runs on through the CRA (#856; CLI `decode/extract.rs`) | commands below |
 | `hevc_x265_radl_64x32.hevc` | x265 4.3, 64x32, 7 frames of `testsrc2`, `--radl 2`: the second IDR (`IDR_W_RADL`) is followed by two RADL pictures with POC -1 and -2, the only clip with a negative POC (#840; CLI `decode/extract.rs`, `decode_golden.rs`) | commands below |
+| `hevc_x265_scaling_list_64x64.hevc` | x265 4.3, 64x64, 3 frames of `testsrc2`, `--scaling-list` with the custom list file below: `sps_scaling_list_data_present_flag` 1, lists predicted from another matrix (`scaling_list_pred_matrix_id_delta` 1) and from the default (0), coded 16x16 / 32x32 DC values (#851; `bitvue-hevc` `x265_clip_oracle_test.rs`) | commands below |
+| `hevc_x265_sps_rps_64x64.hevc` | x265 4.3, 64x64, 8 frames of `testsrc2`, two-pass `--multi-pass-opt-rps`: 7 short-term RPS sets in the SPS, every slice picks one by `short_term_ref_pic_set_idx` (#851; `x265_clip_oracle_test.rs`) | commands below |
+| `hevc_x265_sps_rps_interpred_64x64.hevc` | `hevc_x265_sps_rps_64x64.hevc` with SPS sets 1..=6 rewritten as inter RPS predictions (`inter_ref_pic_set_prediction_flag` 1, deltaRps +1, +1, -5, +1, +1, -3, some `use_delta_flag` 0) by `scripts/hevc_sps_inter_rps.py`. FFmpeg decodes both clips to the same MD5 `ed2e72ea3ef05b6402487e1f79cde365` (#851; `x265_clip_oracle_test.rs`) | commands below |
 | `av1_aomenc_33x1_420.ivf`, `_422.ivf`, `_444.ivf` and the same three for `1x17` and `1x1` | aomenc 3.15.3, one frame of `testsrc2` scaled to one pixel tall, wide or both, per chroma layout (profile 0, 2, 1): chroma plane sizes that coincide with another layout's (33x1 4:2:0 is 4:2:2's size, 1x17 4:2:2 is 4:4:4's), so the label must be dav1d's `pixel_layout` (#842; `bitvue-decode/tests/odd_dimensions_test.rs`) | commands below |
 | `avc_x264_34x18_422.h264`, `avc_x264_33x17_444.h264`, `avc_x264_34x18_420_10bit.h264` | FFmpeg 9.1 libx264 (x264 0.165), 3 frames of `testsrc2` scaled down, 4:2:2, odd-sized 4:4:4 and 10-bit 4:2:0: pictures the FFmpeg decoder converts to 4:2:0 8-bit, whose rows are padded (#844; `bitvue-decode/tests/ffmpeg_test.rs`) | commands below |
 | `vp9_libvpx_4160x16_tiles.ivf` | FFmpeg 9.1 libvpx-vp9 (libvpx 1.17.0), 4160x16, 2 frames of `testsrc2`, `-tile-columns 6`: `Sb64Cols` 65 gives `minLog2TileCols` 1 and `maxLog2TileCols` 4, so `tile_cols_log2` 4 is three increment bits and no terminating 0 (#848; `bitvue-vp9` `header_oracle_test.rs`) | commands below |
@@ -269,6 +272,37 @@ x265 --input src.yuv --input-res 64x32 --fps 30 --output hevc_x265_radl_64x32.he
 # hevc_x265_cra_rasl_64x32.hevc, same src.yuv (0.3 s = 9 frames)
 x265 --input src.yuv --input-res 64x32 --fps 30 --output hevc_x265_cra_rasl_64x32.hevc --preset ultrafast \
   --bframes 2 --b-adapt 0 --keyint 6 --min-keyint 6 --open-gop --no-info --frames 9
+```
+
+`hevc_x265_scaling_list_64x64.hevc`, `hevc_x265_sps_rps_64x64.hevc`, `hevc_x265_sps_rps_interpred_64x64.hevc` (FFmpeg 9.1,
+x265 4.3; #851). SHA-256: `scaling_list` `956c94c6abba3a08a987d884452511e419dbecf52191e600fd983707be119b76`, `sps_rps`
+`6a081a98910eb937d59720da92c2b66a72d13073b8d390ec13c18ac9b5aecdcd`, `sps_rps_interpred`
+`06ad33ee512b9068250ea722b31142b22a69af0c6eb4f560754028bce9a042fd`. The bit positions 197 / 301 passed to the script are those of the
+first `st_ref_pic_set()` and of `long_term_ref_pics_present_flag` in `ffmpeg -bsf:v trace_headers`.
+
+```bash
+ffmpeg -y -f lavfi -i "testsrc2=s=64x64:r=30:d=0.3" -pix_fmt yuv420p -f rawvideo src.yuv
+python3 - <<'PY' # HM-style scaling list file: ramps, matrices 1 and 2 equal, 4x4 inter Cb flat 16 (= default)
+out = []
+for si, (s, n) in enumerate([("4X4", 16), ("8X8", 64), ("16X16", 64), ("32X32", 64)]):
+    for li, nm in enumerate(["INTRA%s_LUMA", "INTRA%s_CHROMAU", "INTRA%s_CHROMAV",
+                             "INTER%s_LUMA", "INTER%s_CHROMAU", "INTER%s_CHROMAV"]):
+        base = 20 if li in (1, 2) else 16 if li == 4 else 12 + li + si
+        vals = [16 if li == 4 else min(255, base + i % 8 + (i // 8) * 2) for i in range(n)]
+        w = 4 if n == 16 else 8
+        out.append(nm % s + " =")
+        out += [",".join(map(str, vals[r:r + w])) + "," for r in range(0, n, w)]
+        if si >= 2:
+            out += [nm % s + "_DC =", str(base + si * 3) + ","]
+open("sl.txt", "w").write("\n".join(out) + "\n")
+PY
+x265 --input src.yuv --input-res 64x64 --fps 30 --output hevc_x265_scaling_list_64x64.hevc --preset ultrafast \
+  --frames 3 --no-info --scaling-list sl.txt
+O="--input src.yuv --input-res 64x64 --fps 30 --bframes 2 --b-adapt 0 --keyint 8 --no-info --frames 8 \
+  --multi-pass-opt-rps --stats rps.stats --bitrate 100"
+x265 $O --pass 1 --output /dev/null
+x265 $O --pass 2 --output hevc_x265_sps_rps_64x64.hevc
+python3 scripts/hevc_sps_inter_rps.py hevc_x265_sps_rps_64x64.hevc hevc_x265_sps_rps_interpred_64x64.hevc 197 301
 ```
 
 `av1_aomenc_{33x1,1x17,1x1}_{420,422,444}.ivf` (FFmpeg 9.1, aomenc 3.15.3; #842). dav1d 1.5.5 writes `C420jpeg`, `C422`,

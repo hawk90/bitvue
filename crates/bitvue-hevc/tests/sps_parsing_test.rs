@@ -67,6 +67,10 @@ fn create_minimal_sps() -> Sps {
         num_short_term_ref_pic_sets: 0,
         long_term_ref_pics_present_flag: false,
         num_long_term_ref_pics_sps: 0,
+        scaling_list_data: None,
+        st_ref_pic_sets: Vec::new(),
+        lt_ref_pic_poc_lsb_sps: Vec::new(),
+        used_by_curr_pic_lt_sps_flag: Vec::new(),
         sps_temporal_mvp_enabled_flag: false,
         strong_intra_smoothing_enabled_flag: false,
         vui_parameters_present_flag: false,
@@ -421,6 +425,10 @@ fn test_sps_long_term_ref_pics_flag() {
     let sps = Sps {
         long_term_ref_pics_present_flag: true,
         num_long_term_ref_pics_sps: 2,
+        scaling_list_data: None,
+        st_ref_pic_sets: Vec::new(),
+        lt_ref_pic_poc_lsb_sps: Vec::new(),
+        used_by_curr_pic_lt_sps_flag: Vec::new(),
         ..create_minimal_sps()
     };
 

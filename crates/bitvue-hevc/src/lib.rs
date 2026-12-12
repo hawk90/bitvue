@@ -31,8 +31,10 @@ pub mod frames;
 pub mod nal;
 pub mod overlay_extraction;
 pub mod pps;
+pub mod scaling_list;
 pub mod slice;
 pub mod sps;
+pub mod st_ref_pic_set;
 pub mod syntax;
 pub mod vps;
 
@@ -50,9 +52,11 @@ pub use overlay_extraction::{
     CodingTreeUnit, CodingUnit, IntraMode, MotionVector, PartMode, PredMode,
 };
 pub use pps::{parse_pps, Pps};
+pub use scaling_list::ScalingListData;
 use serde::{Deserialize, Serialize};
 pub use slice::{SliceHeader, SliceType};
 pub use sps::{parse_sps, ProfileTierLevel, Sps};
+pub use st_ref_pic_set::ShortTermRefPicSet;
 use std::collections::HashMap;
 
 // Re-export ChromaFormat from bitvue_engine for backward compatibility

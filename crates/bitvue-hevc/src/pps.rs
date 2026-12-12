@@ -5,6 +5,7 @@
 
 use crate::bitreader::BitReader;
 use crate::error::Result;
+use crate::scaling_list::{parse_scaling_list_data, ScalingListData};
 use serde::{Deserialize, Serialize};
 
 /// HEVC Picture Parameter Set.
@@ -72,6 +73,9 @@ pub struct Pps {
     pub pps_tc_offset_div2: i8,
     /// Scaling list data present.
     pub pps_scaling_list_data_present_flag: bool,
+    /// scaling_list_data() of the PPS.
+    #[serde(default)]
+    pub scaling_list_data: Option<ScalingListData>,
     /// Lists modification present.
     pub lists_modification_present_flag: bool,
     /// Log2 parallel merge level.
@@ -156,6 +160,7 @@ impl Default for Pps {
             pps_beta_offset_div2: 0,
             pps_tc_offset_div2: 0,
             pps_scaling_list_data_present_flag: false,
+            scaling_list_data: None,
             lists_modification_present_flag: false,
             log2_parallel_merge_level_minus2: 0,
             slice_segment_header_extension_present_flag: false,
@@ -326,8 +331,7 @@ pub fn parse_pps(data: &[u8]) -> Result<Pps> {
     pps.pps_scaling_list_data_present_flag = reader.read_bit()?;
 
     if pps.pps_scaling_list_data_present_flag {
-        // Skip scaling_list_data() - complex structure
-        // Full implementation would parse this
+        pps.scaling_list_data = Some(parse_scaling_list_data(&mut reader)?);
     }
 
     // lists_modification_present_flag (1 bit)
