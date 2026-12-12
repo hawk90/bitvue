@@ -1,7 +1,7 @@
 use super::*;
 use crate::sequence::parse_sequence_header;
 
-fn minimal_seq_header_bytes() -> Vec<u8> {
+pub(super) fn minimal_seq_header_bytes() -> Vec<u8> {
     // Hand-built minimal AV1 sequence header payload: profile 0, not still-picture, not
     // reduced-still-picture, no timing info, one operating point (idc=0, level=0, no tier),
     // frame_width_bits_minus_1=8 (9 bits), frame_height_bits_minus_1=7 (8 bits),

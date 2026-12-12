@@ -89,8 +89,9 @@ impl FrameCodingParams {
             use_ref_frame_mvs: false,
             segmentation: SegmentationInfo::default(),
             tx_type_flags: TxTypeFrameFlags {
-                coded_lossless: false,
-                qidx_is_zero: false,
+                segment_lossless: [false; 8],
+                segment_qidx_is_zero: [false; 8],
+                segment_id: 0,
                 reduced_tx_set: false,
                 txfm_mode: Default::default(),
                 mono_chrome: false,

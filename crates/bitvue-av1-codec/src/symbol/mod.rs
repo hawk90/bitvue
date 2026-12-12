@@ -181,7 +181,7 @@ mod tests {
         let _result = decoder.read_partition(6, 0, true, true); // 64x64 block (2^6)
     }
 
-    // `read_transform_type_is_1d` tests. Each early-return branch (`coded_lossless`/
+    // `read_transform_type_is_1d` tests. Each early-return branch (`lossless`/
     // `qidx_is_zero`/large-tx) must consume zero bits -- verified by comparing the raw decoder
     // state (`range`/`value`/`cnt`) before and after, since any real symbol read changes it.
     pub(super) fn decoder_state(d: &SymbolDecoder) -> (u32, usize, i32) {

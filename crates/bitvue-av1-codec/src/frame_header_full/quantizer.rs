@@ -4,7 +4,7 @@
 //! `parse_frame_header_full`.
 
 use super::loop_filters::parse_delta_lf_params;
-use super::segmentation::parse_segmentation_params;
+use super::segmentation::{parse_segmentation_params, MAX_SEGMENTS};
 use super::*;
 use crate::frame_header::{parse_quantization_params, QuantizationParams};
 
@@ -24,6 +24,45 @@ pub(super) struct QuantizerSection {
     pub(super) delta_q_res: u8,
     pub(super) delta_lf_res: u8,
     pub(super) coded_lossless: bool,
+}
+
+/// `SEG_LVL_ALT_Q` (spec 5.9.14 feature index 0).
+const SEG_LVL_ALT_Q: usize = 0;
+
+/// The per-segment quantizer facts the header derives once segmentation is known (spec 5.9.2):
+/// each segment's `get_qindex(1, segmentId)` (spec 7.12.2, delta-Q of the block ignored) and its
+/// `LosslessArray` entry. A block's `Lossless` is the entry of its `segment_id` (spec 5.11.5,
+/// 5.11.7), which decides its transform size, transform type and chroma transform blocks; the
+/// frame is `CodedLossless` only when all eight entries are set, whether or not a block uses
+/// the segment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SegmentLossless {
+    pub(crate) qindex: [u8; MAX_SEGMENTS],
+    pub(crate) lossless: [bool; MAX_SEGMENTS],
+}
+
+impl SegmentLossless {
+    /// `deltas_zero`: `DeltaQYDc`, `DeltaQUDc`, `DeltaQUAc`, `DeltaQVDc` and `DeltaQVAc` are all 0.
+    pub(crate) fn derive(
+        base_q_idx: u8,
+        deltas_zero: bool,
+        segmentation: &SegmentationInfo,
+    ) -> Self {
+        // An inactive feature's data is 0 (`seg_feature_data`), which leaves base_q_idx as is.
+        let qindex: [u8; MAX_SEGMENTS] = std::array::from_fn(|segment| {
+            let data = segmentation.seg_feature_data(segment as u8, SEG_LVL_ALT_Q);
+            (i32::from(base_q_idx) + i32::from(data)).clamp(0, 255) as u8
+        });
+        Self {
+            qindex,
+            lossless: qindex.map(|q| q == 0 && deltas_zero),
+        }
+    }
+
+    /// `CodedLossless`: every segment is lossless.
+    pub(crate) fn coded_lossless(&self) -> bool {
+        self.lossless.iter().all(|&lossless| lossless)
+    }
 }
 
 pub(super) fn read_quantizer_section(
@@ -66,25 +105,11 @@ pub(super) fn read_quantizer_section(
     let (delta_lf_present, delta_lf_multi, delta_lf_res) =
         parse_delta_lf_params(reader, delta_q_present, allow_intrabc)?;
 
-    // CodedLossless: real spec needs every segment's per-segment qindex (base_q_idx adjusted by
-    // segmentation's SEG_LVL_ALT_Q feature, which `SegmentationInfo` now retains but this
-    // computation doesn't yet consult -- see below) AND every real delta-Q term
-    // (DeltaQYDc/DeltaQUDc/DeltaQUAc/DeltaQVDc/DeltaQVAc). `uv_ac_delta_q` (`DeltaQUAc`, and its
-    // implicit V mirror when `!separate_uv_delta_q`) is now real -- previously omitted entirely,
-    // which wasn't just an "under-detects" approximation (this function's original doc claimed):
-    // a real encoder using `base_q_idx=0` + zero Y/UV-DC deltas but a *nonzero* `DeltaQUAc` is
-    // NOT lossless, and this crate would have wrongly said `coded_lossless=true`, causing it to
-    // skip real `loop_filter_params`/`cdef_params`/`lr_params` bits the encoder actually wrote --
-    // a genuine desync, not a benign approximation, for that (unusual but spec-legal) case. Two
-    // narrower gaps remain, still approximated: (1) segmentation's SEG_LVL_ALT_Q isn't folded in
-    // (matches this crate's `Qp`-grid extraction's own "no per-segment override" scope; only
-    // under-detects, since a segment-specific override can only ever make a *subset* of segments
-    // lossless, never all of them when the frame-wide check already says false) -- affects only
-    // whether loop_filter/cdef/lr sections get skipped, not their VALUES when they don't; (2)
-    // `separate_uv_delta_q`'s separate V deltas aren't retained (`parse_quantization_params`'s
-    // doc), so a frame using that rarer path with V deltas differing from U's could still be
-    // mis-classified either direction.
-    let coded_lossless = quant.base_q_idx == 0 && quant.all_deltas_zero();
+    // spec 5.9.2: `CodedLossless` once every segment's `LosslessArray` entry is known, from the
+    // segmentation features just read (or loaded from the primary reference frame).
+    let coded_lossless =
+        SegmentLossless::derive(quant.base_q_idx, quant.all_deltas_zero(), &segmentation)
+            .coded_lossless();
 
     Ok(QuantizerSection {
         quant,
@@ -97,3 +122,7 @@ pub(super) fn read_quantizer_section(
         coded_lossless,
     })
 }
+
+#[cfg(test)]
+#[path = "quantizer_test.rs"]
+mod quantizer_test;

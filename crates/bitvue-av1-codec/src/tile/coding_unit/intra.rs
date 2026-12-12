@@ -112,7 +112,7 @@ fn read_luma_mode(
 /// uv_mode / cfl_alpha / angle_delta_uv -- real per-context CDF + adaptation, only called when
 /// the block has chroma. Returns the raw `uv_mode` symbol. `cfl_allowed` (dav1d): lossless ->
 /// the chroma block is exactly 4x4 (`cbw4 == 1 && cbh4 == 1`); otherwise both luma dims `<= 32`.
-/// This crate only tracks frame-wide `coded_lossless`, not per-segment.
+/// Lossless is the block's (its segment's), not the frame's `CodedLossless`.
 fn read_chroma_mode(
     decoder: &mut SymbolDecoder,
     rect: BlockRect,
@@ -124,7 +124,7 @@ fn read_chroma_mode(
     let (width_4x4, height_4x4) = (mi.width, mi.height);
     let ss_x = u32::from(flags.subsampling_x);
     let ss_y = u32::from(flags.subsampling_y);
-    let cfl_allowed = if flags.coded_lossless {
+    let cfl_allowed = if flags.lossless() {
         (width_4x4 + ss_x) >> ss_x == 1 && (height_4x4 + ss_y) >> ss_y == 1
     } else {
         rect.width <= 32 && rect.height <= 32

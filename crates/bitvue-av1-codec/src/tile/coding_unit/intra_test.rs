@@ -58,7 +58,7 @@ fn setup(r: u64) -> Setup {
     frame.is_key_frame = r >> 8 & 1 == 1;
     frame.allow_screen_content_tools = r >> 9 & 3 != 0;
     frame.enable_filter_intra = r >> 10 & 1 == 1;
-    frame.tx_type_flags.coded_lossless = r >> 11 & 7 == 0;
+    frame.tx_type_flags.segment_lossless = [r >> 11 & 7 == 0; 8];
     frame.tx_type_flags.mono_chrome = r >> 14 & 7 == 0;
     frame.tx_type_flags.subsampling_x = r >> 17 & 1 == 1;
     frame.tx_type_flags.subsampling_y = r >> 18 & 1 == 1;

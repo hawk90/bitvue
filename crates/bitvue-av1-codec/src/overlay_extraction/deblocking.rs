@@ -74,7 +74,8 @@ pub struct FilterParams<'a> {
     pub height: u32,
     pub loop_filter: &'a LoopFilterInfo,
     pub segmentation: &'a SegmentationInfo,
-    pub coded_lossless: bool,
+    /// `LosslessArray` (spec 5.9.2): a block of a lossless segment has 4x4 transforms.
+    pub segment_lossless: [bool; 8],
     /// `delta_lf_multi`: the per-block `DeltaLF` has one component per edge direction.
     pub delta_lf_multi: bool,
 }
@@ -136,15 +137,15 @@ fn filter_level(
 
 /// The luma transform blocks of a coding unit as `(x, y, width, height)` rectangles in samples.
 /// A unit without a block list uses the largest transform of its size (spec `Max_Tx_Size_Rect`,
-/// 64 at most; 4x4 when lossless), as `read_tx_size` does for a skipped inter block.
-fn transform_blocks(cu: &CodingUnit, coded_lossless: bool) -> Vec<(u32, u32, u32, u32)> {
+/// 64 at most; 4x4 when its segment is lossless), as `read_tx_size` does for a skipped inter block.
+fn transform_blocks(cu: &CodingUnit, lossless: bool) -> Vec<(u32, u32, u32, u32)> {
     if let Some(blocks) = cu.tx_blocks.as_ref().filter(|b| !b.is_empty()) {
         return blocks
             .iter()
             .map(|b: &TxBlock| (b.x4 * MI_SIZE, b.y4 * MI_SIZE, b.width_px, b.height_px))
             .collect();
     }
-    let (w, h) = if coded_lossless {
+    let (w, h) = if lossless {
         (4, 4)
     } else {
         (cu.width.min(64), cu.height.min(64))
@@ -206,7 +207,7 @@ fn build_cells(params: &FilterParams, coding_units: &[CodingUnit]) -> (Vec<Cell>
             c.is_intra = ref_frame == RefFrame::Intra;
             c.level = level;
         });
-        for (x, y, w, h) in transform_blocks(cu, params.coded_lossless) {
+        for (x, y, w, h) in transform_blocks(cu, params.segment_lossless[segment_id]) {
             fill(x, y, w, h, &mut |c| {
                 c.tx_w = w;
                 c.tx_h = h;
@@ -360,7 +361,7 @@ pub fn extract_deblocking_data_from_parsed(
                 height,
                 loop_filter: &header.loop_filter,
                 segmentation: &header.segmentation,
-                coded_lossless: parsed.coded_lossless,
+                segment_lossless: parsed.segment_lossless,
                 delta_lf_multi: header.delta_lf_multi,
             },
             &coding_units,
@@ -445,14 +446,22 @@ mod tests {
         }
     }
 
-    fn edges_for(f: &Frame, units: &[CodingUnit], coded_lossless: bool) -> Vec<DeblockingEdge> {
+    fn edges_for(f: &Frame, units: &[CodingUnit], lossless: bool) -> Vec<DeblockingEdge> {
+        edges_with(f, units, [lossless; 8])
+    }
+
+    fn edges_with(
+        f: &Frame,
+        units: &[CodingUnit],
+        segment_lossless: [bool; 8],
+    ) -> Vec<DeblockingEdge> {
         deblocking_edges(
             &FilterParams {
                 width: f.width,
                 height: f.height,
                 loop_filter: &f.loop_filter,
                 segmentation: &f.segmentation,
-                coded_lossless,
+                segment_lossless,
                 delta_lf_multi: false,
             },
             units,
@@ -684,7 +693,7 @@ mod tests {
                     height: f.height,
                     loop_filter: &f.loop_filter,
                     segmentation: &f.segmentation,
-                    coded_lossless: false,
+                    segment_lossless: [false; 8],
                     delta_lf_multi: multi,
                 },
                 &units,
@@ -808,5 +817,26 @@ mod tests {
             !find(&e, 4, 0, true).filtered,
             "inside a skipped inter block"
         );
+    }
+
+    /// Lossless is per segment (#988): only the block of a lossless segment is cut into 4x4
+    /// transforms, whatever the other segments are.
+    #[test]
+    fn only_blocks_of_a_lossless_segment_use_4x4_transforms() {
+        let h = header(64, 32, [20, 20]);
+        let mut left = inter(cu(0, 0, 32, 32));
+        let mut right = inter(cu(32, 0, 32, 32));
+        left.skip = true;
+        right.skip = true;
+        right.segment_id = 5;
+        let mut segment_lossless = [false; 8];
+        segment_lossless[5] = true;
+        let e = edges_with(&h, &[left.clone(), right.clone()], segment_lossless);
+        assert!(e.iter().all(|e| !(e.vertical && e.x > 0 && e.x < 32)));
+        assert_eq!(find(&e, 36, 0, true).filter_size, 4);
+        // and the other way round
+        let e = edges_with(&h, &[left, right], segment_lossless.map(|l| !l));
+        assert_eq!(find(&e, 4, 0, true).filter_size, 4);
+        assert!(e.iter().all(|e| !(e.vertical && e.x > 32)));
     }
 }

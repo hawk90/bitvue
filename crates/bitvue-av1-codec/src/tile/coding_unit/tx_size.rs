@@ -34,7 +34,7 @@ pub(super) fn read_intra_tx_size(
     frame: &FrameCodingParams,
     cu: &mut CodingUnit,
 ) -> Result<()> {
-    let (mut tx_w, mut tx_h) = if frame.tx_type_flags.coded_lossless {
+    let (mut tx_w, mut tx_h) = if frame.tx_type_flags.lossless() {
         (4, 4)
     } else {
         let (max_w, max_h) = (rect.width.min(64), rect.height.min(64));
@@ -214,10 +214,10 @@ mod tests {
         )
     }
 
-    fn frame_with(mode: TxfmMode, coded_lossless: bool) -> FrameCodingParams {
+    fn frame_with(mode: TxfmMode, lossless: bool) -> FrameCodingParams {
         let mut f = FrameCodingParams::for_tests();
         f.tx_type_flags.txfm_mode = mode;
-        f.tx_type_flags.coded_lossless = coded_lossless;
+        f.tx_type_flags.segment_lossless = [lossless; 8];
         f.mi_cols = 64;
         f.mi_rows = 64;
         f
@@ -258,6 +258,27 @@ mod tests {
             assert_eq!(cu.tx_size, TxSize::Tx4x4, "{mode:?} {lossless}");
             assert_eq!(dims(&cu), vec![(4, 4); 8], "16x8 block = 4x2 tiles of 4x4");
             assert_eq!(bits, untouched, "{mode:?} {lossless}: nothing was read");
+        }
+    }
+
+    /// Lossless is the block segment's entry (#988): in a frame where only segment 6 is lossless,
+    /// a block of segment 6 reads nothing and a block of any other segment reads its size.
+    #[test]
+    fn only_a_block_of_a_lossless_segment_skips_the_size() {
+        let data = noise(1, 32);
+        let untouched = SymbolDecoder::new(&data).unwrap().read_bools_n(24).unwrap();
+        let mut frame = frame_with(TxfmMode::Switchable, false);
+        frame.tx_type_flags.segment_lossless[6] = true;
+        for segment in 0..8u8 {
+            let mut block = frame;
+            block.tx_type_flags = frame.tx_type_flags.for_segment(segment);
+            let (cu, _, bits) = run(&data, 16, 16, &block);
+            assert_eq!(
+                cu.tx_size == TxSize::Tx4x4,
+                segment == 6,
+                "segment {segment}"
+            );
+            assert_eq!(bits == untouched, segment == 6, "segment {segment}");
         }
     }
 

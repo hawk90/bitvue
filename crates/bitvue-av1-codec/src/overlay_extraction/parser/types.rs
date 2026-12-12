@@ -56,13 +56,17 @@ pub struct ParsedFrame {
     /// `reduced_tx_set` (spec 5.9.2) -- see `FrameHeader::reduced_tx_set`'s doc. Same
     /// sourcing/fallback story as `reference_select`.
     pub reduced_tx_set: bool,
-    /// `CodedLossless` (spec 5.9.2/7.12.3): `base_q_idx == 0` and all five delta-Q terms zero
-    /// (`DeltaQYDc`, `DeltaQUDc`, `DeltaQUAc`, `DeltaQVDc`, `DeltaQVAc`). Doesn't factor in segmentation's per-segment `SEG_LVL_ALT_Q` override
-    /// (real spec's per-segment `LosslessArray`) even though `segmentation` (below) is now real --
-    /// frame-wide only, matches
-    /// `frame_header_full.rs`'s own `coded_lossless` derivation (see that module's doc). `false`
-    /// if `base_q_idx` wasn't parsed (same resilient-fallback precedent as `delta_q_enabled`).
+    /// `CodedLossless` (spec 5.9.2): every entry of `segment_lossless` is set. `false` if
+    /// `base_q_idx` wasn't parsed (same resilient-fallback precedent as `delta_q_enabled`).
     pub coded_lossless: bool,
+    /// `LosslessArray` (spec 5.9.2), per segment: the segment's qindex (`base_q_idx` with its
+    /// `SEG_LVL_ALT_Q` data, clipped to 0..=255) is 0 and all five delta-Q terms (`DeltaQYDc`,
+    /// `DeltaQUDc`, `DeltaQUAc`, `DeltaQVDc`, `DeltaQVAc`) are zero. A block's `Lossless` is its
+    /// segment's entry. All `false` if `base_q_idx` wasn't parsed.
+    pub segment_lossless: [bool; 8],
+    /// Per segment, `get_qindex(1, segmentId) == 0` (spec 5.11.47: no `transform_type` is coded).
+    /// All `false` if `base_q_idx` wasn't parsed.
+    pub segment_qidx_is_zero: [bool; 8],
     /// `TxMode` (spec 5.9.21) -- see `TxfmMode`'s doc. Same sourcing/fallback story as
     /// `reference_select`.
     pub txfm_mode: TxfmMode,
@@ -261,8 +265,9 @@ impl ParsedFrame {
             use_ref_frame_mvs: self.use_ref_frame_mvs,
             segmentation: self.segmentation,
             tx_type_flags: crate::tile::TxTypeFrameFlags {
-                coded_lossless: self.coded_lossless,
-                qidx_is_zero: self.frame_type.base_qp == Some(0),
+                segment_lossless: self.segment_lossless,
+                segment_qidx_is_zero: self.segment_qidx_is_zero,
+                segment_id: 0,
                 reduced_tx_set: self.reduced_tx_set,
                 txfm_mode: self.txfm_mode,
                 mono_chrome: self.mono_chrome,

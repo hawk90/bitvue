@@ -1675,6 +1675,64 @@ fn the_lossless_tiled_and_skip_mode_palette_clips_decode_symbol_for_symbol_like_
     );
 }
 
+/// `test_data/av1_aomenc_lossless_segq_all_zero.ivf` and `av1_aomenc_lossless_segq_lossy_segment.ivf`
+/// (#988): an aomenc `--lossless=1` clip whose inter frames 4-6 were given segmentation with
+/// `SEG_LVL_ALT_Q` data (`scripts/patch_av1_segment_lossless.py`). In the first, base_q_idx 1, 255
+/// and 40 with every segment brought to qindex 0: still `CodedLossless`, so no loop filter, CDEF,
+/// loop restoration or transform mode is coded, and every block is lossless although base_q_idx
+/// is not 0. In the second, base_q_idx 0 with segments above qindex 0 that no block uses: not
+/// `CodedLossless`, so those sections are coded, while every block (segment 0) is still lossless.
+/// Both decode in dav1d to the original clip's pixels and symbols, which these digests are (an
+/// instrumented dav1d 1.5.5 prints the same for all three clips).
+#[test]
+fn segment_lossless_clips_decode_symbol_for_symbol_like_dav1d() {
+    const ORACLE: [(usize, u64); 9] = [
+        (11_956, 0xb3cb_060d_330b_7b57),
+        (9_372, 0x8b59_f3d4_3210_85c6),
+        (6_303, 0xd0ba_a222_e50b_70cf),
+        (6_954, 0x0c2d_99ea_782f_34a4),
+        (5_104, 0x6156_50ea_9d30_350b),
+        (4_894, 0x43dc_1eb1_3fcb_e593),
+        (7_090, 0xc60b_08c6_3d94_549d),
+        (6_517, 0x3050_bc2f_f69d_e8d7),
+        (8, 0x3392_7a74_647d_0a4a),
+    ];
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_lossless_segq_all_zero.ivf"),
+        &ORACLE,
+    );
+    assert_clip_decodes_like_dav1d(
+        include_bytes!("../../../../../test_data/av1_aomenc_lossless_segq_lossy_segment.ivf"),
+        &ORACLE,
+    );
+}
+
+/// `test_data/av1_aomenc_lossless_segq_mixed.ivf` (#988): the key frame of an aomenc lossless
+/// `--aq-mode=1` clip (blocks in several segments, every ALT_Q 0) with segments 1 and 3 given ALT_Q
+/// 4 and 60 by `scripts/patch_av1_segment_lossless.py`. Blocks of those segments are no longer
+/// lossless while the rest are, and the frame is not `CodedLossless`. The encoder did not write
+/// the tile for that, so this is a syntax oracle only: dav1d 1.5.5 reads 21,669 symbols before it
+/// rejects the frame; the parser reads the same first 19,331 and runs out of data in the 4th
+/// superblock. Taking the frame's `CodedLossless` for every block diverges at symbol 167, and
+/// taking segment 0's entry for every block at symbol 2,632.
+#[test]
+fn a_frame_mixing_lossless_and_lossy_segments_reads_like_dav1d_until_its_data_runs_out() {
+    let (outcome, trace) = decode_outcomes_and_traces(
+        include_bytes!("../../../../../test_data/av1_aomenc_lossless_segq_mixed.ivf"),
+        1,
+    )
+    .remove(0);
+    assert_eq!(
+        (outcome.superblocks_decoded, outcome.superblocks_total),
+        (3, 4)
+    );
+    assert!(
+        trace_matches(&trace, &(19_331, 0xba90_1deb_ffc4_f76f)),
+        "{} symbols",
+        trace.len()
+    );
+}
+
 /// Monochrome clips (#886) decode symbol for symbol like dav1d. `cdef_params()` codes the chroma
 /// strengths only when there are chroma planes; reading them anyway put every header 6 bits per
 /// strength past its end, so the tile data started in the wrong place (every frame of the 33x17

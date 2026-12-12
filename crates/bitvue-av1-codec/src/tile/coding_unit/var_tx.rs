@@ -25,9 +25,9 @@ use bitvue_engine::Result;
 ///    block's natural max size written into `var_tx_context`'s neighbor arrays for later blocks'
 ///    context, even though this CU's own leaf list is moot since `residual()` never runs for a
 ///    skipped CU). Returns `None` (caller's `!cu.skip` gate already skips the residual loop).
-/// 2. `coded_lossless` (this crate's frame-wide approximation of spec's per-segment
-///    `LosslessArray`) forces uniform 4x4 tiling, no bits read, regardless of `TxMode` -- checked
-///    before `TxMode` since lossless overrides even `Switchable`.
+/// 2. `lossless` (the block's `Lossless`, `LosslessArray[segment_id]`) forces uniform 4x4 tiling,
+///    no bits read, regardless of `TxMode` -- checked before `TxMode` since lossless overrides
+///    even `Switchable`.
 /// 3. `TxfmMode::Only4x4`/`Largest`: deterministic uniform tiling (4x4, or the CU's own natural
 ///    max size), no bits read -- `TxfmMode::Switchable` is the only case needing a real read.
 /// 4. `TxfmMode::Switchable`: real recursive `read_var_tx_size` walk.
@@ -44,7 +44,7 @@ pub(super) fn compute_inter_tx_blocks(
     width: u32,
     height: u32,
     skip: bool,
-    coded_lossless: bool,
+    lossless: bool,
     txfm_mode: crate::frame_header::TxfmMode,
     mi_rows: u32,
     mi_cols: u32,
@@ -68,7 +68,7 @@ pub(super) fn compute_inter_tx_blocks(
         return Ok(None);
     }
 
-    let uniform_size = if coded_lossless {
+    let uniform_size = if lossless {
         Some((4, 4))
     } else {
         match txfm_mode {

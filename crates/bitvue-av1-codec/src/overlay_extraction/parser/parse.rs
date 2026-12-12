@@ -72,6 +72,8 @@ impl ParsedFrame {
             delta_lf_res: 0,
             reduced_tx_set: false,
             coded_lossless: false,
+            segment_lossless: [false; 8],
+            segment_qidx_is_zero: [false; 8],
             txfm_mode: TxfmMode::default(),
             use_ref_frame_mvs: false,
             primary_ref_frame: 7,
@@ -185,11 +187,12 @@ impl ParsedFrame {
         self.delta_q_res = full_hdr.delta_q_res;
         self.delta_lf_res = full_hdr.delta_lf_res;
         self.reduced_tx_set = full_hdr.reduced_tx_set;
-        // Spec CodedLossless: base_q_idx and all five delta-Q terms are zero (an absent term is 0).
-        // Checking only the Y/U DC terms called a frame with a non-zero DeltaQUAc lossless while
-        // the header parser, which reads the cdef/loop-filter bits, did not (#245).
-        self.coded_lossless = full_hdr.base_q_idx == Some(0)
-            && [
+        // Spec 5.9.2 `LosslessArray`/`CodedLossless`: each segment's qindex (its `SEG_LVL_ALT_Q`
+        // applied, #988) is 0 and all five delta-Q terms are zero (an absent term is 0; checking
+        // only the Y/U DC terms called a frame with a non-zero DeltaQUAc lossless, #245). Without
+        // a `base_q_idx` nothing is lossless.
+        if let Some(base_q_idx) = full_hdr.base_q_idx {
+            let deltas_zero = [
                 full_hdr.y_dc_delta_q,
                 full_hdr.uv_dc_delta_q,
                 full_hdr.uv_ac_delta_q,
@@ -198,6 +201,19 @@ impl ParsedFrame {
             ]
             .iter()
             .all(|delta| delta.unwrap_or(0) == 0);
+            let segments = crate::frame_header_full::SegmentLossless::derive(
+                base_q_idx,
+                deltas_zero,
+                &full_hdr.segmentation,
+            );
+            self.coded_lossless = segments.coded_lossless();
+            self.segment_lossless = segments.lossless;
+            self.segment_qidx_is_zero = segments.qindex.map(|q| q == 0);
+        } else {
+            self.coded_lossless = false;
+            self.segment_lossless = [false; 8];
+            self.segment_qidx_is_zero = [false; 8];
+        }
         self.txfm_mode = full_hdr.txfm_mode;
         self.use_ref_frame_mvs = full_hdr.use_ref_frame_mvs;
         self.primary_ref_frame = full_hdr.primary_ref_frame;
