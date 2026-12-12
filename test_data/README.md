@@ -93,6 +93,8 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `vp9_libvpx_576x32_resize.ivf` | libvpx 1.17.0 through `scripts/vp9_resize_enc.c`, 6 frames of `testsrc2`, no hidden frames: 3 at 576x32 (`tile_cols_log2` 1), then `vpx_codec_enc_config_set` to 288x16, which the 4th frame (inter) codes with `found_ref` 0 0 0 and the 5th and 6th take from slot 0 (`found_ref[0]` 1) (#849; `bitvue-vp9` `header_oracle_test.rs`) | commands below |
 | `jpegxs_svt_64x32_422_10bit.jxs` | SVT-JPEG-XS 0.11 (`ee54e70`), 2 codestreams of `testsrc2`, 64x32 4:2:2 10-bit, 3 bpp: Ppih 0x4A44, Nlx 5, Nly 2, Hsl 4, Lcod 768 (#853; `bitvue-jpegxs` `codestream_test.rs`) | commands below |
 | `jpegxs_svt_70x38_rgb_rct.jxs` | SVT-JPEG-XS 0.11, 1 codestream of `testsrc2`, 70x38 RGB 8-bit, 4 bpp, `--color-transform 1` (Cpih 1, RCT), Nlx 3, Nly 1, odd size (#853) | commands below |
+| `mpeg2_ffmpeg_64x32_ibp.m2v`, `mpeg2_ffmpeg_64x48_422_interlaced.m2v`, `mpeg2_ffmpeg_4112x16.m2v`, `mpeg2_ffmpeg_16x2832.m2v` | FFmpeg 9.1 `mpeg2video`, `testsrc2` / flat gray: 8 frames I/P/B in two closed GOPs; 5 frames 4:2:2 interlaced (TFF) at 120 Mbit/s max (bit_rate_extension 1, profile_and_level_indication 0x85) with loaded intra / non-intra matrices, non-linear q_scale_type, alternate scan, intra_dc_precision 2, a sequence display extension and drop-frame time code 01:02:03;04; one I frame 4112 wide (horizontal_size_extension 1); one I frame 2832 tall (slice_vertical_position_extension). Header oracle: FFmpeg `trace_headers` as `scripts/mpeg2_trace_fixture.py` fixtures (#906; `bitvue-mpeg2-codec` `ffmpeg_trace_oracle_test.rs`) | commands below |
+| `mpeg1_ffmpeg_48x32.m1v` | FFmpeg 9.1 `mpeg1video`, 4 frames of `testsrc2`, I P B P in decode order. FFmpeg's `trace_headers` does not read MPEG-1: oracle is ffprobe (size, packet positions, picture types) (#906) | commands below |
 | `vvc_vvenc_64x64_cra_rasl.266`, `vvc_vvenc_64x64_lowdelay.266` | vvenc 1.14, 64x64 `testsrc2`, 10-bit Main 10: 34 frames random access with an access unit delimiter and an MD5 suffix SEI per picture, IDR_W_RADL + RADL, then a CRA (SPS/PPS repeated) + RASL, STSA (types 20 15 16 7 24 2 9 3 1); 10 frames low delay, IDR_N_LP + TRAIL (15 16 8 0). (#968; `bitvue-vvc` `ffmpeg_nal_oracle_test.rs`) | commands below |
 | `vvc_vvenc_64x64_mono8_ctu32_lmcs.266`, `vvc_vvenc_128x64_tiles_wpp.266`, `vvc_vvenc_70x38_confwin_hrd_vui_ctu128.266` | vvenc 1.14, `testsrc2`, 4-6 frames each: 4:0:0 8-bit CTU 32 with LMCS and SAO, no ALF; 4:2:0 10-bit CTU 32 with 2 tile columns and WPP (3 entry points per slice); 70x38 4:2:0 8-bit CTU 128 with a conformance window, reference picture resampling, HRD and VUI (colour description, chroma location). With the two clips above and the decoder's `sample_176x144_9f_10bit.266`, the FFmpeg `trace_headers` oracle of the SPS/PPS/PH/slice header parsers (#974, #975; `sps_ffmpeg_oracle_test.rs`) | commands below |
 | `vvc_vvenc_64x48_static_ra.266`, `vvc_vvenc_96x64_tiles_wpp_noep.266`, `vvc_vvenc_64x64_pan_slow.266`, `vvc_vvenc_128x64_pan_wpp_sao.266` | vvenc 1.14, `testsrc2` 4:2:0 10-bit, CU syntax oracle against VTM 24.0 block statistics: one frame repeated 9 times, 64x48 (bottom CTU row cut by the picture edge, CTU 64), all-skip B pictures; one frame repeated 5 times, 96x64 CTU 32, 2x2 tiles with WPP and no entry points (substreams follow each other's `byte_alignment()`); 9 moving frames 64x64, `--preset slow`, single-tree I slices; a 320x64 frame panned 1 pixel per frame through a 128x64 window, 17 frames, CTU 32, WPP and SAO, merge/AMVP CUs and skipped CTUs with SAO merge flags. (#986; `bitvue-vvc` `cu_vtm_oracle_test.rs`) | commands below |
@@ -672,6 +674,37 @@ ffmpeg -f lavfi -i testsrc2=size=64x64:rate=25 -f lavfi -i sine=frequency=440:sa
 ffmpeg -f lavfi -i testsrc2=size=64x64:rate=25 -frames:v 4 -c:v libsvtav1 -preset 10 -g 2 \
   -svtav1-params lookahead=0 av1.mkv
 ffmpeg -i av1.mkv -c copy -muxrate 0 -f mpegts av1_svtav1_64x64.ts
+```
+
+`mpeg2_ffmpeg_*.m2v`, `mpeg1_ffmpeg_48x32.m1v` (FFmpeg 9.1; #906). The fixtures are
+`scripts/mpeg2_trace_fixture.py test_data/<clip>.m2v > crates/bitvue-mpeg2-codec/tests/fixtures/<clip>.trace`.
+
+```bash
+# mpeg2_ffmpeg_64x32_ibp.m2v  sha256 d8bcd6e1182a5117b4283abf713e54f63047e0eb41a1ebf111881486cb95aeaa
+ffmpeg -f lavfi -i "testsrc2=size=64x32:rate=25" -frames:v 8 -pix_fmt yuv420p -c:v mpeg2video -g 6 -bf 2 \
+  -b:v 300k -f mpeg2video mpeg2_ffmpeg_64x32_ibp.m2v
+
+# mpeg2_ffmpeg_64x48_422_interlaced.m2v  sha256 9d039cdca3f8739f71d8cfa79476833f8b922fffc95b36db9b1f2390d21747fe
+# -intra_matrix / -inter_matrix: any 64 values other than the defaults (the ones used are in the trace fixture).
+ffmpeg -f lavfi -i "testsrc2=size=64x48:rate=30000/1001" -vf setfield=tff -frames:v 5 -pix_fmt yuv422p \
+  -c:v mpeg2video -g 5 -bf 1 -b:v 2M -maxrate 120M -bufsize 2M -qmax 28 -flags +ilme+ildct -intra_vlc 1 \
+  -non_linear_quant 1 -alternate_scan 1 -dc 10 -seq_disp_ext always -timecode "01:02:03;04" \
+  -intra_matrix "8,16,19,22,26,27,29,34,16,16,22,24,27,29,34,37,19,22,26,27,29,34,34,38,22,22,26,27,29,34,37,40,22,26,27,29,32,35,40,48,26,27,29,32,35,40,48,58,26,27,29,34,38,46,56,69,27,29,35,38,46,56,69,83" \
+  -inter_matrix "16,17,18,19,20,21,22,23,17,18,19,20,21,22,23,24,18,19,20,21,22,23,24,25,19,20,21,22,23,24,26,27,20,21,22,23,25,26,27,28,21,22,23,24,26,27,28,30,22,23,24,26,27,28,30,31,23,24,25,27,28,30,31,33" \
+  -f mpeg2video mpeg2_ffmpeg_64x48_422_interlaced.m2v
+
+# mpeg2_ffmpeg_4112x16.m2v  sha256 6c0c07bdd0ba2d1179ea18b4e6d5996c80af5135189c99eff65adfd40f5d6b11
+ffmpeg -f lavfi -i "color=c=gray:size=4112x16:rate=25" -frames:v 1 -pix_fmt yuv420p -c:v mpeg2video -g 1 \
+  -f mpeg2video mpeg2_ffmpeg_4112x16.m2v
+
+# mpeg2_ffmpeg_16x2832.m2v  sha256 795a18d6d5488c2fcb5aac3ce8f803fc427330678e400a4a6d347ba5f3b252d3
+ffmpeg -f lavfi -i "color=c=gray:size=16x2832:rate=25" -frames:v 1 -pix_fmt yuv420p -c:v mpeg2video -g 1 \
+  -f mpeg2video mpeg2_ffmpeg_16x2832.m2v
+
+# mpeg1_ffmpeg_48x32.m1v  sha256 c66338a3bad407b3074fe48ae696f46a531ee0c989fae24d56aabdd012f937b0
+ffmpeg -f lavfi -i "testsrc2=size=48x32:rate=24" -frames:v 4 -pix_fmt yuv420p -c:v mpeg1video -g 4 -bf 1 \
+  -b:v 200k -f mpeg1video mpeg1_ffmpeg_48x32.m1v
+ffprobe -show_frames -show_entries frame=pkt_pos,pict_type -of compact mpeg1_ffmpeg_48x32.m1v
 ```
 
 ## Derived fixtures elsewhere
