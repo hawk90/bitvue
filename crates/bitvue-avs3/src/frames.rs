@@ -5,7 +5,9 @@
 
 use crate::error::Result;
 use crate::nal::{scan_nal_units, Sci};
-use crate::picture_header::{parse_i_picture_header, parse_pb_picture_header, PictureType};
+use crate::picture_header::{
+    parse_i_picture_header, parse_pb_picture_header, PictureHeader, PictureType,
+};
 use crate::sequence_header::{parse_sequence_header, SequenceHeader};
 use serde::{Deserialize, Serialize};
 
@@ -16,20 +18,22 @@ pub struct Avs3Frame {
     pub frame_index: usize,
     /// Picture type (I / P / B).
     pub picture_type: PictureType,
-    /// Base QP from picture header.
-    pub qp: u8,
-    /// Frame display order (from picture header).
-    pub display_delay: u32,
+    /// picture_qp; `None` when the sequence's tools part (and so the field's position) is
+    /// unknown.
+    pub qp: Option<u8>,
+    /// decode_order_index from the picture header.
+    pub decode_order_index: u8,
     /// Byte offset of picture header start code.
     pub offset: usize,
     /// Byte size of this access unit (start code to next start code).
     pub size: usize,
     /// Raw bytes of the picture NAL unit (including SCI).
     pub data: Vec<u8>,
-    /// ESAO enabled for this picture.
-    pub esao_enable: bool,
-    /// CCSAO enabled for this picture.
-    pub ccsao_enable: bool,
+    /// ESAO enabled for this picture: `Some(false)` for Main / Main10, which have no ESAO;
+    /// `None` for the High profiles, whose ESAO syntax is not read.
+    pub esao_enable: Option<bool>,
+    /// CCSAO enabled for this picture, as `esao_enable`.
+    pub ccsao_enable: Option<bool>,
 }
 
 impl Avs3Frame {
@@ -74,66 +78,57 @@ pub fn extract_avs3_frames(data: &[u8], limit: usize) -> Result<ExtractResult> {
             break;
         }
 
-        match unit.sci {
-            Sci::SequenceHeader => match parse_sequence_header(unit.data) {
-                Ok(sh) => seq_header = Some(sh),
-                Err(e) => {
-                    abseil::vlog!(1, "AVS3: seq header parse error: {e}");
-                    parse_errors += 1;
-                }
-            },
-            Sci::IFrame => {
-                match parse_i_picture_header(unit.data) {
-                    Ok(ph) => {
-                        frames.push(Avs3Frame {
-                            frame_index,
-                            picture_type: PictureType::I,
-                            qp: ph.picture_qp,
-                            display_delay: ph.display_delay,
-                            offset: unit.offset,
-                            size: unit.data.len() + 3, // include 3-byte start code
-                            data: unit.data.to_vec(),
-                            esao_enable: ph.esao_enable,
-                            ccsao_enable: ph.ccsao_enable,
-                        });
-                        frame_index += 1;
-                    }
+        let parse: fn(&[u8], &SequenceHeader) -> Result<PictureHeader> = match unit.sci {
+            Sci::SequenceHeader => {
+                match parse_sequence_header(unit.data) {
+                    Ok(sh) => seq_header = Some(sh),
                     Err(e) => {
-                        abseil::vlog!(
-                            1,
-                            "AVS3: I-frame header parse error at {:#x}: {e}",
-                            unit.offset
-                        );
+                        abseil::vlog!(1, "AVS3: seq header parse error: {e}");
                         parse_errors += 1;
                     }
                 }
+                continue;
             }
-            Sci::PBFrame => match parse_pb_picture_header(unit.data) {
-                Ok(ph) => {
-                    frames.push(Avs3Frame {
-                        frame_index,
-                        picture_type: ph.picture_type,
-                        qp: ph.picture_qp,
-                        display_delay: ph.display_delay,
-                        offset: unit.offset,
-                        size: unit.data.len() + 3,
-                        data: unit.data.to_vec(),
-                        esao_enable: ph.esao_enable,
-                        ccsao_enable: ph.ccsao_enable,
-                    });
-                    frame_index += 1;
-                }
-                Err(e) => {
-                    abseil::vlog!(
-                        1,
-                        "AVS3: P/B-frame header parse error at {:#x}: {e}",
-                        unit.offset
-                    );
-                    parse_errors += 1;
-                }
-            },
+            Sci::IFrame => parse_i_picture_header,
+            Sci::PBFrame => parse_pb_picture_header,
             // Extension, UserData, SequenceEnd → skip
-            _ => {}
+            _ => continue,
+        };
+        // A picture header is read with the sequence header in force.
+        let Some(seq) = seq_header.as_ref() else {
+            abseil::vlog!(
+                1,
+                "AVS3: picture header at {:#x} before a sequence header",
+                unit.offset
+            );
+            parse_errors += 1;
+            continue;
+        };
+        match parse(unit.data, seq) {
+            Ok(ph) => {
+                // Main / Main10 have no ESAO / CCSAO; the High profiles' syntax is not read.
+                let esao = seq.profile.is_main().then_some(false);
+                frames.push(Avs3Frame {
+                    frame_index,
+                    picture_type: ph.picture_type,
+                    qp: ph.picture_qp(),
+                    decode_order_index: ph.decode_order_index,
+                    offset: unit.offset,
+                    size: unit.data.len() + 3, // include 3-byte start code
+                    data: unit.data.to_vec(),
+                    esao_enable: esao,
+                    ccsao_enable: esao,
+                });
+                frame_index += 1;
+            }
+            Err(e) => {
+                abseil::vlog!(
+                    1,
+                    "AVS3: picture header parse error at {:#x}: {e}",
+                    unit.offset
+                );
+                parse_errors += 1;
+            }
         }
     }
 

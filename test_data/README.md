@@ -772,6 +772,16 @@ ffprobe -v debug -f avs3 -show_entries stream=codec_name,pix_fmt,r_frame_rate:pa
   -of compact avs3_synthetic_main10_352x288.avs3
 ```
 
+`FFPROBE_VARIANTS` in the same test (#1005) are sequence-header variants (sample_precision,
+frame_rate_code, low_delay) the test writes rather than files kept here; to re-check them:
+
+```bash
+AVS3_VARIANT_DIR=/tmp/avs3var cargo test -p bitvue-avs3 --test spec_header_test -- --ignored dump_ffprobe_variants
+for f in /tmp/avs3var/*.avs3; do
+  ffprobe -v error -f avs3 -show_entries stream=pix_fmt,r_frame_rate,has_b_frames -of compact=nk=1 "$f"
+done
+```
+
 ## Derived fixtures elsewhere
 
 | fixture | derived from | how |
