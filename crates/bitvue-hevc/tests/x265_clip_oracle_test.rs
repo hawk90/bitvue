@@ -5,7 +5,7 @@
 //! ("Decoded frame with POC") for picture order counts. FFmpeg is not needed to run the tests.
 //! Clip commands and SHA-256: `test_data/README.md`.
 
-use bitvue_hevc::{parse_hevc, HevcStream, ShortTermRefPicSet, Sps};
+use bitvue_hevc::{parse_hevc, HevcStream, ShortTermRefPicSet, SliceType, Sps};
 
 fn clip(name: &str) -> Vec<u8> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test_data");
@@ -142,6 +142,51 @@ fn inter_predicted_sps_rps_derives_the_explicit_sets() {
     );
     assert_sps_rps_sets(&sps.st_ref_pic_sets, true);
     assert_eq!(s.slices.len(), 8);
+}
+
+// ---------------------------------------------------------------------------
+// #859: slice segments after the first one of a picture
+// ---------------------------------------------------------------------------
+
+/// The #859 command: 64x64 with 32x32 CTBs (PicSizeInCtbsY 4) and `--slices 2`, so every
+/// picture has a second slice segment at slice_segment_address 2, coded in Ceil(Log2(4)) = 2 bits.
+const SLICES_CLIP: &str = "hevc_x265_slices_64x64.hevc";
+
+/// Per picture in decode order (FFmpeg trace_headers / "Decoded frame with POC"): nal_unit_type,
+/// slice_type, slice_pic_order_cnt_lsb, PicOrderCntVal.
+const SLICES_PICTURES: [(u8, SliceType, u32, i32); 8] = [
+    (20, SliceType::I, 0, 0),
+    (1, SliceType::P, 3, 3),
+    (1, SliceType::B, 2, 2),
+    (0, SliceType::B, 1, 1),
+    (21, SliceType::I, 4, 4),
+    (1, SliceType::P, 7, 7),
+    (1, SliceType::B, 6, 6),
+    (0, SliceType::B, 5, 5),
+];
+
+#[test]
+fn every_slice_segment_of_the_multi_slice_clip_is_parsed_like_ffmpeg() {
+    let s = stream(SLICES_CLIP);
+    assert_eq!(s.slices.len(), 16, "two slice segments per picture");
+    assert_eq!(s.frame_count(), 8);
+    for (i, slice) in s.slices.iter().enumerate() {
+        let (nal_type, slice_type, lsb, poc) = SLICES_PICTURES[i / 2];
+        let second = i % 2 == 1;
+        let h = &slice.header;
+        let nal = &s.nal_units[slice.nal_index];
+        assert_eq!(nal.header.nal_unit_type as u8, nal_type, "slice {i}");
+        assert_eq!(h.first_slice_segment_in_pic_flag, !second, "slice {i}");
+        assert!(!h.dependent_slice_segment_flag, "slice {i}");
+        assert_eq!(
+            h.slice_segment_address,
+            if second { 2 } else { 0 },
+            "slice {i}"
+        );
+        assert_eq!(h.slice_type, slice_type, "slice {i}");
+        assert_eq!(h.slice_pic_order_cnt_lsb, lsb, "slice {i}");
+        assert_eq!(slice.poc, poc, "slice {i}");
+    }
 }
 
 bitvue_test_alloc::install!();

@@ -4,11 +4,11 @@
 //! Every stream here is written bit by bit, so each test controls exactly which syntax element
 //! reaches the parser and where the fields that follow it start.
 
-// The Annex B builder is used by the tests added with #859.
-#![allow(dead_code)]
-
 use bitvue_hevc::slice::{parse_slice_header, SliceHeader};
-use bitvue_hevc::{parse_pps, parse_sps, HevcError, NalUnitType, Pps, ShortTermRefPicSet, Sps};
+use bitvue_hevc::{
+    parse_hevc, parse_pps, parse_sps, HevcError, NalUnitType, Pps, ShortTermRefPicSet, SliceType,
+    Sps,
+};
 use std::collections::HashMap;
 
 // ---------------------------------------------------------------------------
@@ -191,7 +191,7 @@ fn sps_rbsp(s: &SpsCfg) -> Vec<u8> {
     w.flag(false); // sps_sub_layer_ordering_info_present_flag: one entry
     w.ue(s.max_dec_pic_buffering_minus1).ue(0).ue(0);
     w.ue(0).ue(s.log2_ctb - 3); // MinCb 8
-    w.ue(0).ue(3); // MinTb 4, MaxTb 32
+    w.ue(0).ue(s.log2_ctb.min(5) - 2); // MinTb 4, MaxTb Min(CTB, 32)
     w.ue(0).ue(0); // max_transform_hierarchy_depth inter/intra
     match &s.scaling_list_data {
         Some(bits) => {
@@ -800,6 +800,178 @@ fn pps_scaling_list_is_read_and_the_fields_after_it_line_up() {
     assert!(pps.lists_modification_present_flag);
     assert_eq!(pps.log2_parallel_merge_level_minus2, 0);
     assert!(pps.slice_segment_header_extension_present_flag);
+}
+
+// ---------------------------------------------------------------------------
+// Slice segments after the first one of a picture (#859): 7.3.6.1
+// ---------------------------------------------------------------------------
+
+/// A slice segment of an IDR picture with `first_slice_segment_in_pic_flag` 0:
+/// [dependent_slice_segment_flag], slice_segment_address in `address_bits`, and for an
+/// independent segment slice_type I and slice_qp_delta.
+fn later_idr_segment(
+    dependent: Option<bool>,
+    address_bits: u32,
+    address: u64,
+    qp_delta: i64,
+) -> BitWriter {
+    let mut w = BitWriter::default();
+    w.flag(false).flag(false).ue(0); // not first, no_output_of_prior_pics, pps id
+    if let Some(d) = dependent {
+        w.flag(d);
+    }
+    w.u(address_bits, address);
+    if dependent != Some(true) {
+        w.ue(2).se(qp_delta);
+    }
+    w
+}
+
+/// slice_segment_address is u(v) with Ceil(Log2(PicSizeInCtbsY)) bits: 0 bits for one CTB, and
+/// 1, 2, 3 bits for 2, 4, 6 CTBs (a power of two needs one bit less than its bit length).
+#[test]
+fn slice_segment_address_uses_ceil_log2_of_the_picture_size_in_ctbs() {
+    // (width, height, CtbLog2SizeY, PicSizeInCtbsY, bits)
+    for (width, height, log2_ctb, ctbs, bits) in [
+        (64, 64, 6, 1u64, 0u32),
+        (128, 64, 6, 2, 1),
+        (64, 64, 5, 4, 2),
+        (96, 64, 5, 6, 3),
+        (1920, 1080, 6, 510, 9),
+        (1920, 1088, 4, 8160, 13),
+    ] {
+        let sps = SpsCfg {
+            width,
+            height,
+            log2_ctb,
+            ..SpsCfg::default()
+        };
+        let address = ctbs - 1;
+        let h = header(
+            &sps,
+            &PpsCfg::default(),
+            NalUnitType::IdrNLp,
+            &mut later_idr_segment(None, bits, address, 5),
+        )
+        .unwrap_or_else(|e| panic!("{width}x{height}: {e}"));
+        assert_eq!(h.slice_segment_address as u64, address, "{width}x{height}");
+        assert_eq!(h.slice_type, SliceType::I, "{width}x{height}");
+        assert_eq!(h.slice_qp_delta, 5, "{width}x{height}");
+    }
+}
+
+/// slice_segment_address: 0..PicSizeInCtbsY - 1 (7.4.7.1).
+#[test]
+fn slice_segment_address_past_the_picture_is_rejected() {
+    let sps = SpsCfg {
+        width: 96,
+        log2_ctb: 5,
+        ..SpsCfg::default()
+    };
+    for address in [6, 7] {
+        let r = header(
+            &sps,
+            &PpsCfg::default(),
+            NalUnitType::IdrNLp,
+            &mut later_idr_segment(None, 3, address, 0),
+        );
+        rejects(r, "slice_segment_address", &address.to_string());
+    }
+}
+
+/// One IDR picture of 4 CTBs in four slice segments: independent (first, qp +3), dependent at 1,
+/// independent at 2 (qp -2), dependent at 3. A dependent segment takes the slice header fields
+/// of the independent segment before it (7.4.7.1).
+fn dependent_segments_stream() -> Vec<u8> {
+    let sps = SpsCfg {
+        log2_ctb: 5,
+        ..SpsCfg::default()
+    };
+    let pps = PpsCfg {
+        dependent_slices: true,
+        ..PpsCfg::default()
+    };
+    let mut first = BitWriter::default();
+    first.flag(true).flag(false).ue(0).ue(2).se(3);
+    let mut out = annexb_nal(33, 0, &sps_rbsp(&sps));
+    out.extend(annexb_nal(34, 0, &pps_rbsp(&pps)));
+    out.extend(annexb_nal(20, 0, &first.finish()));
+    for (dependent, address, qp) in [(true, 1, 0), (false, 2, -2), (true, 3, 0)] {
+        let rbsp = later_idr_segment(Some(dependent), 2, address, qp).finish();
+        out.extend(annexb_nal(20, 0, &rbsp));
+    }
+    out
+}
+
+#[test]
+fn dependent_slice_segments_inherit_the_preceding_independent_header() {
+    let s = parse_hevc(&dependent_segments_stream()).unwrap();
+    let got: Vec<_> = s
+        .slices
+        .iter()
+        .map(|p| {
+            let h = &p.header;
+            (
+                h.first_slice_segment_in_pic_flag,
+                h.dependent_slice_segment_flag,
+                h.slice_segment_address,
+                h.slice_type,
+                h.slice_qp_delta,
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (true, false, 0, SliceType::I, 3),
+            (false, true, 1, SliceType::I, 3),
+            (false, false, 2, SliceType::I, -2),
+            (false, true, 3, SliceType::I, -2),
+        ]
+    );
+    assert_eq!(s.frame_count(), 1);
+}
+
+/// Without the independent segment it belongs to, a dependent segment has no slice header
+/// fields to take: an error, not a header full of defaults.
+#[test]
+fn a_dependent_segment_without_its_independent_one_is_an_error() {
+    let sps = SpsCfg {
+        log2_ctb: 5,
+        ..SpsCfg::default()
+    };
+    let pps = PpsCfg {
+        dependent_slices: true,
+        ..PpsCfg::default()
+    };
+    let r = header(
+        &sps,
+        &pps,
+        NalUnitType::IdrNLp,
+        &mut later_idr_segment(Some(true), 2, 1, 0),
+    );
+    rejects(r, "dependent slice segment", "");
+    // In a stream: the independent segment is lost (its PPS id names no PPS), so the dependent
+    // segments after it are dropped instead of taking the previous picture's header.
+    let mut data = dependent_segments_stream();
+    let second_independent = data
+        .windows(6)
+        .enumerate()
+        .filter(|(_, w)| w[..4] == [0, 0, 0, 1] && w[4] == 20 << 1)
+        .map(|(i, _)| i)
+        .nth(2)
+        .unwrap();
+    // pps id ue(0) '1' -> ue(1) '010': overwrite the first payload byte's top bits so the
+    // segment names PPS 1 (not present).
+    let byte = &mut data[second_independent + 6];
+    *byte = (*byte & 0b1100_0000) | 0b0001_0000 | (*byte & 0b0000_1111);
+    let s = parse_hevc(&data).unwrap();
+    let addresses: Vec<_> = s
+        .slices
+        .iter()
+        .map(|p| p.header.slice_segment_address)
+        .collect();
+    assert_eq!(addresses, [0, 1]);
 }
 
 bitvue_test_alloc::install!();

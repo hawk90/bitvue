@@ -255,13 +255,38 @@ impl SliceHeader {
     }
 }
 
-/// Parse slice header from RBSP data.
-#[allow(clippy::field_reassign_with_default)]
+/// Ceil(Log2(n)) for n >= 1 (0 for n <= 1): the width of the u(v) elements indexed by a count.
+pub(crate) fn ceil_log2(n: u32) -> u8 {
+    (32 - n.saturating_sub(1).leading_zeros()) as u8
+}
+
+/// Parse a slice segment header from RBSP data, without the slice segment before it.
+///
+/// A dependent slice segment (dependent_slice_segment_flag 1) takes most of its fields from the
+/// independent slice segment before it, so it is an error here; use
+/// [`parse_slice_segment_header`] with that header.
 pub fn parse_slice_header(
     data: &[u8],
     sps_map: &HashMap<u8, Sps>,
     pps_map: &HashMap<u8, Pps>,
     nal_type: NalUnitType,
+) -> Result<SliceHeader> {
+    parse_slice_segment_header(data, sps_map, pps_map, nal_type, None)
+}
+
+/// Parse a slice segment header from RBSP data (7.3.6.1).
+///
+/// `prev_independent` is the header of the last independent slice segment of the same picture:
+/// a dependent slice segment copies the fields from slice_type to
+/// slice_loop_filter_across_slices_enabled_flag from it (7.4.7.1). Without it a dependent slice
+/// segment is an error.
+#[allow(clippy::field_reassign_with_default)]
+pub fn parse_slice_segment_header(
+    data: &[u8],
+    sps_map: &HashMap<u8, Sps>,
+    pps_map: &HashMap<u8, Pps>,
+    nal_type: NalUnitType,
+    prev_independent: Option<&SliceHeader>,
 ) -> Result<SliceHeader> {
     let mut reader = BitReader::new(data);
     let mut header = SliceHeader::default();
@@ -297,14 +322,35 @@ pub fn parse_slice_header(
             header.dependent_slice_segment_flag = reader.read_bit()?;
         }
 
-        // slice_segment_address - need to calculate number of CTBs
+        // slice_segment_address: u(v), Ceil(Log2(PicSizeInCtbsY)) bits, 0..PicSizeInCtbsY - 1
         let pic_size_in_ctbs = sps.pic_width_in_ctbs() * sps.pic_height_in_ctbs();
-        let bits_needed = (32 - pic_size_in_ctbs.leading_zeros()) as u8;
-        header.slice_segment_address = reader.read_bits(bits_needed)?;
+        header.slice_segment_address = reader.read_bits(ceil_log2(pic_size_in_ctbs))?;
+        if header.slice_segment_address >= pic_size_in_ctbs {
+            return Err(HevcError::InvalidData(format!(
+                "slice_segment_address {} outside the picture's {} CTBs",
+                header.slice_segment_address, pic_size_in_ctbs
+            )));
+        }
     }
 
-    // Skip extra slice header bits
-    if !header.dependent_slice_segment_flag {
+    if header.dependent_slice_segment_flag {
+        let prev = prev_independent.ok_or_else(|| {
+            HevcError::InvalidData(
+                "dependent slice segment without the independent slice segment before it"
+                    .to_string(),
+            )
+        })?;
+        header = SliceHeader {
+            first_slice_segment_in_pic_flag: header.first_slice_segment_in_pic_flag,
+            no_output_of_prior_pics_flag: header.no_output_of_prior_pics_flag,
+            slice_pic_parameter_set_id: header.slice_pic_parameter_set_id,
+            dependent_slice_segment_flag: true,
+            slice_segment_address: header.slice_segment_address,
+            num_entry_point_offsets: 0,
+            entry_point_offset_minus1: Vec::new(),
+            ..prev.clone()
+        };
+    } else {
         for _ in 0..pps.num_extra_slice_header_bits {
             let _ = reader.read_bit()?;
         }

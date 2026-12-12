@@ -204,6 +204,8 @@ pub fn parse_hevc(data: &[u8]) -> Result<HevcStream> {
     // POC calculation state
     let mut prev_poc_msb: i32 = 0;
     let mut prev_poc_lsb: i32 = 0;
+    // The last independent slice segment header, for the dependent segments after it.
+    let mut last_independent: Option<SliceHeader> = None;
 
     for (nal_index, nal) in nal_units.iter().enumerate() {
         match nal.header.nal_unit_type {
@@ -223,10 +225,23 @@ pub fn parse_hevc(data: &[u8]) -> Result<HevcStream> {
                 }
             }
             nal_type if nal_type.is_vcl() => {
-                // Parse slice header
-                if let Ok(header) =
-                    slice::parse_slice_header(&nal.payload, &sps_map, &pps_map, nal_type)
-                {
+                let parsed = slice::parse_slice_segment_header(
+                    &nal.payload,
+                    &sps_map,
+                    &pps_map,
+                    nal_type,
+                    last_independent.as_ref(),
+                );
+                match &parsed {
+                    Ok(header) if !header.dependent_slice_segment_flag => {
+                        last_independent = Some(header.clone());
+                    }
+                    Ok(_) => {}
+                    // A dependent segment after a lost independent one must not take the
+                    // header of an earlier one.
+                    Err(_) => last_independent = None,
+                }
+                if let Ok(header) = parsed {
                     // Calculate POC
                     let poc = if nal_type.is_idr() {
                         prev_poc_msb = 0;
