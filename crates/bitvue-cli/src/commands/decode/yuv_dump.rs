@@ -7,7 +7,7 @@ use bitvue_av1_codec::sequence::ChromaSamplePosition;
 use bitvue_av1_codec::{
     parse_all_obus, parse_ivf_frames, parse_sequence_header, FrameHeader, ObuType, PacketHeaders,
 };
-use bitvue_decode::decoder::ChromaFormat;
+use bitvue_decode::decoder::{ChromaFormat, DecodeError, PacketFailure};
 use std::fs::File;
 use std::io::Write as IoWrite;
 
@@ -41,7 +41,7 @@ pub(super) fn do_yuv_dump(
         let post_path = parent.join(format!("{}.post_grain.yuv", stem));
 
         println!("Film grain — decoding pre-grain frames…");
-        let pre_decoded = decode_av1_yuv_with_grain(file_data, records.len(), false)?;
+        let pre_decoded = decode_av1_yuv(file_data, records.len(), false)?;
         write_yuv_frames(&pre_decoded, &pre_path, cfg, file_data)?;
         println!(
             "Wrote {} pre-grain frame(s) to {}",
@@ -50,7 +50,7 @@ pub(super) fn do_yuv_dump(
         );
 
         println!("Film grain — decoding post-grain frames…");
-        let post_decoded = decode_av1_yuv_with_grain(file_data, records.len(), true)?;
+        let post_decoded = decode_av1_yuv(file_data, records.len(), true)?;
         write_yuv_frames(&post_decoded, &post_path, cfg, file_data)?;
         println!(
             "Wrote {} post-grain frame(s) to {}",
@@ -60,7 +60,7 @@ pub(super) fn do_yuv_dump(
         return Ok(());
     }
 
-    let decoded = decode_av1_yuv(file_data, records.len())?;
+    let decoded = decode_av1_yuv(file_data, records.len(), true)?;
     if decoded.is_empty() {
         anyhow::bail!("No frames decoded");
     }
@@ -94,27 +94,76 @@ struct YuvFrame {
 
 type YuvFrames = Vec<YuvFrame>;
 
-/// Decode AV1 IVF → one [`YuvFrame`] per shown frame.
-fn decode_av1_yuv(data: &[u8], limit: usize) -> Result<YuvFrames> {
+/// Decode AV1 IVF → one [`YuvFrame`] per shown frame, up to `limit`.
+///
+/// A packet the decoder refuses, or whose pictures fail, is reported on stderr and skipped,
+/// and decoding goes on with the next packet (#862), the way the dav1d CLI skips a packet that
+/// fails with EINVAL and the way `Av1Decoder::decode_ivf_report` keeps every picture around a
+/// corrupt packet (#843). Only a broken container, or no picture at all, is an error.
+fn decode_av1_yuv(data: &[u8], limit: usize, apply_grain: bool) -> Result<YuvFrames> {
     use bitvue_decode::Av1Decoder;
-    let (_hdr, frames) = parse_ivf_frames(data).map_err(|e| anyhow::anyhow!("IVF error: {}", e))?;
-    let mut dec = Av1Decoder::new().map_err(|e| anyhow::anyhow!("Decoder init: {}", e))?;
-    let mut out: YuvFrames = Vec::new();
+    let mut dec = Av1Decoder::new_with_apply_grain(apply_grain)
+        .map_err(|e| anyhow::anyhow!("Decoder init: {}", e))?;
+    let (out, failures) = decode_av1_packets(&mut dec, data, limit)?;
+    for f in &failures {
+        match (f.packet, f.timestamp) {
+            (Some(packet), Some(ts)) => {
+                eprintln!("Warning: packet {packet} (ts={ts}) skipped: {}", f.error)
+            }
+            _ => eprintln!("Warning: end-of-stream drain: {}", f.error),
+        }
+    }
+    if !failures.is_empty() {
+        eprintln!(
+            "Warning: {} packet(s) failed to decode; {} frame(s) decoded",
+            failures.len(),
+            out.len()
+        );
+    }
+    Ok(out)
+}
 
-    for f in &frames {
-        dec.send_data_owned(f.data.clone(), f.timestamp as i64)
-            .map_err(|e| anyhow::anyhow!("Decode send: {}", e))?;
-        drain_frames_yuv(&mut dec, &mut out);
+/// Feeds the IVF packets of `data` to `dec` until `limit` pictures are out, reading each
+/// packet's pictures up to `NoFrame` (also after a refused send: dav1d's EAGAIN means "take the
+/// frames out first"), then drains the end of the stream. Every failure is kept with its packet.
+fn decode_av1_packets(
+    dec: &mut bitvue_decode::Av1Decoder,
+    data: &[u8],
+    limit: usize,
+) -> Result<(YuvFrames, Vec<PacketFailure>)> {
+    let (_hdr, frames) = parse_ivf_frames(data).map_err(|e| anyhow::anyhow!("IVF error: {}", e))?;
+    let mut out: YuvFrames = Vec::new();
+    let mut failures = Vec::new();
+
+    for (index, f) in frames.iter().enumerate() {
         if out.len() >= limit {
             break;
         }
+        let timestamp = f.timestamp as i64;
+        let failure = |error| PacketFailure {
+            packet: Some(index),
+            timestamp: Some(timestamp),
+            error,
+        };
+        if let Err(e) = dec.send_data_owned(f.data.clone(), timestamp) {
+            failures.push(failure(e));
+        }
+        if let Err(e) = drain_frames_yuv(dec, &mut out) {
+            failures.push(failure(e));
+        }
     }
     if out.len() < limit {
-        drain_frames_yuv_at_eos(&mut dec, &mut out)?;
+        if let Err(error) = drain_frames_yuv(dec, &mut out) {
+            failures.push(PacketFailure {
+                packet: None,
+                timestamp: None,
+                error,
+            });
+        }
     }
     // Each send drains every frame the decoder has ready, so `out` can overshoot `limit`.
     out.truncate(limit);
-    Ok(out)
+    Ok((out, failures))
 }
 
 fn push_yuv_frame(f: &bitvue_decode::DecodedFrame, out: &mut YuvFrames) {
@@ -134,49 +183,21 @@ fn push_yuv_frame(f: &bitvue_decode::DecodedFrame, out: &mut YuvFrames) {
     });
 }
 
-fn drain_frames_yuv(dec: &mut bitvue_decode::Av1Decoder, out: &mut YuvFrames) {
-    while let Ok(f) = dec.get_frame() {
-        push_yuv_frame(&f, out);
-    }
-}
-
-/// Not dec.flush() -- see bitvue_decode::Av1Decoder::drain_decoder_frames' doc: flush() clears
-/// dav1d's internal state (for seeking) instead of draining buffered frames, which silently
-/// dropped every frame on streams shorter than dav1d's thread-pipeline depth.
-fn drain_frames_yuv_at_eos(dec: &mut bitvue_decode::Av1Decoder, out: &mut YuvFrames) -> Result<()> {
+/// Every picture `dec` has ready, up to `NoFrame`. Not dec.flush() -- see
+/// bitvue_decode::Av1Decoder::drain_decoder_frames' doc: flush() clears dav1d's internal state
+/// (for seeking) instead of draining buffered frames, which silently dropped every frame on
+/// streams shorter than dav1d's thread-pipeline depth. Any other error ends the drain as its
+/// result (it used to end it silently, as if no picture were left).
+fn drain_frames_yuv(
+    dec: &mut bitvue_decode::Av1Decoder,
+    out: &mut YuvFrames,
+) -> std::result::Result<(), DecodeError> {
     let mut remaining = Vec::new();
-    dec.drain_decoder_frames(&mut remaining)
-        .map_err(|e| anyhow::anyhow!("Decode drain: {}", e))?;
+    let result = dec.drain_decoder_frames(&mut remaining);
     for f in &remaining {
         push_yuv_frame(f, out);
     }
-    Ok(())
-}
-
-// ─── Film-grain helpers ───────────────────────────────────────────────────────
-
-/// Decode AV1 IVF with explicit film-grain control.
-fn decode_av1_yuv_with_grain(data: &[u8], limit: usize, apply_grain: bool) -> Result<YuvFrames> {
-    use bitvue_decode::Av1Decoder;
-    let (_hdr, frames) = parse_ivf_frames(data).map_err(|e| anyhow::anyhow!("IVF error: {}", e))?;
-    let mut dec = Av1Decoder::new_with_apply_grain(apply_grain)
-        .map_err(|e| anyhow::anyhow!("Decoder init: {}", e))?;
-    let mut out: YuvFrames = Vec::new();
-
-    for f in &frames {
-        dec.send_data_owned(f.data.clone(), f.timestamp as i64)
-            .map_err(|e| anyhow::anyhow!("Decode send: {}", e))?;
-        drain_frames_yuv(&mut dec, &mut out);
-        if out.len() >= limit {
-            break;
-        }
-    }
-    if out.len() < limit {
-        drain_frames_yuv_at_eos(&mut dec, &mut out)?;
-    }
-    // Each send drains every frame the decoder has ready, so `out` can overshoot `limit`.
-    out.truncate(limit);
-    Ok(out)
+    result
 }
 
 /// Write a decoded YUV frame list to `path`, honouring the y4m and
