@@ -389,6 +389,80 @@ pub fn parse_slice_header_reader(
     })
 }
 
+/// The header of a slice data partition A (nal_unit_type 2, 7.3.2.9.1
+/// slice_data_partition_a_layer_rbsp): slice_header() then slice_id ue(v). A partition A is never
+/// part of an IDR picture (IdrPicFlag 0, 7.4.1.2.4), so its header has no idr_pic_id and its
+/// dec_ref_pic_marking is the non-IDR one.
+pub fn parse_partition_a_header(
+    data: &[u8],
+    sps_map: &HashMap<u8, Sps>,
+    pps_map: &HashMap<u8, Pps>,
+    nal_ref_idc: u8,
+) -> Result<(SliceHeader, u32)> {
+    let mut reader = BitReader::new(data);
+    parse_partition_a_header_reader(&mut reader, sps_map, pps_map, nal_ref_idc)
+}
+
+/// [`parse_partition_a_header`] from an existing BitReader, leaving it at the start of the
+/// partition's slice_data().
+pub fn parse_partition_a_header_reader(
+    reader: &mut BitReader<'_>,
+    sps_map: &HashMap<u8, Sps>,
+    pps_map: &HashMap<u8, Pps>,
+    nal_ref_idc: u8,
+) -> Result<(SliceHeader, u32)> {
+    let header = parse_slice_header_reader(
+        reader,
+        sps_map,
+        pps_map,
+        NalUnitType::SliceDataA,
+        nal_ref_idc,
+    )?;
+    let slice_id = reader.read_ue()?;
+    Ok((header, slice_id))
+}
+
+/// The syntax elements in front of slice_data() in a slice data partition B or C
+/// (nal_unit_type 3, 4; 7.3.2.9.2, 7.3.2.9.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartitionHeader {
+    /// slice_id: the slice whose partition A has the same slice_id (7.4.2.8).
+    pub slice_id: u32,
+    /// colour_plane_id (if separate_colour_plane_flag), else 0.
+    pub colour_plane_id: u8,
+    /// redundant_pic_cnt (if redundant_pic_cnt_present_flag), else 0.
+    pub redundant_pic_cnt: u32,
+}
+
+/// slice_id of a slice data partition B or C: its first syntax element, read without parameter
+/// sets.
+pub fn parse_partition_slice_id(data: &[u8]) -> Result<u32> {
+    BitReader::new(data).read_ue()
+}
+
+/// The header of a slice data partition B or C, read with the SPS and PPS of the partition A of
+/// the same slice (7.3.2.9.2: colour_plane_id is present when the SPS has
+/// separate_colour_plane_flag, redundant_pic_cnt when the PPS has redundant_pic_cnt_present_flag).
+pub fn parse_partition_bc_header(data: &[u8], sps: &Sps, pps: &Pps) -> Result<PartitionHeader> {
+    let mut reader = BitReader::new(data);
+    let slice_id = reader.read_ue()?;
+    let colour_plane_id = if sps.separate_colour_plane_flag {
+        reader.read_bits(2)? as u8
+    } else {
+        0
+    };
+    let redundant_pic_cnt = if pps.redundant_pic_cnt_present_flag {
+        reader.read_ue()?
+    } else {
+        0
+    };
+    Ok(PartitionHeader {
+        slice_id,
+        colour_plane_id,
+        redundant_pic_cnt,
+    })
+}
+
 /// Parse reference picture list modification.
 fn parse_ref_pic_list_modification(reader: &mut BitReader) -> Result<RefPicListModification> {
     // SECURITY: Limit number of modifications to prevent DoS via unbounded loops

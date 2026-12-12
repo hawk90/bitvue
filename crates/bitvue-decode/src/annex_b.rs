@@ -35,8 +35,11 @@ fn classify(codec: AnnexBCodec, nal: &[u8]) -> NalRole {
     };
     match codec {
         AnnexBCodec::H264 => match b0 & 0x1F {
-            // First macroblock 0 is ue(v) = 1, the top bit of the byte after the header.
-            1..=5 if nal.get(1).is_some_and(|b| b & 0x80 != 0) => NalRole::FirstSlice,
+            // VCL units (Table 7-1, Annex A class: 1..=5). Those starting with slice_header()
+            // (1, 5 and partition A, 2) open a picture at first_mb_in_slice 0: ue(v) = 1, the
+            // top bit of the byte after the header. Partitions B and C (3, 4) start with
+            // slice_id and follow the partition A of their slice (7.3.2.9.2, 7.4.1.2.5).
+            1 | 2 | 5 if nal.get(1).is_some_and(|b| b & 0x80 != 0) => NalRole::FirstSlice,
             1..=5 => NalRole::LaterSlice,
             // SEI, SPS, PPS, access unit delimiter, prefix NAL, subset SPS.
             6..=9 | 14 | 15 => NalRole::LeadingNonVcl,
@@ -137,6 +140,43 @@ mod tests {
             cat(&[&SC4, &AUD, &SC4, &IDR_FIRST, &SC4, &P_SECOND_SLICE])
         );
         assert_eq!(units[1], cat(&[&SC4, &AUD, &SC4, &SEI, &SC4, &P_FIRST]));
+    }
+
+    /// Slice data partitions (#958): a partition A at first_mb_in_slice 0 opens a unit like a
+    /// slice; partitions B and C with slice_id 0 (the same top bit) stay in theirs (before, each
+    /// opened a unit of its own). Auxiliary slices (19) and slice extensions (20) stay too.
+    #[test]
+    fn h264_partitions_b_and_c_never_open_a_unit() {
+        let a_first: [u8; 3] = [0x42, 0x88, 0x80]; // partition A, first_mb_in_slice 0
+        let a_second: [u8; 3] = [0x42, 0x40, 0x80]; // first_mb_in_slice 1
+        let b0: [u8; 2] = [0x43, 0x80]; // partition B, slice_id 0
+        let c0: [u8; 2] = [0x44, 0x80]; // partition C, slice_id 0
+        let c1: [u8; 2] = [0x44, 0x40]; // slice_id 1
+        let aux: [u8; 3] = [0x53, 0x88, 0x80]; // nal_unit_type 19 at MB 0
+        let ext: [u8; 3] = [0x54, 0x80, 0x80]; // nal_unit_type 20
+        let data = cat(&[
+            &SC4, &IDR_FIRST, &SC4, &aux, // unit 0
+            &SC4, &a_first, &SC4, &b0, &SC4, &c0, &SC4, &a_second, &SC4, &c1, &SC4,
+            &ext, // unit 1
+            &SC4, &a_first, &SC4, &c0, // unit 2
+        ]);
+        let units = split_access_units(AnnexBCodec::H264, &data);
+        assert_eq!(units.concat(), data);
+        assert_eq!(
+            units,
+            [
+                &cat(&[&SC4, &IDR_FIRST, &SC4, &aux])[..],
+                &cat(&[
+                    &SC4, &a_first, &SC4, &b0, &SC4, &c0, &SC4, &a_second, &SC4, &c1, &SC4, &ext
+                ])[..],
+                &cat(&[&SC4, &a_first, &SC4, &c0])[..],
+            ]
+        );
+        // partitions B / C at the start: the first unit, which the next partition A closes
+        let lead = cat(&[&SC4, &b0, &SC4, &c0, &SC4, &a_first]);
+        let units = split_access_units(AnnexBCodec::H264, &lead);
+        assert_eq!(units.len(), 2);
+        assert_eq!(units[1], cat(&[&SC4, &a_first]));
     }
 
     #[test]

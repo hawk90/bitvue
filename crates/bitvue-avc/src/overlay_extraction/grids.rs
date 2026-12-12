@@ -67,7 +67,7 @@ pub fn extract_qp_grid(
 
     // Parse macroblocks from slice data
     for nal in nal_units {
-        if nal.header.nal_unit_type.is_slice() {
+        if nal.header.nal_unit_type.has_slice_header() {
             match parse_slice_macroblocks(nal, &sps_map, &pps_map, sps, base_qp) {
                 Ok(mbs) => {
                     // Collect QP values from macroblocks
@@ -118,7 +118,7 @@ pub fn extract_mv_grid(nal_units: &[NalUnit], sps: &Sps) -> Result<MVGrid, Bitvu
 
     // Parse macroblocks from slice data
     for nal in nal_units {
-        if nal.header.nal_unit_type.is_slice() {
+        if nal.header.nal_unit_type.has_slice_header() {
             match parse_slice_macroblocks(nal, &sps_map, &pps_map, sps, 26) {
                 Ok(mbs) => {
                     for mb in &mbs {
@@ -193,7 +193,7 @@ pub fn extract_prediction_mode_grid(nal_units: &[NalUnit], sps: &Sps) -> U8GridR
     let (sps_map, pps_map) = build_parameter_maps(nal_units);
 
     for nal in nal_units {
-        if nal.header.nal_unit_type.is_slice() {
+        if nal.header.nal_unit_type.has_slice_header() {
             if let Ok(mbs) = parse_slice_macroblocks(nal, &sps_map, &pps_map, sps, 26) {
                 for mb in &mbs {
                     let mode = if mb.mb_type.is_skip() {
@@ -236,7 +236,7 @@ pub fn extract_partition_grid(
 
     // Parse macroblocks from slice data
     for nal in nal_units {
-        if nal.header.nal_unit_type.is_slice() {
+        if nal.header.nal_unit_type.has_slice_header() {
             match parse_slice_macroblocks(nal, &sps_map, &pps_map, sps, 26) {
                 Ok(mbs) => {
                     for mb in &mbs {
@@ -283,24 +283,6 @@ pub fn extract_partition_grid(
     Ok(grid)
 }
 
-/// Extension trait for NalUnitType
-pub(super) trait NalUnitTypeExt {
-    fn is_slice(&self) -> bool;
-}
-
-impl NalUnitTypeExt for crate::NalUnitType {
-    fn is_slice(&self) -> bool {
-        matches!(
-            self,
-            crate::NalUnitType::NonIdrSlice
-                | crate::NalUnitType::IdrSlice
-                | crate::NalUnitType::SliceDataA
-                | crate::NalUnitType::SliceDataB
-                | crate::NalUnitType::SliceDataC
-        )
-    }
-}
-
 /// Extract MB Type Grid from H.264 bitstream
 ///
 /// Returns a 16×16 macroblock-resolution grid where each cell contains the
@@ -321,7 +303,7 @@ pub fn extract_mb_type_grid(nal_units: &[NalUnit], sps: &Sps) -> U8GridResult {
     let (sps_map, pps_map) = build_parameter_maps(nal_units);
 
     for nal in nal_units {
-        if nal.header.nal_unit_type.is_slice() {
+        if nal.header.nal_unit_type.has_slice_header() {
             if let Ok(mbs) = parse_slice_macroblocks(nal, &sps_map, &pps_map, sps, 26) {
                 for mb in &mbs {
                     let type_idx = match mb.mb_type {
@@ -378,7 +360,7 @@ pub fn extract_ref_idx_grid(nal_units: &[NalUnit], sps: &Sps) -> I8DualGridResul
     let (sps_map, pps_map) = build_parameter_maps(nal_units);
 
     for nal in nal_units {
-        if nal.header.nal_unit_type.is_slice() {
+        if nal.header.nal_unit_type.has_slice_header() {
             if let Ok(mbs) = parse_slice_macroblocks(nal, &sps_map, &pps_map, sps, 26) {
                 for mb in &mbs {
                     l0.push(mb.ref_idx_l0);

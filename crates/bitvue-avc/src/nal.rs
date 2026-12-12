@@ -90,7 +90,11 @@ impl NalUnitType {
         }
     }
 
-    /// Check if this is a VCL (Video Coding Layer) NAL unit.
+    /// A VCL NAL unit (Table 7-1, "Annex A NAL unit type class"): a coded slice of a primary
+    /// coded picture (1, 5) or a slice data partition A, B, C (2, 3, 4). Not an auxiliary slice
+    /// (19: non-VCL in every annex; its picture is not output) and not a slice extension (20, 21:
+    /// VCL only to Annex G / H and I / J decoders, other layers or views, which an Annex A
+    /// decoder ignores).
     pub fn is_vcl(&self) -> bool {
         matches!(
             self,
@@ -99,10 +103,22 @@ impl NalUnitType {
                 | NalUnitType::SliceDataB
                 | NalUnitType::SliceDataC
                 | NalUnitType::IdrSlice
-                | NalUnitType::AuxSlice
-                | NalUnitType::SliceExtension
-                | NalUnitType::SliceExtensionDepth
         )
+    }
+
+    /// A VCL NAL unit that starts with slice_header(): a slice without partitioning (1, 5;
+    /// 7.3.2.8) or a slice data partition A (2; 7.3.2.9.1). Partitions B and C (3, 4) start with
+    /// slice_id and belong to the slice of the partition A with that slice_id.
+    pub fn has_slice_header(&self) -> bool {
+        matches!(
+            self,
+            NalUnitType::NonIdrSlice | NalUnitType::SliceDataA | NalUnitType::IdrSlice
+        )
+    }
+
+    /// A slice data partition B or C (3, 4; 7.3.2.9.2, 7.3.2.9.3).
+    pub fn is_partition_b_or_c(&self) -> bool {
+        matches!(self, NalUnitType::SliceDataB | NalUnitType::SliceDataC)
     }
 
     /// Check if this is a parameter set.
@@ -300,5 +316,9 @@ mod tests {
         assert!(!NalUnitType::Sps.is_vcl());
         assert!(!NalUnitType::Pps.is_vcl());
         assert!(!NalUnitType::Sei.is_vcl());
+        assert!(NalUnitType::SliceDataC.is_vcl());
+        assert!(!NalUnitType::AuxSlice.is_vcl());
+        assert!(!NalUnitType::SliceExtension.is_vcl());
+        assert!(!NalUnitType::SliceExtensionDepth.is_vcl());
     }
 }

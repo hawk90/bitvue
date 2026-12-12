@@ -225,6 +225,7 @@ fn test_stream_frame_count() {
         pps_map: HashMap::new(),
         slices: vec![],
         sei_messages: vec![],
+        partitions: vec![],
     };
 
     assert_eq!(stream.frame_count(), 0);
@@ -240,6 +241,7 @@ fn test_stream_methods() {
         pps_map: std::collections::HashMap::new(),
         slices: vec![],
         sei_messages: vec![],
+        partitions: vec![],
     };
 
     assert_eq!(stream.frame_count(), 0);
