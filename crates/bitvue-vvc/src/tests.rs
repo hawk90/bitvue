@@ -614,56 +614,14 @@ fn test_vvc_stream_gdr_frames() {
     assert_eq!(stream.gdr_frames().len(), 1);
 }
 
-// Overlay extraction tests
+// Overlay extraction tests: without a slice whose parameter sets are known there is no
+// picture to size the grid by (#975; the SPS maximum is not the picture size).
 #[test]
-fn test_extract_qp_grid_vvc() {
-    // Test QP grid extraction for VVC
-    let sps = Sps {
-        sps_pic_width_max_in_luma_samples: 640,
-        sps_pic_height_max_in_luma_samples: 480,
-        ..Sps::default()
-    };
-
-    let result = extract_qp_grid(&[], &sps, 26);
-    assert!(result.is_ok());
-    let qp_grid = result.unwrap();
-    // QP grid should be created
-    assert!(qp_grid.grid_w > 0);
-    assert!(qp_grid.grid_h > 0);
-}
-
-#[test]
-fn test_extract_mv_grid_vvc() {
-    // Test MV grid extraction for VVC
-    let sps = Sps {
-        sps_pic_width_max_in_luma_samples: 640,
-        sps_pic_height_max_in_luma_samples: 480,
-        ..Sps::default()
-    };
-
-    let result = extract_mv_grid(&[], &sps);
-    assert!(result.is_ok());
-    let mv_grid = result.unwrap();
-    // MV grid should be created
-    assert_eq!(mv_grid.coded_width, 640);
-    assert_eq!(mv_grid.coded_height, 480);
-}
-
-#[test]
-fn test_extract_partition_grid_vvc() {
-    // Test partition grid extraction for VVC
-    let sps = Sps {
-        sps_pic_width_max_in_luma_samples: 640,
-        sps_pic_height_max_in_luma_samples: 480,
-        ..Sps::default()
-    };
-
-    let result = extract_partition_grid(&[], &sps);
-    assert!(result.is_ok());
-    let partition_grid = result.unwrap();
-    // Partition grid should be created
-    assert_eq!(partition_grid.coded_width, 640);
-    assert_eq!(partition_grid.coded_height, 480);
+fn test_extract_grids_without_slices_are_errors() {
+    let ps = crate::slice::ParameterSets::default();
+    assert!(extract_qp_grid(&[], &ps, 26).is_err());
+    assert!(extract_mv_grid(&[], &ps).is_err());
+    assert!(extract_partition_grid(&[], &ps).is_err());
 }
 
 // Chroma format tests
@@ -1430,56 +1388,6 @@ fn test_parse_vvc_quick_info_extraction() {
     );
 }
 
-#[test]
-fn test_extract_qp_grid_with_valid_data() {
-    // Test QP grid extraction with valid SPS data
-    let sps = Sps::default();
-    // Note: Sps fields use different names in VVC - we can't set them directly
-
-    // Create mock NAL units with QP data
-    let nal_units: Vec<NalUnit> = vec![];
-
-    let result = extract_qp_grid(&nal_units, &sps, 26);
-    // Should handle gracefully - may succeed with empty grid or fail
-    assert!(result.is_ok() || result.is_err());
-}
-
-#[test]
-fn test_extract_partition_grid_dimensions() {
-    // Test partition grid extraction with valid frame dimensions
-    let sps = Sps::default();
-    // Note: Sps fields use different names in VVC
-
-    // Create mock NAL units
-    let nal_units: Vec<NalUnit> = vec![];
-
-    let result = extract_partition_grid(&nal_units, &sps);
-    // Should handle gracefully
-    assert!(result.is_ok() || result.is_err());
-}
-
-#[test]
-fn test_extract_mv_grid_with_empty_data() {
-    // Test extract_qp_grid with invalid NAL units
-    let sps = Sps::default();
-    let nal_units: Vec<NalUnit> = vec![]; // Empty NAL units
-
-    let result = extract_qp_grid(&nal_units, &sps, 26);
-    // Should handle gracefully
-    assert!(result.is_ok() || result.is_err());
-}
-
-#[test]
-fn test_extract_qp_grid_with_empty_data() {
-    // Test extract_qp_grid with empty NAL units
-    let sps = Sps::default();
-    let nal_units: Vec<NalUnit> = vec![];
-
-    let result = extract_qp_grid(&nal_units, &sps, 26);
-    // Should handle gracefully - return empty grid or error
-    assert!(result.is_ok() || result.is_err());
-}
-
 // === Additional Negative Tests for Public API ===
 
 #[test]
@@ -1491,22 +1399,6 @@ fn test_parse_nal_header_with_zero_temporal_id() {
 
     let result = parse_nal_header(&data);
     // May succeed but should handle gracefully
-    assert!(result.is_ok() || result.is_err());
-}
-
-#[test]
-fn test_extract_mv_grid_with_zero_dimensions() {
-    // Test MV grid extraction with zero dimensions
-    let result = extract_mv_grid(&[], &Sps::default());
-    // Should handle gracefully
-    assert!(result.is_ok() || result.is_err());
-}
-
-#[test]
-fn test_extract_partition_grid_with_invalid_ctu() {
-    // Test partition grid with invalid CTU configuration
-    let result = extract_partition_grid(&[], &Sps::default());
-    // Should handle gracefully
     assert!(result.is_ok() || result.is_err());
 }
 

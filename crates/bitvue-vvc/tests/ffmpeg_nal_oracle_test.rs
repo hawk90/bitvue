@@ -276,13 +276,14 @@ impl Bits {
     }
 }
 
-/// PPS start (H.266 7.3.2.5) with a conformance window and an explicit scaling window: the
-/// four ue(v) and four se(v) offsets are consumed, so the two flags after them read right.
+/// PPS (H.266 7.3.2.5) with a conformance window and an explicit scaling window: the four
+/// ue(v) and four se(v) offsets are consumed, so the flags after them read right and the PPS
+/// ends at its rbsp_stop_one_bit (#975: parsed to the end).
 #[test]
 fn pps_with_conformance_and_scaling_windows() {
     for (output, no_partition) in [(false, true), (true, false)] {
-        let rbsp = Bits::default()
-            .u(6, 63) // pps_pic_parameter_set_id (largest)
+        let mut b = Bits::default();
+        b.u(6, 63) // pps_pic_parameter_set_id (largest)
             .u(4, 15) // pps_seq_parameter_set_id (largest)
             .u(1, 1) // pps_mixed_nalu_types_in_pic_flag
             .ue(72)
@@ -299,7 +300,18 @@ fn pps_with_conformance_and_scaling_windows() {
             .se(-2)
             .u(1, output as u64)
             .u(1, no_partition as u64)
-            .rbsp();
+            .u(1, 0); // pps_subpic_id_mapping_present_flag
+        if !no_partition {
+            // CTU 32 (3x2 CTBs), one 3x2 tile, one slice per subpicture.
+            b.u(2, 0).ue(0).ue(0).ue(2).ue(1).u(1, 1).u(1, 0);
+        }
+        // cabac_init, two default active refs, rpl1_idx, weighted pred/bipred, wraparound,
+        // init_qp, cu_qp_delta, chroma tool offsets, deblocking control.
+        b.u(1, 0).ue(0).ue(0).u(4, 0).se(0).u(3, 0);
+        if !no_partition {
+            b.u(4, 0); // rpl/sao/alf/qp_delta info in PH (no weighted prediction)
+        }
+        let rbsp = b.u(3, 0).rbsp(); // header/slice extensions, pps_extension_flag
         let pps = parse_pps(&rbsp).unwrap();
         assert_eq!(pps.pps_pic_parameter_set_id, 63);
         assert_eq!(pps.pps_seq_parameter_set_id, 15);

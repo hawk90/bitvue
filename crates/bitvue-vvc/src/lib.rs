@@ -32,6 +32,7 @@ pub mod error;
 pub mod nal;
 pub mod overlay_extraction;
 pub mod pps;
+pub mod slice;
 pub mod sps;
 pub mod syntax;
 
@@ -45,6 +46,9 @@ pub use overlay_extraction::{
     MotionVector, PredMode, SplitMode,
 };
 pub use pps::{parse_pps, Pps};
+pub use slice::{
+    parse_picture_header, parse_slice_header, ParameterSets, PictureHeader, SliceHeader, SliceType,
+};
 pub use sps::{parse_sps, AlfConfig, DualTreeConfig, LmcsConfig, Profile, ProfileTierLevel, Sps};
 
 // Re-export ChromaFormat from bitvue_engine for backward compatibility
