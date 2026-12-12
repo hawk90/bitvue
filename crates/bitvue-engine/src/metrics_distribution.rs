@@ -136,7 +136,11 @@ pub struct SummaryStats {
 
 impl SummaryStats {
     /// Calculate summary statistics from values
+    ///
+    /// NaN values are not measurements and are left out (as the histogram leaves them out of
+    /// every bin); `None` when no other value is left.
     pub fn calculate(mut values: Vec<f32>) -> Option<Self> {
+        values.retain(|v| !v.is_nan());
         if values.is_empty() {
             return None;
         }
@@ -144,7 +148,7 @@ impl SummaryStats {
         let count = values.len();
 
         // Sort for percentiles
-        values.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        values.sort_by(f32::total_cmp);
 
         let min = values[0];
         let max = values[count - 1];
@@ -191,7 +195,7 @@ fn percentile(sorted_values: &[f32], p: f32) -> f32 {
 pub struct HistogramBin {
     /// Bin start value (inclusive)
     pub start: f32,
-    /// Bin end value (exclusive)
+    /// Bin end value (exclusive, except for the last bin, which ends at the max and holds it)
     pub end: f32,
     /// Count of values in this bin
     pub count: usize,
@@ -229,29 +233,28 @@ impl MetricsHistogram {
         let min = values.iter().copied().fold(f32::INFINITY, f32::min);
         let max = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
         let range = (min, max);
-
-        let bin_width = (max - min) / bin_count as f32;
         let total_count = values.len();
 
-        let mut bins = Vec::new();
-        for i in 0..bin_count {
-            let start = min + i as f32 * bin_width;
-            let end = if i == bin_count - 1 {
-                max + 0.001 // Include max value
-            } else {
-                min + (i + 1) as f32 * bin_width
-            };
-
-            let count = values.iter().filter(|&&v| v >= start && v < end).count();
-            let frequency = count as f32 / total_count as f32;
-
-            bins.push(HistogramBin {
-                start,
-                end,
-                count,
-                frequency,
-            });
+        let mut counts = vec![0usize; bin_count];
+        for &v in &values {
+            if let Some(i) = bin_index(range, bin_count, v) {
+                counts[i] += 1;
+            }
         }
+
+        let bins = counts
+            .into_iter()
+            .enumerate()
+            .map(|(i, count)| {
+                let (start, end) = bin_edges(range, bin_count, i);
+                HistogramBin {
+                    start: start as f32,
+                    end: end as f32,
+                    count,
+                    frequency: count as f32 / total_count as f32,
+                }
+            })
+            .collect();
 
         Self {
             metric_type,
@@ -263,13 +266,37 @@ impl MetricsHistogram {
 
     /// Get bin containing a specific value
     pub fn get_bin(&self, value: f32) -> Option<&HistogramBin> {
-        self.bins.iter().find(|b| value >= b.start && value < b.end)
+        bin_index(self.range, self.bins.len(), value).and_then(|i| self.bins.get(i))
     }
 
     /// Get max frequency (for scaling visualization)
     pub fn max_frequency(&self) -> f32 {
         self.bins.iter().map(|b| b.frequency).fold(0.0, f32::max)
     }
+}
+
+/// Edges of bin `i` of `bin_count` equal-width bins over `range`, in f64 so that bins of a
+/// large range keep their width (an f32 `max + epsilon` rounds back to `max`).
+fn bin_edges(range: (f32, f32), bin_count: usize, i: usize) -> (f64, f64) {
+    let (min, max) = (f64::from(range.0), f64::from(range.1));
+    let width = (max - min) / bin_count as f64;
+    let start = min + i as f64 * width;
+    let end = if i + 1 == bin_count {
+        max
+    } else {
+        min + (i + 1) as f64 * width
+    };
+    (start, end)
+}
+
+/// The bin holding `value`: bins are `[start, end)`, except that the last one also holds
+/// `range.1`. `None` for NaN and values outside `range`.
+fn bin_index(range: (f32, f32), bin_count: usize, value: f32) -> Option<usize> {
+    let v = f64::from(value);
+    (0..bin_count).find(|&i| {
+        let (start, end) = bin_edges(range, bin_count, i);
+        v >= start && (v < end || (i + 1 == bin_count && v <= end))
+    })
 }
 
 /// Worst frames list
@@ -292,10 +319,17 @@ impl WorstFrames {
     ///
     /// For PSNR/SSIM/VMAF: lower is worse
     pub fn new(metric_type: MetricType, series: &MetricSeries, max_count: usize) -> Self {
-        let mut indexed: Vec<(usize, f32)> = series.data.iter().map(|p| (p.idx, p.value)).collect();
+        // NaN values have no rank and are left out (as in `SummaryStats`).
+        let mut indexed: Vec<(usize, f32)> = series
+            .data
+            .iter()
+            .filter(|p| !p.value.is_nan())
+            .map(|p| (p.idx, p.value))
+            .collect();
 
-        // Sort by value ascending (worst first for quality metrics)
-        indexed.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+        // Sort by value ascending (worst first for quality metrics); the sort is stable, so
+        // equal values keep series order.
+        indexed.sort_by(|a, b| a.1.total_cmp(&b.1));
 
         let frame_indices: Vec<usize> = indexed.iter().take(max_count).map(|(i, _)| *i).collect();
         let values: Vec<f32> = indexed.iter().take(max_count).map(|(_, v)| *v).collect();

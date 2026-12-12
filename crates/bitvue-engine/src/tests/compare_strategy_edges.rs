@@ -216,13 +216,38 @@ fn identical_frames() {
     );
 }
 
+fn all_strategies() -> Vec<Box<dyn ComparisonStrategy>> {
+    ComparisonStrategyFactory::supported_types()
+        .into_iter()
+        .map(|t| ComparisonStrategyFactory::create(t).unwrap())
+        .collect()
+}
+
 #[test]
-fn bitwise_and_ssim_on_an_empty_frame() {
-    let bw = BitwiseComparisonStrategy::new()
-        .compare_frames(&[], &[], 0, 7)
-        .unwrap();
-    assert_eq!(bw.score, 100.0);
-    assert_eq!(bw.metadata.pixel_count, 0);
+fn every_strategy_rejects_an_empty_frame() {
+    // #876: PSNR panicked and SSIM/MSE/MAE gave NaN for zero pixels; there is no score to give.
+    for s in all_strategies() {
+        for (w, h) in [(0, 0), (0, 7), (7, 0)] {
+            let r = s.compare_frames(&[], &[], w, h);
+            assert!(
+                matches!(r, Err(ComparisonError::InvalidData { .. })),
+                "{} {w}x{h}: {r:?}",
+                s.name()
+            );
+        }
+    }
+}
+
+#[test]
+fn every_strategy_rejects_an_overflowing_frame_size() {
+    for s in all_strategies() {
+        let r = s.compare_frames(&[], &[], usize::MAX, 2);
+        assert!(
+            matches!(r, Err(ComparisonError::InvalidData { .. })),
+            "{}: {r:?}",
+            s.name()
+        );
+    }
 }
 
 #[test]
@@ -317,6 +342,9 @@ proptest! {
         let psnr = PsnrComparisonStrategy::new();
         let bw = BitwiseComparisonStrategy::new();
         let ssim = SsimComparisonStrategy::new();
+        for s in all_strategies() {
+            prop_assert!(!s.compare_frames(&r, &d, w, h).unwrap().score.is_nan(), "{}", s.name());
+        }
         let m = mse.compare_frames(&r, &d, w, h).unwrap().score;
         prop_assert_eq!(m, mse.compare_frames(&d, &r, w, h).unwrap().score);
         let a = mae.compare_frames(&r, &d, w, h).unwrap().score;

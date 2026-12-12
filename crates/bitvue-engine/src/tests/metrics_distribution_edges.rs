@@ -117,6 +117,42 @@ fn histogram_get_bin_edges() {
 }
 
 #[test]
+fn histogram_keeps_a_max_too_large_for_the_old_epsilon() {
+    // #876: in f32, 40000 + 0.001 == 40000, so the last bin [30000, 40000) dropped the max.
+    let h = MetricsHistogram::new(MetricType::Custom, vec![0.0, 40000.0], 4);
+    assert_eq!(
+        h.bins.iter().map(|b| b.count).collect::<Vec<_>>(),
+        vec![1, 0, 0, 1]
+    );
+    assert_eq!(h.bins[3].end, 40000.0);
+    assert_eq!(h.get_bin(40000.0).unwrap().start, 30000.0);
+    assert!(h.get_bin(40000.004).is_none());
+    // Half-open inner bins: a value on an inner edge belongs to the upper bin.
+    assert_eq!(h.get_bin(10000.0).unwrap().start, 10000.0);
+}
+
+#[test]
+fn stats_and_worst_frames_skip_nan() {
+    // #876: partial_cmp().unwrap() panicked on NaN. A NaN is not a measurement, so it is left
+    // out, like the histogram leaves it out of every bin.
+    let s = SummaryStats::calculate(vec![f32::NAN, 3.0, 1.0, -f32::NAN]).unwrap();
+    assert_eq!((s.count, s.min, s.max, s.mean), (2, 1.0, 3.0, 2.0));
+    assert!(SummaryStats::calculate(vec![f32::NAN]).is_none());
+    let w = WorstFrames::new(
+        MetricType::PsnrY,
+        &series(MetricType::PsnrY, &[30.0, f32::NAN, 20.0, 25.0]),
+        3,
+    );
+    assert_eq!(w.frame_indices, vec![2, 3, 0]);
+    assert_eq!(w.values, vec![20.0, 25.0, 30.0]);
+    assert!(!w.contains(1));
+    // Through the panel as well.
+    let mut p = panel(&[f32::NAN, 40.0]);
+    assert_eq!(p.get_stats().unwrap().count, 1);
+    assert_eq!(p.get_worst_frames(5).unwrap().frame_indices, vec![1]);
+}
+
+#[test]
 fn reference_context_progress_and_series() {
     let mut ctx = ReferenceComparisonContext::new("a".into(), "b".into(), 2, 2, 8, "420".into(), 0);
     assert_eq!(ctx.progress(), 0.0);
@@ -204,11 +240,14 @@ fn lane_normalization_and_comparison_tolerance() {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 128, failure_persistence: None, ..ProptestConfig::default() })]
 
-    /// Histogram counts add up to the number of values (for values small enough that the
-    /// `max + 0.001` end of the last bin is representable), and stats agree with a sort.
+    /// Histogram counts add up to the number of values at any magnitude, each value is in the
+    /// bin `get_bin` names, and stats agree with a sort.
     #[test]
     fn prop_histogram_and_stats(
-        values in proptest::collection::vec(-1000.0f32..1000.0, 1..60),
+        values in prop_oneof![
+            proptest::collection::vec(-1000.0f32..1000.0, 1..60),
+            proptest::collection::vec(-1e9f32..1e9, 1..60),
+        ],
         bins in 1usize..12,
     ) {
         let h = MetricsHistogram::new(MetricType::Custom, values.clone(), bins);
@@ -216,14 +255,36 @@ proptest! {
         prop_assert_eq!(h.bins.iter().map(|b| b.count).sum::<usize>(), values.len());
         let freq: f32 = h.bins.iter().map(|b| b.frequency).sum();
         prop_assert!((freq - 1.0).abs() < 1e-4);
+        for &v in &values {
+            let bin = h.get_bin(v);
+            prop_assert!(bin.is_some(), "{} not in any bin", v);
+            prop_assert!(bin.unwrap().count > 0);
+        }
         let s = SummaryStats::calculate(values.clone()).unwrap();
         let mut sorted = values.clone();
-        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        sorted.sort_by(f32::total_cmp);
         prop_assert_eq!(s.min, sorted[0]);
         prop_assert_eq!(s.max, sorted[sorted.len() - 1]);
         prop_assert!(s.min <= s.p5 && s.p5 <= s.median && s.median <= s.p95 && s.p95 <= s.max);
         // Worst frames are the smallest values, in ascending order.
         let w = WorstFrames::new(MetricType::Custom, &series(MetricType::Custom, &values), 3);
         prop_assert_eq!(&w.values[..], &sorted[..w.values.len()]);
+    }
+
+    /// Metamorphic: inserting NaNs anywhere changes neither the stats nor the worst frames.
+    #[test]
+    fn prop_nan_samples_are_ignored(
+        values in proptest::collection::vec(-1000.0f32..1000.0, 0..30),
+        nans in proptest::collection::vec((any::<usize>(), any::<bool>()), 1..5),
+    ) {
+        let mut with = values.clone();
+        for &(at, neg) in &nans {
+            with.insert(at % (with.len() + 1), if neg { -f32::NAN } else { f32::NAN });
+        }
+        prop_assert_eq!(SummaryStats::calculate(with.clone()), SummaryStats::calculate(values.clone()));
+        let w = WorstFrames::new(MetricType::Custom, &series(MetricType::Custom, &with), 4);
+        let plain = WorstFrames::new(MetricType::Custom, &series(MetricType::Custom, &values), 4);
+        prop_assert_eq!(&w.values, &plain.values);
+        prop_assert!(w.values.iter().all(|v| !v.is_nan()));
     }
 }

@@ -147,6 +147,24 @@ fn calculator_known_values_and_dispatch() {
 }
 
 #[test]
+fn ssim_of_a_single_pixel_is_defined() {
+    // #876: the sample variance divided by n - 1 = 0 and gave NaN. One sample has no spread, so
+    // only the luminance term is left.
+    let c = BlockMetricsCalculator::default();
+    assert_eq!(c.calculate_ssim_block(&[10], &[10]), 1.0);
+    let lum = |a: f64, b: f64| {
+        let c1 = (0.01f64 * 255.0).powi(2);
+        ((2.0 * a * b + c1) / (a * a + b * b + c1)) as f32
+    };
+    assert_eq!(c.calculate_ssim_block(&[10], &[20]), lum(10.0, 20.0));
+    let m = crate::metrics_distribution::MetricCalculator::default();
+    assert_eq!(m.calculate_ssim_y(&[10], &[10]), Some(1.0));
+    // Two samples still use the n - 1 sample variance.
+    let two = c.calculate_ssim_block(&[10, 20], &[10, 20]);
+    assert!((two - 1.0).abs() < 1e-6);
+}
+
+#[test]
 fn color_mappers() {
     let mse = BlockMetricsColorMapper::for_mse();
     assert_eq!(mse.metric_type, BlockMetricType::Mse);
@@ -222,5 +240,22 @@ proptest! {
         prop_assert_eq!((agg.min, agg.max), (single.min, single.max));
         prop_assert!((agg.avg - single.avg).abs() < 1e-3);
         prop_assert!(single.min <= single.avg + 1e-3 && single.avg <= single.max + 1e-3);
+    }
+
+    /// SSIM over any non-empty block is finite, symmetric, at most 1, and 1 for a block with
+    /// itself.
+    #[test]
+    fn prop_block_ssim_is_finite_and_symmetric(
+        (a, b) in (1usize..40).prop_flat_map(|n| (
+            proptest::collection::vec(any::<u8>(), n),
+            proptest::collection::vec(any::<u8>(), n),
+        )),
+    ) {
+        let c = BlockMetricsCalculator::default();
+        let ab = c.calculate_ssim_block(&a, &b);
+        prop_assert!(ab.is_finite(), "{}", ab);
+        prop_assert_eq!(ab, c.calculate_ssim_block(&b, &a));
+        prop_assert!(ab <= 1.0 + 1e-6);
+        prop_assert!((c.calculate_ssim_block(&a, &a) - 1.0).abs() < 1e-6);
     }
 }

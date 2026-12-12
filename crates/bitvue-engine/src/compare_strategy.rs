@@ -212,6 +212,9 @@ pub trait ComparisonStrategy: Send + Sync {
     ) -> ComparisonResultType<ComparisonResult>;
 
     /// Check if frames are compatible for comparison
+    ///
+    /// A frame with no pixels (or a `width * height` that overflows) is `InvalidData`: no
+    /// strategy has a meaningful score for it.
     fn check_compatibility(
         &self,
         reference: &[u8],
@@ -219,7 +222,17 @@ pub trait ComparisonStrategy: Send + Sync {
         width: usize,
         height: usize,
     ) -> ComparisonResultType<()> {
-        let expected_size = width * height;
+        let expected_size =
+            width
+                .checked_mul(height)
+                .ok_or_else(|| ComparisonError::InvalidData {
+                    message: format!("frame size {}x{} overflows", width, height),
+                })?;
+        if expected_size == 0 {
+            return Err(ComparisonError::InvalidData {
+                message: format!("empty frame ({}x{})", width, height),
+            });
+        }
         if reference.len() != expected_size {
             return Err(ComparisonError::SizeMismatch {
                 expected: expected_size,
