@@ -9,20 +9,11 @@ import { useState, useMemo } from "react";
 import { memo } from "react";
 import { useGraphFrames } from "../../hooks/useGraphFrames";
 import type { GraphFrame } from "../../services/electronBridgeService";
+import { frameTypeColor } from "../../utils/frameType";
 import "./ReferenceGraphPanel.css";
 
-const FRAME_COLOR: Record<string, string> = {
-  I: "#3b82f6",
-  KEY: "#3b82f6",
-  P: "#10b981",
-  INTER: "#10b981",
-  B: "#f59e0b",
-  SKIP: "#6b7280",
-};
-
-function frameColor(type: string): string {
-  return FRAME_COLOR[type] ?? "#9ca3af";
-}
+// Theme frame colours, the same as every other panel's (#707).
+const frameColor = frameTypeColor;
 
 function frameLabel(type: string): string {
   if (type === "KEY") return "I";

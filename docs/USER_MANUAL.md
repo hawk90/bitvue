@@ -156,8 +156,8 @@ Below it a drop-down switches the lower panel between four views:
 | Tab | Content |
 |---|---|
 | `FRAME` | `Frame:` (number), `Type:` (I/P) and the OBU tree (`obu_0`, ...). Expand the tree to see syntax elements |
-| `REFS` | The references of the current frame as an `L0` list (sample clip, frame 3: `L0`, `6 references`, rows such as `[3] #0 POC -3` where `#0` is the referenced frame). On frame 0 it shows only a "no data" icon |
-| `STATS` | Statistics of the current frame, starting with `Current Frame`: `Index`, `Type`, `Size`, `Temporal ID` |
+| `REFS` | The references of the current frame as an `L0` list (sample clip, frame 3: `L0`, `6 references`, rows such as `[3] #0 POC -3` where `#0` is the referenced frame; the type letter has the filmstrip colour of that frame, #707). On frame 0 it shows only a "no data" icon |
+| `STATS` | Statistics of the current frame, starting with `Current Frame`: `Index`, `Type`, `Size`, `Temporal ID`, then `Frame Type Distribution` and `Intra / Inter Ratio` pies and a `Frame Sizes` bar per frame (the current frame white, the light theme black). Types use the filmstrip colours (I red, P green, B blue, #707) |
 | `SEARCH` | Find a frame by type, number or PTS (`Search by frame type, number, or PTS...`) |
 
 `Unit HEX` tabs:
@@ -184,7 +184,7 @@ Below it a drop-down switches the lower panel between four views:
 
 The `BITRATE` panel sits between `STATS` and `DIAGNOSTICS` in the bottom row. It is always visible once a file is open; drag the dividers in the bottom row, or enlarge the window, to give it more room. If the panel is cut off, scroll inside it.
 
-- **Bars.** One bar per frame, coloured by frame type (I blue, P green, B amber). `Frame Size` draws each frame's size; `Smoothed` draws the average size of the surrounding frames (10 before and after), which shows the bitrate trend. Hover a bar to read its frame number, type, size and PTS. Only the first 500 frames are drawn; a note says so for longer streams.
+- **Bars.** One bar per frame, coloured by frame type in the same colours as the timeline and filmstrip (I red, P green, B blue; the light theme uses its own shades of the same colours) (#707). `Frame Size` draws each frame's size; `Smoothed` draws the average size of the surrounding frames (10 before and after), which shows the bitrate trend. Hover a bar to read its frame number, type, size and PTS. Only the first 500 frames are drawn; a note says so for longer streams.
 - **Counters** above the chart: number of frames, total and average size, and the I, P and B counts.
 - **X axis.** Bars follow display order (sorted by PTS), so a stream with B-frames is drawn in time order, not decode order. If any frame has no PTS, or two frames share one, the bars stay in decode order and the caption under the axis says so. Tick labels are bar numbers (`#0`, `#15`, ...). Seconds are not shown, because the application does not yet know the stream's frame rate (#615).
 - **No QP curve yet.** The panel shows frame sizes only; a per-frame QP series needs sidecar support (#614).

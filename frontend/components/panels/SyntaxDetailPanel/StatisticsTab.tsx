@@ -11,27 +11,11 @@
 
 import React, { memo, useCallback, useMemo, useState } from "react";
 import { getCodecExtendedInfo } from "../../../services/electronBridgeService";
+import { frameTypeColor } from "../../../utils/frameType";
 
-// ─── Frame type colour palette ────────────────────────────────────────────────
-
-const FRAME_TYPE_COLORS: Record<string, string> = {
-  I: "#4fc3f7",
-  KEY: "#4fc3f7",
-  P: "#66bb6a",
-  B: "#ffa726",
-  SP: "#ef5350",
-  SI: "#ab47bc",
-  BI: "#ff7043",
-  S: "#26c6da",
-  INTRA: "#4fc3f7",
-  INTER: "#66bb6a",
-};
-
-const DEFAULT_COLOR = "#78909c";
-
-function frameColor(type: string): string {
-  return FRAME_TYPE_COLORS[type.toUpperCase()] ?? DEFAULT_COLOR;
-}
+// Frame type colours come from the theme (`frameTypeColor`, #707): this tab used to have its own
+// table (I light blue, B orange) that disagreed with the filmstrip and timeline.
+const frameColor = frameTypeColor;
 
 // ─── QP colour helper ─────────────────────────────────────────────────────────
 
@@ -129,7 +113,7 @@ const PieChart = memo(function PieChart({
   if (slices.length === 1) {
     return (
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-        <circle cx={cx} cy={cy} r={r} fill={slices[0].color} />
+        <circle cx={cx} cy={cy} r={r} style={{ fill: slices[0].color }} />
       </svg>
     );
   }
@@ -140,7 +124,7 @@ const PieChart = memo(function PieChart({
         <path
           key={s.type}
           d={describeArc(cx, cy, r, s.startAngle, s.endAngle)}
-          fill={s.color}
+          style={{ fill: s.color }}
           stroke="var(--bg-app)"
           strokeWidth={1}
         >
@@ -193,7 +177,9 @@ const BarChart = memo(function BarChart({
         const x = i * (barW + gap);
         const y = height - barH;
         const isCurrent = i === currentFrameIndex;
-        const color = isCurrent ? "#ffffff" : frameColor(f.frame_type);
+        const color = isCurrent
+          ? "var(--text-bright)"
+          : frameColor(f.frame_type);
         return (
           <rect
             key={i}
@@ -201,7 +187,7 @@ const BarChart = memo(function BarChart({
             y={y}
             width={barW}
             height={barH}
-            fill={color}
+            style={{ fill: color }}
             opacity={isCurrent ? 1 : 0.75}
           >
             <title>
@@ -264,9 +250,9 @@ const QpChart = memo(function QpChart({
 // ─── Intra/Inter colour palette ───────────────────────────────────────────────
 
 const INTRA_INTER_COLORS: Record<string, string> = {
-  Intra: "#4fc3f7",
-  "P-Inter": "#66bb6a",
-  "B-Inter": "#ffa726",
+  Intra: frameTypeColor("I"),
+  "P-Inter": frameTypeColor("P"),
+  "B-Inter": frameTypeColor("B"),
 };
 
 // ─── Main component ───────────────────────────────────────────────────────────
@@ -341,7 +327,7 @@ export const StatisticsTab = memo(function StatisticsTab({
         const slice: PieSlice = {
           type,
           count,
-          color: INTRA_INTER_COLORS[type] ?? "#78909c",
+          color: INTRA_INTER_COLORS[type] ?? frameTypeColor(null),
           startAngle: angle,
           endAngle: angle + span,
         };

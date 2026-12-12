@@ -5,7 +5,7 @@
  */
 
 import { getCssVar } from "../../../../utils/css";
-import { getFrameTypeColor } from "../../../../types/video";
+import { resolveFrameTypeColor } from "../../../../utils/frameType";
 import type { LegendItem } from "../types";
 
 /**
@@ -104,7 +104,9 @@ export function drawFrameTypeIndicator(
   frameType: string,
   width: number,
 ): void {
-  const color = getFrameTypeColor(frameType);
+  // A canvas cannot resolve `var(--frame-p)`: assigning it to fillStyle is ignored and the
+  // letter was drawn in the box's own near-black (#707).
+  const color = resolveFrameTypeColor(frameType);
 
   ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
   ctx.fillRect(width - 60, 10, 50, 24);

@@ -194,14 +194,14 @@ describe("getFrameTypeColor", () => {
   });
 
   it("should return CSS variable for B frame spellings, not for BLA", () => {
-    expect(getFrameTypeColor("BLA")).toBe("var(--text-secondary)");
+    expect(getFrameTypeColor("BLA")).toBe("var(--frame-unknown)");
     expect(getFrameTypeColor("bframe")).toBe("var(--frame-b)");
   });
 
-  it("should return text-secondary color for unknown frame types", () => {
-    expect(getFrameTypeColor("UNKNOWN")).toBe("var(--text-secondary)");
-    expect(getFrameTypeColor("X")).toBe("var(--text-secondary)");
-    expect(getFrameTypeColor("")).toBe("var(--text-secondary)");
+  it("should return the theme unknown colour for unknown frame types", () => {
+    expect(getFrameTypeColor("UNKNOWN")).toBe("var(--frame-unknown)");
+    expect(getFrameTypeColor("X")).toBe("var(--frame-unknown)");
+    expect(getFrameTypeColor("")).toBe("var(--frame-unknown)");
   });
 });
 
@@ -507,8 +507,8 @@ describe("video type edge cases", () => {
     expect(getFrameTypeColor("b")).toBe("var(--frame-b)");
     expect(getFrameTypeColor("B_FRAME")).toBe("var(--frame-b)");
     // only real B types are B: HEVC BLA is intra random access, "BLUE" is nothing
-    expect(getFrameTypeColor("Bla")).toBe("var(--text-secondary)");
-    expect(getFrameTypeColor("BLUE")).toBe("var(--text-secondary)");
+    expect(getFrameTypeColor("Bla")).toBe("var(--frame-unknown)");
+    expect(getFrameTypeColor("BLUE")).toBe("var(--frame-unknown)");
   });
 
   it("should handle case sensitivity consistently", () => {

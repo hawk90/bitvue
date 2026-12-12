@@ -73,11 +73,11 @@ describe("BitrateGraphPanel with provided frames", () => {
     const bars = Array.from(container.querySelectorAll(".bitrate-bar")).map(
       (el) => (el as HTMLElement).style.backgroundColor,
     );
-    // I blue, B amber, P green -> I, B, P
+    // bars carry their frame's theme colour -> I, B, P
     expect(bars).toEqual([
-      "rgb(59, 130, 246)",
-      "rgb(245, 158, 11)",
-      "rgb(16, 185, 129)",
+      "var(--frame-i)",
+      "var(--frame-b)",
+      "var(--frame-p)",
     ]);
     expect(screen.getByText("Display order (by PTS)")).toBeInTheDocument();
   });
@@ -225,5 +225,65 @@ describe("frameInfoToGraphFrame", () => {
       temporal_id: 1,
       qp: 85,
     });
+  });
+});
+
+describe("BitrateGraphPanel frame-type colours and counters (#707)", () => {
+  it("counts by kind (KEY/IO as I, INTER as P, B_REF as B) and colours them from the theme", () => {
+    const { container } = render(
+      <BitrateGraphPanel
+        frames={[
+          gf(0, "KEY", 100, 0),
+          gf(1, "IO", 100, 1),
+          gf(2, "INTER", 100, 2),
+          gf(3, "B_REF", 100, 3),
+          gf(4, "SKIP", 100, 4),
+        ]}
+      />,
+    );
+    const stats = Array.from(container.querySelectorAll(".bitrate-stat"))
+      .filter((el) =>
+        ["I", "P", "B"].includes(
+          el.querySelector(".stat-label")?.textContent ?? "",
+        ),
+      )
+      .map((el) => [
+        el.querySelector(".stat-label")?.textContent,
+        el.querySelector(".stat-value")?.textContent,
+        (el as HTMLElement).style.color,
+      ]);
+    expect(stats).toEqual([
+      ["I", "2", "var(--frame-i)"],
+      ["P", "1", "var(--frame-p)"],
+      ["B", "1", "var(--frame-b)"],
+    ]);
+    const bars = Array.from(container.querySelectorAll(".bitrate-bar")).map(
+      (el) => (el as HTMLElement).style.backgroundColor,
+    );
+    expect(bars).toEqual([
+      "var(--frame-i)",
+      "var(--frame-i)",
+      "var(--frame-p)",
+      "var(--frame-b)",
+      "var(--frame-unknown)",
+    ]);
+  });
+
+  it("legend lists I, P, B with the same colours as the bars", () => {
+    const { container } = render(
+      <BitrateGraphPanel frames={[gf(0, "I", 100, 0)]} />,
+    );
+    const legend = Array.from(
+      container.querySelectorAll(".bitrate-legend-item"),
+    ).map((el) => [
+      el.textContent,
+      (el.querySelector(".bitrate-legend-swatch") as HTMLElement | null)?.style
+        .backgroundColor,
+    ]);
+    expect(legend).toEqual([
+      ["I", "var(--frame-i)"],
+      ["P", "var(--frame-p)"],
+      ["B", "var(--frame-b)"],
+    ]);
   });
 });

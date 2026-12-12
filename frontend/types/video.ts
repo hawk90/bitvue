@@ -1,4 +1,4 @@
-import { frameKind, frameKindClass } from "../utils/frameType";
+import { frameKind, frameKindClass, frameTypeColor } from "../utils/frameType";
 /**
  * Video Type Definitions
  *
@@ -325,11 +325,10 @@ export function getFrameTypeColorClass(frameType: string): string {
 
 /**
  * Helper function to get frame type CSS color variable
- * Returns the CSS variable for styling frame types
+ * Returns the theme's `--frame-<kind>` variable (see `frameTypeColor`, #707)
  */
 export function getFrameTypeColor(frameType: string): string {
-  const kind = frameKind(frameType);
-  return kind === "unknown" ? "var(--text-secondary)" : `var(--frame-${kind})`;
+  return frameTypeColor(frameType);
 }
 
 /**
