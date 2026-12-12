@@ -303,37 +303,6 @@
 }
 
 /* ═════════════════════════════════════════════════════════════════════════
-   Tooltip Base Styles
-   ═════════════════════════════════════════════════════════════════════════ */
-
-.tooltip {
-  position: absolute;
-  z-index: var(--z-tooltip);
-  padding: var(--space-1) var(--space-2);
-  background: var(--bg-tooltip);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-lg);
-  font-size: var(--font-size-sm);
-  color: var(--text-primary);
-  white-space: nowrap;
-  pointer-events: none;
-  animation: tooltipFadeIn var(--transition-fast) var(--ease-out);
-}
-
-@keyframes tooltipFadeIn {
-  from {
-    opacity: 0;
-    transform: translate(-50%, -4px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translate(-50%, 0);
-  }
-}
-
-/* ═════════════════════════════════════════════════════════════════════════
    Empty State Styles
    ═════════════════════════════════════════════════════════════════════════ */
 
