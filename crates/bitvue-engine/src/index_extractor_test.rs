@@ -99,7 +99,7 @@ mod av1_index_extractor_tests {
 
         // Assert
         assert!(result.is_ok());
-        assert_eq!(result.unwrap(), 95);
+        assert_eq!(result.unwrap(), (95, 1));
     }
 
     #[test]
@@ -114,7 +114,7 @@ mod av1_index_extractor_tests {
 
         // Assert
         assert!(result.is_ok());
-        assert_eq!(result.unwrap(), 128);
+        assert_eq!(result.unwrap(), (128, 2));
     }
 
     #[test]
@@ -130,7 +130,7 @@ mod av1_index_extractor_tests {
 
         // Assert
         assert!(result.is_ok());
-        assert_eq!(result.unwrap(), 0x7FFFFFFF);
+        assert_eq!(result.unwrap(), (0x7FFFFFFF, 5));
     }
 
     #[test]

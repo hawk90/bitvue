@@ -1,6 +1,7 @@
 //! Index extractor: truncated input, I/O error injection, limits and callbacks (#574).
 
 use crate::{Av1IndexExtractor, BitvueError, ExtractorFactory, H264IndexExtractor, IndexExtractor};
+use proptest::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 
@@ -130,14 +131,25 @@ fn av1_quick_single_seek_point_has_no_estimate() {
 }
 
 #[test]
-fn av1_quick_zero_size_obu_ends_the_scan() {
-    // A sequence header with an explicit size of 0 is recorded, then the scan stops there.
+fn av1_quick_zero_size_obu_does_not_end_the_scan() {
+    // #875: an OBU with an explicit size of 0 is skipped like any other.
     let data = concat(&[obu(SEQ, 0), obu(FRAME, 3)]);
     let qi = Av1IndexExtractor::new()
         .extract_quick_index(&mut Cursor::new(data))
         .unwrap();
-    assert_eq!(qi.seek_points.len(), 1);
-    assert_eq!(qi.seek_points[0].byte_offset, 0);
+    let got: Vec<u64> = qi.seek_points.iter().map(|s| s.byte_offset).collect();
+    assert_eq!(got, vec![0, 2]);
+}
+
+#[test]
+fn av1_quick_stream_starting_with_a_temporal_delimiter() {
+    // #875 repro: TD (size 0), sequence header (size 2), frame (size 3).
+    let data = vec![0x12, 0x00, 0x0A, 0x02, 0, 0, 0x32, 0x03, 1, 2, 3];
+    let qi = Av1IndexExtractor::new()
+        .extract_quick_index(&mut Cursor::new(data))
+        .unwrap();
+    let got: Vec<u64> = qi.seek_points.iter().map(|s| s.byte_offset).collect();
+    assert_eq!(got, vec![2, 6]);
 }
 
 #[test]
@@ -163,6 +175,100 @@ fn av1_quick_overlong_size_field_is_a_parse_error() {
 // ---------------------------------------------------------------------------
 // AV1 full index
 // ---------------------------------------------------------------------------
+
+/// An OBU with `obu_extension_flag` set, extension byte `ext`, a size field and `payload` bytes.
+fn obu_ext(obu_type: u8, ext: u8, payload: usize) -> Vec<u8> {
+    let mut out = obu(obu_type, payload);
+    out[0] |= 0x04;
+    out.insert(1, ext);
+    out
+}
+
+fn full_sizes(data: Vec<u8>) -> Vec<(u64, u64)> {
+    Av1IndexExtractor::new()
+        .extract_full_index(&mut Cursor::new(data), None, None)
+        .unwrap()
+        .iter()
+        .map(|f| (f.byte_offset, f.size))
+        .collect()
+}
+
+#[test]
+fn av1_full_frame_size_counts_header_size_field_and_payload() {
+    // #875 repro: the sequence header is 1 + 1 + 2 bytes, the frame 1 + 1 + 3.
+    let data = vec![0x12, 0x00, 0x0A, 0x02, 0, 0, 0x32, 0x03, 1, 2, 3];
+    assert_eq!(full_sizes(data), vec![(2, 4), (6, 5)]);
+    // A two-byte size field counts both bytes.
+    let parts = [obu(SEQ, 1), obu(FRAME, 200)];
+    let at = offsets(&parts);
+    assert_eq!(full_sizes(concat(&parts)), vec![(at[0], 3), (at[1], 203)]);
+}
+
+#[test]
+fn av1_extension_byte_is_not_read_as_the_size() {
+    // #875 repro: header 0x0E has obu_extension_flag; 0x08 is the extension, 0x02 the size.
+    let data = vec![0x0E, 0x08, 0x02, 0xAA, 0xAA, 0x32, 0x01, 0xAA];
+    assert_eq!(full_sizes(data.clone()), vec![(0, 5), (5, 3)]);
+    let qi = Av1IndexExtractor::new()
+        .extract_quick_index(&mut Cursor::new(data))
+        .unwrap();
+    let got: Vec<u64> = qi.seek_points.iter().map(|s| s.byte_offset).collect();
+    assert_eq!(got, vec![0, 5]);
+}
+
+#[test]
+fn av1_extension_byte_cut_short_is_an_error() {
+    let data = vec![(FRAME << 3) | 0x06];
+    let err = full(&Av1IndexExtractor::new(), data.clone()).unwrap_err();
+    assert!(matches!(err, BitvueError::Io(_)), "{err:?}");
+    let err = Av1IndexExtractor::new()
+        .extract_quick_index(&mut Cursor::new(data))
+        .unwrap_err();
+    assert!(matches!(err, BitvueError::Io(_)), "{err:?}");
+}
+
+#[test]
+fn av1_read_error_before_the_end_is_reported_not_truncated() {
+    // #875: a non-EOF I/O error is not the end of the stream. The scan only reads headers, so
+    // a failure inside the last payload is never seen; any failure it does see is an error and
+    // never a shorter index.
+    let parts = [obu(SEQ, 3), obu(FRAME, 130), obu(FRAME, 2)];
+    let at = offsets(&parts);
+    let data = concat(&parts);
+    let all = full(&Av1IndexExtractor::new(), data.clone()).unwrap();
+    let mut errors = 0;
+    for fail_at in 0..data.len() as u64 {
+        // The reader fails every read at or past `fail_at`; the last read is the last OBU's
+        // two header bytes.
+        let in_header = fail_at < at[2] + 2;
+        let mut reader = FailingReader {
+            inner: Cursor::new(data.clone()),
+            fail_at,
+        };
+        match Av1IndexExtractor::new().extract_full_index(&mut reader, None, None) {
+            Ok(frames) => {
+                assert!(!in_header, "full, fail_at {fail_at}");
+                let got: Vec<u64> = frames.iter().map(|f| f.byte_offset).collect();
+                assert_eq!(got, all, "full, fail_at {fail_at}");
+            }
+            Err(err) => {
+                assert!(in_header, "full, fail_at {fail_at}");
+                assert!(
+                    matches!(err, BitvueError::Io(ref e) if e.kind() == io::ErrorKind::Other),
+                    "full, fail_at {fail_at}: {err:?}"
+                );
+                errors += 1;
+            }
+        }
+        let mut reader = FailingReader {
+            inner: Cursor::new(data.clone()),
+            fail_at,
+        };
+        let quick = Av1IndexExtractor::new().extract_quick_index(&mut reader);
+        assert_eq!(quick.is_err(), in_header, "quick, fail_at {fail_at}");
+    }
+    assert_eq!(errors, at[2] + 2);
+}
 
 #[test]
 fn av1_full_types_and_skipped_obus_without_callbacks() {
@@ -433,4 +539,69 @@ fn factory_disabled_codecs_are_unsupported_and_keep_their_name_in_the_error() {
         );
     }
     assert_eq!(ExtractorFactory::create("AVC").codec_name(), "H.264");
+}
+
+// ---------------------------------------------------------------------------
+// AV1 quick vs full (differential)
+// ---------------------------------------------------------------------------
+
+fn arb_obu() -> impl Strategy<Value = (u8, Option<u8>, usize)> {
+    (
+        prop_oneof![
+            Just(SEQ),
+            Just(TD),
+            Just(FRAME_HEADER),
+            Just(METADATA),
+            Just(FRAME)
+        ],
+        proptest::option::of(any::<u8>()),
+        prop_oneof![Just(0usize), 1usize..4, 120usize..140],
+    )
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 128,
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
+
+    /// Quick seek points are the first (up to five) keyframe OBUs of the full index, every full
+    /// entry covers exactly its OBU, and both agree with the generator's layout.
+    #[test]
+    fn prop_av1_quick_matches_full_and_the_layout(
+        obus in proptest::collection::vec(arb_obu(), 1..12),
+    ) {
+        let parts: Vec<Vec<u8>> = obus
+            .iter()
+            .map(|&(t, ext, n)| match ext {
+                Some(e) => obu_ext(t, e, n),
+                None => obu(t, n),
+            })
+            .collect();
+        let at = offsets(&parts);
+        let data = concat(&parts);
+        let want: Vec<(u64, u64, bool)> = obus
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| matches!(o.0, SEQ | FRAME_HEADER | FRAME))
+            .map(|(i, o)| (at[i], parts[i].len() as u64, o.0 != FRAME_HEADER))
+            .collect();
+        let got: Vec<(u64, u64, bool)> = Av1IndexExtractor::new()
+            .extract_full_index(&mut Cursor::new(data.clone()), None, None)
+            .unwrap()
+            .iter()
+            .map(|f| (f.byte_offset, f.size, f.is_keyframe))
+            .collect();
+        prop_assert_eq!(&got, &want);
+
+        let keys: Vec<u64> = want.iter().filter(|w| w.2).map(|w| w.0).take(5).collect();
+        let quick = Av1IndexExtractor::new().extract_quick_index(&mut Cursor::new(data));
+        if keys.is_empty() {
+            prop_assert!(quick.is_err());
+        } else {
+            let quick: Vec<u64> = quick.unwrap().seek_points.iter().map(|s| s.byte_offset).collect();
+            prop_assert_eq!(quick, keys);
+        }
+    }
 }

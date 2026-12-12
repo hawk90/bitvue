@@ -104,26 +104,15 @@ impl Av1IndexExtractor {
                 break;
             }
 
-            // Read OBU header (1 byte minimum)
-            let mut obu_header = [0u8; 1];
-            match reader.read_exact(&mut obu_header) {
-                Ok(_) => {}
-                Err(_) => break, // EOF
-            }
+            let Some(header) = self.read_obu_header(reader)? else {
+                break; // EOF
+            };
+            let obu_type = header.obu_type;
 
-            let obu_type = (obu_header[0] >> 3) & 0x0F;
-            let has_size_field = (obu_header[0] & 0x02) != 0;
-
-            // Read OBU size if present
-            let obu_size = if has_size_field {
-                self.read_leb128(reader)?
-            } else {
-                // No size field - would need to parse to end
-                // For quick mode, skip this frame
-                if quick_mode {
-                    break;
-                }
-                0
+            // Without a size field the OBU runs to the end of the data, which a header scan
+            // cannot find.
+            let Some(obu_size) = header.obu_size else {
+                break;
             };
 
             // OBU types per AV1 spec
@@ -161,13 +150,8 @@ impl Av1IndexExtractor {
                 }
             }
 
-            // Skip to next OBU
-            if obu_size > 0 {
-                reader.seek(std::io::SeekFrom::Current(obu_size as i64))?;
-            } else {
-                // No size field - estimate skip
-                break;
-            }
+            // Skip to next OBU (an OBU of size 0, e.g. a temporal delimiter, has nothing to skip)
+            reader.seek(std::io::SeekFrom::Current(obu_size as i64))?;
         }
 
         // Ensure we have at least one keyframe
@@ -181,14 +165,52 @@ impl Av1IndexExtractor {
         Ok(seek_points)
     }
 
-    /// Read LEB128 variable-length integer
-    fn read_leb128(&self, reader: &mut dyn Read) -> ExtractResult<u64> {
+    /// Reads an OBU header (AV1 spec 5.3.1-5.3.3): the header byte, the extension byte when
+    /// `obu_extension_flag` is set, and the `obu_size` field when `obu_has_size_field` is set.
+    ///
+    /// Returns `None` when the data ends before the header byte. Any other read error, and the
+    /// data ending inside the header, is an error.
+    fn read_obu_header(&self, reader: &mut dyn Read) -> ExtractResult<Option<ObuHeader>> {
+        let mut first = [0u8; 1];
+        match reader.read_exact(&mut first) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+            Err(e) => return Err(e.into()),
+        }
+        let obu_type = (first[0] >> 3) & 0x0F;
+        let has_extension = (first[0] & 0x04) != 0;
+        let has_size_field = (first[0] & 0x02) != 0;
+
+        let mut header_len = 1u64;
+        if has_extension {
+            let mut ext = [0u8; 1];
+            reader.read_exact(&mut ext)?;
+            header_len += 1;
+        }
+        let obu_size = if has_size_field {
+            let (size, len) = self.read_leb128(reader)?;
+            header_len += len;
+            Some(size)
+        } else {
+            None
+        };
+        Ok(Some(ObuHeader {
+            obu_type,
+            header_len,
+            obu_size,
+        }))
+    }
+
+    /// Read LEB128 variable-length integer; returns the value and the number of bytes read.
+    fn read_leb128(&self, reader: &mut dyn Read) -> ExtractResult<(u64, u64)> {
         let mut result = 0u64;
         let mut shift = 0;
+        let mut len = 0u64;
 
         loop {
             let mut byte = [0u8];
             reader.read_exact(&mut byte)?;
+            len += 1;
 
             result |= ((byte[0] & 0x7F) as u64) << shift;
 
@@ -205,8 +227,17 @@ impl Av1IndexExtractor {
             }
         }
 
-        Ok(result)
+        Ok((result, len))
     }
+}
+
+/// The parts of an OBU header the index scan needs.
+struct ObuHeader {
+    obu_type: u8,
+    /// Header byte, optional extension byte and `obu_size` field, in bytes.
+    header_len: u64,
+    /// `obu_size`, or `None` without `obu_has_size_field`.
+    obu_size: Option<u64>,
 }
 
 impl Default for Av1IndexExtractor {
@@ -284,21 +315,13 @@ impl IndexExtractor for Av1IndexExtractor {
                 callback(progress, &format!("Scanning frame {}", display_idx));
             }
 
-            // Read OBU header
-            let mut obu_header = [0u8; 1];
-            match reader.read_exact(&mut obu_header) {
-                Ok(_) => {}
-                Err(_) => break, // EOF
-            }
+            let Some(header) = self.read_obu_header(reader)? else {
+                break; // EOF
+            };
+            let obu_type = header.obu_type;
 
-            let obu_type = (obu_header[0] >> 3) & 0x0F;
-            let has_size_field = (obu_header[0] & 0x02) != 0;
-
-            // Read OBU size
-            let obu_size = if has_size_field {
-                self.read_leb128(reader)?
-            } else {
-                // No size field - cannot reliably parse
+            // No size field - cannot reliably parse
+            let Some(obu_size) = header.obu_size else {
                 break;
             };
 
@@ -316,7 +339,7 @@ impl IndexExtractor for Av1IndexExtractor {
                     display_idx,
                     decode_idx,
                     byte_offset: offset,
-                    size: obu_size + 1, // +1 for header byte
+                    size: header.header_len.saturating_add(obu_size),
                     is_keyframe,
                     pts: None, // Would need container parsing
                     dts: None,
