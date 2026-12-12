@@ -157,6 +157,12 @@ export const YuvDiffPanel = memo(function YuvDiffPanel({
         <span className="yuv-diff-hint">
           No debug YUV loaded. Use <strong>Debug → Open debug YUV…</strong>
         </span>
+        {/* A load the sidecar refused or that failed leaves nothing loaded; say why (#895). */}
+        {error && (
+          <div className="yuv-diff-error" role="alert">
+            {error}
+          </div>
+        )}
       </div>
     );
   }

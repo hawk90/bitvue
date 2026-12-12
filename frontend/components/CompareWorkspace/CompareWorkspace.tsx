@@ -78,6 +78,7 @@ function CompareWorkspace({
   const [splitOrientation, setSplitOrientation] =
     useState<SplitOrientation>("vertical");
   const [diffScanStatus, setDiffScanStatus] = useState<string | null>(null);
+  const [diffScanError, setDiffScanError] = useState<string | null>(null);
 
   // Toolbar "Export Diff Bundle" entrypoint (docs/UX_PARITY_MATRIX.md §7, PARITY_CHECKLIST.md
   // EVB-01's 4th entrypoint) -- same `Export.EvidenceBundle` command and bridge call as the
@@ -135,7 +136,13 @@ function CompareWorkspace({
   // mode instead of moving A without B).
   const handleFindFirstDiff = useCallback(() => {
     setDiffScanStatus(null);
-    findFirstDiffFrame().then(({ frameIndex, totalChecked }) => {
+    setDiffScanError(null);
+    findFirstDiffFrame().then(({ frameIndex, totalChecked, error }) => {
+      // A failed scan is not "no differences" (#895).
+      if (error !== null) {
+        setDiffScanError(error);
+        return;
+      }
       if (frameIndex === null) {
         setDiffScanStatus(
           `No differences found (${totalChecked} frames checked)`,
@@ -276,6 +283,14 @@ function CompareWorkspace({
           </button>
         </div>
       </div>
+
+      {/* Find First Diff failure -- same banner as the resolution warning below (#895) */}
+      {diffScanError && (
+        <div className="compare-warning" role="alert">
+          <span className="warning-icon">⚠</span>
+          Find First Diff failed: {diffScanError}
+        </div>
+      )}
 
       {/* Resolution warning if incompatible */}
       {!workspace.resolution_info.is_compatible && (

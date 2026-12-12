@@ -87,6 +87,56 @@ describe("YuvDiffPanel — before / after a reference is loaded", () => {
   });
 
   it.each([
+    [
+      "refused (success:false)",
+      {
+        success: false,
+        frame_count: 0,
+        frame_size: 0,
+        error: "file shorter than one frame",
+      },
+      "file shorter than one frame",
+    ],
+    [
+      "refused without a reason",
+      { success: false, frame_count: 0, frame_size: 0, error: null },
+      "Failed to load YUV file",
+    ],
+  ])(
+    "a %s load shows why, next to the hint (#895)",
+    async (_n, result, message) => {
+      bridge.loadDebugYuv.mockResolvedValue(result);
+      await mount();
+      expect(screen.getByText(/No debug YUV loaded/)).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent(message);
+    },
+  );
+
+  it("a rejected load shows the sidecar's message; a later good load clears it (#895)", async () => {
+    bridge.loadDebugYuv.mockRejectedValueOnce(
+      new Error("bitvue-sidecar request failed [IO]: no such file"),
+    );
+    await mount();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "bitvue-sidecar request failed [IO]: no such file",
+    );
+    await act(async () => {
+      await load();
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("5 frames")).toBeInTheDocument();
+  });
+
+  it("the empty state shows no alert before any load", () => {
+    render(
+      <YuvDiffProvider>
+        <YuvDiffPanel currentFrameIndex={0} />
+      </YuvDiffProvider>,
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([
     ["/tmp/clips/ref_1920x1080.yuv", "ref_1920x1080.yuv"],
     ["C:\\clips\\win ref.yuv", "win ref.yuv"],
     ["bare.yuv", "bare.yuv"],

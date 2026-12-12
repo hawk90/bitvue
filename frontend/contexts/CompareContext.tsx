@@ -84,10 +84,12 @@ interface CompareContextType {
     streamAIdx: number,
   ) => Promise<{ bIdx: number | null; quality: AlignmentQuality | null }>;
   /** PARITY_CHECKLIST.md CMP-04. Returns the first stream A frame index with a real pixel
-   *  difference against its aligned B frame, or `null` if none was found. */
+   *  difference against its aligned B frame, or `null` if none was found. A scan that failed
+   *  has `error` set (and `frameIndex: null`), so it is not mistaken for "no difference" (#895). */
   findFirstDiffFrame: () => Promise<{
     frameIndex: number | null;
     totalChecked: number;
+    error: string | null;
   }>;
 }
 
@@ -204,11 +206,13 @@ export function CompareProvider({ children }: { children: ReactNode }) {
       return {
         frameIndex: result.frame_index,
         totalChecked: result.total_checked,
+        error: null,
       };
     } catch (err) {
-      setError(toMessage(err));
+      const message = toMessage(err);
+      setError(message);
       console.error("Failed to find first diff frame:", err);
-      return { frameIndex: null, totalChecked: 0 };
+      return { frameIndex: null, totalChecked: 0, error: message };
     } finally {
       setIsScanningDiff(false);
     }

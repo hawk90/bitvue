@@ -408,6 +408,36 @@ describe("CompareWorkspace — find first diff", () => {
     expect(onFrameChangeA).not.toHaveBeenCalled();
   });
 
+  it("a failed scan says it failed instead of 'No differences found' (#895)", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    bridge.findFirstDiffFrameAb.mockRejectedValueOnce(
+      new Error("decode failed at frame 2"),
+    );
+    const { onFrameChangeA } = await mount(summary());
+    await act(async () => {
+      fireEvent.click(screen.getByText("Find First Diff"));
+    });
+    expect(screen.queryByText(/No differences found/)).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Find First Diff failed: decode failed at frame 2",
+    );
+    expect(onFrameChangeA).not.toHaveBeenCalled();
+
+    // a later scan that works replaces the failure
+    bridge.findFirstDiffFrameAb.mockResolvedValueOnce({
+      frame_index: null,
+      total_checked: 3,
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText("Find First Diff"));
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      screen.getByText("No differences found (3 frames checked)"),
+    ).toBeInTheDocument();
+    errSpy.mockRestore();
+  });
+
   it("the button is disabled and reads Scanning… while the scan runs", async () => {
     let finish!: (v: unknown) => void;
     bridge.findFirstDiffFrameAb.mockReturnValue(
