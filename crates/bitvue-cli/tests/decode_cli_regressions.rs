@@ -74,10 +74,13 @@ fn every_annex_b_clip_decodes_as_its_own_codec_without_a_flag() {
         let (codec, total) = codec_and_total(&out);
         assert_eq!(codec, want, "{path:?}");
         let name = path.file_name().unwrap().to_str().unwrap();
-        match AVC_PICTURES.iter().find(|(clip, _)| *clip == name) {
-            Some(&(_, pictures)) => assert_eq!(total, pictures, "{name}"),
-            None => assert!(total > 0, "{name}"),
-        }
+        let pictures = AVC_PICTURES
+            .iter()
+            .chain(&HEVC_PICTURES)
+            .find(|(clip, _)| *clip == name)
+            .unwrap_or_else(|| panic!("{name}: no picture count recorded"))
+            .1;
+        assert_eq!(total, pictures, "{name}");
         seen += 1;
     }
     assert!(seen >= 28, "{seen}");
@@ -100,6 +103,92 @@ const AVC_PICTURES: [(&str, usize); 10] = [
     ("avc_x264_slices4_mbaff_64x128.h264", 12),
     ("sample_h264.264", 60),
 ];
+
+// #971 ─────────────────────────────────────────────────────────────────────────
+
+/// Pictures of the HEVC clips: `ffprobe -count_frames -show_entries stream=nb_read_frames`,
+/// except the two synthetic header clips, whose third picture FFmpeg does not decode (SCC not
+/// implemented, duplicate POC); FFmpeg's parser makes 3 packets of each (`-show_entries
+/// packet=size`), one per first_slice_segment_in_pic_flag 1 segment.
+const HEVC_PICTURES: [(&str, usize); 18] = [
+    ("hevc_synthetic_pps_multilayer.hevc", 3),
+    ("hevc_synthetic_scc_headers.hevc", 3),
+    ("hevc_test.hevc", 30),
+    ("hevc_x265_cra_poc100_64x32.hevc", 104),
+    ("hevc_x265_cra_rasl_64x32.hevc", 9),
+    ("hevc_x265_hrd_vui_64x64.hevc", 3),
+    ("hevc_x265_radl_64x32.hevc", 7),
+    ("hevc_x265_scaling_list_64x64.hevc", 3),
+    ("hevc_x265_skip_corner_lossless_64x64.hevc", 8),
+    ("hevc_x265_skip_wpp_sao_64x64.hevc", 8),
+    ("hevc_x265_slices_64x64.hevc", 8),
+    ("hevc_x265_sps_ext_64x64.hevc", 3),
+    ("hevc_x265_sps_rps_64x64.hevc", 8),
+    ("hevc_x265_sps_rps_interpred_64x64.hevc", 8),
+    ("hevc_x265_vps_hrd_64x64.hevc", 3),
+    ("hevc_x265_weighted_pred_400_64x64.hevc", 12),
+    ("hevc_x265_weighted_pred_64x64.hevc", 12),
+    ("sample_hevc.265", 60),
+];
+
+/// The HEVC VCL NAL units (type < 32) of an Annex B stream, without start codes or the zero
+/// bytes in front of the next one.
+fn hevc_vcl_units(data: &[u8]) -> Vec<&[u8]> {
+    let starts: Vec<usize> = (0..data.len().saturating_sub(2))
+        .filter(|&k| data[k..k + 3] == [0, 0, 1])
+        .map(|k| k + 3)
+        .collect();
+    let mut units = Vec::new();
+    for (n, &start) in starts.iter().enumerate() {
+        let mut end = starts.get(n + 1).map_or(data.len(), |&next| next - 3);
+        while end > start && data[end - 1] == 0 {
+            end -= 1;
+        }
+        if (data[start] >> 1) & 0x3F < 32 {
+            units.push(&data[start..end]);
+        }
+    }
+    units
+}
+
+/// The two x265 clips of two slice segments per picture: one row per picture (16 rows before),
+/// whose size is FFmpeg's packet (`ffprobe -show_entries packet=size`) less the two start codes
+/// (4 + 3 bytes; HEVC rows count NAL units without them); the first packet also holds the VPS,
+/// SPS and PPS. Each row is the picture's two NAL units: their MD5 is the MD5 of those bytes.
+#[test]
+fn an_hevc_picture_of_two_slice_segments_is_one_row() {
+    for (clip, ffprobe_sizes, params) in [
+        (
+            "hevc_x265_slices_64x64.hevc",
+            [961, 139, 37, 51, 936, 138, 72, 53],
+            86,
+        ),
+        (
+            "hevc_x265_skip_wpp_sao_64x64.hevc",
+            [1110, 38, 33, 34, 41, 36, 35, 41],
+            87,
+        ),
+    ] {
+        let out = decode(&test_data(clip), &["--md5"]);
+        assert!(out.status.success(), "{out:?}");
+        let rows = size_md5_rows(&out.stdout);
+        let sizes: Vec<usize> = rows.iter().map(|r| r.0).collect();
+        let want: Vec<usize> = ffprobe_sizes
+            .iter()
+            .enumerate()
+            .map(|(i, s)| if i == 0 { s - params } else { s - 7 })
+            .collect();
+        assert_eq!(sizes, want, "{clip}");
+        // the MD5 of a row is over its two NAL units, header bytes first
+        let data = std::fs::read(test_data(clip)).unwrap();
+        let units = hevc_vcl_units(&data);
+        assert_eq!(units.len(), 16, "{clip}");
+        for (row, pair) in rows.iter().zip(units.chunks(2)) {
+            let md5 = format!("{:x}", md5::compute(pair.concat()));
+            assert_eq!(row.1, md5, "{clip}");
+        }
+    }
+}
 
 /// (Size, MD5) of each row of a `--md5` frame table.
 fn size_md5_rows(stdout: &[u8]) -> Vec<(usize, String)> {

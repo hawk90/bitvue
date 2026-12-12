@@ -1776,3 +1776,47 @@ fn test_find_nal_units_with_no_start_codes() {
     let units = find_nal_units(&data);
     assert_eq!(units.len(), 0);
 }
+
+/// #971: pictures are runs of slice segments, each started by first_slice_segment_in_pic_flag
+/// 1; a stream that starts inside a picture starts one anyway.
+#[test]
+fn pictures_group_slice_segments_by_first_slice_segment_in_pic_flag() {
+    let stream = |flags: &[bool]| HevcStream {
+        nal_units: vec![],
+        vps_map: std::collections::HashMap::new(),
+        sps_map: std::collections::HashMap::new(),
+        pps_map: std::collections::HashMap::new(),
+        slices: flags
+            .iter()
+            .enumerate()
+            .map(|(nal_index, &first)| ParsedSlice {
+                nal_index,
+                header: crate::slice::SliceHeader {
+                    first_slice_segment_in_pic_flag: first,
+                    ..Default::default()
+                },
+                poc: 0,
+                no_rasl_output_flag: false,
+            })
+            .collect(),
+    };
+    assert!(stream(&[]).pictures().is_empty());
+    assert_eq!(
+        stream(&[true]).pictures(),
+        vec![std::ops::Range { start: 0, end: 1 }]
+    );
+    assert_eq!(
+        stream(&[true, false, false, true, true, false]).pictures(),
+        [0..3, 3..4, 4..6]
+    );
+    // cut inside a picture: its remaining segments are a picture; frame_count does not see it
+    let cut = stream(&[false, false, true, false]);
+    assert_eq!(cut.pictures(), [0..2, 2..4]);
+    assert_eq!(cut.frame_count(), 1);
+    // every segment is in exactly one picture, in order
+    let flags = [false, true, false, true, true, true, false, false];
+    let pictures = stream(&flags).pictures();
+    let covered: Vec<usize> = pictures.iter().flat_map(|p| p.clone()).collect();
+    assert_eq!(covered, (0..flags.len()).collect::<Vec<_>>());
+    assert!(pictures.iter().skip(1).all(|p| flags[p.start]));
+}
