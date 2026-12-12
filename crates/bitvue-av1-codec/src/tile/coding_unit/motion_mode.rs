@@ -40,29 +40,34 @@ pub(super) fn read_motion_mode_info(
         &inter_mode_flags.gm_type,
         cu.ref_frames[0],
     );
+    // The block's size cut at the frame's right and bottom edges (dav1d `w4`/`h4`): the
+    // neighbour scans stop at `MiCols`/`MiRows` (spec `has_overlappable_candidates`), since the
+    // context cells past the edge still hold whatever an earlier, wider block left there (#870).
+    let w4 = width_4x4.min(frame.mi_cols.saturating_sub(x4));
+    let h4 = height_4x4.min(frame.mi_rows.saturating_sub(y4));
     let mut is_warp = false;
     if inter_mode_flags.switchable_motion_mode
         && !is_interintra
         && !gm_forces_simple
         && width_4x4 >= 2
         && height_4x4 >= 2
-        && has_overlappable_neighbors(tile_ctx, x4, y4, width_4x4, height_4x4)
+        && has_overlappable_neighbors(tile_ctx, x4, y4, w4, h4)
     {
-        // `allow_warp`: real spec also requires a real matching-single-reference above/
-        // left neighbor (`find_matching_ref`) -- approximated via
-        // `has_matching_single_ref` (single-position check, not the full multi-neighbor
-        // edge scan real dav1d does -- `TileContext::has_matching_single_ref`'s doc for
-        // why a full port is deferred). A scaled reference (every reference of a superres
-        // frame) is never warped: it reads `use_obmc` instead.
+        // Spec 5.11.27: `use_obmc` (a boolean) instead of the 3-way `motion_mode` when
+        // `force_integer_mv || NumSamples == 0 || !allow_warped_motion || is_scaled(RefFrame[0])`
+        // (dav1d `allow_warp`). `allow_warped_motion` is read independently of
+        // `force_integer_mv`, so a screen-content frame can have both set (#866). `NumSamples`
+        // is non-zero exactly when an edge neighbour uses the same single reference.
         let allow_warp = inter_mode_flags.allow_warped_motion
+            && !inter_mode_flags.force_integer_mv
             && !inter_mode_flags.ref_scaled[cu.ref_frames[0] as usize]
             && tile_ctx.has_matching_edge_ref(
                 x4,
                 y4,
                 width_4x4,
                 height_4x4,
-                width_4x4.min(frame.mi_cols.saturating_sub(x4)),
-                height_4x4.min(frame.mi_rows.saturating_sub(y4)),
+                w4,
+                h4,
                 frame.mi_cols,
                 rav1d_ref0,
             );
@@ -129,15 +134,16 @@ fn motion_mode_size_index(width_4x4: u32, height_4x4: u32) -> Option<u8> {
 /// `memorysafety/rav1d`, BSD-2-Clause, `src/decode.c`) -- ported using this crate's own
 /// `above_ref_intra`/`left_ref_intra` arrays directly (same per-4x4-unit granularity real dav1d's
 /// `BlockContext.intra` tracks, no approximation needed here unlike `has_matching_single_ref`).
+/// `w4`/`h4` are the block's size cut at the frame edges.
 fn has_overlappable_neighbors(
     tile_ctx: &crate::tile::TileContext,
     x4: u32,
     y4: u32,
-    width_4x4: u32,
-    height_4x4: u32,
+    w4: u32,
+    h4: u32,
 ) -> bool {
     if tile_ctx.has_left(x4) {
-        let len = height_4x4 / 2;
+        let len = h4 / 2;
         for n in 0..len {
             if !tile_ctx.left_is_intra(y4 + 1 + n * 2) {
                 return true;
@@ -145,7 +151,7 @@ fn has_overlappable_neighbors(
         }
     }
     if tile_ctx.has_top(y4) {
-        let len = width_4x4 / 2;
+        let len = w4 / 2;
         for n in 0..len {
             if !tile_ctx.above_is_intra(x4 + 1 + n * 2) {
                 return true;
@@ -327,10 +333,14 @@ mod tests {
             warp_seen |= warp;
             simple_seen |= !warp;
 
-            // neighbour uses another reference, or warping is off: OBMC bit instead.
+            // neighbour uses another reference, warping is off, or the frame codes integer
+            // motion vectors (spec 5.11.27 `force_integer_mv`, #866): OBMC bit instead.
+            let mut integer_mv = frame(true, true);
+            integer_mv.inter_mode_flags.force_integer_mv = true;
             for (label, ctx, f) in [
                 ("other reference", tile(true, 3), frame(true, true)),
                 ("warp disabled", tile(true, REF0), frame(true, false)),
+                ("integer motion vectors", tile(true, REF0), integer_mv),
             ] {
                 let mut ctx = ctx;
                 let (warp, bits) = run(&data, &mut ctx, m, &f, &cu(PredictionMode::NewMv), false);
@@ -490,6 +500,59 @@ mod tests {
         assert_eq!(motion_mode_size_index(32, 8), None);
         assert_eq!(motion_mode_size_index(8, 2), Some(15));
         assert_eq!(motion_mode_size_index(2, 2), Some(0));
+    }
+
+    /// Spec `has_overlappable_candidates` scans the above row only up to `MiCols` and the left
+    /// column only up to `MiRows` (dav1d: `findoddzero` over the clipped `w4`/`h4`). The context
+    /// arrays are superblock sized, so a cell past the frame edge can still say "inter" from an
+    /// earlier, wider block; it must not make the block overlappable (#870).
+    #[test]
+    fn an_inter_cell_left_past_the_frame_edge_is_not_an_overlappable_neighbour() {
+        let data = noise(10, 64);
+        let none = untouched(&data);
+        // 32x32 at (8, 8): the frame's 12 MI columns / rows cut it to 16x16.
+        let m = mi(8, 8);
+        // `(x4, y4)` of the stale inter cell: above at odd offset 5 (column 13), left at odd
+        // offset 5 (row 13), both past `MiCols`/`MiRows` = 12.
+        for (label, stale) in [("above", (13u32, 7u32)), ("left", (7, 13))] {
+            let ctx_with_stale_cell = || {
+                let mut ctx = TileContext::new(64, 64);
+                ctx.set_frame_extent(48, 48);
+                ctx.set_tile_extent(0, 64, 0, 64);
+                ctx.set_intra_flag(stale.0, stale.1, 1, 1, false);
+                ctx
+            };
+            let mut edge = frame(true, true);
+            edge.mi_cols = 12;
+            edge.mi_rows = 12;
+            let (warp, bits) = run(
+                &data,
+                &mut ctx_with_stale_cell(),
+                m,
+                &edge,
+                &cu(PredictionMode::NewMv),
+                false,
+            );
+            assert!(!warp, "{label}");
+            assert_eq!(
+                bits, none,
+                "{label}: a cell past the frame edge is not scanned"
+            );
+
+            // The same cell inside a wider frame is a real neighbour: `use_obmc` is read.
+            let mut r = SymbolDecoder::new(&data).unwrap();
+            r.read_obmc(6).unwrap();
+            let after_obmc = r.read_bools_n(24).unwrap();
+            let (_, bits) = run(
+                &data,
+                &mut ctx_with_stale_cell(),
+                m,
+                &frame(true, true),
+                &cu(PredictionMode::NewMv),
+                false,
+            );
+            assert_eq!(bits, after_obmc, "{label}: inside the frame");
+        }
     }
 
     #[test]

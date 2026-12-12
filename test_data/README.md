@@ -53,6 +53,7 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `av1_fuzz_dav1d_frame_thread_hang.ivf` | 16 KB IVF of corrupt frames from an `av1_decode` fuzz timeout (unminimized). With dav1d frame threading on, repeated decodes of it hang in `dav1d_get_picture`; `Av1Decoder` sets `max_frame_delay = 1` (`crates/bitvue-decode/tests/fuzz_regression_test.rs`) | produced by the fuzzer: `cargo +nightly fuzz run -s none av1_decode` (timeout artifact) |
 | `av1_aomenc_194x72.ivf` | aomenc 3.15.2, 194x72, 11 frames (10 shown + 1 hidden) of `testsrc2`: a width that is not a multiple of 8 (`oracle_test.rs`) | commands below |
 | `av1_aomenc_114x136_palette.ivf` | aomenc 3.15.2, 114x136, 2 frames of `testsrc2`, palette on and most other tools off: blocks reaching past the right edge (`oracle_test.rs`) | commands below |
+| `av1_aomenc_72x40_420_palette.ivf`, `av1_aomenc_76x44_screen.ivf`, `av1_aomenc_136x72_obmc_warp.ivf` | aomenc 3.15.3, 4:2:0 `testsrc2`: a screen-content key frame and an inter frame with `force_integer_mv` and `allow_warped_motion` both set (72x40, 2 frames), 10 screen-content frames (76x44), 8 frames with OBMC and warped motion and blocks cut by the right and bottom edges (136x72). Each decodes symbol for symbol like dav1d (#866; `bitvue-av1-codec` `oracle_test.rs`) | commands below |
 | `av1_aomenc_33x17_420.ivf`, `_422.ivf`, `_444.ivf`, `_420_10bit.ivf`, `_mono.ivf` | aomenc, 33x17 (odd width and height), 3 frames of `testsrc2` scaled down, one per chroma layout (profile 0, 2, 1), a 10-bit 4:2:0 and a monochrome (profile 0, `--monochrome`, no chroma planes): chroma planes rounded up to 17x9 / 17x17 (#757, #814; `bitvue-decode/tests/odd_dimensions_test.rs`, sidecar `decode_bridge`, CLI `decode_golden.rs`) | commands below |
 | `av1_aomenc_33x17_render.ivf` | `av1_aomenc_33x17_420.ivf` with a 66x17 render size coded on its key frame (`render_and_frame_size_different` = 1; same pixels as the source): 2:1 pixels, dav1d writes `A2:1` (#857; CLI `yuv_dump.rs`, `decode_golden.rs`) | `scripts/patch_av1_render_size.py`, below |
 | `av1_aomenc_72x40_422_palette.ivf`, `av1_aomenc_98x50_422.ivf`, `av1_aomenc_128x128_422_sb128.ivf`, `av1_aomenc_24x24_422_lossless.ivf` and the same four with `444` | aomenc 3.15.3, 4:2:2 (profile 2) and 4:4:4 (profile 1) `testsrc2`: a screen-content key frame with palette and CfL (72x40), 8 frames with inter frames (98x50, not a multiple of 8), 128x128 superblocks with 128x128 / 128x64 coded blocks (64x64 chunks), lossless (24x24). Each decodes symbol for symbol like dav1d (#864; `bitvue-av1-codec` `oracle_test.rs`) | commands below |
@@ -160,6 +161,21 @@ for l in 422:yuv422p:2 444:yuv444p:1; do IFS=: read s pf pr <<< "$l"
     --cq-level=25 --sb-size=128
   enc 24x24_${s}_lossless "$pf" "$pr" "testsrc2=size=24x24:rate=30:duration=1" 2 --lossless=1
 done
+```
+
+`av1_aomenc_72x40_420_palette.ivf`, `av1_aomenc_76x44_screen.ivf`, `av1_aomenc_136x72_obmc_warp.ivf` (FFmpeg 9.1,
+aomenc 3.15.3; #866). FNV-1a 64 of `dav1d -i <clip> -o out.yuv` (dav1d 1.5.5): `72x40_420_palette`
+`0x5602183fe7dcbc91`, `76x44_screen` `0x56b73de947983218`, `136x72_obmc_warp` `0x549a3b603baad0fe`.
+
+```bash
+enc() { # <name> <size> <frames> <aomenc options...>
+  local n=$1 s=$2 fr=$3; shift 3
+  ffmpeg -y -f lavfi -i "testsrc2=size=$s:rate=30:duration=1" -pix_fmt yuv420p -f yuv4mpegpipe src.y4m
+  aomenc -q --profile=0 --limit="$fr" --end-usage=q --ivf -o "av1_aomenc_$n.ivf" "$@" src.y4m
+}
+enc 72x40_420_palette 72x40 2 --cpu-used=6 --cq-level=30 --tune-content=screen --enable-palette=1 --enable-intrabc=0
+enc 76x44_screen 76x44 10 --cpu-used=4 --cq-level=30 --tune-content=screen
+enc 136x72_obmc_warp 136x72 8 --cpu-used=1 --cq-level=45 --enable-obmc=1 --enable-warped-motion=1
 ```
 
 `av1_aomenc_114x136_palette.ivf`:

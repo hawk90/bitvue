@@ -157,7 +157,8 @@ fn skip_mode_is_decoded_in_step_on_a_verified_inter_frame() {
             .collect::<Vec<_>>(),
         vec![4]
     );
-    check_digest("skipmode_palette", &f, 13143573635549582445);
+    // #866: frames 1-3 and 5-7 read `use_obmc` (integer MVs) where they read `motion_mode`.
+    check_digest("skipmode_palette", &f, 13253745462505197382);
 }
 
 /// SVT-AV1 `--scm 1 --enable-intrabc 1`: the key frame sets `allow_intrabc` (so `use_intrabc` is
