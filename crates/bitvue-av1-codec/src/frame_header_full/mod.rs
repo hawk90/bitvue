@@ -77,7 +77,9 @@ use self::segmentation::{parse_segmentation_params, MAX_SEGMENTS, SEG_LVL_MAX};
 pub(crate) use self::segmentation::{SEG_LVL_GLOBALMV, SEG_LVL_REF_FRAME, SEG_LVL_SKIP};
 pub use self::skip_mode::relative_dist;
 use self::{
-    assemble::{assemble_frame_header, ref_scaled_flags, refresh_ref_slots, HeaderSections},
+    assemble::{
+        assemble_frame_header, ref_scaled_flags, refresh_ref_slots, HeaderSections, SavedFrame,
+    },
     coding_tools::{read_coding_tools, CodingToolsInput},
     frame_prelude::{read_frame_prelude, read_temporal_point_info, Layer},
     global_motion::parse_global_motion_params,
@@ -107,6 +109,9 @@ const SELECT_INTEGER_MV: u32 = 2;
 /// this) piece of cross-frame state is needed.
 #[derive(Debug, Clone)]
 pub struct RefFrameState {
+    /// The frame type each slot was last refreshed with (spec `RefFrameType`); `None` for a slot
+    /// no parsed frame has refreshed yet.
+    frame_type: [Option<FrameType>; NUM_REF_FRAMES],
     ref_order_hint: [u32; NUM_REF_FRAMES],
     /// `gm_params` each slot was last refreshed with (spec `SavedGmParams`).
     gm_params: [GmParams; NUM_REF_FRAMES],
@@ -123,6 +128,7 @@ pub struct RefFrameState {
 impl Default for RefFrameState {
     fn default() -> Self {
         Self {
+            frame_type: [None; NUM_REF_FRAMES],
             ref_order_hint: [0; NUM_REF_FRAMES],
             gm_params: [[GM_IDENTITY_PARAMS; 8]; NUM_REF_FRAMES],
             size: [(0, 0); NUM_REF_FRAMES],
@@ -145,6 +151,12 @@ impl RefFrameState {
         &self.ref_order_hint
     }
 
+    /// The frame type each slot holds (spec `RefFrameType`): what a `show_existing_frame` of the
+    /// slot shows. `None` for a slot no parsed frame has refreshed yet.
+    pub fn ref_frame_type(&self) -> &[Option<FrameType>; NUM_REF_FRAMES] {
+        &self.frame_type
+    }
+
     /// Apply one frame's `refresh_frame_flags`/`order_hint` update directly, without re-running
     /// `parse_frame_header_full` -- mirrors this module's own internal per-frame update
     /// (`ref_state.ref_order_hint[i] = order_hint` for each refreshed slot, see this function's
@@ -153,10 +165,12 @@ impl RefFrameState {
     /// bit-position-independent header fields this update reads, so a caller with access to a
     /// `ParsedFrame` never needs a second header parse just to keep this state current.
     /// Copies slot `from` into every other slot: the state a `show_existing_frame` of a key frame
-    /// leaves behind (spec 7.21, `refresh_frame_flags = allFrames`).
+    /// leaves behind (spec 7.21, `refresh_frame_flags = allFrames`). [`parse_frame_header_full`]
+    /// does this itself when it parses such a header.
     pub fn copy_slot_to_all(&mut self, from: usize) {
         let from = from % NUM_REF_FRAMES;
         let (hint, segmentation) = (self.ref_order_hint[from], self.segmentation[from]);
+        self.frame_type = [self.frame_type[from]; NUM_REF_FRAMES];
         self.gm_params = [self.gm_params[from]; NUM_REF_FRAMES];
         self.size = [self.size[from]; NUM_REF_FRAMES];
         self.ref_order_hint = [hint; NUM_REF_FRAMES];
@@ -287,9 +301,8 @@ pub fn find_frame_header_payloads(chunk_data: &[u8]) -> Vec<std::sync::Arc<[u8]>
 /// parse_with_ref_state`] (its `tile_data` slicing depends on `skip_mode_params()`'s presence
 /// bit, spec 5.9.22, which in turn depends on real per-slot order hints -- see that method's
 /// doc) or via a direct [`parse_frame_header_full`] call for `frame_index`'s own header fields
-/// (the `av1_features`/`codec_extended_info`/`deblocking` sidecar modules' existing pattern).
-/// Shared here instead of duplicated per-module since five sidecar command modules all need
-/// exactly this recipe.
+/// (the pattern the sidecar's `av1_displayed` scan follows). A `show_existing_frame` of a key frame
+/// refreshes every slot here too, since [`parse_frame_header_full`] applies it (#943).
 pub fn thread_ref_state_before(
     frames: &[crate::ivf::IvfFrame],
     seq: &SequenceHeader,
@@ -409,11 +422,14 @@ pub fn parse_frame_header_full_for_layer(
     refresh_ref_slots(
         ref_state,
         prelude.refresh_frame_flags,
-        prelude.order_hint,
-        &quantizer.segmentation,
-        &tools.gm_params,
-        (refs.size.upscaled_width, refs.size.height),
-        &tools.film_grain,
+        &SavedFrame {
+            frame_type: prelude.frame_type,
+            order_hint: prelude.order_hint,
+            segmentation: &quantizer.segmentation,
+            gm_params: &tools.gm_params,
+            size: (refs.size.upscaled_width, refs.size.height),
+            film_grain: &tools.film_grain,
+        },
     );
 
     Ok(assemble_frame_header(HeaderSections {

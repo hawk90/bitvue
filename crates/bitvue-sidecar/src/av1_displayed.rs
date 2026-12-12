@@ -9,7 +9,8 @@
 //! the state every earlier header left, the earlier frames of the same packet included.
 //!
 //! Showing a key frame again also refreshes every slot with it (spec 7.21,
-//! `refresh_frame_flags = allFrames`), in the slots here and in the parser's reference state.
+//! `refresh_frame_flags = allFrames`): the parser does it to its reference state (#943), this
+//! module to its slots.
 
 use std::rc::Rc;
 
@@ -75,7 +76,7 @@ pub(crate) fn displayed_frame(
             let header = parse_frame_header_full(&payload, seq, &mut ref_state)
                 .map_err(|e| e.to_string())?;
             displayed = Some(if header.show_existing_frame {
-                show_existing(&header, &mut slots, &mut ref_state)
+                show_existing(&header, &mut slots)
             } else {
                 let refresh = header.refresh_frame_flags.unwrap_or(0);
                 let frame = Rc::new(DecodedFrame {
@@ -111,11 +112,10 @@ pub(crate) fn displayed_header(
 /// when no earlier frame filled the slot (only reported when this is the packet asked for). Its
 /// film grain is the slot's, which is what `load_grain_params(frame_to_show_map_idx)` gives (the
 /// parser's own reading of the header, kept equal by refreshing both together). Showing a key
-/// frame refreshes every slot with it.
+/// frame refreshes every slot with it (the parser refreshed its own state reading the header).
 fn show_existing(
     header: &FrameHeader,
     slots: &mut [Option<Rc<DecodedFrame>>; 8],
-    ref_state: &mut RefFrameState,
 ) -> Result<Rc<DecodedFrame>, String> {
     let slot = usize::from(header.frame_to_show_map_idx.unwrap_or(0) & 7);
     let held = slots[slot].clone().ok_or_else(|| {
@@ -123,7 +123,6 @@ fn show_existing(
     })?;
     if held.header.frame_type == FrameType::Key {
         *slots = std::array::from_fn(|_| Some(Rc::clone(&held)));
-        ref_state.copy_slot_to_all(slot);
     }
     Ok(held)
 }

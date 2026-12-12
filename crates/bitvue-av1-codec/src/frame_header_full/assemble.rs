@@ -22,6 +22,17 @@ pub(super) struct HeaderSections {
     pub(super) header_size_bytes: usize,
 }
 
+/// What a reference-slot refresh saves of the frame just parsed (spec 7.20).
+pub(super) struct SavedFrame<'a> {
+    pub(super) frame_type: FrameType,
+    pub(super) order_hint: u32,
+    pub(super) segmentation: &'a SegmentationInfo,
+    pub(super) gm_params: &'a GmParams,
+    /// `(UpscaledWidth, FrameHeight)`.
+    pub(super) size: (u32, u32),
+    pub(super) film_grain: &'a FilmGrainInfo,
+}
+
 /// Update the reference-slot state for whichever slots this frame refreshes, so a later
 /// `parse_frame_header_full` call (a later frame in the same sequential scan) sees this frame's
 /// order hint when computing `skip_mode_params`. Must run after every early-return path of the
@@ -29,19 +40,16 @@ pub(super) struct HeaderSections {
 pub(super) fn refresh_ref_slots(
     ref_state: &mut RefFrameState,
     refresh_frame_flags: u32,
-    order_hint: u32,
-    segmentation: &SegmentationInfo,
-    gm_params: &GmParams,
-    size: (u32, u32),
-    film_grain: &FilmGrainInfo,
+    frame: &SavedFrame,
 ) {
     for i in 0..NUM_REF_FRAMES {
         if (refresh_frame_flags >> i) & 1 == 1 {
-            ref_state.ref_order_hint[i] = order_hint;
-            ref_state.segmentation[i] = SegmentationFeatures::from(segmentation);
-            ref_state.gm_params[i] = *gm_params;
-            ref_state.size[i] = size;
-            ref_state.film_grain[i] = film_grain.clone();
+            ref_state.frame_type[i] = Some(frame.frame_type);
+            ref_state.ref_order_hint[i] = frame.order_hint;
+            ref_state.segmentation[i] = SegmentationFeatures::from(frame.segmentation);
+            ref_state.gm_params[i] = *frame.gm_params;
+            ref_state.size[i] = frame.size;
+            ref_state.film_grain[i] = frame.film_grain.clone();
         }
     }
 }

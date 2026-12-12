@@ -63,11 +63,11 @@ impl MotionFieldState {
     }
 
     /// What a `show_existing_frame` of a key frame in `slot` does to the other slots (spec 7.21,
-    /// dav1d `obu.c`): they all take the shown frame's header state and CDFs, and none of them
-    /// keeps motion vectors (`refmvs` is dropped).
+    /// dav1d `obu.c`): they all take the shown frame's CDFs, and none of them keeps motion vectors
+    /// (`refmvs` is dropped). The header state (`ref_state`) the parser already refreshed when it
+    /// read the `show_existing_frame` header.
     pub fn refresh_all_from(&mut self, slot: u8) {
         let slot = slot as usize & 7;
-        self.ref_state.copy_slot_to_all(slot);
         let (cdf, hints) = (self.cdfs[slot].clone(), self.ref_ref_order_hint[slot]);
         for i in 0..8 {
             self.cdfs[i] = cdf.clone();
