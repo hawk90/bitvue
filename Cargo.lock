@@ -473,6 +473,7 @@ name = "bitvue-jpegxs"
 version = "0.12.0"
 dependencies = [
  "bitvue-test-alloc",
+ "proptest",
  "serde",
  "tempfile",
  "thiserror",

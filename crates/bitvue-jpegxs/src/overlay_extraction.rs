@@ -23,19 +23,26 @@ pub struct PrecinctMap {
     pub bits: Vec<u32>,
 }
 
+/// Largest precinct map built (cols x rows), 2^20 entries = 4 MiB of `u32`.
+///
+/// Memory-safety cap, not a spec limit: `precinct_cols`/`precinct_rows` come from 32-bit PIH
+/// width/height divided by 16-bit slice sizes, so a hostile header asks for up to 2^64 entries
+/// (#815). Real geometry stays far below: an 8K frame (7680x4320) split into 8x8 precincts is
+/// 518,400 entries.
+pub const MAX_PRECINCTS: u64 = 1 << 20;
+
 pub fn extract_precinct_map(frame: &JpegXsFrame) -> Option<PrecinctMap> {
-    if frame.precinct_cols == 0 || frame.precinct_rows == 0 {
+    // u64 product cannot overflow for two u32 factors; 0 and anything over the cap are rejected.
+    let n = u64::from(frame.precinct_cols) * u64::from(frame.precinct_rows);
+    if n == 0 || n > MAX_PRECINCTS {
         return None;
     }
-    let n = (frame.precinct_cols * frame.precinct_rows) as usize;
-    // Without decoding the bitstream we estimate a uniform distribution
-    let total_bits = (frame.bpp_x1000 as u64 * frame.width as u64 * frame.height as u64) / 1000;
-    let bits_per_precinct = if n > 0 {
-        (total_bits / n as u64) as u32
-    } else {
-        0
-    };
-    let bits = vec![bits_per_precinct; n];
+    // Without decoding the bitstream we estimate a uniform distribution. Three u32 factors can
+    // exceed u64, so the estimate is computed in u128 and saturated to u32.
+    let total_bits =
+        u128::from(frame.bpp_x1000) * u128::from(frame.width) * u128::from(frame.height) / 1000;
+    let bits_per_precinct = u32::try_from(total_bits / u128::from(n)).unwrap_or(u32::MAX);
+    let bits = vec![bits_per_precinct; n as usize];
     Some(PrecinctMap {
         cols: frame.precinct_cols,
         rows: frame.precinct_rows,
@@ -60,6 +67,11 @@ pub struct DequantMap {
     pub labels: Vec<String>,
 }
 
+/// Most decomposition levels the dequant map is built for. The PIH parser yields 3-bit values
+/// (0..=7); 8 keeps one level of headroom for hand-built frames and is a 256x256 grid (65,536
+/// cells), well inside memory limits.
+pub const MAX_DECOMP_LEVELS: u8 = 8;
+
 pub fn extract_dequant_map(frame: &JpegXsFrame) -> Option<DequantMap> {
     if frame.width == 0 || frame.height == 0 {
         return None;
@@ -67,6 +79,10 @@ pub fn extract_dequant_map(frame: &JpegXsFrame) -> Option<DequantMap> {
     // Build a simple sub-band grid based on the decomposition levels.
     // Each decomposition level produces LH, HL, HH bands; the final LL is one cell.
     let nd = frame.decomp_h.max(frame.decomp_v) as usize;
+    // `decomp_*` are pub u8: past 31 the shift below overflows, and each level quadruples the grid.
+    if nd > MAX_DECOMP_LEVELS as usize {
+        return None;
+    }
     let nd = nd.max(1);
     // Grid: 2^nd columns × 2^nd rows
     let gw = 1u32 << nd;
