@@ -44,16 +44,45 @@ const NON_LINEAR_QSCALE: [u8; 32] = [
     72, 80, 88, 96, 104, 112,
 ];
 
-/// Parse slice header from data after slice start code.
+/// What `slice()` (ISO/IEC 13818-2 §6.2.4) needs from the active sequence to read its header.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SliceContext {
+    /// vertical_size: vertical_size_value with vertical_size_extension (§6.3.3, §6.3.5).
+    pub vertical_size: u32,
+    /// A sequence_scalable_extension with scalable_mode "data partitioning" is present.
+    pub data_partitioning: bool,
+}
+
+impl SliceContext {
+    /// §6.2.4: `if (vertical_size > 2800) slice_vertical_position_extension`.
+    pub const MAX_VERTICAL_SIZE_WITHOUT_EXTENSION: u32 = 2800;
+
+    fn has_vertical_position_extension(&self) -> bool {
+        self.vertical_size > Self::MAX_VERTICAL_SIZE_WITHOUT_EXTENSION
+    }
+}
+
+/// Parse slice header from data after slice start code, for a sequence of height at most 2800
+/// that is not data partitioned. Use [`parse_slice_header_in`] when the sequence is known.
 pub fn parse_slice_header(data: &[u8]) -> Result<SliceHeader> {
+    parse_slice_header_in(data, &SliceContext::default())
+}
+
+/// Parse slice header from data after slice start code (§6.2.4 slice()).
+pub fn parse_slice_header_in(data: &[u8], ctx: &SliceContext) -> Result<SliceHeader> {
     let mut reader = BitReader::new(data);
 
-    // Check for slice_vertical_position_extension (for HD content)
-    // This is present when vertical_size > 2800
-    let slice_vertical_position_extension = None; // Would need context to determine
+    let slice_vertical_position_extension = if ctx.has_vertical_position_extension() {
+        Some(reader.read_bits(3)? as u8)
+    } else {
+        None
+    };
 
-    // Check for priority_breakpoint (sequence_scalable_extension)
-    let priority_breakpoint = None; // Would need context
+    let priority_breakpoint = if ctx.data_partitioning {
+        Some(reader.read_bits(7)? as u8)
+    } else {
+        None
+    };
 
     let quantiser_scale_code = reader.read_bits(5)? as u8;
 

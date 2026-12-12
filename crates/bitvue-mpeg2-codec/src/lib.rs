@@ -37,7 +37,7 @@ pub use error::{Mpeg2Error, Result};
 pub use gop::GopHeader;
 pub use picture::{PictureCodingExtension, PictureHeader, PictureType};
 pub use sequence::{ChromaFormat, SequenceExtension, SequenceHeader};
-pub use slice::SliceHeader;
+pub use slice::{SliceContext, SliceHeader};
 pub use start_code::{find_start_codes, StartCode, StartCodeType};
 
 use serde::{Deserialize, Serialize};
@@ -64,6 +64,38 @@ pub struct ParsedSequence {
     pub header: SequenceHeader,
     /// Sequence extension (for MPEG-2, not MPEG-1).
     pub extension: Option<SequenceExtension>,
+    /// scalable_mode of a sequence_scalable_extension (§6.2.2.5), if one follows.
+    pub scalable_mode: Option<u8>,
+}
+
+/// scalable_mode "data partitioning" (table 6-10).
+pub const SCALABLE_MODE_DATA_PARTITIONING: u8 = 0;
+
+impl ParsedSequence {
+    /// horizontal_size / vertical_size with the sequence extension's size extensions (§6.3.5).
+    pub fn dimensions(&self) -> (u32, u32) {
+        let mut width = self.header.horizontal_size_value as u32;
+        let mut height = self.header.vertical_size_value as u32;
+        if let Some(ref ext) = self.extension {
+            width |= (ext.horizontal_size_extension as u32) << 12;
+            height |= (ext.vertical_size_extension as u32) << 12;
+        }
+        (width, height)
+    }
+
+    /// bit_rate in bit/s: (bit_rate_extension << 18 | bit_rate_value) * 400 (§6.3.3, §6.3.5).
+    pub fn bit_rate(&self) -> u64 {
+        let ext = self.extension.as_ref().map_or(0, |e| e.bit_rate_extension);
+        (((ext as u64) << 18) | self.header.bit_rate_value as u64) * 400
+    }
+
+    /// What the slices of this sequence need to read their headers.
+    pub fn slice_context(&self) -> SliceContext {
+        SliceContext {
+            vertical_size: self.dimensions().1,
+            data_partitioning: self.scalable_mode == Some(SCALABLE_MODE_DATA_PARTITIONING),
+        }
+    }
 }
 
 /// Parsed GOP header.
@@ -103,47 +135,47 @@ pub struct ParsedSlice {
     pub header: SliceHeader,
 }
 
+impl ParsedSlice {
+    /// Macroblock row of the slice's first macroblock (§6.3.16):
+    /// `(slice_vertical_position_extension << 7) + slice_vertical_position - 1`.
+    pub fn mb_row(&self) -> u32 {
+        let ext = self.header.slice_vertical_position_extension.unwrap_or(0) as u32;
+        (ext << 7) + self.slice_vertical_position as u32 - 1
+    }
+}
+
 impl Mpeg2Stream {
     /// Get video dimensions from the first sequence header.
     pub fn dimensions(&self) -> Option<(u32, u32)> {
-        self.sequence_headers.first().map(|seq| {
-            let mut width = seq.header.horizontal_size_value as u32;
-            let mut height = seq.header.vertical_size_value as u32;
-
-            // Apply extension bits for HD
-            if let Some(ref ext) = seq.extension {
-                width |= (ext.horizontal_size_extension as u32) << 12;
-                height |= (ext.vertical_size_extension as u32) << 12;
-            }
-
-            (width, height)
-        })
+        self.sequence_headers
+            .first()
+            .map(ParsedSequence::dimensions)
     }
 
-    /// Get frame rate.
+    /// Frame rate of the first sequence; `None` when its frame_rate_code is forbidden (0) or
+    /// reserved (9..=15, table 6-4).
     pub fn frame_rate(&self) -> Option<f64> {
         self.sequence_headers
             .first()
             .map(|seq| seq.header.frame_rate())
+            .filter(|&r| r > 0.0)
     }
 
-    /// Get aspect ratio string.
+    /// Aspect ratio of the first sequence: the MPEG-2 aspect ratio (table 6-3) when it has a
+    /// sequence extension, the MPEG-1 pel aspect ratio (ISO/IEC 11172-2 §2.4.3.2) otherwise.
     pub fn aspect_ratio(&self) -> Option<&'static str> {
-        self.sequence_headers
-            .first()
-            .map(|seq| seq.header.aspect_ratio_string())
-    }
-
-    /// Get bit rate in bits per second.
-    pub fn bit_rate(&self) -> Option<u32> {
         self.sequence_headers.first().map(|seq| {
-            let base = seq.header.bit_rate_value * 400;
-            if let Some(ref ext) = seq.extension {
-                base | ((ext.bit_rate_extension as u32) << 18)
+            if seq.extension.is_some() {
+                seq.header.aspect_ratio_string()
             } else {
-                base
+                seq.header.pel_aspect_ratio_string()
             }
         })
+    }
+
+    /// Bit rate of the first sequence in bit/s (see [`ParsedSequence::bit_rate`]).
+    pub fn bit_rate(&self) -> Option<u64> {
+        self.sequence_headers.first().map(ParsedSequence::bit_rate)
     }
 
     /// Check if this is MPEG-2 (has extension) or MPEG-1.
@@ -154,17 +186,14 @@ impl Mpeg2Stream {
             .unwrap_or(false)
     }
 
-    /// Get profile and level (MPEG-2 only).
+    /// Profile and level identification (MPEG-2 only), without the escape bit (table 8-1): the
+    /// 4:2:2 profile 0x85 is (0, 5), as FFmpeg reports it. Use
+    /// [`SequenceExtension::profile_name`] for the escaped profiles.
     pub fn profile_level(&self) -> Option<(u8, u8)> {
         self.sequence_headers
             .first()
             .and_then(|seq| seq.extension.as_ref())
-            .map(|ext| {
-                (
-                    ext.profile_and_level_indication >> 4,
-                    ext.profile_and_level_indication & 0x0F,
-                )
-            })
+            .map(|ext| (ext.profile_identification(), ext.level_identification()))
     }
 
     /// Count I, P, B frames.
@@ -221,6 +250,7 @@ pub fn parse_mpeg2(data: &[u8]) -> Result<Mpeg2Stream> {
                         offset: *offset,
                         header,
                         extension: None,
+                        scalable_mode: None,
                     });
                 }
             }
@@ -233,6 +263,13 @@ pub fn parse_mpeg2(data: &[u8]) -> Result<Mpeg2Stream> {
                         if let Ok(ext) = sequence::parse_sequence_extension(payload) {
                             seq.extension = Some(ext);
                         }
+                    }
+                }
+                // Sequence scalable extension: scalable_mode, the 2 bits after the 4-bit
+                // identifier, is in the first payload byte.
+                else if ext_id == 5 {
+                    if let Some(ref mut seq) = pending_sequence {
+                        seq.scalable_mode = Some((payload[0] >> 2) & 0x03);
                     }
                 }
                 // Picture coding extension
@@ -281,7 +318,11 @@ pub fn parse_mpeg2(data: &[u8]) -> Result<Mpeg2Stream> {
             }
             StartCodeType::Slice(vertical_pos) => {
                 if let Some(ref mut pic) = current_picture {
-                    if let Ok(header) = slice::parse_slice_header(payload) {
+                    let ctx = sequence_headers
+                        .last()
+                        .map(ParsedSequence::slice_context)
+                        .unwrap_or_default();
+                    if let Ok(header) = slice::parse_slice_header_in(payload, &ctx) {
                         pic.slices.push(ParsedSlice {
                             offset: *offset,
                             slice_vertical_position: vertical_pos,
@@ -359,8 +400,8 @@ pub fn parse_mpeg2_quick(data: &[u8]) -> Result<Mpeg2QuickInfo> {
                 if let Ok(header) = sequence::parse_sequence_header(payload) {
                     info.width = Some(header.horizontal_size_value as u32);
                     info.height = Some(header.vertical_size_value as u32);
-                    info.frame_rate = Some(header.frame_rate());
-                    info.bit_rate = Some(header.bit_rate_value * 400);
+                    info.frame_rate = Some(header.frame_rate()).filter(|&r| r > 0.0);
+                    info.bit_rate = Some(header.bit_rate_value as u64 * 400);
                     found_sequence = true;
                 }
             }
@@ -376,6 +417,8 @@ pub fn parse_mpeg2_quick(data: &[u8]) -> Result<Mpeg2QuickInfo> {
                         info.width = Some(w | ((ext.horizontal_size_extension as u32) << 12));
                         info.height = Some(h | ((ext.vertical_size_extension as u32) << 12));
                     }
+                    let ext_rate = ((ext.bit_rate_extension as u64) << 18) * 400;
+                    info.bit_rate = info.bit_rate.map(|b| b + ext_rate);
                 }
             }
             StartCodeType::GroupOfPictures => {
@@ -408,10 +451,10 @@ pub struct Mpeg2QuickInfo {
     pub width: Option<u32>,
     /// Video height.
     pub height: Option<u32>,
-    /// Frame rate.
+    /// Frame rate; `None` for a forbidden or reserved frame_rate_code.
     pub frame_rate: Option<f64>,
-    /// Bit rate in bps.
-    pub bit_rate: Option<u32>,
+    /// Bit rate in bit/s, with the sequence extension's bit_rate_extension.
+    pub bit_rate: Option<u64>,
     /// I-frame count.
     pub i_frame_count: usize,
     /// P-frame count.

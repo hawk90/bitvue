@@ -276,8 +276,8 @@ fn width_past_4095_uses_horizontal_size_extension() {
 
 #[test]
 fn tall_picture_headers_match_ffmpeg_trace() {
-    // Everything but the slices: height 2832 > 2800 puts a slice_vertical_position_extension in
-    // front of quantiser_scale_code (see the ignored test below).
+    // Everything but the slices (next test): height 2832 > 2800 puts a
+    // slice_vertical_position_extension in front of quantiser_scale_code.
     assert_eq!(check(&TALL, &["SEQ", "SEQEXT", "GOP", "PIC", "PCE"]), 5);
     let s = parse_mpeg2(TALL.data).unwrap();
     assert_eq!(s.dimensions(), Some((16, 2832)));
@@ -286,15 +286,23 @@ fn tall_picture_headers_match_ffmpeg_trace() {
 }
 
 #[test]
-#[ignore = "#999"]
 fn tall_slices_read_slice_vertical_position_extension() {
     // §6.2.4: vertical_size > 2800 → slice_vertical_position_extension u(3) before
     // quantiser_scale_code.
     assert_eq!(check(&TALL, &["SLICE"]), 177);
+    // §6.3.16 mb_row = (slice_vertical_position_extension << 7) + slice_vertical_position - 1:
+    // one slice per macroblock row, rows 0..177 in order (128..177 with extension 1).
+    let s = parse_mpeg2(TALL.data).unwrap();
+    let rows: Vec<u32> = s.pictures[0].slices.iter().map(|sl| sl.mb_row()).collect();
+    assert_eq!(rows, (0..177).collect::<Vec<u32>>());
+    let ext1 = s.pictures[0]
+        .slices
+        .iter()
+        .filter(|sl| sl.header.slice_vertical_position_extension == Some(1));
+    assert_eq!(ext1.count(), 177 - 128);
 }
 
 #[test]
-#[ignore = "#1000"]
 fn bit_rate_combines_the_extension_before_scaling() {
     // §6.3.3: bit_rate = (bit_rate_extension << 18 | bit_rate_value) * 400. The interlaced clip was
     // encoded with -maxrate 120M: extension 1, value 37856, (262144 + 37856) * 400 = 120 Mbit/s.
@@ -305,7 +313,6 @@ fn bit_rate_combines_the_extension_before_scaling() {
 }
 
 #[test]
-#[ignore = "#1001"]
 fn escape_bit_profiles_are_named() {
     // profile_and_level_indication 0x85 (escape bit 1): the 4:2:2 profile at Main level, which
     // ffprobe reports as profile "4:2:2", level 5. The escape bit is not part of the profile.
@@ -313,7 +320,8 @@ fn escape_bit_profiles_are_named() {
     let ext = s.sequence_headers[0].extension.as_ref().unwrap();
     assert_eq!(ext.profile_and_level_indication, 0x85);
     assert_ne!(ext.profile_name(), "Unknown");
-    assert_ne!(s.profile_level().unwrap().0, 8);
+    assert_eq!(s.profile_level(), Some((0, 5)));
+    assert_eq!((ext.profile_name(), ext.level_name()), ("4:2:2", "Main"));
 }
 
 #[test]
@@ -374,12 +382,11 @@ fn quick_parse_agrees_with_full_parse_on_every_clip() {
         assert_eq!(q.gop_count, s.gop_headers.len(), "{}", clip.name);
         assert_eq!(q.frame_rate, s.frame_rate(), "{}", clip.name);
         assert!(q.is_mpeg2, "{}", clip.name);
-        // Without a bit_rate_extension both bit rates are bit_rate_value * 400 (#1000 for the
-        // clip that has one).
+        // Both bit rates are (bit_rate_extension << 18 | bit_rate_value) * 400, with or without
+        // an extension (#1000: the interlaced clip has extension 1).
         let seq = &s.sequence_headers[0];
-        if seq.extension.as_ref().unwrap().bit_rate_extension == 0 {
-            let want = Some(seq.header.bit_rate_value * 400);
-            assert_eq!((q.bit_rate, s.bit_rate()), (want, want), "{}", clip.name);
-        }
+        let ext = seq.extension.as_ref().unwrap().bit_rate_extension as u64;
+        let want = Some((ext << 18 | seq.header.bit_rate_value as u64) * 400);
+        assert_eq!((q.bit_rate, s.bit_rate()), (want, want), "{}", clip.name);
     }
 }

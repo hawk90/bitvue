@@ -188,7 +188,7 @@ fn frame_rate_and_aspect_tables() {
 #[test]
 fn every_4_bit_code_has_a_table_entry() {
     // frame_rate_code and aspect_ratio_information are 4-bit fields: every value is looked up
-    // without going past the tables (what the reserved ones should say is #1003).
+    // without going past the tables.
     let mut s = seq(16, 16);
     for code in 0..16 {
         s.frame_rate_code = code;
@@ -200,7 +200,6 @@ fn every_4_bit_code_has_a_table_entry() {
 }
 
 #[test]
-#[ignore = "#1003"]
 fn reserved_frame_rate_and_aspect_codes_are_not_a_real_value() {
     // Table 6-4 frame_rate_code 9..=15 and table 6-3 aspect_ratio_information 5..=15 are
     // reserved; they are reported as 60 fps and 2.21:1.
@@ -211,6 +210,337 @@ fn reserved_frame_rate_and_aspect_codes_are_not_a_real_value() {
         s.aspect_ratio_information = code;
         assert_ne!(s.aspect_ratio_string(), "2.21:1", "aspect {code}");
     }
+}
+
+#[test]
+fn every_frame_rate_code_and_aspect_code() {
+    // Table 6-4: 0 forbidden, 1..=8 a rate, 9..=15 reserved. Table 6-3: 0 forbidden, 1..=4 a ratio,
+    // 5..=15 reserved. The stream-level frame_rate is None for forbidden and reserved codes, in
+    // both the full and the quick parse.
+    let rates = [
+        "forbidden",
+        "23.976 (24000/1001)",
+        "24",
+        "25",
+        "29.97 (30000/1001)",
+        "30",
+        "50",
+        "59.94 (60000/1001)",
+        "60",
+    ];
+    let aspects = ["forbidden", "1:1 (Square)", "4:3", "16:9", "2.21:1"];
+    for code in 0u8..16 {
+        let mut h = seq(16, 16);
+        h.frame_rate_code = code;
+        h.aspect_ratio_information = code;
+        let valid_rate = (1..=8).contains(&code);
+        assert_eq!(h.frame_rate() > 0.0, valid_rate, "frame_rate_code {code}");
+        assert_eq!(
+            h.frame_rate_string(),
+            rates.get(code as usize).copied().unwrap_or("reserved")
+        );
+        assert_eq!(
+            h.aspect_ratio_string(),
+            aspects.get(code as usize).copied().unwrap_or("reserved")
+        );
+        let mut d = unit(0xB3, &bytes(|w| write_sequence_header(w, &h)));
+        d.extend(unit(
+            0xB5,
+            &bytes(|w| write_sequence_extension(w, &seq_ext())),
+        ));
+        let st = parse_mpeg2(&d).unwrap();
+        let want = valid_rate.then(|| h.frame_rate());
+        assert_eq!(st.frame_rate(), want, "frame_rate_code {code}");
+        assert_eq!(parse_mpeg2_quick(&d).unwrap().frame_rate, want);
+        assert_eq!(st.aspect_ratio(), Some(h.aspect_ratio_string()));
+    }
+}
+
+#[test]
+fn mpeg1_aspect_ratio_is_the_pel_aspect_ratio() {
+    // ISO/IEC 11172-2 §2.4.3.2: without a sequence extension aspect_ratio_information is
+    // pel_aspect_ratio, 14 values, 15 reserved; with one it is table 6-3.
+    let pel = [
+        "forbidden",
+        "1.0000",
+        "0.6735",
+        "0.7031 (16:9, 625 lines)",
+        "0.7615",
+        "0.8055",
+        "0.8437 (16:9, 525 lines)",
+        "0.8935",
+        "0.9157 (CCIR 601, 625 lines)",
+        "0.9815",
+        "1.0255",
+        "1.0695",
+        "1.0950 (CCIR 601, 525 lines)",
+        "1.1575",
+        "1.2015",
+        "reserved",
+    ];
+    for (code, want) in pel.iter().enumerate() {
+        let mut h = seq(16, 16);
+        h.aspect_ratio_information = code as u8;
+        assert_eq!(h.pel_aspect_ratio_string(), *want);
+        let d = unit(0xB3, &bytes(|w| write_sequence_header(w, &h)));
+        assert_eq!(parse_mpeg2(&d).unwrap().aspect_ratio(), Some(*want));
+    }
+    // The MPEG-1 clip: pel_aspect_ratio 1 (ffprobe sample_aspect_ratio 1:1).
+    assert_eq!(
+        parse_mpeg2(CLIPS[4]).unwrap().aspect_ratio(),
+        Some("1.0000")
+    );
+}
+
+#[test]
+fn every_profile_and_level_byte() {
+    // Table 8-1: escape(1) profile(3) level(4). Escape 0: profiles of table 8-2 (1..=5), levels of
+    // table 8-4 (4, 6, 8, 10). Escape 1: only the combinations of table 8-3.
+    let profiles = [
+        "Unknown",
+        "High",
+        "Spatially Scalable",
+        "SNR Scalable",
+        "Main",
+        "Simple",
+        "Unknown",
+        "Unknown",
+    ];
+    let level = |l: u8| match l {
+        4 => "High",
+        6 => "High 1440",
+        8 => "Main",
+        10 => "Low",
+        _ => "Unknown",
+    };
+    let escaped = |b: u8| match b {
+        0x82 => ("4:2:2", "High"),
+        0x85 => ("4:2:2", "Main"),
+        0x8A => ("Multi-view", "High"),
+        0x8B => ("Multi-view", "High 1440"),
+        0x8D => ("Multi-view", "Main"),
+        0x8E => ("Multi-view", "Low"),
+        _ => ("Unknown", "Unknown"),
+    };
+    let mut e = seq_ext();
+    for b in 0..=255u8 {
+        e.profile_and_level_indication = b;
+        let want = if b & 0x80 == 0 {
+            (profiles[(b >> 4) as usize], level(b & 0x0F))
+        } else {
+            escaped(b)
+        };
+        assert_eq!((e.profile_name(), e.level_name()), want, "{b:#04x}");
+        assert_eq!(e.escape_bit(), b >= 0x80);
+        assert_eq!(
+            (e.profile_identification(), e.level_identification()),
+            ((b >> 4) & 7, b & 0x0F)
+        );
+        let mut d = unit(0xB3, &bytes(|w| write_sequence_header(w, &seq(16, 16))));
+        d.extend(unit(0xB5, &bytes(|w| write_sequence_extension(w, &e))));
+        assert_eq!(
+            parse_mpeg2(&d).unwrap().profile_level(),
+            Some(((b >> 4) & 7, b & 0x0F)),
+            "{b:#04x}"
+        );
+    }
+}
+
+// ── bit_rate (#1000) ─────────────────────────────────────────────────────────
+
+#[test]
+fn bit_rate_with_and_without_the_extension() {
+    // §6.3.3/§6.3.5: (bit_rate_extension << 18 | bit_rate_value) * 400, the 30-bit maximum
+    // (2^30 - 1) * 400 does not fit a u32.
+    for (value, ext, want) in [
+        (0u32, 0u16, Some(0u64)),
+        (1, 0, Some(400)),
+        (0x3FFFF, 0, Some(0x3FFFF * 400)),
+        (0, 1, Some((1 << 18) * 400)),
+        (37856, 1, Some(120_000_000)),
+        (0x3FFFF, 0xFFF, Some(((1u64 << 30) - 1) * 400)),
+    ] {
+        let mut h = seq(16, 16);
+        h.bit_rate_value = value;
+        let mut e = seq_ext();
+        e.bit_rate_extension = ext;
+        let mut d = unit(0xB3, &bytes(|w| write_sequence_header(w, &h)));
+        d.extend(unit(0xB5, &bytes(|w| write_sequence_extension(w, &e))));
+        assert_eq!(parse_mpeg2(&d).unwrap().bit_rate(), want, "{value} {ext}");
+        assert_eq!(parse_mpeg2_quick(&d).unwrap().bit_rate, want);
+        // Without the extension (MPEG-1) the extension bits are not there.
+        let d = unit(0xB3, &bytes(|w| write_sequence_header(w, &h)));
+        let want = Some(value as u64 * 400);
+        assert_eq!(parse_mpeg2(&d).unwrap().bit_rate(), want);
+        assert_eq!(parse_mpeg2_quick(&d).unwrap().bit_rate, want);
+    }
+}
+
+// ── slice_vertical_position_extension / priority_breakpoint (#999) ───────────
+
+/// A sequence of height `height`, one I picture and slices at `(start code, ext, qsc)`,
+/// with the slice_vertical_position_extension written when `write_ext`.
+fn tall_stream(height: u32, slices: &[(u8, u8, u8)], write_ext: bool) -> Vec<u8> {
+    let mut e = seq_ext();
+    e.vertical_size_extension = (height >> 12) as u8;
+    let mut d = unit(
+        0xB3,
+        &bytes(|w| write_sequence_header(w, &seq(16, (height & 0xFFF) as u16))),
+    );
+    d.extend(unit(0xB5, &bytes(|w| write_sequence_extension(w, &e))));
+    d.extend(unit(
+        0x00,
+        &bytes(|w| write_picture_header(w, &pic(PictureType::I, 0), &[])),
+    ));
+    for &(code, ext, q) in slices {
+        d.extend(unit(
+            code,
+            &bytes(|w| {
+                if write_ext {
+                    w.u(3, ext.into());
+                }
+                w.u(5, q.into()).u(1, 0);
+            }),
+        ));
+    }
+    d
+}
+
+#[test]
+fn slice_vertical_position_extension_at_the_2800_boundary() {
+    // §6.2.4: present only when vertical_size > 2800, so 2800 has none and 2801 / 2816 / 4097
+    // (vertical_size_extension 1; a multiple of 4096 is not allowed, §6.3.3) do. 2816 = 176 macroblock rows: the last is row 175 = ext 1,
+    // slice_vertical_position 48.
+    for (height, has_ext) in [(2800, false), (2801, true), (2816, true), (4097, true)] {
+        let slices = [(1u8, 0u8, 7u8), (128, 0, 9), (1, 1, 11), (48, 1, 31)];
+        let d = tall_stream(height, &slices, has_ext);
+        let s = parse_mpeg2(&d).unwrap();
+        assert_eq!(s.dimensions().unwrap().1, height);
+        let got: Vec<_> = s.pictures[0]
+            .slices
+            .iter()
+            .map(|sl| {
+                (
+                    sl.header.slice_vertical_position_extension,
+                    sl.header.quantiser_scale_code,
+                    sl.mb_row(),
+                )
+            })
+            .collect();
+        let want: Vec<_> = slices
+            .iter()
+            .map(|&(code, ext, q)| {
+                let ext = has_ext.then_some(ext);
+                let row = ((ext.unwrap_or(0) as u32) << 7) + code as u32 - 1;
+                (ext, q, row)
+            })
+            .collect();
+        assert_eq!(got, want, "height {height}");
+        assert_eq!(
+            s.sequence_headers[0].slice_context().vertical_size,
+            height,
+            "height {height}"
+        );
+    }
+}
+
+#[test]
+fn slice_header_reads_extension_then_priority_breakpoint() {
+    use bitvue_mpeg2_codec::SliceContext;
+    // slice_vertical_position_extension u(3), priority_breakpoint u(7), quantiser_scale_code u(5).
+    let d = bytes(|w| {
+        w.u(3, 5).u(7, 0x55).u(5, 19).u(1, 0);
+    });
+    let ctx = SliceContext {
+        vertical_size: 2801,
+        data_partitioning: true,
+    };
+    let h = slice::parse_slice_header_in(&d, &ctx).unwrap();
+    assert_eq!(
+        (
+            h.slice_vertical_position_extension,
+            h.priority_breakpoint,
+            h.quantiser_scale_code
+        ),
+        (Some(5), Some(0x55), 19)
+    );
+    // Each one alone.
+    let ctx_dp = SliceContext {
+        vertical_size: 2800,
+        data_partitioning: true,
+    };
+    let h = slice::parse_slice_header_in(
+        &bytes(|w| {
+            w.u(7, 0x7F).u(5, 3).u(1, 0);
+        }),
+        &ctx_dp,
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            h.slice_vertical_position_extension,
+            h.priority_breakpoint,
+            h.quantiser_scale_code
+        ),
+        (None, Some(0x7F), 3)
+    );
+    // Truncated inside the extension / the breakpoint: errors, not a misread.
+    assert!(slice::parse_slice_header_in(&[], &ctx).is_err());
+    assert!(slice::parse_slice_header_in(&[0xFF], &ctx).is_err());
+}
+
+#[test]
+fn sequence_scalable_extension_data_partitioning_sets_priority_breakpoint() {
+    // §6.2.2.5 sequence_scalable_extension: identifier 5, scalable_mode u(2); 00 is data
+    // partitioning (table 6-10), the only mode that puts a priority_breakpoint in slice().
+    for (mode, pb) in [(0u64, true), (1, false), (2, false), (3, false)] {
+        let mut d = unit(0xB3, &bytes(|w| write_sequence_header(w, &seq(16, 16))));
+        d.extend(unit(
+            0xB5,
+            &bytes(|w| write_sequence_extension(w, &seq_ext())),
+        ));
+        d.extend(unit(
+            0xB5,
+            &bytes(|w| {
+                w.u(4, 5).u(2, mode).u(4, 0);
+            }),
+        ));
+        d.extend(unit(
+            0x00,
+            &bytes(|w| write_picture_header(w, &pic(PictureType::I, 0), &[])),
+        ));
+        d.extend(unit(
+            0x01,
+            &bytes(|w| {
+                if pb {
+                    w.u(7, 0x2A);
+                }
+                w.u(5, 13).u(1, 0);
+            }),
+        ));
+        let s = parse_mpeg2(&d).unwrap();
+        assert_eq!(s.sequence_headers[0].scalable_mode, Some(mode as u8));
+        let h = &s.pictures[0].slices[0].header;
+        assert_eq!(h.priority_breakpoint, pb.then_some(0x2A), "mode {mode}");
+        assert_eq!(h.quantiser_scale_code, 13, "mode {mode}");
+    }
+    // One byte holds the identifier and scalable_mode; an empty extension is not one.
+    let mut d = unit(0xB3, &bytes(|w| write_sequence_header(w, &seq(16, 16))));
+    d.extend(unit(0xB5, &[0x50]));
+    d.extend(unit(
+        0x00,
+        &bytes(|w| write_picture_header(w, &pic(PictureType::I, 0), &[])),
+    ));
+    assert_eq!(
+        parse_mpeg2(&d).unwrap().sequence_headers[0].scalable_mode,
+        Some(0)
+    );
+    let mut d = unit(0xB3, &bytes(|w| write_sequence_header(w, &seq(16, 16))));
+    d.extend(unit(0xB5, &[]));
+    assert_eq!(
+        parse_mpeg2(&d).unwrap().sequence_headers[0].scalable_mode,
+        None
+    );
 }
 
 #[test]
@@ -869,7 +1199,14 @@ proptest! {
             let p = pic(PictureType::from_u8(t), i as u16);
             d.extend(unit(0x00, &bytes(|w| write_picture_header(w, &p, &[]))));
             d.extend(unit(0xB5, &bytes(|w| write_pce(w, &x))));
-            d.extend(unit(0x01, &[qsc(31)]));
+            // vertical_size > 2800: slice_vertical_position_extension 0 first (§6.2.4).
+            let tall = ((e.vertical_size_extension as u32) << 12 | s.vertical_size_value as u32) > 2800;
+            d.extend(unit(0x01, &bytes(|w| {
+                if tall {
+                    w.u(3, 0);
+                }
+                w.u(5, 31).u(1, 0);
+            })));
         }
         // Escape start-code emulation the writer does not prevent: skip such inputs.
         let expected_codes = 3 + 3 * types.len();
@@ -888,6 +1225,9 @@ proptest! {
         let q = parse_mpeg2_quick(&d).unwrap();
         prop_assert_eq!(q.total_frames, types.len());
         prop_assert_eq!(q.width, Some(s.horizontal_size_value as u32 | (e.horizontal_size_extension as u32) << 12));
+        let rate = ((e.bit_rate_extension as u64) << 18 | s.bit_rate_value as u64) * 400;
+        prop_assert_eq!((q.bit_rate, st.bit_rate()), (Some(rate), Some(rate)));
+        prop_assert_eq!(q.frame_rate, st.frame_rate());
     }
 
     #[test]
