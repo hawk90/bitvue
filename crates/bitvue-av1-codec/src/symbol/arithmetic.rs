@@ -433,11 +433,13 @@ impl<'a> ArithmeticDecoder<'a> {
     /// end of the tile.
     ///
     /// A decode that has gone off the rails -- a wrong context, a wrong CDF, a header that put
-    /// the tile start in the wrong place -- almost never stops at that spot, so this tells an
-    /// exact decode from a desynchronised one without a reference decoder. It does not prove that
-    /// every decoded *value* is right: a wrong value that does not change which bits are read
-    /// (a mis-ordered DRL candidate, say) still passes, and so can a fault confined to the last
-    /// few symbols of the tile. Call it after the last symbol of the tile.
+    /// the tile start in the wrong place -- usually stops somewhere else; this is the only check
+    /// of a decode the bitstream itself offers. It is not a comparison with a reference decoder
+    /// and does not prove the decode right: a wrong value that does not change which bits are
+    /// read (a mis-ordered DRL candidate, say) still passes, and so can a fault confined to the
+    /// last few symbols. On a tile of a few bytes even a wrong symbol read can pass, when it
+    /// decodes to the same value with the same renormalisation (#866, #871: see
+    /// `Provenance::Verified`). Call it after the last symbol of the tile.
     pub fn padding_is_conformant(&self) -> bool {
         // `8 * offset - (cnt + 16)` is the number of bits shifted out of the window; the
         // trailing bit sits one position further on.

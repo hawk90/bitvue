@@ -581,9 +581,11 @@ export interface YUVFrameData {
  */
 /**
  * What a frame's analysis data is (from the sidecar, `get_frame_analysis`):
- * - `verified`: decoded, and the tile ends where the decoded symbols say it should
- * - `unverified`: decoded, but the decode stopped early or the tile does not end where expected;
- *   the data is probably wrong or incomplete somewhere
+ * - `verified`: every superblock decoded, and every tile ends where AV1 spec 8.2.4 says it must
+ *   (padding/trailing bits). Not a comparison with a reference decoder: a desynchronised decode can
+ *   still end there, mostly on tiles of a few bytes (#871). The status bar shows nothing for it.
+ * - `unverified`: decoded, but the decode stopped early or a tile does not end where the spec says
+ *   it must; the data is wrong or incomplete somewhere
  * - `scaffold`: nothing was decoded; the sidecar sends no grids at all
  */
 export type AnalysisProvenance = "verified" | "unverified" | "scaffold";

@@ -122,6 +122,22 @@ An overlay is an information map drawn on top of a mode. Switch overlays on and 
 | `EFF` | `Efficiency` | Intended: coding efficiency per block (brighter = more efficient). The application currently draws bits per pixel instead, with a `low bpp` to `high bpp` legend ([Known issues](#known-issues)) |
 | `PSNR` | `PSNR` | PSNR per block. Needs a reference YUV file |
 
+### How far the block data can be trusted
+
+The modes and overlays draw the blocks the application decoded from the frame's tile data. The bottom line of the player
+says when that decode failed AV1's own checks:
+
+| Bottom line of the player | Meaning |
+|---|---|
+| Nothing extra | Every superblock decoded, and each tile's data ends exactly where the AV1 spec says it must (spec 8.2.4: the padding after the last symbol). Overlays show the whole frame |
+| `Analysis unverified` (warning icon) | Decoding stopped early, or a tile's data did not end where the spec says it must. The overlays and block data are wrong or missing somewhere, and nothing says where. Hover for the reason |
+| `No analysis data` (warning icon) | The frame could not be decoded at all. The modes and overlays show no blocks |
+
+No notice is not a guarantee that the block data is right. The check compares the decode with the bitstream's own end
+marker, not with a reference decoder. A decode that goes wrong usually ends in the wrong place and is reported, but not
+always: on a frame whose tile data is only a few bytes (an almost unchanged inter frame, for example), one symbol read the
+wrong way can still end in the right place. A wrong value that does not change how many bits are read is never caught.
+
 ## 7. Left side panels
 
 `Stream Tree` lists the frames, one line per frame, in the form `[F] Frame #0 - I @ 0x00000020 (3745 bytes)` (type, file offset and size; the size includes the 12-byte IVF frame header). It has a `Filter` checkbox.

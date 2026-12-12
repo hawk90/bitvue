@@ -27,7 +27,9 @@ interface StatusBarProps {
   analysisProvenance?: AnalysisProvenance;
 }
 
-/** What the status bar says about a frame whose analysis is not fully verified (#549). */
+/** What the status bar says about a frame whose decode failed the spec's own checks (#549). A
+ *  `verified` frame gets no notice: it passed them, which is not proof its analysis is right
+ *  (#871, see `AnalysisProvenance`). */
 export const ANALYSIS_NOTICES: Record<
   Exclude<AnalysisProvenance, "verified">,
   { label: string; detail: string }
@@ -35,7 +37,7 @@ export const ANALYSIS_NOTICES: Record<
   unverified: {
     label: "Analysis unverified",
     detail:
-      "Decoding of this frame stopped early or did not end where expected, so its overlays and block data may be incomplete or wrong.",
+      "Decoding of this frame stopped early, or its tile data did not end where the AV1 spec says it must, so its overlays and block data may be incomplete or wrong.",
   },
   scaffold: {
     label: "No analysis data",
