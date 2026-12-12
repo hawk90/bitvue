@@ -38,6 +38,7 @@ pub mod obu;
 pub mod overlay_extraction;
 pub mod packet_headers;
 pub mod ref_slot_types;
+pub mod reference_pictures;
 pub mod sequence;
 pub mod symbol;
 pub mod syntax_parser;
@@ -56,7 +57,7 @@ pub use dependency::{
 pub use frame_header::{parse_frame_header_basic, FrameHeader, FrameType};
 pub use ivf::{
     extract_obu_data, is_av1_ivf, is_ivf, parse_ivf_frames, parse_ivf_header, parse_ivf_packets,
-    IvfFrame, IvfHeader, IvfPackets, IvfTruncation,
+    IvfFrame, IvfHeader, IvfPacketReader, IvfPackets, IvfTruncation,
 };
 pub use leb128::{decode_uleb128, encode_uleb128, leb128_size};
 pub use obu::{
@@ -71,6 +72,7 @@ pub use overlay_extraction::{
 };
 pub use packet_headers::{shown_header, PacketHeaders};
 pub use ref_slot_types::{HeaderEvent, RefSlotTypes};
+pub use reference_pictures::{DisplayFrames, Picture, PictureId, PictureTracker, ShownReferences};
 pub use sequence::{parse_sequence_header, Av1Profile, ColorConfig, SequenceHeader};
 pub use symbol::{update_cdf, ArithmeticDecoder, CdfContext, PartitionCdf, SymbolDecoder};
 pub use syntax_parser::{

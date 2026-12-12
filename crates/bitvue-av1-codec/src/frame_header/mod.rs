@@ -74,7 +74,7 @@ fn read_ref_frame_idx(reader: &mut BitReader) -> Option<[u8; 7]> {
 
 /// A [`FrameHeader`] with every field the basic parser does not read (and the show_existing_frame
 /// case never reads) at its default. Callers set what they did read with `..unparsed_header()`.
-fn unparsed_header() -> FrameHeader {
+pub(crate) fn unparsed_header() -> FrameHeader {
     FrameHeader {
         frame_type: FrameType::Key,
         show_frame: true,

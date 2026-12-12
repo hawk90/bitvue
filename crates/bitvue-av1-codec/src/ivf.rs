@@ -9,6 +9,7 @@ use crate::bitreader::BitReader;
 use crate::leb128::decode_uleb128;
 use crate::obu::parse_obu_header;
 use bitvue_engine::BitvueError;
+use std::io::Read as _;
 
 /// IVF file header size in bytes
 pub const IVF_HEADER_SIZE: usize = 32;
@@ -313,69 +314,145 @@ pub fn parse_ivf_frames(data: &[u8]) -> Result<(IvfHeader, Vec<IvfFrame>), Bitvu
 /// Parse all frames from IVF data. Only a missing or foreign file header is an error. A packet
 /// cut short, a packet size above [`IVF_MAX_FRAME_SIZE`] or the packet count limit ends the list
 /// there, keeping every packet before it, and is returned as `truncation` (#928): the dav1d CLI
-/// also decodes the packets before such a cut.
+/// also decodes the packets before such a cut. The packets are read by [`IvfPacketReader`], the
+/// same reader a streaming decode uses (#939), from the header's `header_size` on.
 pub fn parse_ivf_packets(data: &[u8]) -> Result<IvfPackets, BitvueError> {
     let header = parse_ivf_header(data)?;
+    let start = header.header_size as usize;
+    let mut reader = IvfPacketReader::new(data.get(start..).unwrap_or_default(), start);
     let mut frames = Vec::new();
-    let mut offset = header.header_size as usize;
-    let mut truncation = None;
-
-    while offset < data.len() {
-        let index = frames.len();
-        if index >= IVF_MAX_FRAME_COUNT {
-            truncation = Some(IvfTruncation::FrameCountLimit { offset });
-            break;
-        }
-        let rest = &data[offset..];
-        let Some(frame_header) = rest.first_chunk::<IVF_FRAME_HEADER_SIZE>() else {
-            truncation = Some(IvfTruncation::PartialFrameHeader {
-                index,
-                offset,
-                available: rest.len(),
-            });
-            break;
-        };
-        let (size_bytes, timestamp_bytes) = frame_header.split_at(4);
-        let frame_size = u32::from_le_bytes(size_bytes.try_into().expect("4 bytes"));
-        let timestamp = u64::from_le_bytes(timestamp_bytes.try_into().expect("8 bytes"));
-
-        // SECURITY: a size above the limit is not allocated or framed.
-        if frame_size as usize > IVF_MAX_FRAME_SIZE {
-            truncation = Some(IvfTruncation::OversizedFrame {
-                index,
-                offset,
-                declared: frame_size,
-            });
-            break;
-        }
-
-        // `rest` holds at least the 12 header bytes, and the size is at most
-        // `IVF_MAX_FRAME_SIZE`, so neither this end nor `offset + frame_end` can overflow.
-        let frame_end = IVF_FRAME_HEADER_SIZE + frame_size as usize;
-        let Some(frame_data) = rest.get(IVF_FRAME_HEADER_SIZE..frame_end) else {
-            truncation = Some(IvfTruncation::PayloadCutShort {
-                index,
-                offset,
-                declared: frame_size,
-                available: rest.len() - IVF_FRAME_HEADER_SIZE,
-            });
-            break;
-        };
-
-        frames.push(IvfFrame {
-            size: frame_size,
-            timestamp,
-            data: frame_data.to_vec(),
-            temporal_id: extract_temporal_id_from_frame(frame_data).unwrap_or(0),
-        });
-        offset += frame_end;
+    while let Some(frame) = reader
+        .next_packet()
+        .expect("reading from a byte slice cannot fail")
+    {
+        frames.push(frame);
     }
-
     Ok(IvfPackets {
         header,
         frames,
-        truncation,
+        truncation: reader.into_truncation(),
     })
+}
+
+/// Reads IVF packets one at a time from a byte stream positioned at the first packet (#939).
+///
+/// Every read is made whole: a reader may return fewer bytes than asked (a `BufReader` at the
+/// end of its buffer, a pipe, a 1-byte-per-call reader) and only a read of 0 bytes is the end of
+/// the data. The end between two packets is the clean end; a stream that ends inside a packet,
+/// a garbage packet size or the packet count limit ends the list with an [`IvfTruncation`], the
+/// same one [`parse_ivf_packets`] reports for the same bytes. A read error other than
+/// `Interrupted` (which is retried) is returned as is.
+///
+/// A packet of size 0 is a whole packet (its 12-byte header is complete, nothing is cut): it is
+/// returned with no data and the packets after it are read, as FFmpeg's IVF demuxer does. The
+/// dav1d CLI instead stops there with "Failed to read frame data", because its `fread(ptr, 0, 1)`
+/// reports 0 items read, not because the size is invalid.
+pub struct IvfPacketReader<R> {
+    reader: R,
+    /// File offset of the next packet.
+    offset: usize,
+    /// Packets returned so far.
+    index: usize,
+    /// Set once the end (clean or not) was reached.
+    done: bool,
+    truncation: Option<IvfTruncation>,
+}
+
+impl<R: std::io::Read> IvfPacketReader<R> {
+    /// `offset` is the file offset `reader` starts at (the IVF header's `header_size`), only used
+    /// to report where a cut is.
+    pub fn new(reader: R, offset: usize) -> Self {
+        Self {
+            reader,
+            offset,
+            index: 0,
+            done: false,
+            truncation: None,
+        }
+    }
+
+    /// The next whole packet, or `None` at the end of the packets (see
+    /// [`Self::truncation`] for why they ended).
+    pub fn next_packet(&mut self) -> std::io::Result<Option<IvfFrame>> {
+        if self.done {
+            return Ok(None);
+        }
+        let mut frame_header = [0u8; IVF_FRAME_HEADER_SIZE];
+        let got = read_full(&mut self.reader, &mut frame_header)?;
+        let (index, offset) = (self.index, self.offset);
+        let cut = if got == 0 {
+            None
+        } else if index >= IVF_MAX_FRAME_COUNT {
+            Some(IvfTruncation::FrameCountLimit { offset })
+        } else if got < IVF_FRAME_HEADER_SIZE {
+            Some(IvfTruncation::PartialFrameHeader {
+                index,
+                offset,
+                available: got,
+            })
+        } else {
+            let (size_bytes, timestamp_bytes) = frame_header.split_at(4);
+            let frame_size = u32::from_le_bytes(size_bytes.try_into().expect("4 bytes"));
+            let timestamp = u64::from_le_bytes(timestamp_bytes.try_into().expect("8 bytes"));
+            // SECURITY: a size above the limit is not allocated or framed.
+            if frame_size as usize > IVF_MAX_FRAME_SIZE {
+                Some(IvfTruncation::OversizedFrame {
+                    index,
+                    offset,
+                    declared: frame_size,
+                })
+            } else {
+                // Grows with what arrives, so a cut file never allocates its declared size.
+                let mut data = Vec::new();
+                std::io::Read::take(&mut self.reader, u64::from(frame_size))
+                    .read_to_end(&mut data)?;
+                if data.len() < frame_size as usize {
+                    Some(IvfTruncation::PayloadCutShort {
+                        index,
+                        offset,
+                        declared: frame_size,
+                        available: data.len(),
+                    })
+                } else {
+                    self.index += 1;
+                    self.offset += IVF_FRAME_HEADER_SIZE + data.len();
+                    return Ok(Some(IvfFrame {
+                        size: frame_size,
+                        timestamp,
+                        temporal_id: extract_temporal_id_from_frame(&data).unwrap_or(0),
+                        data,
+                    }));
+                }
+            }
+        };
+        self.done = true;
+        self.truncation = cut;
+        Ok(None)
+    }
+
+    /// Why the packets ended before the data did; `None` while reading and after a clean end.
+    pub fn truncation(&self) -> Option<&IvfTruncation> {
+        self.truncation.as_ref()
+    }
+
+    pub fn into_truncation(self) -> Option<IvfTruncation> {
+        self.truncation
+    }
+}
+
+/// Fills as much of `buf` as the data holds: reads until it is full or a read returns 0 bytes,
+/// retrying `Interrupted`. Returns the bytes read.
+fn read_full<R: std::io::Read>(reader: &mut R, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut filled = 0;
+    while filled < buf.len() {
+        match reader.read(&mut buf[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(filled)
 }
 
 /// Extract temporal_id from frame data: the id in the extension of the first Frame or Frame Header

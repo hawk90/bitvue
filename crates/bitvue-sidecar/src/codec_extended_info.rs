@@ -12,10 +12,13 @@
 //!    session from 3 to the full `REFS_PER_FRAME`=7 entries) and now also `FrameHeader.order_hint`
 //!    (new field, same session). `av1_displayed` finds the frame the packet displays (its last
 //!    header; for a `show_existing_frame`, the frame in the slot it shows: #942) and the slots as
-//!    they stood when that frame was decoded, slot -> (order_hint, packet, frame_type); this
-//!    module resolves each `ref_frame_idx` entry into a real POC/frame_index/frame_type, then
-//!    splits into L0 (forward/past) vs L1 (backward/future) via `relative_dist` (spec 7.9.2) --
-//!    the same signed order-hint comparison `skip_mode_params` already uses.
+//!    they stood when that frame was decoded; this module resolves each `ref_frame_idx` entry
+//!    into a real POC/frame_index/frame_type, then splits into L0 (forward/past) vs L1
+//!    (backward/future) via `relative_dist` (spec 7.9.2) -- the same signed order-hint
+//!    comparison `skip_mode_params` already uses. A reference's `frame_index` is the frame that
+//!    *shows* the picture, not the packet that decoded it (#953): frame 3 of
+//!    `av1_aomenc_testsrc2.ivf` references frames 2, 1, 0, 0, 5, 0 and 11, three of them decoded
+//!    hidden in packet 1. The whole stream is read for that, since a later packet shows them.
 //!  - `overlay_extraction::qp_extractor` already produces a real per-block QP grid; the histogram
 //!    here is a bucketing pass over it.
 //!
@@ -59,12 +62,18 @@ fn frame_type_wire(t: FrameType) -> &'static str {
     }
 }
 
-fn ref_entry_json(list_idx: usize, slot: usize, s: &SlotFrame, poc_delta: i64) -> Value {
+fn ref_entry_json(
+    list_idx: usize,
+    slot: usize,
+    s: &SlotFrame,
+    frame_index: usize,
+    poc_delta: i64,
+) -> Value {
     json!({
         "list_idx": list_idx,
         "slot": slot,
         "poc": poc_delta,
-        "frame_index": s.packet_index,
+        "frame_index": frame_index,
         "frame_type": frame_type_wire(s.frame_type),
         "long_term": false,
         "weight": Value::Null,
@@ -101,7 +110,8 @@ pub fn get_codec_extended_info(data: &[u8], frame_index: usize) -> Result<Value,
 
     // The frame the packet displays, and the slots its references name as they stood when it was
     // decoded (after the hidden frames before it, for a `show_existing_frame` long before).
-    let shown = crate::av1_displayed::displayed_frame(&frames, &seq, frame_index)?;
+    let (shown, display) =
+        crate::av1_displayed::displayed_frame_in_stream(&frames, &seq, frame_index)?;
     let header = &shown.header;
 
     let mut l0_refs = Vec::new();
@@ -109,6 +119,7 @@ pub fn get_codec_extended_info(data: &[u8], frame_index: usize) -> Result<Value,
     if let Some(ref_frame_idx) = header.ref_frame_idx {
         for &slot in ref_frame_idx.iter() {
             let state = shown.slots_at_decode[slot as usize].unwrap_or(EMPTY_SLOT);
+            let shown_as = shown.slot_pictures[slot as usize].map_or(0, |p| display.frame_of(p));
             let dist = relative_dist(
                 state.order_hint,
                 header.order_hint,
@@ -116,7 +127,13 @@ pub fn get_codec_extended_info(data: &[u8], frame_index: usize) -> Result<Value,
                 order_hint_bits,
             );
             let entry = if dist < 0 { &mut l0_refs } else { &mut l1_refs };
-            entry.push(ref_entry_json(entry.len(), slot as usize, &state, dist));
+            entry.push(ref_entry_json(
+                entry.len(),
+                slot as usize,
+                &state,
+                shown_as,
+                dist,
+            ));
         }
     }
 
@@ -281,8 +298,10 @@ mod tests {
     }
 
     /// Regression (#942, and #773 for this command): oracle values from FFmpeg's header reader
-    /// (`trace_headers`, slots replayed per spec 7.20/7.21), as `(slot, packet, relative order
-    /// hint)` per `ref_frame_idx`. Packet 1 codes three hidden frames before its shown frame: the
+    /// (`trace_headers`, slots replayed per spec 7.20/7.21), as `(slot, frame, relative order
+    /// hint)` per `ref_frame_idx`, where the frame is the one that shows the picture (#953: in
+    /// this clip frame n shows order hint n, so it is the frame's own index plus the relative
+    /// order hint). Packet 1 codes three hidden frames before its shown frame: the
     /// references are the shown frame's, three of them the hidden frames (this read only the
     /// first header, the hidden frame's, and lost the other three headers' slots for every later
     /// packet: packet 3's slots 3 and 4). Packets 2, 4 and 6 are `show_existing_frame`s: the shown
@@ -298,9 +317,9 @@ mod tests {
                     (0, 0, -1),
                     (0, 0, -1),
                     (0, 0, -1),
-                    (1, 1, 7),
-                    (2, 1, 3),
-                    (3, 1, 1),
+                    (1, 8, 7),
+                    (2, 4, 3),
+                    (3, 2, 1),
                 ],
             ),
             (
@@ -311,8 +330,8 @@ mod tests {
                     (0, 0, -2),
                     (0, 0, -2),
                     (0, 0, -2),
-                    (1, 1, 6),
-                    (2, 1, 2),
+                    (1, 8, 6),
+                    (2, 4, 2),
                 ],
             ),
             (
@@ -321,9 +340,9 @@ mod tests {
                     (0, 0, -3),
                     (0, 0, -3),
                     (0, 0, -3),
-                    (1, 1, 5),
-                    (2, 1, 1),
-                    (3, 1, -1),
+                    (1, 8, 5),
+                    (2, 4, 1),
+                    (3, 2, -1),
                     (4, 1, -2),
                 ],
             ),
@@ -336,7 +355,7 @@ mod tests {
                     (0, 0, -4),
                     (0, 0, -4),
                     (0, 0, -4),
-                    (1, 1, 4),
+                    (1, 8, 4),
                 ],
             ),
             (
@@ -344,9 +363,9 @@ mod tests {
                 &[
                     (0, 0, -6),
                     (0, 0, -6),
-                    (1, 1, 2),
-                    (2, 1, -2),
-                    (3, 1, -4),
+                    (1, 8, 2),
+                    (2, 4, -2),
+                    (3, 2, -4),
                     (4, 1, -5),
                     (5, 3, -3),
                 ],
@@ -405,5 +424,109 @@ mod tests {
         for e in v["l0_refs"].as_array().unwrap() {
             assert_eq!(e["frame_type"], "I");
         }
+    }
+
+    fn clip(name: &str) -> Vec<u8> {
+        std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../test_data")
+                .join(name),
+        )
+        .unwrap()
+    }
+
+    /// `(slot, frame_index, poc)` of every entry of `list`.
+    fn entries(result: &Value, list: &str) -> Vec<(u64, u64, i64)> {
+        result[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| {
+                (
+                    e["slot"].as_u64().unwrap(),
+                    e["frame_index"].as_u64().unwrap(),
+                    e["poc"].as_i64().unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    /// #953: frame 3 of the aomenc clip (FFmpeg `trace_headers`: `ref_frame_idx` 3,4,0,0,2,0,1,
+    /// order hint 3). Slots 3 and 4 hold order hints 2 and 1, decoded hidden in packet 1 and shown
+    /// as frames 2 and 1; slot 2 holds order hint 5, shown by packet 5; slot 1 holds the hidden
+    /// ALTREF of order hint 11, overlaid by packet 11. These used to read as packet 1, the packet
+    /// that decoded them.
+    #[test]
+    fn get_codec_extended_info_names_the_frame_that_shows_each_reference() {
+        let aomenc = clip("av1_aomenc_testsrc2.ivf");
+        let result = get_codec_extended_info(&aomenc, 3).unwrap();
+        assert_eq!(
+            entries(&result, "l0_refs"),
+            [(3, 2, -1), (4, 1, -2), (0, 0, -3), (0, 0, -3), (0, 0, -3)]
+        );
+        assert_eq!(entries(&result, "l1_refs"), [(2, 5, 2), (1, 11, 8)]);
+        // Packet 1 shows order hint 1, whose references are the hidden frames before it.
+        let result = get_codec_extended_info(&aomenc, 1).unwrap();
+        assert_eq!(entries(&result, "l0_refs"), [(0, 0, -1); 4]);
+        assert_eq!(
+            entries(&result, "l1_refs"),
+            [(3, 2, 1), (2, 5, 4), (1, 11, 10)]
+        );
+        // Packet 2 repeats order hint 2 (`show_existing_frame`): its references as it was decoded
+        // in packet 1, the frames that show them.
+        let result = get_codec_extended_info(&aomenc, 2).unwrap();
+        assert_eq!(entries(&result, "l0_refs"), [(0, 0, -2); 5]);
+        assert_eq!(entries(&result, "l1_refs"), [(2, 5, 3), (1, 11, 9)]);
+    }
+
+    /// A packet after the asked one that does not read ends what is known about later frames: a
+    /// hidden picture it would have shown is named by the packet that decoded it.
+    #[test]
+    fn a_broken_later_packet_leaves_the_frames_before_it() {
+        let aomenc = clip("av1_aomenc_testsrc2.ivf");
+        let (_, frames) = bitvue_av1_codec::ivf::parse_ivf_frames(&aomenc).unwrap();
+        let empty: &[u8] = &[0x12, 0x00]; // a temporal delimiter only
+        let mut chunks: Vec<&[u8]> = frames.iter().map(|f| f.data.as_slice()).collect();
+        chunks[4] = empty;
+        let stream = crate::test_support::ivf_of_chunks(&chunks);
+        let result = get_codec_extended_info(&stream, 3).unwrap();
+        // Order hints 5 and 11 are shown by packets 5 and 11, past the broken packet 4.
+        assert_eq!(entries(&result, "l1_refs"), [(2, 1, 2), (1, 1, 8)]);
+        assert_eq!(entries(&result, "l0_refs")[0], (3, 2, -1));
+        assert_eq!(
+            get_codec_extended_info(&stream, 4).unwrap_err(),
+            "frame has no Frame/FrameHeader OBU"
+        );
+    }
+
+    /// Every frame of every multi-frame AV1 clip names the frames the FFmpeg replay of
+    /// `bitvue-av1-codec/tests/reference_pictures_oracle.txt` gives (L0 and L1 together, since
+    /// the split loses the LAST..ALTREF order); a repeated frame (`=`) the references its picture
+    /// was decoded against.
+    #[test]
+    fn get_codec_extended_info_matches_the_ffmpeg_oracle_on_every_clip() {
+        let oracle = include_str!("../../bitvue-av1-codec/tests/reference_pictures_oracle.txt");
+        let mut checked = 0;
+        for (name, cells) in oracle.lines().map(|l| l.split_once('\t').unwrap()) {
+            let data = clip(name);
+            for (i, cell) in cells.split(' ').enumerate() {
+                let result = get_codec_extended_info(&data, i).unwrap();
+                let mut got: Vec<u64> = ["l0_refs", "l1_refs"]
+                    .iter()
+                    .flat_map(|l| entries(&result, l))
+                    .map(|(_, f, _)| f)
+                    .collect();
+                got.sort_unstable();
+                let mut expected: Vec<u64> = cell
+                    .trim_start_matches('=')
+                    .split(',')
+                    .filter_map(|f| f.parse().ok())
+                    .collect();
+                expected.sort_unstable();
+                assert_eq!(got, expected, "{name} frame {i}");
+                checked += 1;
+            }
+        }
+        assert!(checked > 600, "{checked}");
     }
 }

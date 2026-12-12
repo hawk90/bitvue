@@ -83,10 +83,13 @@ macro_rules! clip_case {
     };
 }
 
+// Re-recorded for #953 (aomenc, rav1e, svtav1): `ref_frames` name the frame that shows a hidden
+// picture instead of the packet that decoded it. Folding units with `ref_frames` cleared gives the
+// same hash on main and after the change for all three clips and the corruption sweep.
 clip_case!(fixture_clip, "av1_test.ivf", 2838956800918720484);
-clip_case!(aomenc_clip, "av1_aomenc_testsrc2.ivf", 8848768865997615315);
-clip_case!(rav1e_clip, "av1_rav1e_testsrc2.ivf", 7710477245287067546);
-clip_case!(svtav1_clip, "av1_svtav1_testsrc2.ivf", 10215973231162467492);
+clip_case!(aomenc_clip, "av1_aomenc_testsrc2.ivf", 10660705902426305226);
+clip_case!(rav1e_clip, "av1_rav1e_testsrc2.ivf", 8246762263775025015);
+clip_case!(svtav1_clip, "av1_svtav1_testsrc2.ivf", 4835450629132164319);
 clip_case!(tiles5_clip, "av1_aomenc_tiles5.ivf", 16582806326677311973);
 clip_case!(
     tile_groups_clip,
@@ -134,12 +137,14 @@ fn every_unit_reports_the_picture_its_packet_shows() {
         ]
     );
 
-    // A repeated frame references nothing; the references of packet 1's shown frame leave out the
-    // slots its own hidden frames refreshed (they are not another unit).
+    // A repeated frame references nothing. Packet 1's shown frame references the hidden frames
+    // decoded before it in the same packet as the frames that show them: order hint 2 is shown
+    // by packet 2, 5 by packet 5, and 11 is overlaid in packet 11 (#953).
     for repeated in [2, 5, 8] {
         assert_eq!(units[repeated].ref_frames, None, "unit {repeated}");
     }
-    assert_eq!(units[1].ref_frames, Some(vec![0, 0, 0, 0]));
+    assert_eq!(units[1].ref_frames, Some(vec![0, 0, 0, 0, 2, 5, 11]));
+    assert_eq!(units[3].ref_frames, Some(vec![2, 1, 0, 0, 5, 0, 11]));
 }
 
 /// Start of every frame payload of an IVF file (each frame has a 12-byte header whose first four
@@ -205,7 +210,8 @@ fn corrupted_clips_are_pinned() {
     // seeds 7, 33, 38, 39 and 51 cut the packet short, now reported as a Container warning.
     // Folding those three as the old error and leaving out the Container warning reproduces the
     // previous value 5729142033021658462.
-    assert_eq!(corruption_sweep(CLIP, 1..=60).0, 11776498152616465024);
+    // Re-recorded for #953: only `ref_frames` changed (see the clip cases above).
+    assert_eq!(corruption_sweep(CLIP, 1..=60).0, 10658138549125094626);
 }
 
 /// #928: a clip cut inside its last payload, and one with a garbage packet size after its last
@@ -228,8 +234,23 @@ fn a_cut_or_garbage_packet_size_keeps_the_earlier_units_and_warns_once() {
             .unwrap()
             .unwrap();
         assert_eq!(units.len(), kept, "{what}");
-        for (a, b) in units.iter().zip(&whole) {
-            assert_eq!(format!("{a:?}"), format!("{b:?}"), "{what}");
+        for (i, (a, b)) in units.iter().zip(&whole).enumerate() {
+            let without_refs = |u: &bitvue_engine::UnitNode| {
+                let mut u = u.clone();
+                u.ref_frames = None;
+                format!("{u:?}")
+            };
+            assert_eq!(without_refs(a), without_refs(b), "{what}");
+            // The cut loses packet 11, the overlay that shows the hidden ALTREF of order hint 11
+            // decoded in packet 1: with nothing showing it, that picture is the packet that
+            // decoded it (#953), so a reference to it reads 1 (and frame 1 does not list itself).
+            let expected = b.ref_frames.as_ref().map(|refs| {
+                refs.iter()
+                    .map(|&r| if what == "cut" && r == 11 { 1 } else { r })
+                    .filter(|&r| r != i)
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(a.ref_frames, expected, "{what} unit {i}");
         }
         let [bitvue_engine::Event::DiagnosticAdded { diagnostic: d }] = &diagnostics[..] else {
             panic!("{what}: {diagnostics:?}");
@@ -301,4 +322,40 @@ fn a_frame_read_by_the_basic_parser_reports_no_qp() {
         "{:?}",
         frames.iter().map(|u| u.qp_avg).collect::<Vec<_>>()
     );
+}
+
+/// #953: every unit's `ref_frames` over every multi-frame AV1 clip is the FFmpeg replay of
+/// `bitvue-av1-codec/tests/reference_pictures_oracle.txt` (see `scripts/av1_reference_oracle.py`),
+/// less empty slots and the unit itself; a repeated frame (`=`) lists none.
+#[test]
+fn ref_frames_match_the_ffmpeg_oracle_on_every_clip() {
+    let oracle = include_str!("../../bitvue-av1-codec/tests/reference_pictures_oracle.txt");
+    let mut failures = Vec::new();
+    for (clip, cells) in oracle.lines().map(|l| l.split_once('\t').unwrap()) {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test_data")
+            .join(clip);
+        let data = std::fs::read(path).unwrap();
+        let (_, units, diagnostics) = index_ivf_av1(&data, StreamId::A, &AtomicBool::new(false))
+            .unwrap()
+            .unwrap();
+        assert!(diagnostics.is_empty(), "{clip}: {diagnostics:?}");
+        let expected: Vec<Option<Vec<usize>>> = cells
+            .split(' ')
+            .enumerate()
+            .map(|(i, cell)| {
+                (cell != "-" && !cell.starts_with('=')).then(|| {
+                    cell.split(',')
+                        .filter_map(|f| f.parse().ok())
+                        .filter(|&f| f != i)
+                        .collect()
+                })
+            })
+            .collect();
+        let got: Vec<_> = units.iter().map(|u| u.ref_frames.clone()).collect();
+        if got != expected {
+            failures.push(format!("{clip}\n  ffmpeg: {expected:?}\n  bitvue: {got:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
