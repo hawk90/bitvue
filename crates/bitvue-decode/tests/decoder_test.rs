@@ -321,10 +321,10 @@ fn validate_frame_sizes_planes_by_bit_depth() {
 
 bitvue_test_alloc::install!();
 
-/// What dav1d reports at the end of a stream (measured, #657): a clean clip drains to EAGAIN
-/// only, so `drain_decoder_frames` has nothing to report; a corrupt packet gives "Invalid
-/// argument" errors, which it reports (warning) and then carries on past, keeping the frames
-/// of the good packets.
+/// What dav1d reports at the end of a stream (measured, #657, #823): a clean clip drains to
+/// EAGAIN only, so `drain_decoder_frames` is `Ok`; a corrupt packet is refused by `send_data`
+/// (with `max_frame_delay = 1` the error does not wait for the drain), so the drain is `Ok` too,
+/// keeping the frames of the good packets.
 #[test]
 fn draining_a_clean_clip_gives_every_frame_and_a_corrupt_packet_costs_only_its_own() {
     let data = ivf("av1_aomenc_testsrc2.ivf");

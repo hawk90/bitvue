@@ -1005,45 +1005,15 @@ impl Av1Decoder {
     /// them -- on a stream shorter than the thread-pipeline depth, that silently drops every
     /// frame. The correct EOS pattern, per dav1d.h's own example, is to just call `get_picture()`
     /// until it returns EAGAIN, with no flush involved.
+    ///
+    /// Each picture is read through [`Self::get_frame`], so it is converted and validated like
+    /// any other. EAGAIN (`NoFrame`) ends the drain with `Ok`. Any other error (a dav1d decode
+    /// error, a picture that does not convert or validate) is returned with its cause, and the
+    /// pictures drained before it stay in `decoded_frames` (#823; it used to be logged and the
+    /// drain went on, so the result was always `Ok`). With `max_frame_delay = 1` dav1d reports a
+    /// corrupt packet from `send_data` rather than here (measured on 1872 corrupted packets).
     pub fn drain_decoder_frames(&mut self, decoded_frames: &mut Vec<DecodedFrame>) -> Result<()> {
-        // A clean stream ends this loop with EAGAIN only (measured on dav1d: clean 8-bit and
-        // 10-bit clips give just "Try again" after the last frame). Anything else, dav1d's
-        // "Invalid argument", is a real decode error of a corrupt packet: it is reported, and
-        // draining goes on because dav1d hands such an error out once and then the frames or
-        // EAGAIN behind it. A run of errors without a frame between ends the drain.
-        const MAX_CONSECUTIVE_ERRORS: u32 = 8;
-        let mut consecutive_errors = 0;
-        for _ in 0..100 {
-            match self.decoder.get_picture() {
-                Ok(picture) => {
-                    consecutive_errors = 0;
-                    match self.picture_to_frame(&picture) {
-                        Ok(frame) => decoded_frames.push(frame),
-                        Err(e) => abseil::LOG!(
-                            WARNING,
-                            "Dropped a decoded picture while draining the decoder: {}",
-                            e
-                        ),
-                    }
-                }
-                Err(e) => {
-                    let err_str = e.to_string();
-                    if err_str.contains("EAGAIN") || err_str.contains("Try again") {
-                        continue;
-                    }
-                    abseil::LOG!(
-                        WARNING,
-                        "dav1d reported a decode error while draining the decoder: {}",
-                        err_str
-                    );
-                    consecutive_errors += 1;
-                    if consecutive_errors >= MAX_CONSECUTIVE_ERRORS {
-                        break;
-                    }
-                }
-            }
-        }
-        Ok(())
+        drain_frames(|| self.get_frame(), decoded_frames)
     }
 
     /// Collect decoded frames from the decoder
@@ -1071,6 +1041,23 @@ impl Av1Decoder {
         self.ref_slots.forget();
         self.shown_type = None;
         self.shown_qp = None;
+    }
+}
+
+/// The end-of-stream drain over `next_frame` (#823): every picture up to the first
+/// `NoFrame`, which is the end, and nothing past it. Any other error ends the drain as its
+/// result, with its cause; the pictures before it stay in `decoded_frames`. The same rule as the
+/// sidecar's `FrameFeed` (#822).
+fn drain_frames(
+    mut next_frame: impl FnMut() -> Result<DecodedFrame>,
+    decoded_frames: &mut Vec<DecodedFrame>,
+) -> Result<()> {
+    loop {
+        match next_frame() {
+            Ok(frame) => decoded_frames.push(frame),
+            Err(DecodeError::NoFrame) => return Ok(()),
+            Err(e) => return Err(e),
+        }
     }
 }
 
@@ -1312,5 +1299,185 @@ mod tests {
         decoder.send_data_owned(packets[0].clone(), 2).unwrap();
         assert_eq!(decoder.shown_type, Some(FrameType::Key));
         assert_eq!(decoder.shown_qp, Some(14));
+    }
+
+    // ---- the end-of-stream drain (#823) ------------------------------------------------------
+
+    /// A scripted decoder for `drain_frames`: hands out `script` in order, then panics, so a
+    /// drain that asks once more after its stop is caught; counts the calls.
+    struct Script {
+        steps: std::collections::VecDeque<Result<DecodedFrame>>,
+        calls: usize,
+    }
+
+    impl Script {
+        fn new(steps: Vec<Result<DecodedFrame>>) -> Self {
+            Self {
+                steps: steps.into(),
+                calls: 0,
+            }
+        }
+
+        fn next(&mut self) -> Result<DecodedFrame> {
+            self.calls += 1;
+            self.steps
+                .pop_front()
+                .expect("the drain asked past the end of its script")
+        }
+    }
+
+    /// A 1x1 monochrome picture told apart by its timestamp.
+    fn picture(timestamp: i64) -> DecodedFrame {
+        DecodedFrame {
+            width: 1,
+            height: 1,
+            bit_depth: 8,
+            y_plane: vec![0u8].into(),
+            y_stride: 1,
+            u_plane: None,
+            u_stride: 0,
+            v_plane: None,
+            v_stride: 0,
+            timestamp,
+            frame_type: None,
+            qp_avg: None,
+            chroma_format: ChromaFormat::Monochrome,
+        }
+    }
+
+    fn drain(script: &mut Script, out: &mut Vec<DecodedFrame>) -> Result<()> {
+        drain_frames(|| script.next(), out)
+    }
+
+    fn timestamps(frames: &[DecodedFrame]) -> Vec<i64> {
+        frames.iter().map(|f| f.timestamp).collect()
+    }
+
+    /// `NoFrame` is the end: the drain stops at the first one, keeps every picture before it
+    /// and asks nothing more (dav1d's EAGAIN after the last picture; it used to keep asking,
+    /// 100 times on every clean stream).
+    #[test]
+    fn the_drain_ends_at_the_first_no_frame() {
+        for pictures in [0usize, 1, 2, 99, 100, 150] {
+            let mut steps: Vec<_> = (0..pictures as i64).map(|t| Ok(picture(t))).collect();
+            steps.push(Err(DecodeError::NoFrame));
+            // a picture after the end must not be taken
+            steps.push(Ok(picture(-1)));
+            let mut script = Script::new(steps);
+            let mut out = vec![picture(-7)]; // what the caller already holds stays first
+            drain(&mut script, &mut out).unwrap();
+            let mut expected = vec![-7];
+            expected.extend(0..pictures as i64);
+            assert_eq!(timestamps(&out), expected, "{pictures} pictures");
+            assert_eq!(script.calls, pictures + 1, "{pictures} pictures");
+        }
+    }
+
+    /// Any other error is the drain's result, with its cause: the pictures before it stay in
+    /// the output, nothing after it is asked for. Every error kind, at the start, in the middle
+    /// and after many pictures.
+    #[test]
+    fn any_other_error_ends_the_drain_with_its_cause() {
+        let errors = || {
+            [
+                DecodeError::Decode("Invalid argument".to_string()),
+                DecodeError::Init("gone".to_string()),
+                DecodeError::UnsupportedFormat,
+            ]
+        };
+        for before in [0usize, 1, 3, 120] {
+            for error in errors() {
+                let expected_message = error.to_string();
+                let mut steps: Vec<_> = (0..before as i64).map(|t| Ok(picture(t))).collect();
+                steps.push(Err(error));
+                steps.push(Ok(picture(-1)));
+                steps.push(Err(DecodeError::NoFrame));
+                let mut script = Script::new(steps);
+                let mut out = Vec::new();
+                let result = drain(&mut script, &mut out);
+                let case = format!("{expected_message} after {before}");
+                assert_eq!(
+                    result.map_err(|e| e.to_string()),
+                    Err(expected_message.clone()),
+                    "{case}"
+                );
+                assert_eq!(
+                    timestamps(&out),
+                    (0..before as i64).collect::<Vec<_>>(),
+                    "{case}"
+                );
+                assert_eq!(script.calls, before + 1, "{case}");
+            }
+        }
+    }
+
+    proptest::proptest! {
+        /// Model: a script of `n` pictures and then one stop (`NoFrame` or an error) drains to
+        /// exactly those `n` pictures, in order, with `Ok` for `NoFrame` and the error
+        /// otherwise, in `n + 1` calls.
+        #[test]
+        fn the_drain_follows_its_model(n in 0usize..300, stop in 0u8..4) {
+            let stop_with = |k: u8| match k {
+                0 => DecodeError::NoFrame,
+                1 => DecodeError::Decode("bad tile".to_string()),
+                2 => DecodeError::UnsupportedFormat,
+                _ => DecodeError::Init("x".to_string()),
+            };
+            let mut steps: Vec<_> = (0..n as i64).map(|t| Ok(picture(t))).collect();
+            steps.push(Err(stop_with(stop)));
+            let mut script = Script::new(steps);
+            let mut out = Vec::new();
+            let result = drain(&mut script, &mut out);
+            proptest::prop_assert_eq!(timestamps(&out), (0..n as i64).collect::<Vec<_>>());
+            proptest::prop_assert_eq!(script.calls, n + 1);
+            match stop {
+                0 => proptest::prop_assert!(result.is_ok()),
+                k => proptest::prop_assert_eq!(
+                    result.map_err(|e| e.to_string()),
+                    Err(stop_with(k).to_string())
+                ),
+            }
+        }
+    }
+
+    /// The real decoder: a clean clip drains to `Ok` with every picture not read yet, and a
+    /// second drain finds nothing more and is `Ok` too (EAGAIN only, nothing invented).
+    #[test]
+    fn dav1d_drains_a_clean_clip_to_ok_and_then_to_nothing() {
+        let packets = clip_packets("av1_aomenc_testsrc2.ivf");
+        for read_while_sending in [true, false] {
+            let mut decoder = Av1Decoder::new().unwrap();
+            let mut frames = Vec::new();
+            let mut sent = 0;
+            for (i, packet) in packets.iter().enumerate() {
+                // without reading, dav1d holds the next packet back: stop sending there
+                if decoder.send_data(packet, i as i64).is_err() {
+                    break;
+                }
+                sent += 1;
+                if read_while_sending {
+                    while let Ok(frame) = decoder.get_frame() {
+                        frames.push(frame);
+                    }
+                }
+            }
+            decoder.drain_decoder_frames(&mut frames).unwrap();
+            if read_while_sending {
+                assert_eq!(frames.len(), 12);
+            } else {
+                assert!(
+                    !frames.is_empty() && frames.len() <= sent,
+                    "{}",
+                    frames.len()
+                );
+            }
+            let held = frames.len();
+            decoder.drain_decoder_frames(&mut frames).unwrap();
+            assert_eq!(
+                frames.len(),
+                held,
+                "read_while_sending {read_while_sending}"
+            );
+        }
     }
 }
