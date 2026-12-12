@@ -296,8 +296,6 @@ fn chroma_format_of(layout: dav1d::PixelLayout) -> ChromaFormat {
     }
 }
 
-/// Extract `base_q_idx` from raw AV1 OBU data.
-///
 /// This crate's frame type for an AV1 one; `None` for the types AV1 does not have.
 fn from_av1_frame_type(frame_type: bitvue_engine::FrameType) -> Option<FrameType> {
     match frame_type {
