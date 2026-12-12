@@ -130,3 +130,41 @@ describe("native controls follow the theme (#960)", () => {
     );
   });
 });
+
+describe("compare player frame badge is readable in both themes (#977)", () => {
+  const css = stripCssComments(
+    sources.find(
+      (f) => f.path === "components/CompareWorkspace/StreamPlayer.css",
+    )!.text,
+  );
+  const body = (selector: string) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const m = new RegExp(`(^|\\})\\s*${escaped}\\s*\\{([^}]*)\\}`).exec(css);
+    expect(m, selector).not.toBeNull();
+    return m![2];
+  };
+
+  it("the badge is a tooltip-coloured chip, not the theme's translucent overlay with page text", () => {
+    const badge = body(".frame-overlay");
+    expect(badge).toMatch(/background:\s*var\(--bg-tooltip\);/);
+    expect(badge).toMatch(/color:\s*var\(--text-tooltip\);/);
+    expect(badge).not.toMatch(/--bg-overlay/);
+  });
+
+  it("the size text uses the tooltip text colour, not the page's secondary text", () => {
+    const size = body(".frame-overlay .frame-size");
+    expect(size).toMatch(/color:\s*var\(--text-tooltip\);/);
+    expect(size).not.toMatch(/--text-secondary/);
+  });
+
+  it("--bg-tooltip stays dark in the light theme (what the badge relies on)", () => {
+    const colors = sources.find((f) => f.path === "theme/colors.css")!.text;
+    const light = /\[data-theme="light"\][^{]*\{([\s\S]*?)\n\}/.exec(
+      stripCssComments(colors),
+    );
+    expect(light).not.toBeNull();
+    const m = /--bg-tooltip:\s*rgb\((\d+) (\d+) (\d+)/.exec(light![1]);
+    expect(m).not.toBeNull();
+    expect(Math.max(+m![1], +m![2], +m![3])).toBeLessThan(64);
+  });
+});

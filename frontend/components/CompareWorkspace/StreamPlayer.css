@@ -54,7 +54,9 @@
   border-radius: 50%;
 }
 
-/* Frame overlay */
+/* Frame overlay. Sits on the picture, so it takes the tooltip colors (light text on a dark chip in
+   both themes): `--bg-overlay` with inherited text drew `A: 0 / 12` and the size dark-on-dark in
+   the light theme (#977). */
 .frame-overlay {
   position: absolute;
   bottom: 8px;
@@ -63,7 +65,8 @@
   align-items: center;
   gap: 8px;
   padding: 4px 8px;
-  background: var(--bg-overlay);
+  background: var(--bg-tooltip);
+  color: var(--text-tooltip);
   border-radius: 4px;
   font-size: 12px;
   pointer-events: none;
@@ -89,7 +92,8 @@
 }
 
 .frame-overlay .frame-size {
-  color: var(--text-secondary);
+  color: var(--text-tooltip);
+  opacity: 0.8;
   font-family: monospace;
 }
 
