@@ -34,7 +34,6 @@ const KNOWN_FALLBACK_ONLY = [
   "--vscode-button-secondaryBackground",
   "--vscode-button-secondaryForeground",
   "--vscode-button-secondaryHoverBackground",
-  "--vscode-editor-background",
   "--vscode-focusBorder",
 ];
 

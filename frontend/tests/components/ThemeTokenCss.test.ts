@@ -1,15 +1,21 @@
 /**
- * Panels that must follow the light/dark theme paint with theme tokens, not literal colours (#947):
+ * Panels that must follow the light/dark theme paint with theme tokens, not literal colours (#947,
+ * DeblockingView's stat cards):
  * a literal `rgb(37 37 38 / 95%)` header or `#2d2d2d` card stays dark in the light theme. Literals
  * are allowed only as a `var(--token, fallback)` fallback.
  */
 import { describe, it, expect } from "vitest";
 import { readSources, stripCssComments } from "../../test/cssSources";
 
-const THEMED_FILES = [
-  "components/panels/DockableLayout.css",
-  "components/panels/BitrateGraphPanel.css",
-];
+/** File -> literal colours it may keep (`selector -> prop`): the player picture area is black
+ *  in both themes. */
+const THEMED_FILES: Record<string, string[]> = {
+  "components/panels/DockableLayout.css": [],
+  "components/panels/BitrateGraphPanel.css": [],
+  "components/Player/views/DeblockingView.css": [
+    ".deblocking-canvas-container -> background: #000",
+  ],
+};
 
 const COLOR_PROPS =
   /^(color|background|background-color|border|border-(top|right|bottom|left)|border-color|box-shadow|fill|stroke)$/;
@@ -60,9 +66,12 @@ describe("literalColours (the lint itself)", () => {
 });
 
 describe("themed panel CSS uses tokens (#947)", () => {
-  it.each(THEMED_FILES)("%s has no literal colour", (path) => {
-    const file = sources.find((f) => f.path === path);
-    expect(file, path).toBeDefined();
-    expect(literalColours(file!.text)).toEqual([]);
-  });
+  it.each(Object.entries(THEMED_FILES))(
+    "%s has no literal colour",
+    (path, allowed) => {
+      const file = sources.find((f) => f.path === path);
+      expect(file, path).toBeDefined();
+      expect(literalColours(file!.text)).toEqual(allowed);
+    },
+  );
 });
