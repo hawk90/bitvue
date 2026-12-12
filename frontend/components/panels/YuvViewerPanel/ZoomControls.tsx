@@ -24,8 +24,11 @@ export const ZoomControls = memo(function ZoomControls({
   onResetZoom,
   onZoomToFit,
 }: ZoomControlsProps) {
+  // `--end` (margin-left: auto) keeps zoom at the right end of its row, also when the toolbar
+  // wraps (#708). It replaces a single flex:1 spacer: earlier, three spacers split the leftover
+  // width between every group and left huge gaps when a middle group rendered empty.
   return (
-    <div className="yuv-toolbar-group">
+    <div className="yuv-toolbar-group yuv-toolbar-group--end">
       {onZoomToFit && (
         <button
           onClick={onZoomToFit}

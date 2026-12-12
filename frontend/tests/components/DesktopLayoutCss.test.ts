@@ -53,3 +53,22 @@ describe("F5 Loop Filter view sits like the other modes (#711)", () => {
     expect(css(VIEW)).not.toContain(".deblocking-header");
   });
 });
+
+describe("player toolbar never pushes controls off-screen (#708)", () => {
+  const PANEL = "components/panels/YuvViewerPanel/YuvViewerPanel.css";
+
+  it("wraps onto a second row instead of overflowing", () => {
+    const bar = rule(PANEL, ".yuv-toolbar");
+    expect(bar["flex-wrap"]).toBe("wrap");
+    expect(bar.overflow ?? "visible").toBe("visible");
+  });
+
+  it("the zoom group is pushed right by its own margin, not by a flex:1 spacer", () => {
+    expect(rule(PANEL, ".yuv-toolbar-group--end")["margin-left"]).toBe("auto");
+    const tsx = readFileSync(
+      join(FRONTEND_ROOT, "components/panels/YuvViewerPanel/index.tsx"),
+      "utf8",
+    );
+    expect(tsx).not.toContain("yuv-toolbar-spacer");
+  });
+});
