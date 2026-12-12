@@ -383,7 +383,7 @@ pub fn get_thumbnails_command(
     request: &bitvue_protocol::Request,
     cancel_flag: &std::sync::atomic::AtomicBool,
 ) -> bitvue_protocol::Response {
-    use bitvue_protocol::{Response, WireError, WireErrorCode};
+    use bitvue_protocol::{Response, WireErrorCode};
 
     let params: GetThumbnailsParams = match crate::command_support::parse_params(request) {
         Ok(p) => p,
@@ -431,25 +431,15 @@ pub fn get_thumbnails_command(
                 .collect();
             Response::success(request.id, serde_json::json!(json_results))
         }
-        Err(GetThumbnailsError::Cancelled) => Response::failure(
-            request.id,
-            WireError {
-                code: WireErrorCode::Cancelled,
-                message: "cancelled".to_string(),
-                offset: None,
-            },
-        ),
+        Err(GetThumbnailsError::Cancelled) => {
+            crate::command_support::wire_failure(request.id, WireErrorCode::Cancelled, "cancelled")
+        }
         Err(GetThumbnailsError::InvalidArgument(message)) => {
             crate::command_support::wire_failure(request.id, WireErrorCode::InvalidData, message)
         }
-        Err(GetThumbnailsError::Other(message)) => Response::failure(
-            request.id,
-            WireError {
-                code: WireErrorCode::FrameNotFound,
-                message,
-                offset: None,
-            },
-        ),
+        Err(GetThumbnailsError::Other(message)) => {
+            crate::command_support::wire_failure(request.id, WireErrorCode::FrameNotFound, message)
+        }
     }
 }
 

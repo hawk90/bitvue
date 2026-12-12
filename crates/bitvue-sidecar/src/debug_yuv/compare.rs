@@ -43,14 +43,8 @@ fn decode_stream_a_frame(
     session: &Session,
     frame_index: usize,
 ) -> Result<DecodedYuvFrame, String> {
-    let stream_state = core.get_stream(StreamId::A);
-    let state = stream_state.read();
-    let byte_cache = state
-        .byte_cache
-        .as_ref()
-        .ok_or_else(|| "stream A not open".to_string())?
-        .clone();
-    drop(state);
+    let byte_cache = crate::command_support::open_byte_cache(core, StreamId::A)
+        .ok_or_else(|| "stream A not open".to_string())?;
     let identity = std::sync::Arc::as_ptr(&byte_cache) as usize;
     let data = crate::command_support::read_all(&byte_cache);
     let mut cursor = session.stream_a.0.lock().unwrap();
@@ -338,19 +332,9 @@ fn for_each_decoded_frame(
     cancel_flag: &AtomicBool,
     mut visit: impl FnMut(usize, &bitvue_decode::DecodedFrame) -> bool,
 ) -> Result<(), FindFirstDiffError> {
-    let stream_state = core.get_stream(StreamId::A);
-    let state = stream_state.read();
-    let byte_cache = state
-        .byte_cache
-        .as_ref()
-        .ok_or_else(|| FindFirstDiffError::Other("stream A not open".to_string()))?
-        .clone();
-    drop(state);
-    // The whole mapped file: a range of exactly its length cannot be out of bounds, and the
-    // mapping's length never changes after it is made.
-    let data = byte_cache
-        .read_range(0, byte_cache.len() as usize)
-        .expect("reading a whole mapped file cannot fail");
+    let byte_cache = crate::command_support::open_byte_cache(core, StreamId::A)
+        .ok_or_else(|| FindFirstDiffError::Other("stream A not open".to_string()))?;
+    let data = crate::command_support::read_all(&byte_cache);
 
     let mut feed = FrameFeed::open(data).map_err(FindFirstDiffError::Other)?;
     while let Some((index, decoded)) = feed.next_frame(Some(cancel_flag))? {

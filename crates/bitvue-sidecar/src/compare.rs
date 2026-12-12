@@ -85,15 +85,8 @@ impl FrameSource<'_> {
         frame_index: usize,
         cancel_flag: &AtomicBool,
     ) -> Result<Vec<u8>, DiffFrameError> {
-        let byte_cache = {
-            let stream_state = core.get_stream(stream);
-            let state = stream_state.read();
-            state
-                .byte_cache
-                .as_ref()
-                .map(Arc::clone)
-                .ok_or_else(|| DiffFrameError::Other("stream not open".to_string()))?
-        };
+        let byte_cache = crate::command_support::open_byte_cache(core, stream)
+            .ok_or_else(|| DiffFrameError::Other("stream not open".to_string()))?;
         let identity = Arc::as_ptr(&byte_cache) as usize;
         let data = crate::command_support::read_all(&byte_cache);
         let decoded = match self {

@@ -103,8 +103,7 @@ pub(crate) use request_dispatch::{dispatch, DebugYuvSlot};
 
 use bitvue_engine::Core;
 use bitvue_protocol::{
-    read_incoming_frame, write_frame, FrameKind, Incoming, Request, Response, WireError,
-    WireErrorCode,
+    read_incoming_frame, write_frame, FrameKind, Incoming, Request, WireErrorCode,
 };
 use request_dispatch::DecodeSessionsSlot;
 
@@ -112,14 +111,8 @@ use request_dispatch::DecodeSessionsSlot;
 /// frame header's correlation id. Dropping it silently left the caller waiting for a reply that
 /// never came (#570); the body's own `id` is unusable here -- the body is what failed to parse.
 fn reject_frame<W: io::Write>(writer: &Mutex<W>, correlation_id: u32, message: String) {
-    let response = Response::failure(
-        correlation_id,
-        WireError {
-            code: WireErrorCode::InvalidData,
-            message,
-            offset: None,
-        },
-    );
+    let response =
+        crate::command_support::wire_failure(correlation_id, WireErrorCode::InvalidData, message);
     let body = serde_json::to_vec(&response).expect("Response always serializes");
     let mut guard = writer.lock().unwrap();
     if let Err(err) = write_frame(&mut *guard, FrameKind::Control, correlation_id, &body) {
@@ -233,7 +226,8 @@ mod tests {
     use super::*;
     use crate::test_support::encode_frames;
     use bitvue_protocol::{
-        read_frame, FrameHeader, HelloParams, HelloResult, FRAME_HEADER_LEN, PROTOCOL_VERSION,
+        read_frame, FrameHeader, HelloParams, HelloResult, Response, FRAME_HEADER_LEN,
+        PROTOCOL_VERSION,
     };
     use std::io::Cursor;
     use std::sync::atomic::AtomicBool;

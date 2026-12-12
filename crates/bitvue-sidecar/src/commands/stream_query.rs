@@ -6,7 +6,7 @@
 
 use crate::command_support::parse_stream_id;
 use bitvue_engine::Core;
-use bitvue_protocol::{Request, Response, WireError, WireErrorCode};
+use bitvue_protocol::{Request, Response, WireErrorCode};
 
 fn container_model_to_json(container: &bitvue_engine::ContainerModel) -> serde_json::Value {
     serde_json::json!({
@@ -154,14 +154,9 @@ pub fn get_frame_syntax(core: &Core, request: &Request) -> Response {
             let tree = syntax_node_to_json(&model, &model.root_id);
             Response::success(request.id, tree)
         }
-        Err(message) => Response::failure(
-            request.id,
-            WireError {
-                code: WireErrorCode::FrameNotFound,
-                message,
-                offset: None,
-            },
-        ),
+        Err(message) => {
+            crate::command_support::wire_failure(request.id, WireErrorCode::FrameNotFound, message)
+        }
     }
 }
 
@@ -190,14 +185,9 @@ pub fn get_timeline(core: &Core, request: &Request) -> Response {
             request.id,
             serde_json::to_value(&timeline).expect("TimelineBase always serializes"),
         ),
-        Err(message) => Response::failure(
-            request.id,
-            WireError {
-                code: WireErrorCode::FrameNotFound,
-                message,
-                offset: None,
-            },
-        ),
+        Err(message) => {
+            crate::command_support::wire_failure(request.id, WireErrorCode::FrameNotFound, message)
+        }
     }
 }
 

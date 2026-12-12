@@ -39,7 +39,7 @@ use bitvue_engine::{
     export_evidence_bundle, Core, EntityRef, EvidenceBundleExportRequest, SelectionSnapshot,
     StreamId,
 };
-use bitvue_protocol::{Request, Response, WireError, WireErrorCode};
+use bitvue_protocol::{Request, Response, WireErrorCode};
 
 fn default_workspace() -> String {
     "player".to_string()
@@ -132,13 +132,10 @@ pub fn export_evidence_bundle_command(core: &Core, request: &Request) -> Respons
 
     let result = export_evidence_bundle(&bundle_request, &[], &screenshots);
     if !result.success {
-        return Response::failure(
+        return crate::command_support::wire_failure(
             request.id,
-            WireError {
-                code: WireErrorCode::Internal,
-                message: result.error.unwrap_or_else(|| "export failed".to_string()),
-                offset: None,
-            },
+            WireErrorCode::Internal,
+            result.error.unwrap_or_else(|| "export failed".to_string()),
         );
     }
 

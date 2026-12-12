@@ -129,7 +129,7 @@ pub fn get_hrd_info_command(
     core: &bitvue_engine::Core,
     request: &bitvue_protocol::Request,
 ) -> bitvue_protocol::Response {
-    use bitvue_protocol::{Response, WireError, WireErrorCode};
+    use bitvue_protocol::{Response, WireErrorCode};
 
     let byte_cache = match crate::command_support::stream_byte_cache(
         core,
@@ -144,14 +144,9 @@ pub fn get_hrd_info_command(
 
     match get_hrd_info(data) {
         Ok(value) => Response::success(request.id, value),
-        Err(message) => Response::failure(
-            request.id,
-            WireError {
-                code: WireErrorCode::InvalidData,
-                message,
-                offset: None,
-            },
-        ),
+        Err(message) => {
+            crate::command_support::wire_failure(request.id, WireErrorCode::InvalidData, message)
+        }
     }
 }
 

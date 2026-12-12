@@ -5,7 +5,7 @@
 
 use crate::command_support::{engine_error_response, parse_stream_id, single_control_frame};
 use bitvue_engine::Core;
-use bitvue_protocol::{FrameKind, Request, Response, WireError, WireErrorCode};
+use bitvue_protocol::{FrameKind, Request, Response, WireErrorCode};
 
 #[derive(serde::Deserialize)]
 struct GetHexRangeParams {
@@ -96,26 +96,12 @@ pub fn get_decoded_frame_yuv(
         cancel_flag,
     ) {
         Ok(frame) => frame.into_reply(request.id),
-        Err(crate::decode_session::DecodeSessionError::Cancelled) => {
-            single_control_frame(Response::failure(
-                request.id,
-                WireError {
-                    code: WireErrorCode::Cancelled,
-                    message: "cancelled".to_string(),
-                    offset: None,
-                },
-            ))
-        }
-        Err(crate::decode_session::DecodeSessionError::Other(message)) => {
-            single_control_frame(Response::failure(
-                request.id,
-                WireError {
-                    code: WireErrorCode::FrameNotFound,
-                    message,
-                    offset: None,
-                },
-            ))
-        }
+        Err(crate::decode_session::DecodeSessionError::Cancelled) => single_control_frame(
+            crate::command_support::wire_failure(request.id, WireErrorCode::Cancelled, "cancelled"),
+        ),
+        Err(crate::decode_session::DecodeSessionError::Other(message)) => single_control_frame(
+            crate::command_support::wire_failure(request.id, WireErrorCode::FrameNotFound, message),
+        ),
     }
 }
 
