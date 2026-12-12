@@ -746,6 +746,29 @@ mod tests {
         assert_eq!(frame.superres_denom, 8);
     }
 
+    /// A header without a coded size (a `show_existing_frame` header carries 0 x 0) keeps the
+    /// size the frame already has, whichever side is 0.
+    #[test]
+    fn apply_full_header_keeps_the_size_when_the_header_has_none() {
+        let (seq, payload) = first_frame();
+        let mut header =
+            parse_frame_header_full(&payload, &seq, &mut RefFrameState::new()).unwrap();
+        header.width = 313;
+        header.height = 288;
+        let mut frame = ParsedFrame::scaffold(Arc::from([0u8]));
+        frame.apply_full_header(&header, &seq, &[0; 8]);
+        for (w, h) in [(0, 100), (100, 0), (0, 0)] {
+            header.width = w;
+            header.height = h;
+            frame.apply_full_header(&header, &seq, &[0; 8]);
+            assert_eq!(
+                (frame.dimensions.width, frame.dimensions.height),
+                (313, 288),
+                "{w}x{h}"
+            );
+        }
+    }
+
     #[test]
     fn a_zero_base_index_without_coded_dc_deltas_is_lossless() {
         let (seq, payload) = first_frame();
