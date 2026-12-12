@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@/test/test-utils";
+import { act, fireEvent, render, screen } from "@/test/test-utils";
 import { Filmstrip } from "@/components/Filmstrip";
 
 // Mock SelectionContext since Filmstrip uses useSelection
@@ -137,5 +137,51 @@ describe("Filmstrip performance", () => {
     expect(
       screen.getByRole("region", { name: "Filmstrip controls" }),
     ).toBeInTheDocument();
+  });
+
+  describe("Frame Sizes series panel (#712)", () => {
+    function openFrameSizes() {
+      render(<Filmstrip frames={mockFrames} />);
+      fireEvent.mouseDown(screen.getByRole("button", { name: "View mode" }));
+      fireEvent.click(screen.getByText("Frame Sizes"));
+    }
+
+    it("starts closed: only a Series button in the header, no floating panel", () => {
+      openFrameSizes();
+      const toggle = screen.getByRole("button", {
+        name: "Frame Sizes series",
+      });
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      expect(document.querySelector(".frame-sizes-legend")).toBeNull();
+    });
+
+    it("the Series button opens and closes the panel", async () => {
+      vi.useFakeTimers();
+      try {
+        openFrameSizes();
+        const toggle = screen.getByRole("button", {
+          name: "Frame Sizes series",
+        });
+        fireEvent.click(toggle);
+        expect(toggle).toHaveAttribute("aria-expanded", "true");
+        expect(document.querySelector(".frame-sizes-legend")).not.toBeNull();
+        expect(screen.getByText("Bitrate Bar")).toBeInTheDocument();
+        await act(async () => {
+          vi.runAllTimers(); // the panel anchors itself after mount
+        });
+        fireEvent.click(toggle);
+        expect(toggle).toHaveAttribute("aria-expanded", "false");
+        expect(document.querySelector(".frame-sizes-legend")).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("no Series button in the other views", () => {
+      render(<Filmstrip frames={mockFrames} />);
+      expect(
+        screen.queryByRole("button", { name: "Frame Sizes series" }),
+      ).toBeNull();
+    });
   });
 });

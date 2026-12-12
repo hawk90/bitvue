@@ -376,4 +376,55 @@ describe("FrameSizesLegend", () => {
     const activeItems = container.querySelectorAll(".legend-item.active");
     expect(activeItems).toHaveLength(8);
   });
+
+  it("starts right below its anchor, right-aligned to it (#712)", async () => {
+    vi.useFakeTimers();
+    try {
+      const anchor = document.createElement("button");
+      anchor.getBoundingClientRect = () =>
+        ({ left: 1020, right: 1092, top: 86, bottom: 110 }) as DOMRect;
+      await renderAct(
+        <FrameSizesLegend
+          sizeMetrics={mockSizeMetrics}
+          onToggleMetric={vi.fn()}
+          anchorRef={{ current: anchor }}
+        />,
+      );
+      await act(async () => {
+        vi.runAllTimers();
+      });
+      const panel = document.querySelector<HTMLElement>(
+        ".frame-sizes-legend.floating",
+      )!;
+      expect(panel.style.left).toBe(`${1092 - 160}px`);
+      expect(panel.style.top).toBe("114px");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("an anchor near the left edge keeps the panel 8px inside the window", async () => {
+    vi.useFakeTimers();
+    try {
+      const anchor = document.createElement("button");
+      anchor.getBoundingClientRect = () =>
+        ({ left: 0, right: 40, top: 0, bottom: 20 }) as DOMRect;
+      await renderAct(
+        <FrameSizesLegend
+          sizeMetrics={mockSizeMetrics}
+          onToggleMetric={vi.fn()}
+          anchorRef={{ current: anchor }}
+        />,
+      );
+      await act(async () => {
+        vi.runAllTimers();
+      });
+      expect(
+        document.querySelector<HTMLElement>(".frame-sizes-legend.floating")!
+          .style.left,
+      ).toBe("8px");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

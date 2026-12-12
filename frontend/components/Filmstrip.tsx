@@ -85,7 +85,10 @@ function Filmstrip({
     showBlockMaxQP: false,
   });
 
-  const filmstripContentRef = useRef<HTMLDivElement>(null);
+  // The Frame Sizes series panel starts closed and opens from a header button: open by default
+  // it covered the player toolbar's overlay and zoom buttons (#712).
+  const [seriesOpen, setSeriesOpen] = useState(false);
+  const seriesButtonRef = useRef<HTMLButtonElement>(null);
 
   const currentFrameIndex = selection?.frame?.frameIndex ?? 0;
 
@@ -226,6 +229,23 @@ function Filmstrip({
         </div>
 
         <div className="filmstrip-info" role="status" aria-live="polite">
+          {displayView === "sizes" && frames.length > 0 && (
+            <button
+              ref={seriesButtonRef}
+              type="button"
+              className="filmstrip-dropdown-trigger"
+              aria-expanded={seriesOpen}
+              aria-label="Frame Sizes series"
+              title="Choose the series drawn in Frame Sizes"
+              onClick={() => setSeriesOpen((open) => !open)}
+            >
+              <span>Series</span>
+              <span
+                className="codicon codicon-chevron-down"
+                aria-hidden="true"
+              />
+            </button>
+          )}
           {frames.length > 0 && (
             <span className="filmstrip-current">Frame {currentFrameIndex}</span>
           )}
@@ -240,12 +260,7 @@ function Filmstrip({
       {/* Filmstrip Content */}
       <div
         className={`filmstrip-content ${showingReferences ? "showing-reference-lines" : ""}`}
-        ref={(el) => {
-          setScrollRef(el);
-          (
-            filmstripContentRef as React.MutableRefObject<HTMLDivElement | null>
-          ).current = el;
-        }}
+        ref={setScrollRef}
         role="region"
         aria-label="Filmstrip content"
         aria-live="polite"
@@ -303,14 +318,15 @@ function Filmstrip({
               getFrameTypeColorClass={getFrameTypeColorClass}
               sizeMetrics={sizeMetrics}
             />
-            {createPortal(
-              <FrameSizesLegend
-                sizeMetrics={sizeMetrics}
-                onToggleMetric={toggleMetric}
-                anchorRef={filmstripContentRef}
-              />,
-              document.body,
-            )}
+            {seriesOpen &&
+              createPortal(
+                <FrameSizesLegend
+                  sizeMetrics={sizeMetrics}
+                  onToggleMetric={toggleMetric}
+                  anchorRef={seriesButtonRef}
+                />,
+                document.body,
+              )}
           </>
         ) : displayView === "bpyramid" ? (
           <BPyramidView
