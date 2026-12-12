@@ -284,9 +284,12 @@ fn every_available_strategy_agrees_with_scalar() {
                         .map(|(a, b)| (i32::from(*a) - i32::from(*b)).abs())
                         .max()
                         .unwrap();
-                    assert!(
-                        worst <= 2,
-                        "{} vs scalar, {name} {w}x{h} {depth}-bit: largest difference {worst} (2 allowed: the SIMD paths round each term on its own)",
+                    // exact: every SIMD path rounds as the scalar code does (#841; NEON used to
+                    // round G's two chroma terms on their own, off by up to 2)
+                    assert_eq!(
+                        worst,
+                        0,
+                        "{} vs scalar, {name} {w}x{h} {depth}-bit",
                         s.name()
                     );
                 }

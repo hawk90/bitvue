@@ -289,15 +289,14 @@ unsafe fn yuv420_to_rgb_neon_impl(
                 let v_narrow_low = vmovn_s32(v_scaled_low);
                 let r_low = vadd_s16(y_low, v_narrow_low);
 
-                let u_mult_g_low = vmull_s16(u_low, u_g_coeff_low);
-                let u_scaled_g_low = vshrq_n_s32(u_mult_g_low, 7);
-                let u_narrow_g_low = vmovn_s32(u_scaled_g_low);
-
-                let v_mult_g_low = vmull_s16(v_low, v_g_coeff_low);
-                let v_scaled_g_low = vshrq_n_s32(v_mult_g_low, 7);
-                let v_narrow_g_low = vmovn_s32(v_scaled_g_low);
-
-                let g_low = vsub_s16(y_low, vadd_s16(u_narrow_g_low, v_narrow_g_low));
+                // G = (128Y - 44U - 91V) >> 7: the sum rounded once, as the scalar code does.
+                // Rounding 44U and 91V each on its own was off by up to 2 (#841). R and B need no
+                // such care: 128Y is a multiple of 128, so Y + (cV >> 7) == (128Y + cV) >> 7.
+                let g_wide_low = vsubq_s32(
+                    vsubq_s32(vshll_n_s16::<7>(y_low), vmull_s16(u_low, u_g_coeff_low)),
+                    vmull_s16(v_low, v_g_coeff_low),
+                );
+                let g_low = vmovn_s32(vshrq_n_s32::<7>(g_wide_low));
 
                 let u_mult_b_low = vmull_s16(u_low, u_b_coeff_low);
                 let u_scaled_b_low = vshrq_n_s32(u_mult_b_low, 7);
@@ -311,15 +310,14 @@ unsafe fn yuv420_to_rgb_neon_impl(
                 let v_narrow_high = vmovn_s32(v_scaled_high);
                 let r_high = vadd_s16(y_high, v_narrow_high);
 
-                let u_mult_g_high = vmull_s16(u_high, u_g_coeff_high);
-                let u_scaled_g_high = vshrq_n_s32(u_mult_g_high, 7);
-                let u_narrow_g_high = vmovn_s32(u_scaled_g_high);
-
-                let v_mult_g_high = vmull_s16(v_high, v_g_coeff_high);
-                let v_scaled_g_high = vshrq_n_s32(v_mult_g_high, 7);
-                let v_narrow_g_high = vmovn_s32(v_scaled_g_high);
-
-                let g_high = vsub_s16(y_high, vadd_s16(u_narrow_g_high, v_narrow_g_high));
+                // G = (128Y - 44U - 91V) >> 7: the sum rounded once, as the scalar code does.
+                // Rounding 44U and 91V each on its own was off by up to 2 (#841). R and B need no
+                // such care: 128Y is a multiple of 128, so Y + (cV >> 7) == (128Y + cV) >> 7.
+                let g_wide_high = vsubq_s32(
+                    vsubq_s32(vshll_n_s16::<7>(y_high), vmull_s16(u_high, u_g_coeff_high)),
+                    vmull_s16(v_high, v_g_coeff_high),
+                );
+                let g_high = vmovn_s32(vshrq_n_s32::<7>(g_wide_high));
 
                 let u_mult_b_high = vmull_s16(u_high, u_b_coeff_high);
                 let u_scaled_b_high = vshrq_n_s32(u_mult_b_high, 7);
@@ -441,15 +439,14 @@ unsafe fn yuv422_to_rgb_neon_impl(
                 let v_narrow_low = vmovn_s32(v_scaled_low);
                 let r_low = vadd_s16(y_low, v_narrow_low);
 
-                let u_mult_g_low = vmull_s16(u_low, u_g_coeff_low);
-                let u_scaled_g_low = vshrq_n_s32(u_mult_g_low, 7);
-                let u_narrow_g_low = vmovn_s32(u_scaled_g_low);
-
-                let v_mult_g_low = vmull_s16(v_low, v_g_coeff_low);
-                let v_scaled_g_low = vshrq_n_s32(v_mult_g_low, 7);
-                let v_narrow_g_low = vmovn_s32(v_scaled_g_low);
-
-                let g_low = vsub_s16(y_low, vadd_s16(u_narrow_g_low, v_narrow_g_low));
+                // G = (128Y - 44U - 91V) >> 7: the sum rounded once, as the scalar code does.
+                // Rounding 44U and 91V each on its own was off by up to 2 (#841). R and B need no
+                // such care: 128Y is a multiple of 128, so Y + (cV >> 7) == (128Y + cV) >> 7.
+                let g_wide_low = vsubq_s32(
+                    vsubq_s32(vshll_n_s16::<7>(y_low), vmull_s16(u_low, u_g_coeff_low)),
+                    vmull_s16(v_low, v_g_coeff_low),
+                );
+                let g_low = vmovn_s32(vshrq_n_s32::<7>(g_wide_low));
 
                 let u_mult_b_low = vmull_s16(u_low, u_b_coeff_low);
                 let u_scaled_b_low = vshrq_n_s32(u_mult_b_low, 7);
@@ -463,15 +460,14 @@ unsafe fn yuv422_to_rgb_neon_impl(
                 let v_narrow_high = vmovn_s32(v_scaled_high);
                 let r_high = vadd_s16(y_high, v_narrow_high);
 
-                let u_mult_g_high = vmull_s16(u_high, u_g_coeff_high);
-                let u_scaled_g_high = vshrq_n_s32(u_mult_g_high, 7);
-                let u_narrow_g_high = vmovn_s32(u_scaled_g_high);
-
-                let v_mult_g_high = vmull_s16(v_high, v_g_coeff_high);
-                let v_scaled_g_high = vshrq_n_s32(v_mult_g_high, 7);
-                let v_narrow_g_high = vmovn_s32(v_scaled_g_high);
-
-                let g_high = vsub_s16(y_high, vadd_s16(u_narrow_g_high, v_narrow_g_high));
+                // G = (128Y - 44U - 91V) >> 7: the sum rounded once, as the scalar code does.
+                // Rounding 44U and 91V each on its own was off by up to 2 (#841). R and B need no
+                // such care: 128Y is a multiple of 128, so Y + (cV >> 7) == (128Y + cV) >> 7.
+                let g_wide_high = vsubq_s32(
+                    vsubq_s32(vshll_n_s16::<7>(y_high), vmull_s16(u_high, u_g_coeff_high)),
+                    vmull_s16(v_high, v_g_coeff_high),
+                );
+                let g_high = vmovn_s32(vshrq_n_s32::<7>(g_wide_high));
 
                 let u_mult_b_high = vmull_s16(u_high, u_b_coeff_high);
                 let u_scaled_b_high = vshrq_n_s32(u_mult_b_high, 7);
@@ -579,15 +575,14 @@ unsafe fn yuv444_to_rgb_neon_impl(
                 let v_narrow_low = vmovn_s32(v_scaled_low);
                 let r_low = vadd_s16(y_low, v_narrow_low);
 
-                let u_mult_g_low = vmull_s16(u_low, u_g_coeff_low);
-                let u_scaled_g_low = vshrq_n_s32(u_mult_g_low, 7);
-                let u_narrow_g_low = vmovn_s32(u_scaled_g_low);
-
-                let v_mult_g_low = vmull_s16(v_low, v_g_coeff_low);
-                let v_scaled_g_low = vshrq_n_s32(v_mult_g_low, 7);
-                let v_narrow_g_low = vmovn_s32(v_scaled_g_low);
-
-                let g_low = vsub_s16(y_low, vadd_s16(u_narrow_g_low, v_narrow_g_low));
+                // G = (128Y - 44U - 91V) >> 7: the sum rounded once, as the scalar code does.
+                // Rounding 44U and 91V each on its own was off by up to 2 (#841). R and B need no
+                // such care: 128Y is a multiple of 128, so Y + (cV >> 7) == (128Y + cV) >> 7.
+                let g_wide_low = vsubq_s32(
+                    vsubq_s32(vshll_n_s16::<7>(y_low), vmull_s16(u_low, u_g_coeff_low)),
+                    vmull_s16(v_low, v_g_coeff_low),
+                );
+                let g_low = vmovn_s32(vshrq_n_s32::<7>(g_wide_low));
 
                 let u_mult_b_low = vmull_s16(u_low, u_b_coeff_low);
                 let u_scaled_b_low = vshrq_n_s32(u_mult_b_low, 7);
@@ -601,15 +596,14 @@ unsafe fn yuv444_to_rgb_neon_impl(
                 let v_narrow_high = vmovn_s32(v_scaled_high);
                 let r_high = vadd_s16(y_high, v_narrow_high);
 
-                let u_mult_g_high = vmull_s16(u_high, u_g_coeff_high);
-                let u_scaled_g_high = vshrq_n_s32(u_mult_g_high, 7);
-                let u_narrow_g_high = vmovn_s32(u_scaled_g_high);
-
-                let v_mult_g_high = vmull_s16(v_high, v_g_coeff_high);
-                let v_scaled_g_high = vshrq_n_s32(v_mult_g_high, 7);
-                let v_narrow_g_high = vmovn_s32(v_scaled_g_high);
-
-                let g_high = vsub_s16(y_high, vadd_s16(u_narrow_g_high, v_narrow_g_high));
+                // G = (128Y - 44U - 91V) >> 7: the sum rounded once, as the scalar code does.
+                // Rounding 44U and 91V each on its own was off by up to 2 (#841). R and B need no
+                // such care: 128Y is a multiple of 128, so Y + (cV >> 7) == (128Y + cV) >> 7.
+                let g_wide_high = vsubq_s32(
+                    vsubq_s32(vshll_n_s16::<7>(y_high), vmull_s16(u_high, u_g_coeff_high)),
+                    vmull_s16(v_high, v_g_coeff_high),
+                );
+                let g_high = vmovn_s32(vshrq_n_s32::<7>(g_wide_high));
 
                 let u_mult_b_high = vmull_s16(u_high, u_b_coeff_high);
                 let u_scaled_b_high = vshrq_n_s32(u_mult_b_high, 7);
@@ -1116,8 +1110,9 @@ fn read_sample_16bit_shifted(plane: &[u8], idx: usize, shift: i32) -> i32 {
     let byte_idx = idx * 2;
     if byte_idx + 1 < plane.len() {
         let sample16 = u16::from_le_bytes([plane[byte_idx], plane[byte_idx + 1]]);
-        // Normalize to 8-bit by right-shifting
-        (sample16 >> shift) as i32
+        // Normalize to 8 bits by right-shifting, then cut to 8 bits like the scalar code's
+        // `read_sample`, so a sample above the bit depth converts the same way (#841)
+        i32::from((sample16 >> shift) as u8)
     } else {
         0
     }
@@ -1181,5 +1176,164 @@ mod tests {
         // B = (300 * 128 + 227 * 200) >> 7 = 49800 >> 7 = 389 -> 255 (clamped)
         let (r, g, b) = yuv_to_rgb_pixel(300, 200, 200);
         assert_eq!((r, g, b), (255, 89, 255));
+    }
+
+    // ---- NEON equals scalar, bit for bit (#841) ------------------------------------------------
+
+    use crate::strategy::ScalarStrategy;
+
+    /// Converts `layout` (0 = 4:2:0, 1 = 4:2:2, 2 = 4:4:4) with `s`.
+    fn run(
+        s: &dyn YuvConversionStrategy,
+        layout: u8,
+        planes: (&[u8], &[u8], &[u8]),
+        width: usize,
+        height: usize,
+        depth: u8,
+    ) -> Vec<u8> {
+        let (y, u, v) = planes;
+        let mut rgb = vec![0u8; width * height * 3];
+        match layout {
+            0 => s.convert_yuv420_to_rgb(y, u, v, width, height, &mut rgb, depth),
+            1 => s.convert_yuv422_to_rgb(y, u, v, width, height, &mut rgb, depth),
+            _ => s.convert_yuv444_to_rgb(y, u, v, width, height, &mut rgb, depth),
+        }
+        .unwrap();
+        rgb
+    }
+
+    fn chroma_len(layout: u8, width: usize, height: usize) -> usize {
+        match layout {
+            0 => width.div_ceil(2) * height.div_ceil(2),
+            1 => width.div_ceil(2) * height,
+            _ => width * height,
+        }
+    }
+
+    /// `n` samples of `depth` bits as plane bytes (little-endian 16-bit above 8 bits).
+    fn plane(samples: impl Iterator<Item = u16>, depth: u8) -> Vec<u8> {
+        samples
+            .flat_map(|s| {
+                if depth > 8 {
+                    s.to_le_bytes().to_vec()
+                } else {
+                    vec![s as u8]
+                }
+            })
+            .collect()
+    }
+
+    /// The first pixel where NEON and scalar differ, as (pixel, neon rgb, scalar rgb).
+    fn first_difference<'a>(
+        neon: &'a [u8],
+        scalar: &'a [u8],
+    ) -> Option<(usize, &'a [u8], &'a [u8])> {
+        neon.chunks(3)
+            .zip(scalar.chunks(3))
+            .enumerate()
+            .find(|(_, (a, b))| a != b)
+            .map(|(i, (a, b))| (i, a, b))
+    }
+
+    /// Every pair of chroma values (U, V) at 8 bits, each against luma 0, 128 and 255 (the
+    /// clamp at both ends), in all three layouts on a 16x2 picture (vector steps only; the
+    /// scalar tails are in the proptest below): this is where per-term rounding of G
+    /// (`(44U >> 7) + (91V >> 7)`) parted from the scalar code's one rounding of the sum, by up
+    /// to 2.
+    #[test]
+    fn every_8_bit_chroma_pair_converts_exactly_like_scalar() {
+        let (neon, scalar) = (NeonStrategy::new(), ScalarStrategy::new());
+        let (width, height) = (16usize, 2usize);
+        for layout in 0..3u8 {
+            let chroma = chroma_len(layout, width, height);
+            for luma in [0u16, 128, 255] {
+                let y = vec![luma as u8; width * height];
+                let mut pairs = (0..=255u16).flat_map(|u| (0..=255u16).map(move |v| (u, v)));
+                loop {
+                    let chunk: Vec<_> = pairs.by_ref().take(chroma).collect();
+                    if chunk.is_empty() {
+                        break;
+                    }
+                    let u = plane(chunk.iter().map(|p| p.0).cycle().take(chroma), 8);
+                    let v = plane(chunk.iter().map(|p| p.1).cycle().take(chroma), 8);
+                    let args = (&y[..], &u[..], &v[..]);
+                    let want = run(&scalar, layout, args, width, height, 8);
+                    let got = run(&neon, layout, args, width, height, 8);
+                    assert_eq!(
+                        first_difference(&got, &want),
+                        None,
+                        "layout {layout} {width}x{height} luma {luma}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Boundary samples at 10 and 12 bits (0, 1, 255, 256, 511, 512, 1023, 1024, 4095 and the
+    /// out-of-range 0xFFFF, which the scalar code cuts to its low 8 bits after the shift):
+    /// every combination of luma, U and V converts as the scalar code does.
+    #[test]
+    fn boundary_high_bit_depth_samples_convert_exactly_like_scalar() {
+        let (neon, scalar) = (NeonStrategy::new(), ScalarStrategy::new());
+        let edges = [0u16, 1, 255, 256, 511, 512, 1023, 1024, 4095, 0xFFFF];
+        let mut triples = Vec::new();
+        for &y in &edges {
+            for &u in &edges {
+                for &v in &edges {
+                    triples.push((y, u, v));
+                }
+            }
+        }
+        for depth in [10u8, 12] {
+            // 4:4:4, one triple per pixel; 1000 pixels as 40x25 (vector steps) and 1000x1
+            for (width, height) in [(40usize, 25usize), (1000, 1)] {
+                let y = plane(triples.iter().map(|t| t.0), depth);
+                let u = plane(triples.iter().map(|t| t.1), depth);
+                let v = plane(triples.iter().map(|t| t.2), depth);
+                let args = (&y[..], &u[..], &v[..]);
+                let want = run(&scalar, 2, args, width, height, depth);
+                let got = run(&neon, 2, args, width, height, depth);
+                assert_eq!(
+                    first_difference(&got, &want),
+                    None,
+                    "{depth}-bit {width}x{height}"
+                );
+            }
+        }
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(512))]
+
+        /// Differential: for any size (odd ones and ones below the 8-pixel step included), bit
+        /// depth, layout and samples (in range for the depth, or any 16-bit value), NEON's RGB
+        /// equals the scalar code's byte for byte.
+        #[test]
+        fn neon_equals_scalar(
+            width in 1usize..=41,
+            height in 1usize..=6,
+            depth in proptest::sample::select(vec![8u8, 10, 12]),
+            layout in 0u8..3,
+            full_range in proptest::bool::ANY,
+            seed in proptest::num::u64::ANY,
+        ) {
+            let mut state = seed | 1;
+            let mut next = move || {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                let raw = (state >> 24) as u16;
+                if full_range || depth == 8 { raw & if depth == 8 { 0xFF } else { 0xFFFF } }
+                else { raw & ((1u16 << depth) - 1) }
+            };
+            let chroma = chroma_len(layout, width, height);
+            let y = plane((0..width * height).map(|_| next()), depth);
+            let u = plane((0..chroma).map(|_| next()), depth);
+            let v = plane((0..chroma).map(|_| next()), depth);
+            let args = (&y[..], &u[..], &v[..]);
+            let want = run(&ScalarStrategy::new(), layout, args, width, height, depth);
+            let got = run(&NeonStrategy::new(), layout, args, width, height, depth);
+            proptest::prop_assert_eq!(first_difference(&got, &want), None);
+        }
     }
 }

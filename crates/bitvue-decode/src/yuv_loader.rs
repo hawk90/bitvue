@@ -339,14 +339,8 @@ impl YuvLoader {
             (None, None)
         };
 
-        // Detect chroma format once at frame creation
-        let chroma_format = crate::decoder::ChromaFormat::from_frame_data(
-            self.params.width,
-            self.params.height,
-            self.params.bit_depth.bits(),
-            u_plane.as_deref(),
-            v_plane.as_deref(),
-        );
+        // The file's own format, not one guessed from the plane sizes (#842)
+        let chroma_format = self.params.chroma_format();
 
         let frame = DecodedFrame {
             width: self.params.width,

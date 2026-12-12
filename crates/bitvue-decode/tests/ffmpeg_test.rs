@@ -147,3 +147,109 @@ fn garbage_is_not_a_panic_and_a_reset_decoder_works_again() {
 }
 
 bitvue_test_alloc::install!();
+
+fn fnv1a(bytes: impl IntoIterator<Item = u8>) -> u64 {
+    bytes.into_iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+/// A picture FFmpeg hands out in another format than 4:2:0 8-bit goes through the converter
+/// (#844), whose planes have rows padded to a 32-byte multiple: they come out packed, `width`
+/// luma and `ceil(width / 2)` chroma samples a row and `ceil(height / 2)` chroma rows, as the
+/// 4:2:0 path does; they used to keep the padding (34x18: a 1152-byte luma plane of 64-byte
+/// rows, no frame passed `validate_frame`). Self-encoded with x264 (4:2:2, an odd-sized 4:4:4
+/// and a 10-bit 4:2:0). The luma of the 8-bit clips is FFmpeg's own decode, the FNV-1a 64 of the
+/// three Y planes of `ffmpeg -i <clip> -f rawvideo -pix_fmt <source format>`.
+#[test]
+fn converted_pictures_have_packed_planes() {
+    let cases = [
+        (
+            "avc_x264_34x18_422.h264",
+            34usize,
+            18usize,
+            Some(0x3f90_dc38_ba22_61c1u64),
+        ),
+        (
+            "avc_x264_33x17_444.h264",
+            33,
+            17,
+            Some(0xda81_cb27_abca_0c48),
+        ),
+        ("avc_x264_34x18_420_10bit.h264", 34, 18, None),
+    ];
+    for (file, w, h, luma_hash) in cases {
+        let mut decoder = H264Decoder::new().unwrap();
+        let mut frames = decoder.decode_all(&clip(file)).unwrap();
+        decoder.flush();
+        frames.extend(decoder.collect_frames().unwrap());
+        assert_eq!(frames.len(), 3, "{file}");
+        let (cw, ch) = ChromaFormat::Yuv420.plane_dims(w, h);
+        for (i, f) in frames.iter().enumerate() {
+            let case = format!("{file} #{i}");
+            assert_eq!(
+                (f.width, f.height, f.bit_depth),
+                (w as u32, h as u32, 8),
+                "{case}"
+            );
+            assert_eq!(f.chroma_format, ChromaFormat::Yuv420, "{case}");
+            assert_eq!(f.y_plane.len(), w * h, "{case}");
+            assert_eq!(f.u_plane.as_ref().unwrap().len(), cw * ch, "{case}");
+            assert_eq!(f.v_plane.as_ref().unwrap().len(), cw * ch, "{case}");
+            validate_frame(f).unwrap_or_else(|e| panic!("{case}: {e}"));
+            assert_eq!(bitvue_decode::yuv_to_rgb(f).len(), w * h * 3, "{case}");
+        }
+        if let Some(hash) = luma_hash {
+            let luma = frames.iter().flat_map(|f| f.y_plane.iter().copied());
+            assert_eq!(fnv1a(luma), hash, "{file}");
+        }
+    }
+}
+
+/// The clips the converter handles, with x264's display order I B P (decode order I P B).
+const CONVERTED: [&str; 3] = [
+    "avc_x264_34x18_422.h264",
+    "avc_x264_33x17_444.h264",
+    "avc_x264_34x18_420_10bit.h264",
+];
+
+/// A converted picture keeps the source picture's type and time (#873): they used to be read
+/// from the converter's output, which carries neither, so every picture was `Inter` and a caller's
+/// timestamps came back as the last one sent. Types as ffprobe reports them (`key_frame`,
+/// `pict_type`), the same as the native 4:2:0 path gives; times both as numbered by the decoder
+/// (no times sent) and as sent with each access unit, which the B picture comes out of order.
+#[test]
+fn converted_pictures_keep_the_source_type_and_time() {
+    use bitvue_decode::decoder::FrameType::{Inter, Key};
+    for file in CONVERTED {
+        let mut decoder = H264Decoder::new().unwrap();
+        let mut frames = decoder.decode_all(&clip(file)).unwrap();
+        decoder.flush();
+        frames.extend(decoder.collect_frames().unwrap());
+        let types: Vec<_> = frames.iter().map(|f| f.frame_type).collect();
+        assert_eq!(types, vec![Some(Key), Some(Inter), Some(Inter)], "{file}");
+        let stamps: Vec<i64> = frames.iter().map(|f| f.timestamp).collect();
+        assert_eq!(stamps, vec![0, 1, 2], "{file}: numbered in display order");
+
+        let mut decoder = H264Decoder::new().unwrap();
+        let mut frames = Vec::new();
+        for (i, unit) in split_access_units(AnnexBCodec::H264, &clip(file))
+            .into_iter()
+            .enumerate()
+        {
+            decoder.send_data(unit, Some(1000 + 10 * i as i64)).unwrap();
+            while let Ok(f) = decoder.get_frame() {
+                frames.push(f);
+            }
+        }
+        decoder.flush();
+        while let Ok(f) = decoder.get_frame() {
+            frames.push(f);
+        }
+        let stamps: Vec<i64> = frames.iter().map(|f| f.timestamp).collect();
+        // display order I B P: the B picture was the third access unit sent
+        assert_eq!(stamps, vec![1000, 1020, 1010], "{file}: the times sent");
+        let types: Vec<_> = frames.iter().map(|f| f.frame_type).collect();
+        assert_eq!(types, vec![Some(Key), Some(Inter), Some(Inter)], "{file}");
+    }
+}
