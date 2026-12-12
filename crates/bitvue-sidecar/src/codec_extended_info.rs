@@ -201,10 +201,7 @@ pub fn get_codec_extended_info_command(
         Err(response) => return response,
     };
 
-    let data = match crate::command_support::read_all(&byte_cache, request.id) {
-        Ok(bytes) => bytes,
-        Err(response) => return response,
-    };
+    let data = crate::command_support::read_all(&byte_cache);
 
     match get_codec_extended_info(data, params.frame_index) {
         Ok(value) => Response::success(request.id, value),

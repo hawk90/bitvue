@@ -147,10 +147,7 @@ pub fn get_av1_features_command(
         Err(response) => return response,
     };
 
-    let data = match crate::command_support::read_all(&byte_cache, request.id) {
-        Ok(bytes) => bytes,
-        Err(response) => return response,
-    };
+    let data = crate::command_support::read_all(&byte_cache);
 
     match get_av1_features(data, params.frame_index) {
         Ok(value) => Response::success(request.id, value),

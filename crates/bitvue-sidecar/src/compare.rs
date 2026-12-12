@@ -75,7 +75,7 @@ fn decoded_luma(core: &Core, stream: StreamId, frame_index: usize) -> Result<Vec
     let full_len = byte_cache.len() as usize;
     let data = byte_cache
         .read_range(0, full_len)
-        .map_err(|e| e.to_string())?;
+        .expect("reading a whole mapped file cannot fail");
 
     let frame = decode_bridge::get_decoded_frame_yuv(data, frame_index)?;
     let y_bytes = &frame.bytes[..frame.descriptor.y_len];
