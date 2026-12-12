@@ -426,6 +426,10 @@ impl PictureStatsTable {
     }
 
     /// Get filtered and sorted rows
+    ///
+    /// `bpp` and `qp_avg` sort a row without a value first, then by `f32::total_cmp`, so a NaN
+    /// sorts after +inf instead of comparing equal to every row, which left the order up to
+    /// the input (#884; rows built from frames have no NaN, so this pins the comparator).
     pub fn get_view(&self) -> Vec<&PictureStatsRow> {
         let mut view: Vec<&PictureStatsRow> = self
             .rows
@@ -440,17 +444,11 @@ impl PictureStatsTable {
                 PictureStatsSortColumn::FrameType => a.frame_type.cmp(&b.frame_type),
                 PictureStatsSortColumn::SizeBytes => a.size_bytes.cmp(&b.size_bytes),
                 PictureStatsSortColumn::SizeBits => a.size_bits.cmp(&b.size_bits),
-                PictureStatsSortColumn::Bpp => a
-                    .bpp
-                    .partial_cmp(&b.bpp)
-                    .unwrap_or(std::cmp::Ordering::Equal),
+                PictureStatsSortColumn::Bpp => cmp_f32(a.bpp, b.bpp),
                 PictureStatsSortColumn::Pts => a.pts.cmp(&b.pts),
                 PictureStatsSortColumn::Dts => a.dts.cmp(&b.dts),
                 PictureStatsSortColumn::PtsDtsDelta => a.pts_dts_delta.cmp(&b.pts_dts_delta),
-                PictureStatsSortColumn::QpAvg => a
-                    .qp_avg
-                    .partial_cmp(&b.qp_avg)
-                    .unwrap_or(std::cmp::Ordering::Equal),
+                PictureStatsSortColumn::QpAvg => cmp_f32(a.qp_avg, b.qp_avg),
             };
 
             match self.sort_direction {
@@ -519,6 +517,14 @@ impl PictureStatsTable {
     /// CSV header
     pub fn csv_header() -> &'static str {
         "display_idx,frame_type,size_bytes,size_bits,bpp,pts,dts,pts_dts_delta,is_keyframe,has_error,has_bookmark,is_scene_change,qp_avg"
+    }
+}
+
+/// `None` first, then [`f32::total_cmp`] (NaN after +inf).
+fn cmp_f32(a: Option<f32>, b: Option<f32>) -> std::cmp::Ordering {
+    match (a, b) {
+        (Some(a), Some(b)) => a.total_cmp(&b),
+        _ => a.is_some().cmp(&b.is_some()),
     }
 }
 
