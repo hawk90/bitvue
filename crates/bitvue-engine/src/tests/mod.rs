@@ -49,6 +49,7 @@ pub mod compatibility_32bit_test;
 pub mod container_format_test;
 pub mod coordinate_transform;
 pub mod core;
+pub mod core_types_edges;
 pub mod corrupt_data_generation_test;
 pub mod diagnostics;
 pub mod diagnostics_bands;
