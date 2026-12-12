@@ -8,6 +8,8 @@ use bitvue_engine::BitvueError;
 use super::grid_spec::{decode_units_strict, map_cells, GridSpec};
 use super::parser::ParsedFrame;
 use super::OVERLAY_BLOCK_SIZE;
+use crate::frame_header_full::{get_qindex, QIndexInputs};
+use crate::tile::CodingUnit;
 use crate::Qp;
 
 /// `QPGrid::missing`'s default: a cell no decoded block covers.
@@ -61,7 +63,11 @@ fn extract_qp_grid_from_parsed_typed(
         OVERLAY_BLOCK_SIZE,
         OVERLAY_BLOCK_SIZE,
     )?;
-    let base_qp_value = base_qp.value();
+    // The frame's own base_q_idx; the caller's value only when the header was not parsed.
+    let base_q_idx = parsed
+        .frame_type
+        .base_qp
+        .unwrap_or(base_qp.value().clamp(0, 255) as u8);
 
     let coding_units = decode_units_strict(parsed)?;
     tracing::debug!(
@@ -70,7 +76,9 @@ fn extract_qp_grid_from_parsed_typed(
     );
     // O(1) coding unit lookup per cell (a linear search was O(n^2): 510k comparisons for 1080p).
     let qp = map_cells(&spec, &coding_units, |cu| {
-        cu.map_or(MISSING_QP, |cu| cu.effective_qp(base_qp_value))
+        cu.map_or(MISSING_QP, |cu| {
+            i16::from(block_qindex(parsed, cu, base_q_idx))
+        })
     });
     Ok(QPGrid::new(
         spec.grid_w,
@@ -80,6 +88,24 @@ fn extract_qp_grid_from_parsed_typed(
         qp,
         MISSING_QP,
     ))
+}
+
+/// The quantizer index the block dequantizes with: `get_qindex(0, segment_id)` (spec 7.12.2, used
+/// by `get_dc_quant`/`get_ac_quant`), i.e. the superblock's `CurrentQIndex` when delta-Q is
+/// present (`cu.qp`), else `base_q_idx`, with the block segment's `SEG_LVL_ALT_Q` added and clipped
+/// to 0..=255.
+pub(crate) fn block_qindex(parsed: &ParsedFrame, cu: &CodingUnit, base_q_idx: u8) -> u8 {
+    let current_q_index = cu.qp.map_or(base_q_idx, |q| q.clamp(0, 255) as u8);
+    get_qindex(
+        QIndexInputs {
+            ignore_delta_q: false,
+            base_q_idx,
+            delta_q_present: parsed.delta_q_enabled,
+            current_q_index,
+        },
+        cu.segment_id,
+        &parsed.segmentation,
+    )
 }
 
 #[cfg(test)]
@@ -155,4 +181,68 @@ mod tests {
             "Should return None for out of bounds (y)"
         );
     }
+
+    /// A frame with segment 4's `SEG_LVL_ALT_Q` = `alt_q`.
+    fn frame(delta_q: bool, alt_q: i16) -> ParsedFrame {
+        let mut frame = ParsedFrame::parse(&[]).unwrap();
+        frame.delta_q_enabled = delta_q;
+        frame.segmentation.enabled = true;
+        frame.segmentation.feature_enabled[4][0] = true;
+        frame.segmentation.feature_data[4][0] = alt_q;
+        frame
+    }
+
+    fn unit(segment_id: u8, qp: Option<i16>) -> CodingUnit {
+        let mut cu = CodingUnit::new(0, 0, 8, 8);
+        cu.segment_id = segment_id;
+        cu.qp = qp;
+        cu
+    }
+
+    /// The block's own segment and `CurrentQIndex` (`cu.qp`) with delta-Q; `base_q_idx` and the
+    /// segment without it.
+    #[test]
+    fn block_qindex_takes_the_blocks_segment_and_current_index() {
+        let f = frame(true, -9);
+        assert_eq!(block_qindex(&f, &unit(4, Some(30)), 50), 21);
+        assert_eq!(block_qindex(&f, &unit(3, Some(30)), 50), 30);
+        // no CurrentQIndex recorded: base_q_idx stands in for it
+        assert_eq!(block_qindex(&f, &unit(4, None), 50), 41);
+        let f = frame(false, -9);
+        assert_eq!(block_qindex(&f, &unit(4, Some(30)), 50), 41);
+        assert_eq!(block_qindex(&f, &unit(3, Some(30)), 50), 50);
+    }
+
+    /// An out-of-range `cu.qp` (not produced by the parser, which clips to 1..=255) is clipped
+    /// before the segment data is added rather than wrapped.
+    #[test]
+    fn block_qindex_clips_an_out_of_range_current_index() {
+        let f = frame(true, 0);
+        assert_eq!(block_qindex(&f, &unit(4, Some(300)), 50), 255);
+        assert_eq!(block_qindex(&f, &unit(4, Some(-5)), 50), 0);
+        assert_eq!(block_qindex(&f, &unit(0, Some(256)), 50), 255);
+    }
+
+    /// The grid takes the frame's `base_q_idx` over the caller's `base_qp`; the caller's value
+    /// stands in only when the header was not parsed.
+    #[test]
+    fn the_grid_prefers_the_frames_base_index_over_the_callers() {
+        let frames = super::super::cu_parser::test_support::decode_clip_frames(include_bytes!(
+            "../../../../test_data/av1_aomenc_segmentation_palette.ivf"
+        ));
+        let key = &frames[0];
+        let a = extract_qp_grid_from_parsed(key, 0, 15).unwrap();
+        let b = extract_qp_grid_from_parsed(key, 0, 200).unwrap();
+        assert_eq!(a.qp, b.qp);
+        assert_eq!(a.qp, vec![26, 18, 2, 2]);
+        // Without a parsed base_q_idx (same decoded blocks) the caller's 200 is the base.
+        let mut unparsed = (**key).clone();
+        unparsed.frame_type.base_qp = None;
+        let c = extract_qp_grid_from_parsed(&unparsed, 0, 200).unwrap();
+        assert_eq!(c.qp, vec![211, 203, 187, 187]);
+    }
 }
+
+#[cfg(test)]
+#[path = "qp_extractor_oracle_test.rs"]
+mod oracle_test;

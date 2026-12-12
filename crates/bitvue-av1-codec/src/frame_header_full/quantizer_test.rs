@@ -190,6 +190,226 @@ proptest! {
     }
 }
 
+// ---- get_qindex (spec 7.12.2) for a block, #998 -------------------------------------------------
+
+/// spec 7.12.2 `get_qindex( ignoreDeltaQ, segmentId )`, step by step from the text, with
+/// `seg_feature_active_idx` spelled as `segmentation_enabled && FeatureEnabled` and `Clip3` written
+/// out. `segment_id` past the 8 segments has no feature (the code under test looks it up with
+/// `get`; the spec never has one).
+#[allow(
+    clippy::manual_clamp,
+    clippy::too_many_arguments,
+    clippy::unnecessary_unwrap
+)]
+fn spec_get_qindex(
+    ignore_delta_q: bool,
+    segment_id: usize,
+    base_q_idx: i32,
+    delta_q_present: bool,
+    current_q_index: i32,
+    segmentation_enabled: bool,
+    alt_q: [Option<i32>; 8],
+) -> i32 {
+    let feature = alt_q.get(segment_id).copied().flatten();
+    if segmentation_enabled && feature.is_some() {
+        let data = feature.unwrap();
+        let mut qindex = base_q_idx + data;
+        if !ignore_delta_q && delta_q_present {
+            qindex = current_q_index + data;
+        }
+        if qindex < 0 {
+            0
+        } else if qindex > 255 {
+            255
+        } else {
+            qindex
+        }
+    } else if !ignore_delta_q && delta_q_present {
+        current_q_index
+    } else {
+        base_q_idx
+    }
+}
+
+fn block_q(
+    delta_q_present: bool,
+    base: u8,
+    current: u8,
+    segment_id: u8,
+    enabled: bool,
+    alt_q: [Option<i32>; 8],
+) -> u8 {
+    get_qindex(
+        QIndexInputs {
+            ignore_delta_q: false,
+            base_q_idx: base,
+            delta_q_present,
+            current_q_index: current,
+        },
+        segment_id,
+        &segmentation(enabled, alt_q),
+    )
+}
+
+fn alt_q_at(segment: usize, data: i32) -> [Option<i32>; 8] {
+    let mut alt_q = OFF;
+    alt_q[segment] = Some(data);
+    alt_q
+}
+
+/// With delta-Q the segment's data is added to `CurrentQIndex`, not to `base_q_idx`; without it
+/// `CurrentQIndex` is not read at all (it always equals `base_q_idx` then, so a different value here
+/// only shows which one is used).
+#[test]
+fn alt_q_is_added_to_the_current_index_with_delta_q_and_to_the_base_without() {
+    for segment in 0..8 {
+        let alt_q = alt_q_at(segment, 7);
+        assert_eq!(block_q(true, 100, 60, segment as u8, true, alt_q), 67);
+        assert_eq!(block_q(false, 100, 60, segment as u8, true, alt_q), 107);
+        // the other segments: no feature
+        let other = ((segment + 1) % 8) as u8;
+        assert_eq!(block_q(true, 100, 60, other, true, alt_q), 60);
+        assert_eq!(block_q(false, 100, 60, other, true, alt_q), 100);
+    }
+}
+
+/// `Clip3(0, 255, ...)` on `CurrentQIndex + data`: below 0, exactly 0, 1, 254, exactly 255 and
+/// above, at both ends of `CurrentQIndex`'s range (1..=255, spec 5.11.39).
+#[test]
+fn the_block_index_is_clipped_to_0_and_255_around_the_current_index() {
+    let cases: [(u8, i32, u8); 12] = [
+        (1, -1, 0),
+        (1, -2, 0),
+        (1, -255, 0),
+        (2, -1, 1),
+        (255, -255, 0),
+        (255, -256 + 2, 1),
+        (254, 1, 255),
+        (253, 1, 254),
+        (255, 1, 255),
+        (200, 100, 255),
+        (1, 255, 255),
+        (128, 0, 128),
+    ];
+    for (current, data, expected) in cases {
+        assert_eq!(
+            block_q(true, 64, current, 3, true, alt_q_at(3, data)),
+            expected,
+            "CurrentQIndex {current} data {data}"
+        );
+        // the same arithmetic on base_q_idx without delta-Q
+        assert_eq!(
+            block_q(false, current, 77, 3, true, alt_q_at(3, data)),
+            expected,
+            "base_q_idx {current} data {data}"
+        );
+    }
+}
+
+/// The note under spec 7.12.2: a lossless segment in a delta-Q frame needs ALT_Q -255 so that
+/// `get_qindex(0)` is 0 whatever `CurrentQIndex` is; `get_qindex(1)` (the header's
+/// `LosslessArray`) does not look at `CurrentQIndex` at all.
+#[test]
+fn a_lossless_segment_with_delta_q_needs_minus_255_to_stay_at_zero() {
+    let alt_q = alt_q_at(2, -255);
+    let base = 40u8;
+    for current in [1u8, 40, 254, 255] {
+        assert_eq!(block_q(true, base, current, 2, true, alt_q), 0);
+    }
+    let alt_q = alt_q_at(2, -40);
+    assert_eq!(block_q(true, base, 40, 2, true, alt_q), 0);
+    assert_eq!(block_q(true, base, 41, 2, true, alt_q), 1);
+    let header = |current| {
+        get_qindex(
+            QIndexInputs {
+                ignore_delta_q: true,
+                base_q_idx: base,
+                delta_q_present: true,
+                current_q_index: current,
+            },
+            2,
+            &segmentation(true, alt_q),
+        )
+    };
+    assert_eq!((header(41), header(255)), (0, 0));
+}
+
+/// Segmentation off: feature data that is still set is not applied (`seg_feature_active_idx` is
+/// 0), with or without delta-Q. A segment id past the 8 segments has no feature either.
+#[test]
+fn without_segmentation_or_a_feature_the_block_index_is_the_current_or_base_index() {
+    let all = [Some(-50); 8];
+    assert_eq!(block_q(true, 90, 30, 5, false, all), 30);
+    assert_eq!(block_q(false, 90, 30, 5, false, all), 90);
+    assert_eq!(block_q(true, 90, 30, 8, true, all), 30);
+    assert_eq!(block_q(false, 90, 30, 255, true, all), 90);
+    assert_eq!(block_q(true, 90, 30, 5, true, all), 0);
+}
+
+/// `ignoreDeltaQ = 1` reads `base_q_idx` even when delta-Q is present.
+#[test]
+fn ignoring_delta_q_reads_the_base_index_even_when_delta_q_is_present() {
+    let q = |ignore_delta_q, alt_q| {
+        get_qindex(
+            QIndexInputs {
+                ignore_delta_q,
+                base_q_idx: 50,
+                delta_q_present: true,
+                current_q_index: 200,
+            },
+            1,
+            &segmentation(true, alt_q),
+        )
+    };
+    assert_eq!(q(true, alt_q_at(1, 5)), 55);
+    assert_eq!(q(false, alt_q_at(1, 5)), 205);
+    assert_eq!(q(true, OFF), 50);
+    assert_eq!(q(false, OFF), 200);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 4096,
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
+
+    /// `get_qindex` against the transcription of the spec text over every input, including
+    /// `CurrentQIndex` 0 (not reachable in a stream: delta-Q needs `base_q_idx` > 0 and clips to
+    /// 1..=255) and segment ids past 7.
+    #[test]
+    fn get_qindex_matches_the_spec_text(
+        ignore_delta_q in any::<bool>(),
+        delta_q_present in any::<bool>(),
+        base in prop_oneof![0u8..=255, prop::sample::select(vec![0u8, 1, 254, 255])],
+        current in prop_oneof![0u8..=255, prop::sample::select(vec![0u8, 1, 254, 255])],
+        segment_id in prop_oneof![0u8..8, 8u8..=255],
+        enabled in any::<bool>(),
+        alt_q in alt_q_strategy(),
+    ) {
+        let expected = spec_get_qindex(
+            ignore_delta_q,
+            usize::from(segment_id),
+            i32::from(base),
+            delta_q_present,
+            i32::from(current),
+            enabled,
+            alt_q,
+        );
+        let got = get_qindex(
+            QIndexInputs {
+                ignore_delta_q,
+                base_q_idx: base,
+                delta_q_present,
+                current_q_index: current,
+            },
+            segment_id,
+            &segmentation(enabled, alt_q),
+        );
+        prop_assert_eq!(i32::from(got), expected);
+    }
+}
+
 // ---- whole headers -----------------------------------------------------------------------------
 
 #[derive(Default)]

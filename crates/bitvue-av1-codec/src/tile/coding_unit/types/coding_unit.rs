@@ -63,8 +63,10 @@ pub struct CodingUnit {
     /// for exactly those CUs.
     pub tx_blocks: Option<Vec<TxBlock>>,
 
-    /// QP value (quantization parameter)
-    /// None for blocks that don't have QP (e.g., skip blocks)
+    /// `CurrentQIndex` (spec 5.11.39) in effect for this block: `base_q_idx`, or the value the
+    /// superblock's `delta_qindex` left when delta-Q is present. It does not include the block
+    /// segment's `SEG_LVL_ALT_Q`: the block's quantizer index is `get_qindex(0, segment_id)` (spec
+    /// 7.12.2, `overlay_extraction::qp_extractor::block_qindex`). `None` until the block is parsed.
     pub qp: Option<i16>,
 
     /// `DeltaLFs[row][col][0..4]` (spec 5.11.5): the loop-filter deltas in effect for this block,
@@ -209,8 +211,8 @@ impl CodingUnit {
         !self.is_intra()
     }
 
-    /// Get effective QP value
-    /// Returns base_qp if this block doesn't have a specific QP
+    /// `CurrentQIndex` for this block (see `qp`), or `base_qp` if it was not parsed. Not the
+    /// block's quantizer index when its segment has `SEG_LVL_ALT_Q`.
     pub fn effective_qp(&self, base_qp: i16) -> i16 {
         self.qp.unwrap_or(base_qp)
     }

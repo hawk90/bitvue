@@ -48,10 +48,18 @@ impl SegmentLossless {
         deltas_zero: bool,
         segmentation: &SegmentationInfo,
     ) -> Self {
-        // An inactive feature's data is 0 (`seg_feature_data`), which leaves base_q_idx as is.
+        // `ignoreDeltaQ` = 1: `CurrentQIndex` is not read, so any value will do.
         let qindex: [u8; MAX_SEGMENTS] = std::array::from_fn(|segment| {
-            let data = segmentation.seg_feature_data(segment as u8, SEG_LVL_ALT_Q);
-            (i32::from(base_q_idx) + i32::from(data)).clamp(0, 255) as u8
+            get_qindex(
+                QIndexInputs {
+                    ignore_delta_q: true,
+                    base_q_idx,
+                    delta_q_present: false,
+                    current_q_index: base_q_idx,
+                },
+                segment as u8,
+                segmentation,
+            )
         });
         Self {
             qindex,
@@ -62,6 +70,50 @@ impl SegmentLossless {
     /// `CodedLossless`: every segment is lossless.
     pub(crate) fn coded_lossless(&self) -> bool {
         self.lossless.iter().all(|&lossless| lossless)
+    }
+}
+
+/// The frame and tile state `get_qindex` reads besides the segment (spec 7.12.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct QIndexInputs {
+    /// `ignoreDeltaQ`: 1 for the header's `LosslessArray` and the `transform_type` gate, 0 for a
+    /// block's quantizer.
+    pub(crate) ignore_delta_q: bool,
+    pub(crate) base_q_idx: u8,
+    pub(crate) delta_q_present: bool,
+    /// `CurrentQIndex` (spec 5.11.39): `base_q_idx` at the start of each tile, then changed by every
+    /// `delta_qindex` read (clipped to 1..=255).
+    pub(crate) current_q_index: u8,
+}
+
+/// `get_qindex( ignoreDeltaQ, segmentId )` (spec 7.12.2): the quantizer index of a block of
+/// `segment_id`. With `SEG_LVL_ALT_Q` active, `base_q_idx + data` -- or `CurrentQIndex + data` when
+/// delta-Q counts and is present -- clipped to 0..=255; otherwise `CurrentQIndex` when delta-Q counts
+/// and is present, else `base_q_idx`.
+pub(crate) fn get_qindex(
+    inputs: QIndexInputs,
+    segment_id: u8,
+    segmentation: &SegmentationInfo,
+) -> u8 {
+    let QIndexInputs {
+        ignore_delta_q,
+        base_q_idx,
+        delta_q_present,
+        current_q_index,
+    } = inputs;
+    let use_current = !ignore_delta_q && delta_q_present;
+    if segmentation.seg_feature_active(segment_id, SEG_LVL_ALT_Q) {
+        let data = i32::from(segmentation.seg_feature_data(segment_id, SEG_LVL_ALT_Q));
+        let qindex = if use_current {
+            i32::from(current_q_index) + data
+        } else {
+            i32::from(base_q_idx) + data
+        };
+        qindex.clamp(0, 255) as u8
+    } else if use_current {
+        current_q_index
+    } else {
+        base_q_idx
     }
 }
 

@@ -67,6 +67,7 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `av1_aomenc_lossless_segq_mixed.ivf` | aomenc 3.15.3, 128x128, 1 key frame of `testsrc2`, lossless through `--min-q=0 --max-q=0 --aq-mode=1` (segmentation, blocks in several segments, every ALT_Q 0); the script then gives segments 1 and 3 ALT_Q 4 and 60, so their blocks are lossy and the rest lossless. Not written by the encoder for that: syntax oracle only, dav1d 1.5.5 rejects the frame after 21,669 symbols and the first 19,331 match the parser's (#988; `oracle_test.rs`) | commands below |
 | `av1_aomenc_decoder_model.ivf` | aomenc, 128x128, 3 frames of `testsrc2`, CBR, `--timing-info=model`: the sequence header signals a decoder model (`decoder_model_info`, `decoder_model_present_for_this_op`), so every frame header carries `temporal_point_info()` and `buffer_removal_time` (spec 5.9.2). dav1d decodes 3/3; every frame is `Verified` (`tests/tool_fixtures.rs`, #538) | commands below |
 | `av1_aomenc_delta_lf.ivf` | aomenc, 192x128, 6 frames of `testsrc2`, `--deltaq-mode=1 --delta-lf-mode=1`: the key frame signals `delta_lf_present` (`delta_lf_res = 1`, not multi) and is `Verified`; 67 of its 93 blocks carry a non-zero `DeltaLF` (`tests/tool_fixtures.rs`, #591) | commands below |
+| `av1_aomenc_deltaq_segmentation.ivf` | aomenc 3.15.3, 192x128, 6 frames (7 frame OBUs, one hidden) of `testsrc2`, `--deltaq-mode=1 --enable-tpl-model=1 --aq-mode=1`: the only clip with `delta_q_present` and `SEG_LVL_ALT_Q` on the same frames (OBUs 0-2; every key-frame block's qindex is `CurrentQIndex` plus its segment's ALT_Q, 15 to 117), segmentation without delta-Q on OBUs 3-6, `segmentation_update_map = 0` on OBUs 4-6. Per-block qindex compared with dav1d (#998; `qp_extractor` oracle test; OBUs 4-6 wait on #1007) | commands below |
 | `av1_aomenc_decoder_model_underflow.ivf` | `av1_aomenc_decoder_model.ivf` with `decoder_buffer_delay` and `encoder_buffer_delay` cut from 45000 to 600 (6.7 ms) in the sequence header: the key frame (14 240 bits, 9.5 ms at the level's 1.5 Mbit/s) is not complete at its removal time, so the decoder model reports a smoothing buffer underflow at frame 0 (spec E.6.4, #587). Same slice data, dav1d decodes 3/3 | commands below |
 | `av1_aomenc_timing_constant.ivf` | aomenc, 128x128, 12 frames of `testsrc2`, CBR, `--timing-info=constant`: `timing_info` with an equal picture interval and no `decoder_model_info`, the stream the decoder model's resource availability mode runs on (spec E.3.1, #587) | commands below |
 | `hevc_x265_cra_rasl_64x32.hevc` | x265 4.3, 64x32, 9 frames of `testsrc2`, `--open-gop --keyint 6`: a CRA (POC 6) mid-stream followed by RASL pictures POC 5 and 4; POC runs on through the CRA (#856; CLI `decode/extract.rs`) | commands below |
@@ -283,6 +284,16 @@ aomenc s128.y4m --ivf -o aq.ivf --limit=1 --cpu-used=2 --sb-size=64 --threads=1 
   --min-q=0 --max-q=0 --aq-mode=1 --lag-in-frames=0
 python3 scripts/patch_av1_segment_lossless.py aq.ivf av1_aomenc_lossless_segq_mixed.ivf \
   0:8:0:x/4/x/60/x/x/x/x:-63/-63/-63/-63/-63/-63/-63/x
+```
+
+`av1_aomenc_deltaq_segmentation.ivf` (FFmpeg 9.1, aomenc 3.15.3; #998). SHA-256
+`8aa2fdc54779c1c52d307ee060d980f817076b9cf02312d207763d64d8ae4795`, source `s192.y4m`
+`b0d98708ecc5f4fcd03a6f92614685dc31650f58c90282ba789b6dbe8c315ef5`:
+
+```bash
+ffmpeg -y -f lavfi -i "testsrc2=size=192x128:rate=10:duration=1.2" -pix_fmt yuv420p -f yuv4mpegpipe s192.y4m
+aomenc s192.y4m --ivf -o av1_aomenc_deltaq_segmentation.ivf --limit=6 --cpu-used=6 --threads=1 --end-usage=q \
+  --cq-level=30 --deltaq-mode=1 --enable-tpl-model=1 --aq-mode=1
 ```
 
 `av1_aomenc_intrabc_glyphs.ivf` (the sources above never made an encoder pick intra block copy; a text-like page of repeated glyphs does):

@@ -366,7 +366,10 @@ const REAL_TOTAL: usize = 89;
 // Frames of the clips without decodable tile data: qp/mv/pred/tx error, energy/bit give zero grids.
 const REAL_ERR: [usize; 6] = [15, 15, 0, 0, 15, 15];
 const SYNTH_GOLDEN: [(u64, usize); 6] = [
-    (2003557981491682935, 3468783),
+    // #998: a cell holds the block's `get_qindex(0, segment_id)` (spec 7.12.2). These frames have
+    // no delta-Q and no base_q_idx, so it is the caller's base 32, not the unit's own `qp` (random,
+    // negative ones included), which only counts with delta-Q.
+    (15461122619055574547, 3466870),
     (17170702697539259885, 106847907),
     (10232343661937863865, 7097220),
     (15616482689352703705, 14214236),
