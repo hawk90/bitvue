@@ -140,6 +140,13 @@ pub fn parse_coding_unit(
     if let Some(id) = segment::read_post_skip(decoder, tile_ctx, mi, segmentation, cu.skip)? {
         cu.segment_id = id;
     }
+    // `Lossless = LosslessArray[segment_id]` (spec 5.11.5/5.11.7): everything below reads the
+    // transform flags of the block's segment.
+    let block_frame = FrameCodingParams {
+        tx_type_flags: frame.tx_type_flags.for_segment(cu.segment_id),
+        ..*frame
+    };
+    let frame = &block_frame;
 
     // cdef_idx() then delta_q/delta_lf (spec 5.11.56, 5.11.38) -- see `delta`.
     delta::read_cdef_idx(decoder, sb, mi, cu.skip, cdef_enabled.then_some(cdef_bits))?;

@@ -20,6 +20,7 @@
 
 use std::sync::Arc;
 
+use bitvue_av1_codec::frame_header::TxfmMode;
 use bitvue_av1_codec::obu::{ObuIterator, ObuType};
 use bitvue_av1_codec::overlay_extraction::{
     frame_provenance, ParsedFrame, Provenance, StreamAnalyzer,
@@ -37,6 +38,10 @@ const LOSSLESS_TILED: &[u8] = include_bytes!("../../../test_data/av1_aomenc_loss
 const LOSSLESS_TESTSRC2: &[u8] =
     include_bytes!("../../../test_data/av1_aomenc_lossless_testsrc2.ivf");
 const DECODER_MODEL: &[u8] = include_bytes!("../../../test_data/av1_aomenc_decoder_model.ivf");
+const SEGQ_ALL_ZERO: &[u8] =
+    include_bytes!("../../../test_data/av1_aomenc_lossless_segq_all_zero.ivf");
+const SEGQ_LOSSY_SEGMENT: &[u8] =
+    include_bytes!("../../../test_data/av1_aomenc_lossless_segq_lossy_segment.ivf");
 
 struct Frame {
     parsed: Arc<ParsedFrame>,
@@ -233,6 +238,67 @@ fn lossless_frames_are_decoded_in_step() {
         assert_eq!(verified(&f), vec![0, 1, 2], "{name}");
         check_digest(name, &f, golden);
     }
+}
+
+/// #988: the same aomenc lossless clip with segmentation added to three inter frames, analysed
+/// here as frames 2, 4 and 5 (`scripts/patch_av1_segment_lossless.py`). Every block stays in segment 0, which stays
+/// lossless, so both clips decode to the same coding units. In `segq_all_zero` each segment's
+/// ALT_Q brings a base_q_idx of 1, 255 or 40 down to qindex 0: `CodedLossless`, transform mode
+/// ONLY_4X4. In `segq_lossy_segment` base_q_idx is 0 and unused segments are above 0: not
+/// `CodedLossless` (the loop filter, CDEF, restoration and transform mode sections are coded,
+/// TX_MODE_LARGEST), but segment 0's blocks are lossless all the same.
+#[test]
+fn segment_alt_q_decides_lossless_per_segment() {
+    let all_zero = frames(SEGQ_ALL_ZERO);
+    let lossy = frames(SEGQ_LOSSY_SEGMENT);
+    assert_eq!(all_zero.len(), 8);
+    assert_eq!(lossy.len(), 8);
+    for (i, (a, b)) in all_zero.iter().zip(&lossy).enumerate() {
+        let patched = [2, 4, 5].contains(&i);
+        assert_eq!(a.provenance, Provenance::Verified, "all_zero frame {i}");
+        assert_eq!(b.provenance, Provenance::Verified, "lossy frame {i}");
+        assert!(a.parsed.coded_lossless, "all_zero frame {i}");
+        assert_eq!(a.parsed.segment_lossless, [true; 8], "all_zero frame {i}");
+        assert_eq!(b.parsed.coded_lossless, !patched, "lossy frame {i}");
+        assert!(b.parsed.segment_lossless[0], "lossy frame {i}");
+        assert_eq!(a.parsed.txfm_mode, TxfmMode::Only4x4, "all_zero frame {i}");
+        let largest = if patched {
+            TxfmMode::Largest
+        } else {
+            TxfmMode::Only4x4
+        };
+        assert_eq!(b.parsed.txfm_mode, largest, "lossy frame {i}");
+        assert_eq!(a.parsed.segmentation.enabled, patched, "frame {i}");
+        assert_eq!(b.parsed.segmentation.enabled, patched, "frame {i}");
+        assert_eq!(
+            a.units
+                .iter()
+                .map(|u| (u.x, u.y, u.width, u.height, u.tx_size))
+                .collect::<Vec<_>>(),
+            b.units
+                .iter()
+                .map(|u| (u.x, u.y, u.width, u.height, u.tx_size))
+                .collect::<Vec<_>>(),
+            "frame {i}"
+        );
+        assert!(b.units.iter().all(|u| u.segment_id == 0), "frame {i}");
+    }
+    let base: Vec<_> = [2, 4, 5]
+        .map(|i| all_zero[i].parsed.frame_type.base_qp)
+        .to_vec();
+    assert_eq!(base, [Some(1), Some(40), Some(255)]);
+    // the per-segment entries dav1d derives for the same frames
+    let segments = [2, 4, 5].map(|i| lossy[i].parsed.segment_lossless.map(u8::from));
+    assert_eq!(
+        segments,
+        [
+            [1, 0, 1, 1, 0, 1, 1, 1],
+            [1, 0, 1, 0, 0, 0, 0, 0],
+            [1, 1, 1, 1, 1, 1, 1, 0]
+        ]
+    );
+    check_digest("segq_all_zero", &all_zero, 18003966758473763809);
+    check_digest("segq_lossy_segment", &lossy, 6955670842591907573);
 }
 
 /// aomenc `--timing-info=model` (CBR, no lag): the sequence header signals a decoder model and every

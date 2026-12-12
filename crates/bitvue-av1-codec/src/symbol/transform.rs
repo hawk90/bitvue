@@ -48,13 +48,14 @@ impl<'a> SymbolDecoder<'a> {
     /// which branch is taken, matching rav1d's `read_coefs` (`memorysafety/rav1d`, BSD-2-Clause,
     /// `src/recon_tmpl.c` -- not yet ported to that project's Rust) exactly, since skipping this
     /// read entirely (as this crate did before) desyncs every later symbol in the tile whenever
-    /// the real encoder actually wrote transform-type bits (the common case: `coded_lossless`
-    /// false, tx not the largest, `qidx != 0`).
+    /// the real encoder actually wrote transform-type bits (the common case: `lossless` false,
+    /// tx not the largest, `qidx != 0`).
     ///
     /// `is_intra`: whether this is an intra-predicted block (compound/inter blocks are never
-    /// "intra" for this purpose). `coded_lossless`/`reduced_tx_set`: frame header flags (see
-    /// `ParsedFrame`'s doc). `qidx_is_zero`: the frame's `base_q_idx == 0` (a real spec shortcut
-    /// distinct from `coded_lossless`, which additionally requires zero delta-Q).
+    /// "intra" for this purpose). `lossless`: the block's `Lossless` (its segment's
+    /// `LosslessArray` entry). `reduced_tx_set`: frame header flag (see `ParsedFrame`'s doc).
+    /// `qidx_is_zero`: the block segment's `get_qindex(1, segment_id) == 0` (spec 5.11.47, a
+    /// shortcut distinct from `lossless`, which additionally requires zero delta-Q).
     /// `tx_width_px`/`tx_height_px`: transform block size in pixels. `y_mode_raw`: the intra prediction mode symbol
     /// (0..=12, only meaningful when `is_intra`) -- spec's `FILTER_PRED` substitution never
     /// applies since this crate's `PredictionMode` has no such variant.
@@ -66,7 +67,7 @@ impl<'a> SymbolDecoder<'a> {
     pub fn read_transform_type(
         &mut self,
         is_intra: bool,
-        coded_lossless: bool,
+        lossless: bool,
         qidx_is_zero: bool,
         reduced_tx_set: bool,
         tx_width_px: u32,
@@ -82,7 +83,7 @@ impl<'a> SymbolDecoder<'a> {
         // `t_dim->max + intra >= TX_64X64`: intra additionally forces DCT_DCT (2D, no bits) one
         // tx-size class earlier than inter (at 32x32, not just 64x64) -- real spec asymmetry, not
         // a simplification.
-        if coded_lossless || qidx_is_zero || max_class + usize::from(is_intra) >= 4 {
+        if lossless || qidx_is_zero || max_class + usize::from(is_intra) >= 4 {
             return Ok(LumaTxType::DCT);
         }
         if is_intra {
@@ -146,7 +147,7 @@ impl<'a> SymbolDecoder<'a> {
     pub fn read_transform_type_is_1d(
         &mut self,
         is_intra: bool,
-        coded_lossless: bool,
+        lossless: bool,
         qidx_is_zero: bool,
         reduced_tx_set: bool,
         tx_width_px: u32,
@@ -156,7 +157,7 @@ impl<'a> SymbolDecoder<'a> {
         Ok(self
             .read_transform_type(
                 is_intra,
-                coded_lossless,
+                lossless,
                 qidx_is_zero,
                 reduced_tx_set,
                 tx_width_px,

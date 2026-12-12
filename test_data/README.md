@@ -63,6 +63,8 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `av1_svtav1_intrabc_allowed.ivf` | SVT-AV1 4.2.0, 128x128, 3 frames of the same tiling, `--scm 1 --enable-intrabc 1`: the key frame sets `allow_intrabc` (no block uses it; the copy itself is covered by `av1_aomenc_intrabc_glyphs.ivf`) (`tests/tool_fixtures.rs`) | commands below |
 | `av1_aomenc_intrabc_glyphs.ivf` | aomenc 3.15.3, 320x192, 2 key frames of a synthetic text page (12 random 8x8 two-level glyphs repeated on a flat background), `--tune-content=screen`: 231 of 243 blocks per frame use intra block copy, both frames `Verified` (the only clip with blocks that use it; `tests/tool_fixtures.rs`) | commands below |
 | `av1_aomenc_lossless_tiled.ivf`, `av1_aomenc_lossless_testsrc2.ivf` | aomenc, 128x128, 3 frames, `--lossless=1` (CodedLossless): the tiled pattern (504 bytes) and `testsrc2` (11 KB), 64x64 superblocks. Regression for #388 (chroma cut into 4x4 transform blocks); every frame decodes as `Verified` (`tests/tool_fixtures.rs`) | commands below |
+| `av1_aomenc_lossless_segq_all_zero.ivf`, `av1_aomenc_lossless_segq_lossy_segment.ivf` | aomenc 3.15.3, 64x64, 8 frames of `testsrc2`, `--lossless=1`; then `scripts/patch_av1_segment_lossless.py` gives inter frames 4-6 (OBU_FRAME order) segmentation without a map update (every block stays in segment 0) and `SEG_LVL_ALT_Q` data no encoder writes: base_q_idx 1 / 255 / 40 with every segment at qindex 0 (`CodedLossless`), or base_q_idx 0 with unused segments above 0 (not `CodedLossless`: loop filter, CDEF, restoration and transform mode coded). dav1d 1.5.5 decodes both to the unpatched clip's MD5 `d32b962c9e1865b80e0bac1007760f6c` and symbols (#988; `oracle_test.rs`, `tests/tool_fixtures.rs`) | commands below |
+| `av1_aomenc_lossless_segq_mixed.ivf` | aomenc 3.15.3, 128x128, 1 key frame of `testsrc2`, lossless through `--min-q=0 --max-q=0 --aq-mode=1` (segmentation, blocks in several segments, every ALT_Q 0); the script then gives segments 1 and 3 ALT_Q 4 and 60, so their blocks are lossy and the rest lossless. Not written by the encoder for that: syntax oracle only, dav1d 1.5.5 rejects the frame after 21,669 symbols and the first 19,331 match the parser's (#988; `oracle_test.rs`) | commands below |
 | `av1_aomenc_decoder_model.ivf` | aomenc, 128x128, 3 frames of `testsrc2`, CBR, `--timing-info=model`: the sequence header signals a decoder model (`decoder_model_info`, `decoder_model_present_for_this_op`), so every frame header carries `temporal_point_info()` and `buffer_removal_time` (spec 5.9.2). dav1d decodes 3/3; every frame is `Verified` (`tests/tool_fixtures.rs`, #538) | commands below |
 | `av1_aomenc_delta_lf.ivf` | aomenc, 192x128, 6 frames of `testsrc2`, `--deltaq-mode=1 --delta-lf-mode=1`: the key frame signals `delta_lf_present` (`delta_lf_res = 1`, not multi) and is `Verified`; 67 of its 93 blocks carry a non-zero `DeltaLF` (`tests/tool_fixtures.rs`, #591) | commands below |
 | `av1_aomenc_decoder_model_underflow.ivf` | `av1_aomenc_decoder_model.ivf` with `decoder_buffer_delay` and `encoder_buffer_delay` cut from 45000 to 600 (6.7 ms) in the sequence header: the key frame (14 240 bits, 9.5 ms at the level's 1.5 Mbit/s) is not complete at its removal time, so the decoder model reports a smoothing buffer underflow at frame 0 (spec E.6.4, #587). Same slice data, dav1d decodes 3/3 | commands below |
@@ -252,6 +254,31 @@ aomenc s60.y4m --ivf -o av1_aomenc_timing_constant.ivf --end-usage=cbr --target-
 ```
 
 (`src.y4m` here is the 128x128 `testsrc2` source of the commands above.)
+
+`av1_aomenc_lossless_segq_all_zero.ivf`, `av1_aomenc_lossless_segq_lossy_segment.ivf`,
+`av1_aomenc_lossless_segq_mixed.ivf` (FFmpeg 9.1, aomenc 3.15.3; #988). SHA-256: `segq_all_zero`
+`a06a21a9bba085a47954a94fd740044e13e465674771048affe9c8226f4907b5`, `segq_lossy_segment`
+`e972a4ebd0d5f191ef633f30630f03bf98619897247231e17cdc50ad0396f57f`, `segq_mixed`
+`4e9d2ccfaea3b405d783e13ce59656b00ad957f19263f88fe3bf5b1a1768750f`; the unpatched encodes `ll.ivf`
+`c5e1783f0f403b6f6eb3c6dad45d523e8feca9f4f1506c2023ac8af5a76f2acd`, `aq.ivf`
+`b95c90b2634275631543a6c0e1261122d9e8c8bb74869a3f319e7e386193d5e6`. The positions are each frame's
+`base_q_idx` bit in FFmpeg's `trace_headers` minus its OBU header and `obu_size` bits.
+
+```bash
+ffmpeg -y -f lavfi -i testsrc2=size=64x64:rate=30 -frames:v 8 -pix_fmt yuv420p -f yuv4mpegpipe s64.y4m
+aomenc s64.y4m --ivf -o ll.ivf --limit=8 --cpu-used=6 --sb-size=64 --threads=1 --lossless=1
+python3 scripts/patch_av1_segment_lossless.py ll.ivf av1_aomenc_lossless_segq_all_zero.ivf \
+  4:58:1:-1/-2/-255/-1/-128/-1/-1/-3:-63/x/x/5/x/x/20/x \
+  5:59:255:-255/-255/-255/-255/-255/-255/-255/-255:x/x/x/x/x/-1/-2/-3 \
+  6:58:40:-40/-41/-200/-40/-255/-40/-99/-40:1/1/1/x/x/x/x/x
+python3 scripts/patch_av1_segment_lossless.py ll.ivf av1_aomenc_lossless_segq_lossy_segment.ivf \
+  4:58:0:0/1/-255/-5/255/0/0/x 5:59:0:x/0/0/0/0/0/0/1 6:58:0:-1/2/x/3/4/5/6/7
+ffmpeg -y -f lavfi -i "testsrc2=size=128x128:rate=10:duration=1.2" -pix_fmt yuv420p -f yuv4mpegpipe s128.y4m
+aomenc s128.y4m --ivf -o aq.ivf --limit=1 --cpu-used=2 --sb-size=64 --threads=1 --end-usage=q --cq-level=0 \
+  --min-q=0 --max-q=0 --aq-mode=1 --lag-in-frames=0
+python3 scripts/patch_av1_segment_lossless.py aq.ivf av1_aomenc_lossless_segq_mixed.ivf \
+  0:8:0:x/4/x/60/x/x/x/x:-63/-63/-63/-63/-63/-63/-63/x
+```
 
 `av1_aomenc_intrabc_glyphs.ivf` (the sources above never made an encoder pick intra block copy; a text-like page of repeated glyphs does):
 

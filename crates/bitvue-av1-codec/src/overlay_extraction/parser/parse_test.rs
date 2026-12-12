@@ -10,6 +10,8 @@
 //! with `, delta_q_res: 0` (`: 2` in the aomenc clips) cut out the old hashes came out again.
 //! Re-recorded for #983 (`cdef_enabled`, and `CdefInfo::strengths` in the header): with
 //! `, cdef_enabled: true|false` and `, strengths: [...]` cut out the old hashes came out again.
+//! Re-recorded for #988 (`segment_lossless`, `segment_qidx_is_zero` added): with those two fields
+//! cut out of the `Debug` text the old hashes came out again for all six clips.
 
 use super::ParsedFrame;
 use crate::frame_header_full::RefFrameState;
@@ -61,15 +63,15 @@ macro_rules! clip_case {
     };
 }
 
-clip_case!(fixture_clip, "av1_test.ivf", 878096557594153169);
-clip_case!(aomenc_clip, "av1_aomenc_testsrc2.ivf", 5948870626115497986);
-clip_case!(rav1e_clip, "av1_rav1e_testsrc2.ivf", 10304541298531346994);
-clip_case!(svtav1_clip, "av1_svtav1_testsrc2.ivf", 14077351312032173088);
-clip_case!(tiles5_clip, "av1_aomenc_tiles5.ivf", 1665703469481377315);
+clip_case!(fixture_clip, "av1_test.ivf", 7457638593284318853);
+clip_case!(aomenc_clip, "av1_aomenc_testsrc2.ivf", 5461155618352301350);
+clip_case!(rav1e_clip, "av1_rav1e_testsrc2.ivf", 6510157269496709166);
+clip_case!(svtav1_clip, "av1_svtav1_testsrc2.ivf", 9466428733020286276);
+clip_case!(tiles5_clip, "av1_aomenc_tiles5.ivf", 10618731941889798383);
 clip_case!(
     tile_groups_clip,
     "av1_aomenc_tilegroups.ivf",
-    15780175996222464643
+    3190638217793393391
 );
 
 fn grid_of(width: u32, height: u32, sb_size: u32) -> (u32, u32) {

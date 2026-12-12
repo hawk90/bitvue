@@ -148,8 +148,8 @@ fn read_luma_chunk(
         } else {
             let tx_type = decoder.read_transform_type(
                 is_intra_block,
-                tx_type_flags.coded_lossless,
-                tx_type_flags.qidx_is_zero,
+                tx_type_flags.lossless(),
+                tx_type_flags.qidx_is_zero(),
                 tx_type_flags.reduced_tx_set,
                 tx_w_px,
                 tx_h_px,
@@ -288,7 +288,7 @@ fn read_chroma_residual(
         tx_h: chroma_tx_h,
         tiles_x: chroma_tiles_x,
         tiles_y: chroma_tiles_y,
-    } = chroma_tiling(mi, ss, tx_type_flags.coded_lossless);
+    } = chroma_tiling(mi, ss, tx_type_flags.lossless());
     let (chroma_tx_w4, chroma_tx_h4) = (chroma_tx_w / 4, chroma_tx_h / 4);
     // dav1d `get_skip_ctx`'s chroma `not_one_blk`: the chroma block is larger than its transform.
     let not_one_blk = chroma_tiles_x * chroma_tiles_y > 1;

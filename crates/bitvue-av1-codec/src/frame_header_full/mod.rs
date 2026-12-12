@@ -71,6 +71,7 @@ pub use self::global_motion::{GmParams, GM_IDENTITY_PARAMS};
 pub(crate) use self::global_motion::{GM_TYPE_IDENTITY, GM_TYPE_ROTZOOM, GM_TYPE_TRANSLATION};
 #[cfg(test)]
 use self::loop_filters::parse_lr_params;
+pub(crate) use self::quantizer::SegmentLossless;
 pub use self::segmentation::SegmentationInfo;
 #[cfg(test)]
 use self::segmentation::{parse_segmentation_params, MAX_SEGMENTS, SEG_LVL_MAX};

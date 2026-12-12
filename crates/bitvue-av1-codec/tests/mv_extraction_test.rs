@@ -137,8 +137,9 @@ fn test_mv_extraction_with_spec_cdfs() {
             use_ref_frame_mvs: false,
             segmentation: bitvue_av1_codec::frame_header_full::SegmentationInfo::default(),
             tx_type_flags: bitvue_av1_codec::tile::TxTypeFrameFlags {
-                coded_lossless: false,
-                qidx_is_zero: false,
+                segment_lossless: [false; 8],
+                segment_qidx_is_zero: [false; 8],
+                segment_id: 0,
                 reduced_tx_set: false,
                 txfm_mode: bitvue_av1_codec::frame_header::TxfmMode::default(),
                 mono_chrome: true,

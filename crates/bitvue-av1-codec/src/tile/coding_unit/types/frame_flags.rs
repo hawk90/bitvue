@@ -2,10 +2,14 @@
 
 /// Frame header flags `SymbolDecoder::read_transform_type_is_1d`/`read_tx_size` need, bundled to
 /// avoid growing `parse_coding_unit`'s already-long parameter list further -- see `ParsedFrame`'s
-/// doc for how `coded_lossless`/`reduced_tx_set`/`txfm_mode` are sourced, and
-/// `read_transform_type_is_1d`'s doc for why `qidx_is_zero` is a distinct condition from
-/// `coded_lossless` (the real spec shortcut checks `base_q_idx == 0` alone, without also
-/// requiring zero delta-Q).
+/// doc for how `reduced_tx_set`/`txfm_mode` are sourced.
+///
+/// `segment_lossless`/`segment_qidx_is_zero` are per segment (spec 5.9.2 `LosslessArray`, and
+/// `get_qindex(1, segmentId) == 0`, the `transform_type()` gate of spec 5.11.47); `segment_id` is
+/// the block they apply to, set by `parse_coding_unit` once the block's `segment_id` is read
+/// ([`TxTypeFrameFlags::for_segment`]), so [`TxTypeFrameFlags::lossless`] is the block's
+/// `Lossless` (spec 5.11.5/5.11.7). A frame can mix lossless and lossy segments, so the frame's
+/// `CodedLossless` is not the block's `Lossless`.
 ///
 /// `mono_chrome`/`subsampling_x`/`subsampling_y` are threaded through here too (sourced from
 /// `ParsedFrame`'s fields of the same name), gating `parse_coding_unit`'s chroma residual read
@@ -13,13 +17,31 @@
 /// piece's first attempt hit before landing on real chroma-specific default CDF values).
 #[derive(Debug, Clone, Copy)]
 pub struct TxTypeFrameFlags {
-    pub coded_lossless: bool,
-    pub qidx_is_zero: bool,
+    pub segment_lossless: [bool; 8],
+    pub segment_qidx_is_zero: [bool; 8],
+    pub segment_id: u8,
     pub reduced_tx_set: bool,
     pub txfm_mode: crate::frame_header::TxfmMode,
     pub mono_chrome: bool,
     pub subsampling_x: bool,
     pub subsampling_y: bool,
+}
+
+impl TxTypeFrameFlags {
+    /// The flags for a block of segment `segment_id`.
+    pub fn for_segment(self, segment_id: u8) -> Self {
+        Self { segment_id, ..self }
+    }
+
+    /// The block's `Lossless` (spec 5.11.5/5.11.7): `LosslessArray[segment_id]`.
+    pub fn lossless(&self) -> bool {
+        self.segment_lossless[usize::from(self.segment_id & 7)]
+    }
+
+    /// `get_qindex(1, segment_id) == 0` (spec 5.11.47): no `transform_type` is coded.
+    pub fn qidx_is_zero(&self) -> bool {
+        self.segment_qidx_is_zero[usize::from(self.segment_id & 7)]
+    }
 }
 
 /// Frame-level flags gating the real `motion_mode`/`interintra`/`compound_type`(wedge/seg)/
