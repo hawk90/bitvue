@@ -50,6 +50,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "@vitest/coverage-v8": "^5.1.2",
     "@webgpu/types": "^0.1.74",
     "eslint": "^9.39.5",
     "eslint-plugin-react": "^7.37.5",
