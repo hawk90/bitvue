@@ -8,6 +8,7 @@ use crate::error::{HevcError, Result};
 use crate::nal::NalUnitType;
 use crate::pps::Pps;
 use crate::sps::Sps;
+use crate::st_ref_pic_set::{parse_st_ref_pic_set, ShortTermRefPicSet};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -173,6 +174,31 @@ pub struct SliceHeader {
     pub num_entry_point_offsets: u32,
     /// Entry point offset minus 1.
     pub entry_point_offset_minus1: Vec<u32>,
+    /// st_ref_pic_set(num_short_term_ref_pic_sets) coded in the slice header
+    /// (short_term_ref_pic_set_sps_flag 0).
+    #[serde(default)]
+    pub st_ref_pic_set: Option<ShortTermRefPicSet>,
+    /// lt_idx_sps[i] for the num_long_term_sps long-term pictures taken from the SPS.
+    #[serde(default)]
+    pub lt_idx_sps: Vec<u8>,
+    /// PocLsbLt[i] for all num_long_term_sps + num_long_term_pics long-term pictures.
+    #[serde(default)]
+    pub poc_lsb_lt: Vec<u32>,
+    /// UsedByCurrPicLt[i].
+    #[serde(default)]
+    pub used_by_curr_pic_lt: Vec<bool>,
+    /// delta_poc_msb_present_flag[i].
+    #[serde(default)]
+    pub delta_poc_msb_present_flag: Vec<bool>,
+    /// delta_poc_msb_cycle_lt[i] (0 where not present).
+    #[serde(default)]
+    pub delta_poc_msb_cycle_lt: Vec<u32>,
+    /// NumPicTotalCurr (7-55): pictures of the RPS used by the current picture.
+    #[serde(default)]
+    pub num_pic_total_curr: u32,
+    /// slice_segment_header_extension_length (the data bytes are skipped).
+    #[serde(default)]
+    pub slice_segment_header_extension_length: u32,
 }
 
 impl Default for SliceHeader {
@@ -215,6 +241,14 @@ impl Default for SliceHeader {
             slice_loop_filter_across_slices_enabled_flag: false,
             num_entry_point_offsets: 0,
             entry_point_offset_minus1: Vec::new(),
+            st_ref_pic_set: None,
+            lt_idx_sps: Vec::new(),
+            poc_lsb_lt: Vec::new(),
+            used_by_curr_pic_lt: Vec::new(),
+            delta_poc_msb_present_flag: Vec::new(),
+            delta_poc_msb_cycle_lt: Vec::new(),
+            num_pic_total_curr: 0,
+            slice_segment_header_extension_length: 0,
         }
     }
 }
@@ -294,13 +328,19 @@ pub fn parse_slice_segment_header(
     // first_slice_segment_in_pic_flag (1 bit)
     header.first_slice_segment_in_pic_flag = reader.read_bit()?;
 
-    // no_output_of_prior_pics_flag (1 bit) - only for IRAP
-    if nal_type.is_irap() {
+    // no_output_of_prior_pics_flag: nal_unit_type BLA_W_LP..=RSV_IRAP_VCL23
+    if nal_type.is_irap()
+        || matches!(
+            nal_type,
+            NalUnitType::RsvIrapVcl22 | NalUnitType::RsvIrapVcl23
+        )
+    {
         header.no_output_of_prior_pics_flag = reader.read_bit()?;
     }
 
-    // slice_pic_parameter_set_id (ue(v))
-    header.slice_pic_parameter_set_id = reader.read_ue()? as u8;
+    // slice_pic_parameter_set_id: 0..=63
+    header.slice_pic_parameter_set_id =
+        read_ue_at_most(&mut reader, "slice_pic_parameter_set_id", 63)? as u8;
 
     // Get PPS and SPS
     let pps = pps_map
@@ -371,150 +411,23 @@ pub fn parse_slice_segment_header(
             header.colour_plane_id = reader.read_bits(2)? as u8;
         }
 
-        // POC and reference picture handling (non-IDR only)
         if !nal_type.is_idr() {
-            // slice_pic_order_cnt_lsb
-            let poc_bits = sps.log2_max_pic_order_cnt_lsb_minus4 + 4;
-            header.slice_pic_order_cnt_lsb = reader.read_bits(poc_bits)?;
-
-            // short_term_ref_pic_set_sps_flag
-            header.short_term_ref_pic_set_sps_flag = reader.read_bit()?;
-
-            if header.short_term_ref_pic_set_sps_flag {
-                // short_term_ref_pic_set_idx
-                if sps.num_short_term_ref_pic_sets > 1 {
-                    let bits_needed =
-                        (32 - (sps.num_short_term_ref_pic_sets as u32).leading_zeros()) as u8;
-                    header.short_term_ref_pic_set_idx = reader.read_bits(bits_needed)? as u8;
-                }
-            } else {
-                // Parse st_ref_pic_set in slice header
-                // This is complex - skip for now
-                // Full implementation would parse short_term_ref_pic_set()
-            }
-
-            // Long-term reference pictures
-            if sps.long_term_ref_pics_present_flag {
-                if sps.num_long_term_ref_pics_sps > 0 {
-                    header.num_long_term_sps = reader.read_ue()? as u8;
-                }
-                header.num_long_term_pics = reader.read_ue()? as u8;
-
-                // Skip long-term ref pic parsing for now
-            }
-
-            // slice_temporal_mvp_enabled_flag
-            if sps.sps_temporal_mvp_enabled_flag {
-                header.slice_temporal_mvp_enabled_flag = reader.read_bit()?;
-            }
+            parse_ref_pic_set_fields(&mut reader, &mut header, sps)?;
         }
 
         // SAO flags
         if sps.sample_adaptive_offset_enabled_flag {
             header.slice_sao_luma_flag = reader.read_bit()?;
-            if sps.chroma_format_idc != crate::sps::ChromaFormat::Monochrome {
+            if chroma_array_type(sps) != 0 {
                 header.slice_sao_chroma_flag = reader.read_bit()?;
             }
         }
 
-        // Reference picture list handling for inter slices
         if header.slice_type.is_inter() {
-            // num_ref_idx_active_override_flag
-            let num_ref_idx_active_override_flag = reader.read_bit()?;
-
-            if num_ref_idx_active_override_flag {
-                header.num_ref_idx_l0_active_minus1 = reader.read_ue()? as u8;
-                if header.slice_type == SliceType::B {
-                    header.num_ref_idx_l1_active_minus1 = reader.read_ue()? as u8;
-                }
-            } else {
-                header.num_ref_idx_l0_active_minus1 = pps.num_ref_idx_l0_default_active_minus1;
-                header.num_ref_idx_l1_active_minus1 = pps.num_ref_idx_l1_default_active_minus1;
-            }
-
-            // ref_pic_lists_modification() - skip for now
-            if pps.lists_modification_present_flag {
-                // Parse modification lists
-            }
-
-            // mvd_l1_zero_flag
-            if header.slice_type == SliceType::B {
-                header.mvd_l1_zero_flag = reader.read_bit()?;
-            }
-
-            // cabac_init_flag
-            if pps.cabac_init_present_flag {
-                header.cabac_init_flag = reader.read_bit()?;
-            }
-
-            // Temporal MVP
-            if header.slice_temporal_mvp_enabled_flag {
-                if header.slice_type == SliceType::B {
-                    header.collocated_from_l0_flag = reader.read_bit()?;
-                }
-
-                let num_ref = if header.collocated_from_l0_flag {
-                    header.num_ref_idx_l0_active_minus1
-                } else {
-                    header.num_ref_idx_l1_active_minus1
-                };
-
-                if num_ref > 0 {
-                    header.collocated_ref_idx = reader.read_ue()? as u8;
-                }
-            }
-
-            // Weighted prediction
-            if (pps.weighted_pred_flag && header.slice_type == SliceType::P)
-                || (pps.weighted_bipred_flag && header.slice_type == SliceType::B)
-            {
-                // Parse pred_weight_table() - skip for now
-            }
-
-            // five_minus_max_num_merge_cand
-            header.five_minus_max_num_merge_cand = reader.read_ue()? as u8;
-
-            // use_integer_mv_flag (for SCC extension)
-            // Skip for now
+            parse_inter_fields(&mut reader, &mut header, sps, pps)?;
         }
 
-        // slice_qp_delta
-        header.slice_qp_delta = reader.read_se()? as i8;
-
-        // Chroma QP offsets
-        if pps.pps_slice_chroma_qp_offsets_present_flag {
-            header.slice_cb_qp_offset = reader.read_se()? as i8;
-            header.slice_cr_qp_offset = reader.read_se()? as i8;
-        }
-
-        // cu_chroma_qp_offset_enabled_flag (for range extension)
-        // Skip for now
-
-        // Deblocking filter
-        if pps.deblocking_filter_override_enabled_flag {
-            header.deblocking_filter_override_flag = reader.read_bit()?;
-        }
-
-        if header.deblocking_filter_override_flag {
-            header.slice_deblocking_filter_disabled_flag = reader.read_bit()?;
-            if !header.slice_deblocking_filter_disabled_flag {
-                header.slice_beta_offset_div2 = reader.read_se()? as i8;
-                header.slice_tc_offset_div2 = reader.read_se()? as i8;
-            }
-        } else {
-            header.slice_deblocking_filter_disabled_flag = pps.pps_deblocking_filter_disabled_flag;
-            header.slice_beta_offset_div2 = pps.pps_beta_offset_div2;
-            header.slice_tc_offset_div2 = pps.pps_tc_offset_div2;
-        }
-
-        // Loop filter across slices
-        if pps.pps_loop_filter_across_slices_enabled_flag
-            && (header.slice_sao_luma_flag
-                || header.slice_sao_chroma_flag
-                || !header.slice_deblocking_filter_disabled_flag)
-        {
-            header.slice_loop_filter_across_slices_enabled_flag = reader.read_bit()?;
-        }
+        parse_qp_and_filter_fields(&mut reader, &mut header, sps, pps)?;
     }
 
     // Entry points for tiles or WPP
@@ -550,7 +463,383 @@ pub fn parse_slice_segment_header(
         }
     }
 
+    if pps.slice_segment_header_extension_present_flag {
+        // slice_segment_header_extension_length: 0..=256, then that many data bytes
+        let length = reader.read_ue()?;
+        if length > 256 {
+            return Err(HevcError::InvalidData(format!(
+                "slice_segment_header_extension_length {} exceeds maximum 256",
+                length
+            )));
+        }
+        reader.skip_bits(u64::from(length) * 8)?;
+        header.slice_segment_header_extension_length = length;
+    }
+
     Ok(header)
+}
+
+/// ChromaArrayType: 0 for monochrome or separate colour planes, else chroma_format_idc.
+fn chroma_array_type(sps: &Sps) -> u8 {
+    if sps.separate_colour_plane_flag {
+        0
+    } else {
+        sps.chroma_format_idc as u8
+    }
+}
+
+fn read_ue_at_most(reader: &mut BitReader, name: &str, max: u32) -> Result<u32> {
+    let v = reader.read_ue()?;
+    if v > max {
+        return Err(HevcError::InvalidData(format!(
+            "{} {} exceeds maximum {}",
+            name, v, max
+        )));
+    }
+    Ok(v)
+}
+
+fn read_se_in(reader: &mut BitReader, name: &str, min: i32, max: i32) -> Result<i32> {
+    let v = reader.read_se()?;
+    if !(min..=max).contains(&v) {
+        return Err(HevcError::InvalidData(format!(
+            "{} {} outside {}..={}",
+            name, v, min, max
+        )));
+    }
+    Ok(v)
+}
+
+/// slice_pic_order_cnt_lsb through slice_temporal_mvp_enabled_flag (non-IDR pictures):
+/// the short-term RPS (coded or picked from the SPS), the long-term pictures, and NumPicTotalCurr.
+fn parse_ref_pic_set_fields(
+    reader: &mut BitReader,
+    header: &mut SliceHeader,
+    sps: &Sps,
+) -> Result<()> {
+    header.slice_pic_order_cnt_lsb = reader.read_bits(sps.log2_max_pic_order_cnt_lsb_minus4 + 4)?;
+
+    let num_sets = sps.st_ref_pic_sets.len();
+    header.short_term_ref_pic_set_sps_flag = reader.read_bit()?;
+    let curr_rps = if !header.short_term_ref_pic_set_sps_flag {
+        let set = parse_st_ref_pic_set(
+            reader,
+            num_sets,
+            num_sets,
+            &sps.st_ref_pic_sets,
+            sps.max_dec_pic_buffering_minus1(),
+        )?;
+        header.st_ref_pic_set = Some(set);
+        header.st_ref_pic_set.as_ref()
+    } else {
+        if num_sets == 0 {
+            return Err(HevcError::InvalidData(
+                "short_term_ref_pic_set_sps_flag 1 but the SPS has no short-term RPS".to_string(),
+            ));
+        }
+        // short_term_ref_pic_set_idx: u(v), Ceil(Log2(num_short_term_ref_pic_sets)) bits
+        let idx = reader.read_bits(ceil_log2(num_sets as u32))?;
+        if idx as usize >= num_sets {
+            return Err(HevcError::InvalidData(format!(
+                "short_term_ref_pic_set_idx {} not below num_short_term_ref_pic_sets {}",
+                idx, num_sets
+            )));
+        }
+        header.short_term_ref_pic_set_idx = idx as u8;
+        sps.st_ref_pic_sets.get(idx as usize)
+    };
+    let (st_size, st_used) = curr_rps.map_or((0, 0), |rps| {
+        (rps.num_delta_pocs() as i64, rps.num_used_by_curr() as u32)
+    });
+    header.num_pic_total_curr = st_used;
+
+    if sps.long_term_ref_pics_present_flag {
+        parse_long_term_pictures(reader, header, sps, st_size)?;
+    }
+
+    if sps.sps_temporal_mvp_enabled_flag {
+        header.slice_temporal_mvp_enabled_flag = reader.read_bit()?;
+    }
+    Ok(())
+}
+
+/// num_long_term_sps, num_long_term_pics and the long-term entries (PocLsbLt, UsedByCurrPicLt).
+fn parse_long_term_pictures(
+    reader: &mut BitReader,
+    header: &mut SliceHeader,
+    sps: &Sps,
+    st_size: i64,
+) -> Result<()> {
+    let num_lt_sps_max = sps.lt_ref_pic_poc_lsb_sps.len() as u32;
+    let num_long_term_sps = if num_lt_sps_max > 0 {
+        read_ue_at_most(reader, "num_long_term_sps", num_lt_sps_max)?
+    } else {
+        0
+    };
+    // num_long_term_pics: 0..=sps_max_dec_pic_buffering_minus1 - NumNegativePics -
+    // NumPositivePics - num_long_term_sps (7.4.7.1)
+    let room =
+        (i64::from(sps.max_dec_pic_buffering_minus1()) - st_size - i64::from(num_long_term_sps))
+            .max(0) as u32;
+    let num_long_term_pics = read_ue_at_most(reader, "num_long_term_pics", room)?;
+    header.num_long_term_sps = num_long_term_sps as u8;
+    header.num_long_term_pics = num_long_term_pics as u8;
+
+    let lt_idx_bits = ceil_log2(num_lt_sps_max);
+    for i in 0..num_long_term_sps + num_long_term_pics {
+        if i < num_long_term_sps {
+            // lt_idx_sps: coded when num_long_term_ref_pics_sps > 1, which is when
+            // Ceil(Log2(num_long_term_ref_pics_sps)) > 0
+            let idx = reader.read_bits(lt_idx_bits)?;
+            if idx >= num_lt_sps_max {
+                return Err(HevcError::InvalidData(format!(
+                    "lt_idx_sps {} not below num_long_term_ref_pics_sps {}",
+                    idx, num_lt_sps_max
+                )));
+            }
+            header.lt_idx_sps.push(idx as u8);
+            header
+                .poc_lsb_lt
+                .push(sps.lt_ref_pic_poc_lsb_sps[idx as usize]);
+            header
+                .used_by_curr_pic_lt
+                .push(sps.used_by_curr_pic_lt_sps_flag[idx as usize]);
+        } else {
+            header
+                .poc_lsb_lt
+                .push(reader.read_bits(sps.log2_max_pic_order_cnt_lsb_minus4 + 4)?);
+            header.used_by_curr_pic_lt.push(reader.read_bit()?);
+        }
+        let msb_present = reader.read_bit()?;
+        header.delta_poc_msb_present_flag.push(msb_present);
+        header
+            .delta_poc_msb_cycle_lt
+            .push(if msb_present { reader.read_ue()? } else { 0 });
+    }
+    header.num_pic_total_curr += header.used_by_curr_pic_lt.iter().filter(|&&u| u).count() as u32;
+    Ok(())
+}
+
+/// P and B slices: num_ref_idx_active_override_flag through five_minus_max_num_merge_cand.
+fn parse_inter_fields(
+    reader: &mut BitReader,
+    header: &mut SliceHeader,
+    sps: &Sps,
+    pps: &Pps,
+) -> Result<()> {
+    let is_b = header.slice_type == SliceType::B;
+    if reader.read_bit()? {
+        // num_ref_idx_active_override_flag: num_ref_idx_lX_active_minus1 0..=14
+        header.num_ref_idx_l0_active_minus1 =
+            read_ue_at_most(reader, "num_ref_idx_l0_active_minus1", 14)? as u8;
+        if is_b {
+            header.num_ref_idx_l1_active_minus1 =
+                read_ue_at_most(reader, "num_ref_idx_l1_active_minus1", 14)? as u8;
+        }
+    } else {
+        header.num_ref_idx_l0_active_minus1 = pps.num_ref_idx_l0_default_active_minus1;
+        header.num_ref_idx_l1_active_minus1 = pps.num_ref_idx_l1_default_active_minus1;
+    }
+
+    if pps.lists_modification_present_flag && header.num_pic_total_curr > 1 {
+        header.ref_pic_list_modification = Some(parse_ref_pic_lists_modification(reader, header)?);
+    }
+
+    if is_b {
+        header.mvd_l1_zero_flag = reader.read_bit()?;
+    }
+    if pps.cabac_init_present_flag {
+        header.cabac_init_flag = reader.read_bit()?;
+    }
+
+    if header.slice_temporal_mvp_enabled_flag {
+        if is_b {
+            header.collocated_from_l0_flag = reader.read_bit()?;
+        }
+        let num_ref_minus1 = if header.collocated_from_l0_flag {
+            header.num_ref_idx_l0_active_minus1
+        } else {
+            header.num_ref_idx_l1_active_minus1
+        };
+        if num_ref_minus1 > 0 {
+            header.collocated_ref_idx =
+                read_ue_at_most(reader, "collocated_ref_idx", u32::from(num_ref_minus1))? as u8;
+        }
+    }
+
+    if (pps.weighted_pred_flag && header.slice_type == SliceType::P)
+        || (pps.weighted_bipred_flag && is_b)
+    {
+        header.pred_weight_table = Some(parse_pred_weight_table(reader, header, sps)?);
+    }
+
+    // five_minus_max_num_merge_cand: MaxNumMergeCand 1..=5
+    header.five_minus_max_num_merge_cand =
+        read_ue_at_most(reader, "five_minus_max_num_merge_cand", 4)? as u8;
+    Ok(())
+}
+
+/// ref_pic_lists_modification() (7.3.6.2): list_entry_lX in Ceil(Log2(NumPicTotalCurr)) bits.
+fn parse_ref_pic_lists_modification(
+    reader: &mut BitReader,
+    header: &SliceHeader,
+) -> Result<RefPicListModification> {
+    let total = header.num_pic_total_curr;
+    let bits = ceil_log2(total);
+    let read_list = |reader: &mut BitReader, n: u8| -> Result<Vec<u8>> {
+        (0..=n)
+            .map(|_| {
+                let entry = reader.read_bits(bits)?;
+                if entry >= total {
+                    return Err(HevcError::InvalidData(format!(
+                        "list_entry {} not below NumPicTotalCurr {}",
+                        entry, total
+                    )));
+                }
+                Ok(entry as u8)
+            })
+            .collect()
+    };
+    let mut m = RefPicListModification {
+        ref_pic_list_modification_flag_l0: reader.read_bit()?,
+        ..RefPicListModification::default()
+    };
+    if m.ref_pic_list_modification_flag_l0 {
+        m.list_entry_l0 = read_list(reader, header.num_ref_idx_l0_active_minus1)?;
+    }
+    if header.slice_type == SliceType::B {
+        m.ref_pic_list_modification_flag_l1 = reader.read_bit()?;
+        if m.ref_pic_list_modification_flag_l1 {
+            m.list_entry_l1 = read_list(reader, header.num_ref_idx_l1_active_minus1)?;
+        }
+    }
+    Ok(m)
+}
+
+/// pred_weight_table() (7.3.6.3). Weights are LumaWeightLX / ChromaWeightLX (7.4.7.3); offsets
+/// are the coded luma_offset_lX and delta_chroma_offset_lX.
+fn parse_pred_weight_table(
+    reader: &mut BitReader,
+    header: &SliceHeader,
+    sps: &Sps,
+) -> Result<PredWeightTable> {
+    let chroma = chroma_array_type(sps) != 0;
+    let mut t = PredWeightTable::default();
+    let luma_denom = read_ue_at_most(reader, "luma_log2_weight_denom", 7)?;
+    t.luma_log2_weight_denom = luma_denom as u8;
+    let mut chroma_denom = 0;
+    if chroma {
+        // ChromaLog2WeightDenom = luma_log2_weight_denom + delta: 0..=7
+        let delta = read_se_in(
+            reader,
+            "delta_chroma_log2_weight_denom",
+            -(luma_denom as i32),
+            7 - luma_denom as i32,
+        )?;
+        t.delta_chroma_log2_weight_denom = delta as i8;
+        chroma_denom = (luma_denom as i32 + delta) as u32;
+    }
+
+    let mut lists = vec![header.num_ref_idx_l0_active_minus1];
+    if header.slice_type == SliceType::B {
+        lists.push(header.num_ref_idx_l1_active_minus1);
+    }
+    for (list, &n_minus1) in lists.iter().enumerate() {
+        let n = usize::from(n_minus1) + 1;
+        let luma_flags = (0..n)
+            .map(|_| reader.read_bit())
+            .collect::<Result<Vec<_>>>()?;
+        let chroma_flags = if chroma {
+            (0..n)
+                .map(|_| reader.read_bit())
+                .collect::<Result<Vec<_>>>()?
+        } else {
+            vec![false; n]
+        };
+        let (mut lw, mut lo, mut cw, mut co) = (vec![], vec![], vec![], vec![]);
+        for i in 0..n {
+            let (mut weight, mut offset) = (1i16 << luma_denom, 0i16);
+            if luma_flags[i] {
+                weight += read_se_in(reader, "delta_luma_weight", -128, 127)? as i16;
+                offset = read_se_in(reader, "luma_offset", -32768, 32767)? as i16;
+            }
+            lw.push(weight);
+            lo.push(offset);
+            let mut weights = [1i16 << chroma_denom; 2];
+            let mut offsets = [0i16; 2];
+            if chroma_flags[i] {
+                for j in 0..2 {
+                    weights[j] += read_se_in(reader, "delta_chroma_weight", -128, 127)? as i16;
+                    offsets[j] = read_se_in(reader, "delta_chroma_offset", -32768, 32767)? as i16;
+                }
+            }
+            cw.push(weights);
+            co.push(offsets);
+        }
+        if list == 0 {
+            (
+                t.luma_weight_l0,
+                t.luma_offset_l0,
+                t.chroma_weight_l0,
+                t.chroma_offset_l0,
+            ) = (lw, lo, cw, co);
+        } else {
+            (
+                t.luma_weight_l1,
+                t.luma_offset_l1,
+                t.chroma_weight_l1,
+                t.chroma_offset_l1,
+            ) = (lw, lo, cw, co);
+        }
+    }
+    Ok(t)
+}
+
+/// slice_qp_delta through slice_loop_filter_across_slices_enabled_flag.
+fn parse_qp_and_filter_fields(
+    reader: &mut BitReader,
+    header: &mut SliceHeader,
+    sps: &Sps,
+    pps: &Pps,
+) -> Result<()> {
+    // SliceQpY = 26 + init_qp_minus26 + slice_qp_delta: -QpBdOffsetY..=51 (7.4.7.1)
+    let qp_bd_offset = 6 * i32::from(sps.bit_depth_luma_minus8);
+    let base = 26 + i32::from(pps.init_qp_minus26);
+    header.slice_qp_delta =
+        read_se_in(reader, "slice_qp_delta", -qp_bd_offset - base, 51 - base)? as i8;
+
+    if pps.pps_slice_chroma_qp_offsets_present_flag {
+        header.slice_cb_qp_offset = read_se_in(reader, "slice_cb_qp_offset", -12, 12)? as i8;
+        header.slice_cr_qp_offset = read_se_in(reader, "slice_cr_qp_offset", -12, 12)? as i8;
+    }
+    if pps.chroma_qp_offset_list_enabled_flag {
+        header.cu_chroma_qp_offset_enabled_flag = reader.read_bit()?;
+    }
+
+    if pps.deblocking_filter_override_enabled_flag {
+        header.deblocking_filter_override_flag = reader.read_bit()?;
+    }
+    if header.deblocking_filter_override_flag {
+        header.slice_deblocking_filter_disabled_flag = reader.read_bit()?;
+        if !header.slice_deblocking_filter_disabled_flag {
+            header.slice_beta_offset_div2 =
+                read_se_in(reader, "slice_beta_offset_div2", -6, 6)? as i8;
+            header.slice_tc_offset_div2 = read_se_in(reader, "slice_tc_offset_div2", -6, 6)? as i8;
+        }
+    } else {
+        header.slice_deblocking_filter_disabled_flag = pps.pps_deblocking_filter_disabled_flag;
+        header.slice_beta_offset_div2 = pps.pps_beta_offset_div2;
+        header.slice_tc_offset_div2 = pps.pps_tc_offset_div2;
+    }
+
+    if pps.pps_loop_filter_across_slices_enabled_flag
+        && (header.slice_sao_luma_flag
+            || header.slice_sao_chroma_flag
+            || !header.slice_deblocking_filter_disabled_flag)
+    {
+        header.slice_loop_filter_across_slices_enabled_flag = reader.read_bit()?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

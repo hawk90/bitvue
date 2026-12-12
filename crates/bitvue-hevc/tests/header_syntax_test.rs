@@ -134,6 +134,8 @@ struct SpsCfg {
     /// CtbLog2SizeY (MinCbLog2SizeY is 3).
     log2_ctb: u64,
     log2_max_poc_lsb_minus4: u64,
+    chroma_format_idc: u64,
+    separate_colour_plane: bool,
     max_sub_layers_minus1: u64,
     max_dec_pic_buffering_minus1: u64,
     /// Some(bits): scaling_list_enabled_flag and sps_scaling_list_data_present_flag set, followed
@@ -155,6 +157,8 @@ impl Default for SpsCfg {
             height: 64,
             log2_ctb: 6,
             log2_max_poc_lsb_minus4: 4,
+            chroma_format_idc: 1,
+            separate_colour_plane: false,
             max_sub_layers_minus1: 0,
             max_dec_pic_buffering_minus1: 4,
             scaling_list_data: None,
@@ -184,7 +188,10 @@ fn sps_rbsp(s: &SpsCfg) -> Vec<u8> {
             w.u(2, 0);
         }
     }
-    w.ue(0).ue(1); // sps id, 4:2:0
+    w.ue(0).ue(s.chroma_format_idc); // sps id
+    if s.chroma_format_idc == 3 {
+        w.flag(s.separate_colour_plane);
+    }
     w.ue(s.width).ue(s.height).flag(false);
     w.ue(0).ue(0); // bit depths
     w.ue(s.log2_max_poc_lsb_minus4);
@@ -972,6 +979,577 @@ fn a_dependent_segment_without_its_independent_one_is_an_error() {
         .map(|p| p.header.slice_segment_address)
         .collect();
     assert_eq!(addresses, [0, 1]);
+}
+
+// ---------------------------------------------------------------------------
+// Slice header fields after slice_pic_order_cnt_lsb (#851): 7.3.6.1-7.3.6.3
+// ---------------------------------------------------------------------------
+
+/// TRAIL_R slice up to and including slice_pic_order_cnt_lsb (8 bits).
+fn trail_slice(slice_type: u64, poc_lsb: u64) -> BitWriter {
+    let mut w = BitWriter::default();
+    w.flag(true).ue(0).ue(slice_type).u(8, poc_lsb);
+    w
+}
+
+fn sps_sets(n: usize) -> SpsCfg {
+    SpsCfg {
+        st_rps: (0..n as u64).map(|d| explicit(&[(d, true)], &[])).collect(),
+        ..SpsCfg::default()
+    }
+}
+
+/// short_term_ref_pic_set_idx is u(v) with Ceil(Log2(num_short_term_ref_pic_sets)) bits: 1, 2,
+/// 3 bits for 2, 4, 5 sets (4 used to take 3 bits).
+#[test]
+fn short_term_ref_pic_set_idx_uses_ceil_log2_of_the_set_count() {
+    for (sets, bits) in [(2usize, 1u32), (4, 2), (5, 3), (64, 6)] {
+        let idx = sets as u64 - 1;
+        let mut w = trail_slice(2, 9);
+        w.flag(true).u(bits, idx).se(-4);
+        let h = header(
+            &sps_sets(sets),
+            &PpsCfg::default(),
+            NalUnitType::TrailR,
+            &mut w,
+        )
+        .unwrap_or_else(|e| panic!("{sets} sets: {e}"));
+        assert_eq!(h.short_term_ref_pic_set_idx as u64, idx, "{sets} sets");
+        assert_eq!(h.slice_qp_delta, -4, "{sets} sets");
+        // the set picked from the SPS: S0 {-(idx + 1)}
+        assert_eq!(h.num_pic_total_curr, 1, "{sets} sets");
+        assert!(h.st_ref_pic_set.is_none());
+    }
+    // one set: no index is coded
+    let mut w = trail_slice(2, 9);
+    w.flag(true).se(3);
+    let h = header(
+        &sps_sets(1),
+        &PpsCfg::default(),
+        NalUnitType::TrailR,
+        &mut w,
+    )
+    .unwrap();
+    assert_eq!((h.short_term_ref_pic_set_idx, h.slice_qp_delta), (0, 3));
+}
+
+#[test]
+fn short_term_ref_pic_set_idx_out_of_range_is_rejected() {
+    let mut w = trail_slice(2, 9);
+    w.flag(true).u(2, 3).se(0);
+    rejects(
+        header(
+            &sps_sets(3),
+            &PpsCfg::default(),
+            NalUnitType::TrailR,
+            &mut w,
+        ),
+        "short_term_ref_pic_set_idx",
+        "3",
+    );
+    let mut w = trail_slice(2, 9);
+    w.flag(true).se(0);
+    rejects(
+        header(
+            &sps_sets(0),
+            &PpsCfg::default(),
+            NalUnitType::TrailR,
+            &mut w,
+        ),
+        "short_term_ref_pic_set_sps_flag",
+        "",
+    );
+}
+
+/// The slice's own st_ref_pic_set(num_short_term_ref_pic_sets) may be predicted from any SPS set:
+/// delta_idx_minus1 is coded here (7.3.7). With SPS sets S0 {-1} and S0 {-2}, delta_idx_minus1 1
+/// picks set 0; deltaRps -1 gives S0 {-1, -2}.
+#[test]
+fn slice_rps_predicted_from_an_earlier_sps_set_reads_delta_idx() {
+    let sps = SpsCfg {
+        st_rps: vec![explicit(&[(0, true)], &[]), explicit(&[(1, true)], &[])],
+        ..SpsCfg::default()
+    };
+    let mut w = trail_slice(2, 9);
+    w.flag(false);
+    write_st_rps(
+        &mut w,
+        2,
+        2,
+        &RpsSyntax::Inter {
+            delta_idx_minus1: 1,
+            negative: true,
+            abs_delta_rps_minus1: 0,
+            flags: vec![(true, true), (true, true)],
+        },
+    );
+    w.se(7);
+    let h = header(&sps, &PpsCfg::default(), NalUnitType::TrailR, &mut w).unwrap();
+    assert_eq!(
+        h.st_ref_pic_set,
+        Some(set(&[(-1, true), (-2, true)], &[], true))
+    );
+    assert_eq!(h.num_pic_total_curr, 2);
+    assert_eq!(h.slice_qp_delta, 7);
+
+    // delta_idx_minus1 2 would point before set 0
+    let mut w = trail_slice(2, 9);
+    w.flag(false);
+    write_st_rps(
+        &mut w,
+        2,
+        2,
+        &RpsSyntax::Inter {
+            delta_idx_minus1: 2,
+            negative: true,
+            abs_delta_rps_minus1: 0,
+            flags: vec![(true, true); 2],
+        },
+    );
+    rejects(
+        header(&sps, &PpsCfg::default(), NalUnitType::TrailR, &mut w),
+        "delta_idx_minus1",
+        "2",
+    );
+}
+
+/// SPS long-term entries (lsb 4, 8, 12; used, unused, used): two taken by lt_idx_sps (2 bits for
+/// 3 entries) and one coded, with delta_poc_msb_cycle_lt; then a list modification whose
+/// list_entry width is Ceil(Log2(NumPicTotalCurr)) = Ceil(Log2(1 + 2)) = 2 bits.
+fn long_term_sps() -> SpsCfg {
+    SpsCfg {
+        st_rps: vec![explicit(&[(0, true)], &[])],
+        long_term: Some(vec![(4, true), (8, false), (12, true)]),
+        max_dec_pic_buffering_minus1: 6,
+        ..SpsCfg::default()
+    }
+}
+
+fn long_term_slice(
+    num_lt_sps: u64,
+    lt_idx: &[u64],
+    num_lt_pics: u64,
+    entries: &[u64],
+) -> BitWriter {
+    let mut w = trail_slice(1, 30); // P
+    w.flag(true); // short_term_ref_pic_set_sps_flag, one set: no index
+    w.ue(num_lt_sps).ue(num_lt_pics);
+    for &idx in lt_idx {
+        w.u(2, idx).flag(false); // lt_idx_sps, delta_poc_msb_present_flag
+    }
+    for _ in 0..num_lt_pics {
+        w.u(8, 20).flag(true).flag(true).ue(3); // poc_lsb_lt, used, msb present, cycle 3
+    }
+    w.flag(true).ue(entries.len() as u64 - 1); // num_ref_idx_active_override_flag, l0
+    w.flag(true); // ref_pic_list_modification_flag_l0
+    for &e in entries {
+        w.u(2, e);
+    }
+    w.ue(1).se(-6); // five_minus_max_num_merge_cand, slice_qp_delta
+    w
+}
+
+#[test]
+fn long_term_pictures_and_list_modification_are_read_in_place() {
+    let pps = PpsCfg {
+        lists_modification: true,
+        ..PpsCfg::default()
+    };
+    let mut w = long_term_slice(2, &[2, 1], 1, &[2, 0, 1]);
+    let h = header(&long_term_sps(), &pps, NalUnitType::TrailR, &mut w).unwrap();
+    assert_eq!((h.num_long_term_sps, h.num_long_term_pics), (2, 1));
+    assert_eq!(h.lt_idx_sps, [2, 1]);
+    assert_eq!(h.poc_lsb_lt, [12, 8, 20]);
+    assert_eq!(h.used_by_curr_pic_lt, [true, false, true]);
+    assert_eq!(h.delta_poc_msb_present_flag, [false, false, true]);
+    assert_eq!(h.delta_poc_msb_cycle_lt, [0, 0, 3]);
+    // S0 {-1} used + lt 12 + lt 20
+    assert_eq!(h.num_pic_total_curr, 3);
+    let m = h.ref_pic_list_modification.as_ref().unwrap();
+    assert!(m.ref_pic_list_modification_flag_l0);
+    assert_eq!(m.list_entry_l0, [2, 0, 1]);
+    assert_eq!(h.five_minus_max_num_merge_cand, 1);
+    assert_eq!(h.slice_qp_delta, -6);
+}
+
+#[test]
+fn long_term_and_list_entry_ranges_are_checked() {
+    let pps = PpsCfg {
+        lists_modification: true,
+        ..PpsCfg::default()
+    };
+    let sps = long_term_sps();
+    let parse = |w: &mut BitWriter| header(&sps, &pps, NalUnitType::TrailR, w);
+    rejects(
+        parse(&mut long_term_slice(4, &[0, 1, 2, 0], 0, &[0])),
+        "num_long_term_sps",
+        "4",
+    );
+    rejects(
+        parse(&mut long_term_slice(1, &[3], 0, &[0])),
+        "lt_idx_sps",
+        "3",
+    );
+    // max_dec_pic_buffering_minus1 6 - one short-term picture - two from the SPS: at most 3
+    assert!(parse(&mut long_term_slice(2, &[0, 2], 3, &[0])).is_ok());
+    rejects(
+        parse(&mut long_term_slice(2, &[0, 2], 4, &[0])),
+        "num_long_term_pics",
+        "4",
+    );
+    rejects(
+        parse(&mut long_term_slice(2, &[2, 1], 1, &[3])),
+        "list_entry",
+        "3",
+    );
+}
+
+/// B slice, weighted_bipred_flag: pred_weight_table() for 2 + 1 references with chroma, then the
+/// collocated picture from list 1 (collocated_from_l0_flag 0, collocated_ref_idx < 1 + 0: not
+/// coded), and the fields after it.
+#[test]
+fn pred_weight_table_and_collocated_fields_are_read_in_place() {
+    let sps = SpsCfg {
+        st_rps: vec![explicit(&[(0, true)], &[(0, true)])],
+        temporal_mvp: true,
+        sao: true,
+        ..SpsCfg::default()
+    };
+    let pps = PpsCfg {
+        weighted_bipred: true,
+        cabac_init_present: true,
+        slice_chroma_qp_offsets: true,
+        deblocking_override_enabled: true,
+        loop_filter_across_slices: true,
+        chroma_qp_offset_list: Some(1),
+        ..PpsCfg::default()
+    };
+    let mut w = trail_slice(0, 40); // B
+    w.flag(true); // RPS from the SPS
+    w.flag(true); // slice_temporal_mvp_enabled_flag
+    w.flag(true).flag(false); // SAO luma, chroma
+    w.flag(true).ue(1).ue(0); // override: l0 2 refs, l1 1 ref
+    w.flag(false).flag(true); // mvd_l1_zero_flag, cabac_init_flag
+    w.flag(false); // collocated_from_l0_flag: l1 has one ref, no collocated_ref_idx
+                   // pred_weight_table: denom 6, chroma denom 6 - 2
+    w.ue(6).se(-2);
+    w.flag(true).flag(false); // luma_weight_l0_flag[0..2]
+    w.flag(false).flag(true); // chroma_weight_l0_flag[0..2]
+    w.se(5).se(-3); // [0] luma delta weight, offset
+    w.se(-1).se(2).se(4).se(-5); // [1] chroma (weight, offset) x2
+    w.flag(false).flag(true); // l1: luma flag, chroma flag
+    w.se(0).se(0).se(1).se(1);
+    w.ue(4); // five_minus_max_num_merge_cand
+    w.se(2).se(-12).se(12); // slice_qp_delta, cb, cr
+    w.flag(true); // cu_chroma_qp_offset_enabled_flag
+    w.flag(true).flag(false).se(-6).se(6); // deblocking override, not disabled, beta, tc
+    w.flag(true); // slice_loop_filter_across_slices_enabled_flag
+    let h = header(&sps, &pps, NalUnitType::TrailR, &mut w).unwrap();
+    assert!(h.slice_temporal_mvp_enabled_flag);
+    assert!(h.slice_sao_luma_flag && !h.slice_sao_chroma_flag);
+    assert_eq!(
+        (
+            h.num_ref_idx_l0_active_minus1,
+            h.num_ref_idx_l1_active_minus1
+        ),
+        (1, 0)
+    );
+    assert!(!h.mvd_l1_zero_flag && h.cabac_init_flag);
+    assert!(!h.collocated_from_l0_flag);
+    assert_eq!(h.collocated_ref_idx, 0);
+    let t = h.pred_weight_table.as_ref().unwrap();
+    assert_eq!(
+        (t.luma_log2_weight_denom, t.delta_chroma_log2_weight_denom),
+        (6, -2)
+    );
+    assert_eq!(t.luma_weight_l0, [64 + 5, 64]);
+    assert_eq!(t.luma_offset_l0, [-3, 0]);
+    assert_eq!(t.chroma_weight_l0, [[16, 16], [16 - 1, 16 + 4]]);
+    assert_eq!(t.chroma_offset_l0, [[0, 0], [2, -5]]);
+    assert_eq!(t.luma_weight_l1, [64]);
+    assert_eq!(t.chroma_weight_l1, [[16, 17]]);
+    assert_eq!(t.chroma_offset_l1, [[0, 1]]);
+    assert_eq!(h.five_minus_max_num_merge_cand, 4);
+    assert_eq!(
+        (h.slice_qp_delta, h.slice_cb_qp_offset, h.slice_cr_qp_offset),
+        (2, -12, 12)
+    );
+    assert!(h.cu_chroma_qp_offset_enabled_flag);
+    assert!(h.deblocking_filter_override_flag && !h.slice_deblocking_filter_disabled_flag);
+    assert_eq!((h.slice_beta_offset_div2, h.slice_tc_offset_div2), (-6, 6));
+    assert!(h.slice_loop_filter_across_slices_enabled_flag);
+}
+
+/// ChromaArrayType 0 (monochrome): no slice_sao_chroma_flag, and pred_weight_table() has no
+/// delta_chroma_log2_weight_denom or chroma flags.
+#[test]
+fn monochrome_slices_have_no_chroma_fields() {
+    let sps = SpsCfg {
+        chroma_format_idc: 0,
+        st_rps: vec![explicit(&[(0, true)], &[])],
+        sao: true,
+        ..SpsCfg::default()
+    };
+    let pps = PpsCfg {
+        weighted_pred: true,
+        ..PpsCfg::default()
+    };
+    let mut w = trail_slice(1, 3); // P
+    w.flag(true); // RPS from the SPS
+    w.flag(true); // slice_sao_luma_flag only
+    w.flag(false); // no override: l0 1 ref
+    w.ue(3).flag(true).se(-2).se(9); // denom 3, luma flag, delta weight, offset
+    w.ue(0).se(1);
+    let h = header(&sps, &pps, NalUnitType::TrailR, &mut w).unwrap();
+    assert!(h.slice_sao_luma_flag && !h.slice_sao_chroma_flag);
+    let t = h.pred_weight_table.as_ref().unwrap();
+    assert_eq!(t.luma_weight_l0, [8 - 2]);
+    assert_eq!(t.luma_offset_l0, [9]);
+    assert_eq!(t.chroma_weight_l0, [[1, 1]]);
+    assert_eq!(h.slice_qp_delta, 1);
+}
+
+/// collocated_ref_idx: read when the collocated list has more than one picture, and at most
+/// num_ref_idx_lX_active_minus1 of that list.
+#[test]
+fn collocated_ref_idx_follows_the_collocated_list() {
+    let sps = SpsCfg {
+        st_rps: vec![explicit(&[(0, true), (0, true)], &[])],
+        temporal_mvp: true,
+        ..SpsCfg::default()
+    };
+    let p_slice = |col: u64| {
+        let mut w = trail_slice(1, 3);
+        w.flag(true).flag(true); // RPS from the SPS, temporal MVP
+        w.flag(true).ue(1); // l0: 2 refs
+        w.ue(col).ue(0).se(0);
+        w
+    };
+    let h = header(
+        &sps,
+        &PpsCfg::default(),
+        NalUnitType::TrailR,
+        &mut p_slice(1),
+    )
+    .unwrap();
+    assert!(h.collocated_from_l0_flag);
+    assert_eq!(h.collocated_ref_idx, 1);
+    rejects(
+        header(
+            &sps,
+            &PpsCfg::default(),
+            NalUnitType::TrailR,
+            &mut p_slice(2),
+        ),
+        "collocated_ref_idx",
+        "2",
+    );
+}
+
+#[test]
+fn slice_header_value_ranges_are_checked() {
+    let sps = sps_sets(1);
+    let i_slice = |qp: i64| {
+        let mut w = trail_slice(2, 1);
+        w.flag(true).se(qp);
+        w
+    };
+    let parse = |pps: &PpsCfg, w: &mut BitWriter| header(&sps, pps, NalUnitType::TrailR, w);
+    // SliceQpY = 26 + slice_qp_delta: 0..=51 at 8 bits
+    assert_eq!(
+        parse(&PpsCfg::default(), &mut i_slice(25))
+            .unwrap()
+            .slice_qp_delta,
+        25
+    );
+    assert_eq!(
+        parse(&PpsCfg::default(), &mut i_slice(-26))
+            .unwrap()
+            .slice_qp_delta,
+        -26
+    );
+    rejects(
+        parse(&PpsCfg::default(), &mut i_slice(26)),
+        "slice_qp_delta",
+        "26",
+    );
+    rejects(
+        parse(&PpsCfg::default(), &mut i_slice(-27)),
+        "slice_qp_delta",
+        "-27",
+    );
+    rejects(
+        parse(&PpsCfg::default(), &mut i_slice(200)),
+        "slice_qp_delta",
+        "200",
+    );
+
+    let chroma = PpsCfg {
+        slice_chroma_qp_offsets: true,
+        ..PpsCfg::default()
+    };
+    let mut w = i_slice(0);
+    w.se(13).se(0);
+    rejects(parse(&chroma, &mut w), "slice_cb_qp_offset", "13");
+    let mut w = i_slice(0);
+    w.se(0).se(-13);
+    rejects(parse(&chroma, &mut w), "slice_cr_qp_offset", "-13");
+
+    let deblock = PpsCfg {
+        deblocking_override_enabled: true,
+        ..PpsCfg::default()
+    };
+    let mut w = i_slice(0);
+    w.flag(true).flag(false).se(7).se(0);
+    rejects(parse(&deblock, &mut w), "slice_beta_offset_div2", "7");
+    let mut w = i_slice(0);
+    w.flag(true).flag(false).se(0).se(-7);
+    rejects(parse(&deblock, &mut w), "slice_tc_offset_div2", "-7");
+
+    // num_ref_idx_l0_active_minus1 0..=14, five_minus_max_num_merge_cand 0..=4
+    let p_slice = |refs: u64, five: u64| {
+        let mut w = trail_slice(1, 1);
+        w.flag(true).flag(true).ue(refs).ue(five).se(0);
+        w
+    };
+    assert!(parse(&PpsCfg::default(), &mut p_slice(14, 4)).is_ok());
+    rejects(
+        parse(&PpsCfg::default(), &mut p_slice(15, 0)),
+        "num_ref_idx_l0_active_minus1",
+        "15",
+    );
+    rejects(
+        parse(&PpsCfg::default(), &mut p_slice(0, 5)),
+        "five_minus_max_num_merge_cand",
+        "5",
+    );
+
+    // luma_log2_weight_denom 0..=7, ChromaLog2WeightDenom 0..=7
+    let weighted = PpsCfg {
+        weighted_pred: true,
+        ..PpsCfg::default()
+    };
+    let wp = |denom: u64, chroma_delta: i64| {
+        let mut w = trail_slice(1, 1);
+        w.flag(true).flag(false).ue(denom).se(chroma_delta);
+        w.flag(false).flag(false).ue(0).se(0);
+        w
+    };
+    assert!(parse(&weighted, &mut wp(7, -7)).is_ok());
+    rejects(
+        parse(&weighted, &mut wp(8, 0)),
+        "luma_log2_weight_denom",
+        "8",
+    );
+    rejects(
+        parse(&weighted, &mut wp(7, 1)),
+        "delta_chroma_log2_weight_denom",
+        "1",
+    );
+    rejects(
+        parse(&weighted, &mut wp(2, -3)),
+        "delta_chroma_log2_weight_denom",
+        "-3",
+    );
+
+    // slice_pic_parameter_set_id 0..=63: 64 is not PPS 0 cut to u8
+    let mut w = BitWriter::default();
+    w.flag(true).ue(64).ue(2).u(8, 1).flag(true).se(0);
+    rejects(
+        parse(&PpsCfg::default(), &mut w),
+        "slice_pic_parameter_set_id",
+        "64",
+    );
+}
+
+/// slice_segment_header_extension_length bytes follow the entry points and are skipped.
+#[test]
+fn slice_segment_header_extension_is_skipped() {
+    let pps = PpsCfg {
+        header_extension: true,
+        ..PpsCfg::default()
+    };
+    let ext = |len: u64| {
+        let mut w = trail_slice(2, 1);
+        w.flag(true).se(0).ue(len);
+        for _ in 0..len.min(300) {
+            w.u(8, 0xA5);
+        }
+        w
+    };
+    let h = header(&sps_sets(1), &pps, NalUnitType::TrailR, &mut ext(256)).unwrap();
+    assert_eq!(h.slice_segment_header_extension_length, 256);
+    rejects(
+        header(&sps_sets(1), &pps, NalUnitType::TrailR, &mut ext(257)),
+        "slice_segment_header_extension_length",
+        "257",
+    );
+    // the data bytes must be there
+    let mut short = trail_slice(2, 1);
+    short.flag(true).se(0).ue(4).u(8, 1);
+    assert!(header(&sps_sets(1), &pps, NalUnitType::TrailR, &mut short).is_err());
+}
+
+/// ref_pic_lists_modification() is only present when NumPicTotalCurr > 1: here the RPS has one
+/// picture used by the current one and one that is not (NumPicTotalCurr 1, not NumDeltaPocs 2).
+#[test]
+fn no_list_modification_with_one_picture_used_by_the_current_one() {
+    let sps = SpsCfg {
+        st_rps: vec![explicit(&[(0, true), (0, false)], &[])],
+        ..SpsCfg::default()
+    };
+    let pps = PpsCfg {
+        lists_modification: true,
+        ..PpsCfg::default()
+    };
+    let mut w = trail_slice(1, 3);
+    w.flag(true).flag(false).ue(2).se(-1); // RPS from the SPS, no override, five_minus 2, qp
+    let h = header(&sps, &pps, NalUnitType::TrailR, &mut w).unwrap();
+    assert_eq!(h.num_pic_total_curr, 1);
+    assert!(h.ref_pic_list_modification.is_none());
+    assert_eq!((h.five_minus_max_num_merge_cand, h.slice_qp_delta), (2, -1));
+}
+
+/// separate_colour_plane_flag: ChromaArrayType 0 although chroma_format_idc is 3, and the slice
+/// carries colour_plane_id.
+#[test]
+fn separate_colour_planes_have_colour_plane_id_and_no_chroma_sao() {
+    let sps = SpsCfg {
+        chroma_format_idc: 3,
+        separate_colour_plane: true,
+        st_rps: vec![explicit(&[(0, true)], &[])],
+        sao: true,
+        ..SpsCfg::default()
+    };
+    let mut w = BitWriter::default();
+    w.flag(true).ue(0).ue(2).u(2, 2).u(8, 5); // first, pps, I, colour_plane_id 2, lsb
+    w.flag(true).flag(true).se(4); // RPS from the SPS, SAO luma only, qp
+    let h = header(&sps, &PpsCfg::default(), NalUnitType::TrailR, &mut w).unwrap();
+    assert_eq!(h.colour_plane_id, 2);
+    assert_eq!(h.slice_pic_order_cnt_lsb, 5);
+    assert!(h.slice_sao_luma_flag && !h.slice_sao_chroma_flag);
+    assert_eq!(h.slice_qp_delta, 4);
+}
+
+/// pps_range_extension(): chroma_qp_offset_list_len_minus1 0..=5 (7.4.3.3.2).
+#[test]
+fn pps_range_extension_chroma_qp_offset_list_length_is_checked() {
+    for len_minus1 in [0, 5] {
+        let pps = parse_pps(&pps_rbsp(&PpsCfg {
+            chroma_qp_offset_list: Some(len_minus1),
+            ..PpsCfg::default()
+        }))
+        .unwrap();
+        assert!(pps.pps_range_extension_flag && pps.chroma_qp_offset_list_enabled_flag);
+    }
+    rejects(
+        parse_pps(&pps_rbsp(&PpsCfg {
+            chroma_qp_offset_list: Some(6),
+            ..PpsCfg::default()
+        })),
+        "chroma_qp_offset_list_len_minus1",
+        "6",
+    );
 }
 
 bitvue_test_alloc::install!();

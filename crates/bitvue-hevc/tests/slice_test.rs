@@ -122,6 +122,7 @@ fn create_test_pps() -> Pps {
         pps_multilayer_extension_flag: false,
         pps_3d_extension_flag: false,
         pps_scc_extension_flag: false,
+        chroma_qp_offset_list_enabled_flag: false,
     }
 }
 

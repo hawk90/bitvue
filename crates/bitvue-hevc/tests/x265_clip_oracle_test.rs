@@ -189,4 +189,283 @@ fn every_slice_segment_of_the_multi_slice_clip_is_parsed_like_ffmpeg() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Every slice segment header field up to the entry points, all HEVC clips (#851, #859)
+// ---------------------------------------------------------------------------
+
+/// Per slice segment from FFmpeg trace_headers: nal_unit_type, first_slice_segment_in_pic_flag,
+/// slice_segment_address, slice_type, slice_pic_order_cnt_lsb, short_term_ref_pic_set_idx (-1:
+/// the RPS is coded in the slice header or the picture is IDR), slice_qp_delta,
+/// five_minus_max_num_merge_cand (-1: not present), num_entry_point_offsets,
+/// entry_point_offset_minus1[0] (-1: none).
+///
+/// slice_qp_delta and the entry points come after st_ref_pic_set(), the long-term pictures,
+/// pred_weight_table() and the collocated / merge fields, so they only match when everything
+/// before them is read in step.
+type SliceRow = (u8, u8, u32, u32, u32, i32, i32, i32, u32, i64);
+
+const SLICE_ORACLE: &[(&str, &[SliceRow])] = &[
+    (
+        "hevc_test.hevc",
+        &[
+            (20, 1, 0, 2, 0, -1, 8, -1, 3, 865),
+            (1, 1, 0, 1, 5, -1, 8, 2, 3, 4),
+            (1, 1, 0, 0, 3, -1, 9, 2, 3, 2),
+            (0, 1, 0, 0, 1, -1, 10, 2, 3, 1),
+            (0, 1, 0, 0, 2, -1, 10, 2, 3, 1),
+            (0, 1, 0, 0, 4, -1, 10, 2, 3, 1),
+            (1, 1, 0, 1, 10, -1, 8, 2, 3, 4),
+            (1, 1, 0, 0, 8, -1, 9, 2, 3, 2),
+            (0, 1, 0, 0, 6, -1, 10, 2, 3, 2),
+            (0, 1, 0, 0, 7, -1, 10, 2, 3, 2),
+            (0, 1, 0, 0, 9, -1, 10, 2, 3, 2),
+            (1, 1, 0, 1, 11, -1, 8, 2, 3, 4),
+            (1, 1, 0, 1, 12, -1, 8, 2, 3, 4),
+            (1, 1, 0, 1, 15, -1, 8, 2, 3, 4),
+            (1, 1, 0, 0, 14, -1, 9, 2, 3, 2),
+            (0, 1, 0, 0, 13, -1, 10, 2, 3, 2),
+            (1, 1, 0, 1, 20, -1, 8, 2, 3, 4),
+            (1, 1, 0, 0, 18, -1, 9, 2, 3, 2),
+            (0, 1, 0, 0, 16, -1, 10, 2, 3, 2),
+            (0, 1, 0, 0, 17, -1, 10, 2, 3, 2),
+            (0, 1, 0, 0, 19, -1, 10, 2, 3, 2),
+            (1, 1, 0, 1, 21, -1, 8, 2, 3, 4),
+            (1, 1, 0, 1, 25, -1, 8, 2, 3, 4),
+            (1, 1, 0, 0, 23, -1, 9, 2, 3, 2),
+            (0, 1, 0, 0, 22, -1, 10, 2, 3, 2),
+            (0, 1, 0, 0, 24, -1, 10, 2, 3, 2),
+            (1, 1, 0, 1, 29, -1, 8, 2, 3, 4),
+            (1, 1, 0, 0, 27, -1, 9, 2, 3, 3),
+            (0, 1, 0, 0, 26, -1, 10, 2, 3, 2),
+            (0, 1, 0, 0, 28, -1, 10, 2, 3, 2),
+        ],
+    ),
+    (
+        "sample_hevc.265",
+        &[
+            (20, 1, 0, 2, 0, -1, 8, -1, 4, 1427),
+            (1, 1, 0, 1, 3, -1, 8, 2, 4, 671),
+            (1, 1, 0, 0, 2, -1, 9, 2, 4, 219),
+            (0, 1, 0, 0, 1, -1, 10, 2, 4, 145),
+            (1, 1, 0, 1, 7, -1, 8, 2, 4, 707),
+            (1, 1, 0, 0, 5, -1, 9, 2, 4, 200),
+            (0, 1, 0, 0, 4, -1, 10, 2, 4, 128),
+            (0, 1, 0, 0, 6, -1, 10, 2, 4, 105),
+            (1, 1, 0, 1, 11, -1, 8, 2, 4, 575),
+            (1, 1, 0, 0, 9, -1, 9, 2, 4, 164),
+            (0, 1, 0, 0, 8, -1, 10, 2, 4, 75),
+            (0, 1, 0, 0, 10, -1, 10, 2, 4, 143),
+            (1, 1, 0, 1, 16, -1, 8, 2, 4, 401),
+            (1, 1, 0, 0, 14, -1, 9, 2, 4, 174),
+            (0, 1, 0, 0, 12, -1, 10, 2, 4, 92),
+            (0, 1, 0, 0, 13, -1, 10, 2, 4, 110),
+            (0, 1, 0, 0, 15, -1, 10, 2, 4, 73),
+            (1, 1, 0, 1, 21, -1, 8, 2, 4, 404),
+            (1, 1, 0, 0, 19, -1, 9, 2, 4, 79),
+            (0, 1, 0, 0, 17, -1, 10, 2, 4, 107),
+            (0, 1, 0, 0, 18, -1, 10, 2, 4, 55),
+            (0, 1, 0, 0, 20, -1, 10, 2, 4, 107),
+            (1, 1, 0, 1, 24, -1, 8, 2, 4, 274),
+            (1, 1, 0, 0, 23, -1, 9, 2, 4, 83),
+            (0, 1, 0, 0, 22, -1, 10, 2, 4, 65),
+            (1, 1, 0, 1, 25, -1, 8, 2, 4, 247),
+            (1, 1, 0, 1, 28, -1, 8, 2, 4, 186),
+            (1, 1, 0, 0, 27, -1, 9, 2, 4, 71),
+            (0, 1, 0, 0, 26, -1, 10, 2, 4, 45),
+            (1, 1, 0, 1, 31, -1, 8, 2, 4, 365),
+            (1, 1, 0, 0, 30, -1, 9, 2, 4, 98),
+            (0, 1, 0, 0, 29, -1, 10, 2, 4, 90),
+            (1, 1, 0, 1, 36, -1, 8, 2, 4, 199),
+            (1, 1, 0, 0, 34, -1, 9, 2, 4, 117),
+            (0, 1, 0, 0, 32, -1, 10, 2, 4, 114),
+            (0, 1, 0, 0, 33, -1, 10, 2, 4, 64),
+            (0, 1, 0, 0, 35, -1, 10, 2, 4, 91),
+            (1, 1, 0, 1, 40, -1, 8, 2, 4, 257),
+            (1, 1, 0, 0, 38, -1, 9, 2, 4, 146),
+            (0, 1, 0, 0, 37, -1, 10, 2, 4, 56),
+            (0, 1, 0, 0, 39, -1, 10, 2, 4, 56),
+            (1, 1, 0, 1, 43, -1, 8, 2, 4, 175),
+            (1, 1, 0, 0, 42, -1, 9, 2, 4, 134),
+            (0, 1, 0, 0, 41, -1, 10, 2, 4, 65),
+            (1, 1, 0, 1, 47, -1, 8, 2, 4, 334),
+            (1, 1, 0, 0, 45, -1, 9, 2, 4, 66),
+            (0, 1, 0, 0, 44, -1, 10, 2, 4, 76),
+            (0, 1, 0, 0, 46, -1, 10, 2, 4, 41),
+            (1, 1, 0, 1, 50, -1, 8, 2, 4, 235),
+            (1, 1, 0, 0, 49, -1, 9, 2, 4, 56),
+            (0, 1, 0, 0, 48, -1, 10, 2, 4, 28),
+            (1, 1, 0, 1, 54, -1, 8, 2, 4, 252),
+            (1, 1, 0, 0, 52, -1, 9, 2, 4, 181),
+            (0, 1, 0, 0, 51, -1, 10, 2, 4, 64),
+            (0, 1, 0, 0, 53, -1, 10, 2, 4, 45),
+            (1, 1, 0, 1, 59, -1, 8, 2, 4, 147),
+            (1, 1, 0, 0, 57, -1, 9, 2, 4, 55),
+            (0, 1, 0, 0, 55, -1, 10, 2, 4, 37),
+            (0, 1, 0, 0, 56, -1, 10, 2, 4, 33),
+            (0, 1, 0, 0, 58, -1, 10, 2, 4, 51),
+        ],
+    ),
+    (
+        "hevc_x265_radl_64x32.hevc",
+        &[
+            (20, 1, 0, 2, 0, -1, 8, -1, 0, -1),
+            (1, 1, 0, 1, 1, -1, 8, 3, 0, -1),
+            (19, 1, 0, 2, 0, -1, 6, -1, 0, -1),
+            (7, 1, 0, 0, 255, -1, 11, 3, 0, -1),
+            (6, 1, 0, 0, 254, -1, 12, 3, 0, -1),
+            (1, 1, 0, 1, 1, -1, 8, 3, 0, -1),
+            (1, 1, 0, 1, 2, -1, 8, 3, 0, -1),
+        ],
+    ),
+    (
+        "hevc_x265_cra_rasl_64x32.hevc",
+        &[
+            (20, 1, 0, 2, 0, -1, 8, -1, 0, -1),
+            (1, 1, 0, 1, 3, -1, 8, 3, 0, -1),
+            (1, 1, 0, 0, 2, -1, 9, 3, 0, -1),
+            (0, 1, 0, 0, 1, -1, 10, 3, 0, -1),
+            (21, 1, 0, 2, 6, -1, 7, -1, 0, -1),
+            (9, 1, 0, 0, 5, -1, 9, 3, 0, -1),
+            (8, 1, 0, 0, 4, -1, 10, 3, 0, -1),
+            (1, 1, 0, 1, 8, -1, 8, 3, 0, -1),
+            (0, 1, 0, 0, 7, -1, 10, 3, 0, -1),
+        ],
+    ),
+    (
+        "hevc_x265_slices_64x64.hevc",
+        &[
+            (20, 1, 0, 2, 0, -1, 8, -1, 0, -1),
+            (20, 0, 2, 2, 0, -1, 8, -1, 0, -1),
+            (1, 1, 0, 1, 3, -1, 8, 2, 0, -1),
+            (1, 0, 2, 1, 3, -1, 8, 2, 0, -1),
+            (1, 1, 0, 0, 2, -1, 9, 2, 0, -1),
+            (1, 0, 2, 0, 2, -1, 9, 2, 0, -1),
+            (0, 1, 0, 0, 1, -1, 10, 2, 0, -1),
+            (0, 0, 2, 0, 1, -1, 10, 2, 0, -1),
+            (21, 1, 0, 2, 4, -1, 7, -1, 0, -1),
+            (21, 0, 2, 2, 4, -1, 7, -1, 0, -1),
+            (1, 1, 0, 1, 7, -1, 8, 2, 0, -1),
+            (1, 0, 2, 1, 7, -1, 8, 2, 0, -1),
+            (1, 1, 0, 0, 6, -1, 9, 2, 0, -1),
+            (1, 0, 2, 0, 6, -1, 9, 2, 0, -1),
+            (0, 1, 0, 0, 5, -1, 10, 2, 0, -1),
+            (0, 0, 2, 0, 5, -1, 10, 2, 0, -1),
+        ],
+    ),
+    (
+        "hevc_x265_scaling_list_64x64.hevc",
+        &[
+            (20, 1, 0, 2, 0, -1, 8, -1, 0, -1),
+            (1, 1, 0, 1, 2, -1, 8, 3, 0, -1),
+            (0, 1, 0, 0, 1, -1, 10, 3, 0, -1),
+        ],
+    ),
+    (
+        "hevc_x265_sps_rps_64x64.hevc",
+        &[
+            (20, 1, 0, 2, 0, -1, 0, -1, 0, -1),
+            (1, 1, 0, 1, 3, 0, 0, 2, 0, -1),
+            (1, 1, 0, 0, 2, 1, 1, 2, 0, -1),
+            (0, 1, 0, 0, 1, 2, 2, 2, 0, -1),
+            (1, 1, 0, 1, 6, 3, 0, 2, 0, -1),
+            (1, 1, 0, 0, 5, 4, 1, 2, 0, -1),
+            (0, 1, 0, 0, 4, 5, 2, 2, 0, -1),
+            (1, 1, 0, 1, 7, 6, 0, 2, 0, -1),
+        ],
+    ),
+    (
+        "hevc_x265_sps_rps_interpred_64x64.hevc",
+        &[
+            (20, 1, 0, 2, 0, -1, 0, -1, 0, -1),
+            (1, 1, 0, 1, 3, 0, 0, 2, 0, -1),
+            (1, 1, 0, 0, 2, 1, 1, 2, 0, -1),
+            (0, 1, 0, 0, 1, 2, 2, 2, 0, -1),
+            (1, 1, 0, 1, 6, 3, 0, 2, 0, -1),
+            (1, 1, 0, 0, 5, 4, 1, 2, 0, -1),
+            (0, 1, 0, 0, 4, 5, 2, 2, 0, -1),
+            (1, 1, 0, 1, 7, 6, 0, 2, 0, -1),
+        ],
+    ),
+];
+
+#[test]
+fn every_slice_header_matches_ffmpeg_up_to_the_entry_points() {
+    for &(name, rows) in SLICE_ORACLE {
+        let s = stream(name);
+        assert_eq!(s.slices.len(), rows.len(), "{name}");
+        for (i, (slice, row)) in s.slices.iter().zip(rows).enumerate() {
+            let h = &slice.header;
+            let got: SliceRow = (
+                s.nal_units[slice.nal_index].header.nal_unit_type as u8,
+                h.first_slice_segment_in_pic_flag as u8,
+                h.slice_segment_address,
+                h.slice_type as u32,
+                h.slice_pic_order_cnt_lsb,
+                if h.short_term_ref_pic_set_sps_flag {
+                    i32::from(h.short_term_ref_pic_set_idx)
+                } else {
+                    -1
+                },
+                i32::from(h.slice_qp_delta),
+                if h.slice_type.is_inter() {
+                    i32::from(h.five_minus_max_num_merge_cand)
+                } else {
+                    -1
+                },
+                h.num_entry_point_offsets,
+                h.entry_point_offset_minus1
+                    .first()
+                    .map_or(-1, |&v| i64::from(v)),
+            );
+            assert_eq!(&got, row, "{name} slice {i}");
+        }
+    }
+}
+
+/// The slice-coded RPS and the prediction weight tables of the multi-slice clip (FFmpeg trace:
+/// num_negative_pics / num_positive_pics, luma_log2_weight_denom; P slices carry
+/// pred_weight_table() because the PPS sets weighted_pred_flag).
+#[test]
+fn slice_coded_rps_and_weight_tables_match_ffmpeg() {
+    let s = stream(SLICES_CLIP);
+    // (NumNegativePics, NumPositivePics) of each picture's slice-coded RPS, None for IDR
+    let rps = [
+        None,
+        Some((1, 0)),
+        Some((1, 1)),
+        Some((1, 2)),
+        Some((3, 0)),
+        Some((1, 0)),
+        Some((1, 1)),
+        Some((1, 2)),
+    ];
+    for (i, slice) in s.slices.iter().enumerate() {
+        let h = &slice.header;
+        let got = h
+            .st_ref_pic_set
+            .as_ref()
+            .map(|r| (r.num_negative_pics(), r.num_positive_pics()));
+        assert_eq!(got, rps[i / 2], "slice {i}");
+        assert!(
+            h.slice_sao_luma_flag && h.slice_sao_chroma_flag,
+            "slice {i}"
+        );
+        match h.slice_type {
+            SliceType::P => {
+                let t = h.pred_weight_table.as_ref().expect("P slice weight table");
+                assert_eq!(t.luma_log2_weight_denom, 7, "slice {i}");
+                assert_eq!(t.luma_weight_l0, [128], "slice {i}");
+                assert!(h.slice_temporal_mvp_enabled_flag, "slice {i}");
+            }
+            SliceType::B => {
+                assert!(h.pred_weight_table.is_none(), "slice {i}");
+                // TRAIL_N pictures override the list sizes: num_ref_idx_l1_active_minus1 1
+                let l1 = if i / 2 == 3 || i / 2 == 7 { 1 } else { 0 };
+                assert_eq!(h.num_ref_idx_l1_active_minus1, l1, "slice {i}");
+            }
+            SliceType::I => assert!(h.pred_weight_table.is_none(), "slice {i}"),
+        }
+    }
+}
+
 bitvue_test_alloc::install!();
