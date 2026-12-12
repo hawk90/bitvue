@@ -13,3 +13,4 @@ serde = { workspace = true }
 [dev-dependencies]
 bitvue-test-alloc = { path = "../bitvue-test-alloc" }
 tempfile = { workspace = true }
+proptest = "1.12.0"

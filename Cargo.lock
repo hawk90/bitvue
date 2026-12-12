@@ -450,6 +450,7 @@ dependencies = [
  "abseil",
  "bitvue-engine",
  "bitvue-test-alloc",
+ "proptest",
  "serde",
  "serde_json",
  "tempfile",
@@ -472,6 +473,7 @@ name = "bitvue-jpegxs"
 version = "0.12.0"
 dependencies = [
  "bitvue-test-alloc",
+ "proptest",
  "serde",
  "tempfile",
  "thiserror",
@@ -566,6 +568,7 @@ dependencies = [
  "abseil",
  "bitvue-engine",
  "bitvue-test-alloc",
+ "proptest",
  "serde",
  "serde_json",
  "tempfile",

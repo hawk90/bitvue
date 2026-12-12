@@ -361,9 +361,10 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
             (0, 0, 0, 0)
         };
 
-    let bit_depth_luma_minus8 = reader.read_ue()? as u8;
-    let bit_depth_chroma_minus8 = reader.read_ue()? as u8;
-    let log2_max_pic_order_cnt_lsb_minus4 = reader.read_ue()? as u8;
+    let bit_depth_luma_minus8 = read_ue_max(&mut reader, "bit_depth_luma_minus8", 8)?;
+    let bit_depth_chroma_minus8 = read_ue_max(&mut reader, "bit_depth_chroma_minus8", 8)?;
+    let log2_max_pic_order_cnt_lsb_minus4 =
+        read_ue_max(&mut reader, "log2_max_pic_order_cnt_lsb_minus4", 12)?;
 
     let sps_sub_layer_ordering_info_present_flag = reader.read_bit()?;
     let start_idx = if sps_sub_layer_ordering_info_present_flag {
@@ -382,10 +383,22 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
         sps_max_latency_increase_plus1[i as usize] = reader.read_ue()?;
     }
 
-    let log2_min_luma_coding_block_size_minus3 = reader.read_ue()? as u8;
-    let log2_diff_max_min_luma_coding_block_size = reader.read_ue()? as u8;
-    let log2_min_luma_transform_block_size_minus2 = reader.read_ue()? as u8;
-    let log2_diff_max_min_luma_transform_block_size = reader.read_ue()? as u8;
+    let log2_min_luma_coding_block_size_minus3 = reader.read_ue()?;
+    let log2_diff_max_min_luma_coding_block_size = reader.read_ue()?;
+    let log2_min_luma_transform_block_size_minus2 = reader.read_ue()?;
+    let log2_diff_max_min_luma_transform_block_size = reader.read_ue()?;
+    check_block_sizes(
+        log2_min_luma_coding_block_size_minus3,
+        log2_diff_max_min_luma_coding_block_size,
+        log2_min_luma_transform_block_size_minus2,
+        log2_diff_max_min_luma_transform_block_size,
+    )?;
+    // All four are <= 6 after check_block_sizes.
+    let log2_min_luma_coding_block_size_minus3 = log2_min_luma_coding_block_size_minus3 as u8;
+    let log2_diff_max_min_luma_coding_block_size = log2_diff_max_min_luma_coding_block_size as u8;
+    let log2_min_luma_transform_block_size_minus2 = log2_min_luma_transform_block_size_minus2 as u8;
+    let log2_diff_max_min_luma_transform_block_size =
+        log2_diff_max_min_luma_transform_block_size as u8;
     let max_transform_hierarchy_depth_inter = reader.read_ue()? as u8;
     let max_transform_hierarchy_depth_intra = reader.read_ue()? as u8;
 
@@ -477,6 +490,60 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
         vui_parameters_present_flag,
         vui_parameters,
     })
+}
+
+/// Read a ue(v) and reject values above `max` instead of truncating to u8.
+fn read_ue_max(reader: &mut BitReader, name: &str, max: u32) -> Result<u8> {
+    let value = reader.read_ue()?;
+    if value > max {
+        return Err(HevcError::InvalidData(format!(
+            "{} {} exceeds maximum {}",
+            name, value, max
+        )));
+    }
+    Ok(value as u8)
+}
+
+/// Check the coding/transform block size log2 fields (7.4.3.2.1) before they reach the shifts in
+/// `Sps::ctb_size`, `Sps::min_cb_size` and the slice address width.
+///
+/// - CtbLog2SizeY = MinCbLog2SizeY + diff: 4..=6 (16x16 to 64x64 CTB).
+/// - MinTbLog2SizeY < MinCbLog2SizeY.
+/// - MaxTbLog2SizeY <= Min(CtbLog2SizeY, 5).
+///
+/// Sums are taken in u64 so any ue(v) value is compared without overflow.
+fn check_block_sizes(
+    min_cb_minus3: u32,
+    diff_cb: u32,
+    min_tb_minus2: u32,
+    diff_tb: u32,
+) -> Result<()> {
+    let min_cb = u64::from(min_cb_minus3) + 3;
+    let ctb = min_cb + u64::from(diff_cb);
+    if !(4..=6).contains(&ctb) {
+        return Err(HevcError::InvalidData(format!(
+            "CtbLog2SizeY {} (log2_min_luma_coding_block_size_minus3 {} + 3 + \
+             log2_diff_max_min_luma_coding_block_size {}) outside 4..=6",
+            ctb, min_cb_minus3, diff_cb
+        )));
+    }
+    let min_tb = u64::from(min_tb_minus2) + 2;
+    if min_tb >= min_cb {
+        return Err(HevcError::InvalidData(format!(
+            "MinTbLog2SizeY {} (log2_min_luma_transform_block_size_minus2 {} + 2) \
+             not below MinCbLog2SizeY {}",
+            min_tb, min_tb_minus2, min_cb
+        )));
+    }
+    let max_tb = min_tb + u64::from(diff_tb);
+    let max_tb_limit = ctb.min(5);
+    if max_tb > max_tb_limit {
+        return Err(HevcError::InvalidData(format!(
+            "MaxTbLog2SizeY {} (log2_diff_max_min_luma_transform_block_size {}) exceeds {}",
+            max_tb, diff_tb, max_tb_limit
+        )));
+    }
+    Ok(())
 }
 
 /// Parse VUI parameters (simplified).
