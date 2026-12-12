@@ -117,6 +117,8 @@ aomenc src.y4m --ivf -o av1_aomenc_194x72.ivf --limit=10 --cpu-used=6 --end-usag
 compare the decoded planes with the FNV-1a 64 of `dav1d -i <clip> -o out.yuv` (dav1d 1.5.5):
 `420` `0xe4a04bfb2e16678f`, `422` `0x87fda2e739497663`, `444` `0x2920548bfafa2781`, `420_10bit` `0x36b260b7942e84e2`,
 `mono` `0x2993de5f33c8f08d` (Y only, 1683 bytes).
+`420_10bit` reduced to 8 bits by `aomdec --rawvideo --output-bit-depth=8 -o out.yuv <clip>` (aomdec 3.15.3,
+truncation `v >> 2`): `0x468bb4fbea7549f1` (2601 bytes).
 
 ```bash
 enc() { # <pix_fmt> <profile> <bit depth> <suffix>

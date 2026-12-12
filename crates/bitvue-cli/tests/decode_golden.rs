@@ -191,9 +191,10 @@ const ODD_CLIPS: [(&str, &[&str], usize, u64, &str); 5] = [
         0x2920_548b_fafa_2781,
         "444",
     ),
+    // No --dump-bitdepth: 10-bit samples as decoded (#855).
     (
         "test_data/av1_aomenc_33x17_420_10bit.ivf",
-        &["--dump-bitdepth", "10"],
+        &[],
         5202,
         0x36b2_60b7_942e_84e2,
         "420p10",
@@ -242,6 +243,25 @@ fn every_chroma_layout_writes_its_y4m_tag() {
         assert!(rest.is_empty(), "{clip}: {} trailing bytes", rest.len());
         assert_eq!(fnv1a(&body, 0xcbf2_9ce4_8422_2325), hash, "{clip}");
     }
+}
+
+/// `--dump-bitdepth 8` on the 10-bit clip is the bytes of `aomdec --rawvideo --output-bit-depth=8`
+/// (aomdec 3.15.3, truncation `v >> 2`; README); it used to keep the high byte, 0..=3 (#855).
+#[test]
+fn a_10_bit_dump_at_8_bits_is_aomdec_s_output() {
+    let bytes = dump(
+        "test_data/av1_aomenc_33x17_420_10bit.ivf",
+        &["--dump-bitdepth", "8"],
+        "yuv",
+    );
+    assert_eq!(bytes.len(), 2601);
+    assert_eq!(fnv1a(&bytes, 0xcbf2_9ce4_8422_2325), 0x468b_b4fb_ea75_49f1);
+    let header = dump(
+        "test_data/av1_aomenc_33x17_420_10bit.ivf",
+        &["--dump-bitdepth", "8", "--y4m"],
+        "y4m",
+    );
+    assert!(header.starts_with(b"YUV4MPEG2 W33 H17 F30:1 Ip A0:0 C420jpeg\n"));
 }
 
 /// `--film-grain` writes its pre- and post-grain dumps through the same layout-aware writer:

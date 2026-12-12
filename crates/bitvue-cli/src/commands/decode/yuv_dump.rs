@@ -191,7 +191,13 @@ fn write_yuv_frames(
     let mut out =
         File::create(path).with_context(|| format!("Cannot create output: {}", path.display()))?;
 
-    let target_bd = cfg.dump_bitdepth.unwrap_or(8);
+    // No --dump-bitdepth: the decoded bit depth (#855; it used to default to 8).
+    let target_bd = cfg.dump_bitdepth;
+    if let Some(bd) = target_bd {
+        if !matches!(bd, 8 | 10 | 12) {
+            anyhow::bail!("--dump-bitdepth must be 8, 10 or 12, got {bd}");
+        }
+    }
     if cfg.y4m {
         writeln!(
             out,
@@ -212,13 +218,30 @@ fn write_yuv_frames(
     Ok(())
 }
 
-/// Bit depth of the written samples: a >8-bit source dumped at 8 bits is cut to one byte per
-/// sample, anything else is written as decoded.
-fn output_bit_depth(src_bd: u8, target_bd: u8) -> u8 {
-    if src_bd > 8 && target_bd == 8 {
-        8
+/// Bit depth of the written samples: a `--dump-bitdepth` below the decoded depth reduces to it,
+/// anything else (none, equal, or above: no upshift) writes the samples as decoded.
+fn output_bit_depth(src_bd: u8, target_bd: Option<u8>) -> u8 {
+    match target_bd {
+        Some(t) if t < src_bd => t,
+        _ => src_bd,
+    }
+}
+
+/// Reduces LE 16-bit samples of `src_bd` bits to `out_bd` bits by truncation, `v >> (src_bd -
+/// out_bd)`, one byte per sample at 8 bits and LE 16-bit above (#855: it used to keep the high
+/// byte, `v >> 8`). Truncation is what `aomdec --output-bit-depth` does (10->8, 12->8 and 12->10
+/// all match it byte for byte); dav1d has no such option, and FFmpeg's swscale dithers.
+fn reduce_plane(plane: &[u8], src_bd: u8, out_bd: u8) -> Vec<u8> {
+    let shift = src_bd - out_bd;
+    let samples = plane
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&c| u16::from_le_bytes(c) >> shift);
+    if out_bd == 8 {
+        samples.map(|v| v as u8).collect()
     } else {
-        src_bd
+        samples.flat_map(u16::to_le_bytes).collect()
     }
 }
 
@@ -230,7 +253,7 @@ fn plane_samples(chroma: ChromaFormat, width: usize, height: usize) -> [usize; 3
 }
 
 /// Writes one frame's planes; a buffer that does not match its layout is an error, not a panic.
-fn write_frame(out: &mut impl IoWrite, f: &YuvFrame, target_bd: u8) -> Result<()> {
+fn write_frame(out: &mut impl IoWrite, f: &YuvFrame, target_bd: Option<u8>) -> Result<()> {
     let bytes_per_sample = if f.bit_depth > 8 { 2 } else { 1 };
     let sizes = plane_samples(f.chroma, f.width, f.height).map(|n| n * bytes_per_sample);
     let expected: usize = sizes.iter().sum();
@@ -245,14 +268,12 @@ fn write_frame(out: &mut impl IoWrite, f: &YuvFrame, target_bd: u8) -> Result<()
             expected
         );
     }
-    let downscale = output_bit_depth(f.bit_depth, target_bd) != f.bit_depth;
+    let out_bd = output_bit_depth(f.bit_depth, target_bd);
     let mut offset = 0;
     for size in sizes {
         let plane = &f.data[offset..offset + size];
-        if downscale {
-            // Take high byte of each LE 16-bit sample
-            let out_plane: Vec<u8> = plane.chunks(2).map(|c| c[1]).collect();
-            out.write_all(&out_plane)?;
+        if out_bd != f.bit_depth {
+            out.write_all(&reduce_plane(plane, f.bit_depth, out_bd))?;
         } else {
             out.write_all(plane)?;
         }
@@ -288,7 +309,7 @@ fn y4m_colorspace(chroma: ChromaFormat, bit_depth: u8, csp: ChromaSamplePosition
 }
 
 /// The stream header line, from the first frame's size, layout and written bit depth.
-fn y4m_header(first: &YuvFrame, target_bd: u8, csp: ChromaSamplePosition) -> String {
+fn y4m_header(first: &YuvFrame, target_bd: Option<u8>, csp: ChromaSamplePosition) -> String {
     format!(
         "YUV4MPEG2 W{} H{} F30:1 Ip A0:0 C{}",
         first.width,
@@ -350,7 +371,7 @@ mod tests {
         }
     }
 
-    fn written(f: &YuvFrame, target_bd: u8) -> Result<Vec<u8>> {
+    fn written(f: &YuvFrame, target_bd: Option<u8>) -> Result<Vec<u8>> {
         let mut out = Vec::new();
         write_frame(&mut out, f, target_bd)?;
         Ok(out)
@@ -374,26 +395,106 @@ mod tests {
                 for w in 1..=9 {
                     for h in 1..=9 {
                         let f = frame(chroma, w, h, bd);
-                        assert_eq!(written(&f, bd).unwrap(), f.data, "{chroma:?} {w}x{h} {bd}");
+                        for target in [None, Some(bd)] {
+                            assert_eq!(
+                                written(&f, target).unwrap(),
+                                f.data,
+                                "{chroma:?} {w}x{h} {bd} {target:?}"
+                            );
+                        }
                     }
                 }
             }
         }
     }
 
-    /// A 10-bit source dumped at 8 bits keeps one (the high) byte per sample, plane by plane.
+    /// A one-row monochrome frame of the given high-bit-depth samples.
+    fn row(samples: &[u16], bit_depth: u8) -> YuvFrame {
+        YuvFrame {
+            data: samples.iter().flat_map(|v| v.to_le_bytes()).collect(),
+            width: samples.len(),
+            height: 1,
+            bit_depth,
+            chroma: ChromaFormat::Monochrome,
+        }
+    }
+
+    fn le16(samples: &[u16]) -> Vec<u8> {
+        samples.iter().flat_map(|v| v.to_le_bytes()).collect()
+    }
+
+    /// Reduction truncates, `v >> (src - out)`, at the edges of each range: 10->8 maps 0..=3 to 0
+    /// and 1020..=1023 to 255, 12->8 and 12->10 likewise (aomdec `--output-bit-depth`). It used to
+    /// keep the high byte, `v >> 8`, so 10-bit 1023 became 3 (#855).
     #[test]
-    fn a_high_bit_depth_frame_at_8_bits_keeps_one_byte_per_sample() {
-        let f = frame(ChromaFormat::Yuv422, 3, 1, 10);
+    fn a_reduced_dump_truncates_each_sample() {
+        let ten = [0, 1, 3, 4, 511, 512, 1019, 1020, 1023];
         assert_eq!(
-            written(&f, 8).unwrap(),
-            [0x80, 0x80, 0x80, 0x81, 0x81, 0x82, 0x82]
+            written(&row(&ten, 10), Some(8)).unwrap(),
+            [0, 0, 0, 1, 127, 128, 254, 255, 255]
         );
-        let mono = frame(ChromaFormat::Monochrome, 3, 1, 10);
-        assert_eq!(written(&mono, 8).unwrap(), [0x80; 3]);
-        // An 8-bit source asked for 10 bits is written as decoded.
+        let twelve = [0, 3, 4, 15, 16, 2047, 2048, 4092, 4095];
+        assert_eq!(
+            written(&row(&twelve, 12), Some(8)).unwrap(),
+            [0, 0, 0, 0, 1, 127, 128, 255, 255]
+        );
+        assert_eq!(
+            written(&row(&twelve, 12), Some(10)).unwrap(),
+            le16(&[0, 0, 1, 3, 4, 511, 512, 1023, 1023])
+        );
+    }
+
+    /// Every plane is reduced, not just Y.
+    #[test]
+    fn a_reduced_dump_covers_every_plane() {
+        let f = frame(ChromaFormat::Yuv422, 3, 1, 10);
+        // Y, U, V samples are 0x8001, 0x8102, 0x8203: >> 2.
+        assert_eq!(
+            written(&f, Some(8)).unwrap(),
+            [0x00, 0x00, 0x00, 0x40, 0x40, 0x80, 0x80]
+        );
+    }
+
+    /// No `--dump-bitdepth`, or one at or above the decoded depth, writes the decoded samples:
+    /// 10-bit by default (it used to default to 8, #855), and an 8-bit source is not upshifted.
+    #[test]
+    fn a_dump_without_a_lower_bit_depth_is_as_decoded() {
+        let ten = row(&[0, 1, 1023], 10);
+        assert_eq!(written(&ten, None).unwrap(), ten.data);
+        assert_eq!(written(&ten, Some(12)).unwrap(), ten.data);
         let eight = frame(ChromaFormat::Yuv444, 2, 1, 8);
-        assert_eq!(written(&eight, 10).unwrap(), eight.data);
+        assert_eq!(written(&eight, Some(10)).unwrap(), eight.data);
+        assert_eq!(output_bit_depth(10, None), 10);
+        assert_eq!(output_bit_depth(10, Some(10)), 10);
+        assert_eq!(output_bit_depth(12, Some(10)), 10);
+        assert_eq!(output_bit_depth(8, Some(10)), 8);
+    }
+
+    /// `--dump-bitdepth` other than 8, 10 or 12 is refused before anything is written.
+    #[test]
+    fn an_unsupported_dump_bit_depth_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let frames = [row(&[0, 1023], 10)];
+        for (bd, ok) in [
+            (0, false),
+            (7, false),
+            (8, true),
+            (9, false),
+            (10, true),
+            (12, true),
+            (16, false),
+        ] {
+            let cfg = DecodeConfig {
+                dump_bitdepth: Some(bd),
+                ..Default::default()
+            };
+            let path = dir.path().join(format!("{bd}.yuv"));
+            assert_eq!(
+                write_yuv_frames(&frames, &path, &cfg, &[]).is_ok(),
+                ok,
+                "{bd}"
+            );
+        }
     }
 
     /// A buffer one byte short or long of its layout is an error naming the layout (the
@@ -403,15 +504,15 @@ mod tests {
         for chroma in LAYOUTS {
             let mut f = frame(chroma, 33, 17, 8);
             f.data.push(0);
-            let e = written(&f, 8).unwrap_err().to_string();
+            let e = written(&f, Some(8)).unwrap_err().to_string();
             assert!(e.contains(&format!("{chroma:?}")), "{e}");
             f.data.truncate(f.data.len() - 2);
-            assert!(written(&f, 8).is_err(), "{chroma:?} short");
+            assert!(written(&f, Some(8)).is_err(), "{chroma:?} short");
         }
         // A monochrome decode labelled 4:2:0: the old 4:2:0 assumption.
         let mut f = frame(ChromaFormat::Monochrome, 33, 17, 8);
         f.chroma = ChromaFormat::Yuv420;
-        assert!(written(&f, 8).is_err());
+        assert!(written(&f, None).is_err());
     }
 
     #[test]
@@ -447,11 +548,11 @@ mod tests {
     fn y4m_header_names_the_written_bit_depth() {
         let f = frame(ChromaFormat::Yuv420, 33, 17, 10);
         assert_eq!(
-            y4m_header(&f, 8, ChromaSamplePosition::Unknown),
+            y4m_header(&f, Some(8), ChromaSamplePosition::Unknown),
             "YUV4MPEG2 W33 H17 F30:1 Ip A0:0 C420jpeg"
         );
         assert_eq!(
-            y4m_header(&f, 10, ChromaSamplePosition::Unknown),
+            y4m_header(&f, None, ChromaSamplePosition::Unknown),
             "YUV4MPEG2 W33 H17 F30:1 Ip A0:0 C420p10"
         );
     }
