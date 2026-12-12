@@ -89,8 +89,41 @@ pub fn parse_hrd_parameters(
     common_inf_present_flag: bool,
     max_num_sub_layers_minus1: u8,
 ) -> Result<HrdParameters> {
-    let mut hrd = HrdParameters::default();
+    parse_hrd(
+        reader,
+        common_inf_present_flag,
+        HrdParameters::default(),
+        max_num_sub_layers_minus1,
+    )
+}
 
+/// Parse the i-th hrd_parameters( cprms_present_flag[ i ], vps_max_sub_layers_minus1 ) of a VPS
+/// (7.3.2.1). With cprms_present_flag[ i ] 0 the parameters common to all sub-layers are those of
+/// the ( i - 1 )-th hrd_parameters( ) (7.4.3.1), `previous`; they decide which
+/// sub_layer_hrd_parameters( ) follow.
+pub fn parse_vps_hrd_parameters(
+    reader: &mut BitReader,
+    cprms_present_flag: bool,
+    previous: Option<&HrdParameters>,
+    max_num_sub_layers_minus1: u8,
+) -> Result<HrdParameters> {
+    let start = match (cprms_present_flag, previous) {
+        (false, Some(prev)) => HrdParameters {
+            sub_layers: Vec::new(),
+            ..prev.clone()
+        },
+        _ => HrdParameters::default(),
+    };
+    parse_hrd(reader, cprms_present_flag, start, max_num_sub_layers_minus1)
+}
+
+/// hrd_parameters( ) with `hrd` holding the common information to use when it is not present.
+fn parse_hrd(
+    reader: &mut BitReader,
+    common_inf_present_flag: bool,
+    mut hrd: HrdParameters,
+    max_num_sub_layers_minus1: u8,
+) -> Result<HrdParameters> {
     if common_inf_present_flag {
         hrd.nal_hrd_parameters_present_flag = reader.read_bit()?;
         hrd.vcl_hrd_parameters_present_flag = reader.read_bit()?;
