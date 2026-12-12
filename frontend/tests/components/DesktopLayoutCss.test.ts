@@ -72,3 +72,17 @@ describe("player toolbar never pushes controls off-screen (#708)", () => {
     expect(tsx).not.toContain("yuv-toolbar-spacer");
   });
 });
+
+describe("Syntax Detail tab row in a narrow sidebar (#709)", () => {
+  const CSS = "components/panels/SyntaxDetailPanel.css";
+
+  it("compact form hides only the inactive tabs' labels", () => {
+    expect(
+      rule(
+        CSS,
+        ".syntax-tabs--compact .syntax-tab:not(.active) .syntax-tab-label",
+      ).display,
+    ).toBe("none");
+    expect(css(CSS)).not.toMatch(/\.syntax-tabs--compact[^{]*\.active[^)]/);
+  });
+});

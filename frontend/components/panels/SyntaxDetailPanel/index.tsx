@@ -21,6 +21,7 @@ import { QmTab } from "./QmTab";
 import { ProbsTab } from "./ProbsTab";
 import { ApsTab } from "./ApsTab";
 import { RefListTab } from "./RefListTab";
+import { useCompactWhenOverflowing } from "../../../hooks/useCompactWhenOverflowing";
 import "../SyntaxDetailPanel.css";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -90,6 +91,8 @@ export const SyntaxDetailPanel = memo(function SyntaxDetailPanel() {
       tabs.push({ value: "APS", label: "APS", icon: "settings-gear" });
     return tabs;
   }, [codec]);
+
+  const tabRow = useCompactWhenOverflowing<HTMLDivElement>(SYNTAX_TABS);
 
   const handleTabChange = useCallback((tab: SyntaxTab) => {
     setCurrentTab(tab);
@@ -197,14 +200,20 @@ export const SyntaxDetailPanel = memo(function SyntaxDetailPanel() {
       </div>
 
       <div className="syntax-panel-body">
-        {/* Tab bar - vertical on the left */}
-        <div className="syntax-tabs">
+        {/* Tab row. When the labels do not fit the sidebar, only the active tab keeps its label
+            and the others show their icon (name in the tooltip), so every tab stays visible
+            (#709). */}
+        <div
+          ref={tabRow.ref}
+          className={`syntax-tabs${tabRow.compact ? " syntax-tabs--compact" : ""}`}
+        >
           {SYNTAX_TABS.map((tab) => (
             <button
               key={tab.value}
               className={`syntax-tab ${currentTab === tab.value ? "active" : ""}`}
               onClick={() => handleTabChange(tab.value)}
               title={tab.label}
+              aria-label={tab.label}
             >
               <span className={`codicon codicon-${tab.icon}`}></span>
               <span className="syntax-tab-label">{tab.label}</span>
