@@ -58,11 +58,18 @@
 //! println!("Extracted {} H.265 samples", samples.len());
 //! ```
 
+/// Most samples one track may hold, the same in every container: MP4 sample tables (all `stsz`,
+/// `stts`, `ctts` boxes and fragments of the track together), MKV frames (laced ones counted one
+/// by one) and TS samples (as each function lists them: PES packets, access units or NAL units).
+/// Past it parsing is an error, not a silent cut. 1 000 000 samples is over 9 hours at 30 fps;
+/// an MP4 track's tables at the limit hold about 36 MB (#892, raised from 100 000, which refused
+/// MP4 tracks of 56 minutes at 30 fps).
+pub const MAX_SAMPLES_PER_TRACK: usize = 1_000_000;
+
 pub mod container;
 pub mod ivf_writer;
 pub mod mkv;
 pub mod mp4;
-pub mod resource_budget;
 pub mod ts;
 
 // Re-export main types and functions
@@ -70,7 +77,6 @@ pub use container::{detect_container_format, is_supported_format, ContainerForma
 pub use ivf_writer::IvfWriter;
 pub use mkv::MkvInfo;
 pub use mp4::{BoxHeader, Mp4Info};
-pub use resource_budget::{AllocationError, ResourceBudget};
 pub use ts::{TsInfo, VideoSample};
 
 #[cfg(test)]

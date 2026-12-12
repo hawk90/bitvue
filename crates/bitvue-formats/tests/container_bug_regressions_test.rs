@@ -139,8 +139,8 @@ fn ivf_frame_longer_than_u32_max_is_an_error() {
 // #888: sample tables that a few bytes expand without bound
 // ---------------------------------------------------------------------------------------------
 
-/// The per-track sample limit (`MAX_TOTAL_SAMPLES`, as `extract_*_samples` enforce it).
-const MAX_SAMPLES: u32 = 100_000;
+/// The per-track sample limit (`MAX_SAMPLES_PER_TRACK`, as `extract_*_samples` enforce it).
+const MAX_SAMPLES: u32 = bitvue_formats::MAX_SAMPLES_PER_TRACK as u32;
 
 /// `stsz` in fixed-size mode lists no sizes: 20 bytes ask for up to 10M entries. Several such
 /// boxes in one track used to add up (30 boxes of 600 bytes: 1.2 GB, past the test allocator's
@@ -209,7 +209,8 @@ fn repeated_stbl_boxes_do_not_duplicate_timestamps() {
 
 /// Each `trak` has its own sample limit, and all tracks used to be kept until the end of the
 /// `moov`: 3000 tracks of 70 bytes, each with 100 000 fixed-size samples and durations, held
-/// 3000 x 1.6 MB (4.8 GB). Only the track that is returned is kept now.
+/// 3000 x 1.6 MB (4.8 GB). Only the track that is returned is kept now. At the 1 000 000 limit
+/// 80 tracks are enough: kept, they would hold 80 x 16 MB, past the 1 GiB test allocator cap.
 #[test]
 fn many_tracks_do_not_multiply_the_sample_limit() {
     let trak = |handler: &[u8; 4]| {
@@ -232,7 +233,7 @@ fn many_tracks_do_not_multiply_the_sample_limit() {
         )
     };
     let mut traks = Vec::new();
-    for _ in 0..3000 {
+    for _ in 0..80 {
         traks.extend_from_slice(&trak(b"soun"));
     }
     traks.extend_from_slice(&trak(b"vide"));

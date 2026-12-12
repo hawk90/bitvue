@@ -27,7 +27,8 @@ fn a_ctts_entry_claiming_billions_of_samples_is_an_error_not_an_allocation() {
         "fixture changed: {entry_count} ctts entries"
     );
     let sample_count_at = ctts + 16 + 8 * 20;
-    for claimed in [0xFFFF_FFFFu32, 0x00FF_FFFF, 100_001] {
+    let past_the_limit = bitvue_formats::MAX_SAMPLES_PER_TRACK as u32 + 1;
+    for claimed in [0xFFFF_FFFFu32, 0x00FF_FFFF, past_the_limit] {
         let mut bomb = original.clone();
         bomb[sample_count_at..sample_count_at + 4].copy_from_slice(&claimed.to_be_bytes());
         let err = bitvue_formats::mp4::parse_mp4(&bomb)
