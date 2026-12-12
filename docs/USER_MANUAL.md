@@ -66,7 +66,7 @@ With the sample clip, a healthy screen looks like this:
 
 When the current frame is a P frame, **reference arrows** are drawn in the filmstrip. Lines run from the current frame to
 the frames it references, labelled `REF0`, `REF1`, ... (sample clip, frame 3: `REF0` to `REF5` point to frame 0, `REF6`
-points to frame 1). Hovering over a thumbnail shows a tooltip with the frame number, type, `Size`, `PTS`, `Temporal` and
+points to frame 1). The referenced thumbnails get a solid orange outline (no glow or blinking, #946). Hovering over a thumbnail shows a tooltip with the frame number, type, `Size`, `PTS`, `Temporal` and
 `References`. The type is a small badge (text, tinted fill and outline in the frame-type colour of the current theme); the
 same badge is used in Syntax Detail `Type:` and Selection Info (#611).
 The filmstrip opens 210px tall, enough for the deepest AV1 reference stack (7 lines) at the default window size (1280x800)
