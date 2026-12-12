@@ -29,6 +29,7 @@ pub mod cache_debug_overlay;
 pub mod cache_provenance;
 pub mod cache_validation;
 pub mod compare;
+pub mod compare_align_edges;
 pub mod compare_cache;
 pub mod compare_evidence;
 pub mod compare_h264_quirk_b_frame_pyramid_001;
