@@ -65,7 +65,6 @@ const KNOWN_CLASS_COLLISIONS = [
   "status-bar-right",
   "status-item",
   "status-shortcuts-btn",
-  "tab-icon",
   "timeline",
   "timeline-bar-b",
   "timeline-bar-i",
