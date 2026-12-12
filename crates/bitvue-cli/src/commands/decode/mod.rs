@@ -185,7 +185,11 @@ pub fn run(cfg: DecodeConfig) -> Result<()> {
 
 // ─── Codec resolution ─────────────────────────────────────────────────────────
 
-/// The codec to decode as: `--codec-*` if given, else what the container says.
+/// The codec to decode as: `--codec-*` if given, else what the container says. A raw Annex B
+/// stream says it in its NAL unit headers (H.264, H.265 and H.266 share the byte stream format,
+/// #965), or failing that in its file extension ([`crate::commands::annex_b_codec`]); a file of
+/// unknown container is read as one when it starts with a start code (an H.266 stream: the
+/// container check knows only H.264 and H.265 NAL unit types).
 ///
 /// A codec that cannot be told is an error, not a guess: decoding with the wrong one only
 /// produces misleading parse errors further on.
@@ -199,7 +203,10 @@ fn resolve_codec(cfg: &DecodeConfig, data: &[u8]) -> Result<Codec> {
             .get(8..12)
             .and_then(|fourcc| <&[u8; 4]>::try_from(fourcc).ok())
             .and_then(Codec::from_ivf_fourcc),
-        ContainerFormat::AnnexB => Some(Codec::Hevc),
+        ContainerFormat::AnnexB => crate::commands::annex_b_codec(&cfg.file, data),
+        ContainerFormat::Unknown if crate::commands::starts_with_start_code(data) => {
+            crate::commands::annex_b_codec(&cfg.file, data)
+        }
         _ => None,
     };
     detected.ok_or_else(|| {
@@ -281,6 +288,90 @@ mod tests {
         assert!(resolve_codec(&cfg, &data).is_err());
         cfg.force_codec = Some(Codec::Av1);
         assert_eq!(resolve_codec(&cfg, &data).unwrap(), Codec::Av1);
+    }
+
+    fn clip(name: &str) -> Vec<u8> {
+        std::fs::read(format!(
+            "{}/../../test_data/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+    }
+
+    fn resolve(name: &str, data: &[u8]) -> Option<Codec> {
+        let (_d, cfg) = cfg_for(name, data);
+        resolve_codec(&cfg, data).ok()
+    }
+
+    /// #965: every Annex B file used to be HEVC.
+    #[test]
+    fn an_annex_b_file_is_the_codec_its_nal_units_say() {
+        let avc = clip("avc_x264_baseline_slices4_64x64.h264");
+        let hevc = clip("hevc_x265_slices_64x64.hevc");
+        assert_eq!(resolve("a.h264", &avc), Some(Codec::Avc));
+        assert_eq!(resolve("a.hevc", &hevc), Some(Codec::Hevc));
+        // the bytes win over a wrong extension
+        assert_eq!(resolve("a.hevc", &avc), Some(Codec::Avc));
+        assert_eq!(resolve("a.264", &hevc), Some(Codec::Hevc));
+        // no extension the container check knows: a start code first is enough
+        assert_eq!(resolve("a.bin", &avc), Some(Codec::Avc));
+        assert_eq!(resolve("a", &hevc), Some(Codec::Hevc));
+    }
+
+    /// H.266 `00 01` and H.265 `00 01` are the same bytes: the extension decides, and without one
+    /// it is an error.
+    #[test]
+    fn units_that_read_as_two_codecs_go_by_the_extension() {
+        let trails: Vec<u8> = [0, 0, 0, 1, 0x00, 0x01, 0x80].repeat(10);
+        assert_eq!(resolve("a.vvc", &trails), Some(Codec::Vvc));
+        assert_eq!(resolve("a.266", &trails), Some(Codec::Vvc));
+        assert_eq!(resolve("a.h265", &trails), Some(Codec::Hevc));
+        assert_eq!(resolve("a.264", &trails), Some(Codec::Avc));
+        assert_eq!(resolve("a.bin", &trails), None);
+    }
+
+    /// An H.266 stream: the container check does not know it, the start code lets it through.
+    #[test]
+    fn a_vvc_stream_is_vvc() {
+        let units: [&[u8]; 3] = [
+            &[0x00, 0x79, 0x00, 0x0B, 0x00],
+            &[0x00, 0x81, 0x00],
+            &[0x00, 0x41, 0x80],
+        ];
+        let data: Vec<u8> = units
+            .iter()
+            .flat_map(|u| [&[0, 0, 0, 1], *u].concat())
+            .collect();
+        assert_eq!(resolve("a.bin", &data), Some(Codec::Vvc));
+        assert_eq!(resolve("a.hevc", &data), Some(Codec::Vvc));
+        // the start code may be preceded by zero bytes, not by anything else
+        let mut led = vec![0, 0, 0];
+        led.extend(&data);
+        assert_eq!(resolve("a.bin", &led), Some(Codec::Vvc));
+        let mut junk = vec![0xFF];
+        junk.extend(&data);
+        assert_eq!(resolve("a.bin", &junk), None);
+    }
+
+    #[test]
+    fn an_annex_b_extension_on_garbage_names_the_extension_codec() {
+        let garbage = [0x12u8; 64];
+        assert_eq!(resolve("a.h264", &garbage), Some(Codec::Avc));
+        assert_eq!(resolve("a.265", &garbage), Some(Codec::Hevc));
+        assert_eq!(resolve("a.bin", &garbage), None);
+    }
+
+    #[test]
+    fn starts_with_start_code_boundaries() {
+        use crate::commands::starts_with_start_code as s;
+        assert!(s(&[0, 0, 1]));
+        assert!(s(&[0, 0, 0, 1, 0x67]));
+        assert!(s(&[0, 0, 0, 0, 0, 1]));
+        assert!(!s(&[0, 1]), "one zero");
+        assert!(!s(&[0, 0, 2]));
+        assert!(!s(&[0, 0, 0]));
+        assert!(!s(&[]));
+        assert!(!s(&[1, 0, 0, 1]));
     }
 
     #[test]

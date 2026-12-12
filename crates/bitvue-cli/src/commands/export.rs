@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result};
 use bitvue_av1_codec::{ObuIterator, ObuType};
+use bitvue_engine::Codec;
 use bitvue_formats::container::{detect_container_format, ContainerFormat};
 use bitvue_formats::mkv::parse_mkv;
 use bitvue_formats::mp4::parse_mp4;
@@ -43,7 +44,12 @@ pub fn run(file_path: PathBuf, output: PathBuf, format: &str) -> Result<()> {
         ContainerFormat::IVF => collect_ivf_frames(&file_data)?,
         ContainerFormat::MP4 => collect_mp4_frames(&file_data)?,
         ContainerFormat::Matroska => collect_mkv_frames(&file_data)?,
-        ContainerFormat::AnnexB => collect_annex_b_frames(&file_data)?,
+        ContainerFormat::AnnexB => {
+            let codec = super::annex_b_codec(&file_path, &file_data).ok_or_else(|| {
+                anyhow::anyhow!("Cannot tell the codec of {}", file_path.display())
+            })?;
+            collect_annex_b_frames(codec, &file_data)?
+        }
         _ => {
             anyhow::bail!(
                 "Export is not yet supported for container format {:?}",
@@ -212,27 +218,33 @@ fn resolve_mkv_frame_type(data: &[u8], codec: &str, key_frame: bool) -> String {
     }
 }
 
-/// Collect frames from an Annex B byte-stream (H.264 or HEVC raw bitstream).
+/// Collect frames from an Annex B byte-stream of `codec` (H.264 or HEVC raw bitstream).
 ///
 /// Finds the NAL units between the start codes (see [`bitvue_engine::annex_b`]) and reports one
-/// frame per slice NAL unit. `offset` is where its start code begins, `size` runs to the end of
-/// the unit (without the zero bytes in front of the next start code).
-fn collect_annex_b_frames(data: &[u8]) -> Result<Vec<ExportFrame>> {
+/// frame per slice NAL unit of that codec: the NAL unit header is read the way `codec` lays it
+/// out, never both ways at once (an H.264 byte can read as an HEVC slice type and the other way
+/// round, #965). `offset` is where its start code begins, `size` runs to the end of the unit
+/// (without the zero bytes in front of the next start code).
+fn collect_annex_b_frames(codec: Codec, data: &[u8]) -> Result<Vec<ExportFrame>> {
+    let slice_kind: fn(u8) -> Option<bool> = match codec {
+        // nal_unit_type 1 (non-IDR) or 5 (IDR); Some(is IDR)
+        Codec::Avc => |b| match b & 0x1F {
+            1 => Some(false),
+            5 => Some(true),
+            _ => None,
+        },
+        // TRAIL_R or an IDR type (the other slice types are #515)
+        Codec::Hevc => |b| match (b >> 1) & 0x3F {
+            1 => Some(false),
+            19..=21 => Some(true),
+            _ => None,
+        },
+        other => anyhow::bail!("Export is not yet supported for {other} Annex B streams"),
+    };
     let mut records = Vec::new();
 
     for unit in bitvue_engine::annex_b::find_nal_ranges(data) {
-        let nal_byte = data[unit.start];
-        // H.264 NAL type = nal_byte & 0x1F; HEVC NAL type = (nal_byte >> 1) & 0x3F
-        let h264_type = nal_byte & 0x1F;
-        let is_slice_h264 = matches!(h264_type, 1 | 5); // non-IDR or IDR
-        let is_idr_h264 = h264_type == 5;
-
-        let hevc_type = (nal_byte >> 1) & 0x3F;
-        let is_slice_hevc = matches!(hevc_type, 1 | 19 | 20 | 21); // TRAIL_R, IDR types
-        let is_idr_hevc = matches!(hevc_type, 19..=21);
-
-        if is_slice_h264 || is_slice_hevc {
-            let key_frame = is_idr_h264 || is_idr_hevc;
+        if let Some(key_frame) = slice_kind(data[unit.start]) {
             let frame_type = if key_frame { "I" } else { "P" }.to_string();
             records.push(ExportFrame {
                 index: records.len(),
@@ -315,7 +327,7 @@ mod tests {
     use super::*;
 
     fn frames(data: &[u8]) -> Vec<(String, usize, u64)> {
-        collect_annex_b_frames(data)
+        collect_annex_b_frames(Codec::Avc, data)
             .unwrap()
             .into_iter()
             .map(|f| (f.frame_type, f.size, f.offset))
@@ -389,7 +401,38 @@ mod tests {
 
     #[test]
     fn annex_b_without_slices_is_an_error() {
-        assert!(collect_annex_b_frames(&[0, 0, 0, 1, 0x67, 0x42]).is_err());
-        assert!(collect_annex_b_frames(&[]).is_err());
+        assert!(collect_annex_b_frames(Codec::Avc, &[0, 0, 0, 1, 0x67, 0x42]).is_err());
+        assert!(collect_annex_b_frames(Codec::Avc, &[]).is_err());
+        assert!(collect_annex_b_frames(Codec::Hevc, &[]).is_err());
+    }
+
+    /// #965: each codec's header is read only its own way. `02 01` is an HEVC TRAIL_R slice and,
+    /// read as H.264, a partition A (2) of no frame; `26 01` is an HEVC IDR_W_RADL and an H.264
+    /// SEI (6); `41 9A` is an H.264 P slice and an HEVC VPS (32).
+    #[test]
+    fn annex_b_nal_headers_are_read_as_the_stream_codec_only() {
+        let data = [
+            0, 0, 1, 0x26, 0x01, 0xAF, // HEVC IDR / H.264 SEI
+            0, 0, 1, 0x02, 0x01, 0xD0, // HEVC TRAIL_R / H.264 partition A
+            0, 0, 1, 0x41, 0x9A, 0x01, // H.264 P / HEVC VPS
+            0, 0, 1, 0x65, 0x88, 0x84, // H.264 IDR / HEVC unspecified 50
+        ];
+        let types = |codec| -> Vec<(String, u64)> {
+            collect_annex_b_frames(codec, &data)
+                .unwrap()
+                .into_iter()
+                .map(|f| (f.frame_type, f.offset))
+                .collect()
+        };
+        assert_eq!(
+            types(Codec::Hevc),
+            [("I".to_string(), 0), ("P".to_string(), 6)]
+        );
+        assert_eq!(
+            types(Codec::Avc),
+            [("P".to_string(), 12), ("I".to_string(), 18)]
+        );
+        let e = collect_annex_b_frames(Codec::Vvc, &data).unwrap_err();
+        assert!(e.to_string().contains("H.266"), "{e}");
     }
 }

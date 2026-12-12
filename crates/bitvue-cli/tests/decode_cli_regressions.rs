@@ -37,6 +37,81 @@ fn table_rows(stdout: &[u8]) -> Vec<(String, i64)> {
         .collect()
 }
 
+// #965 ─────────────────────────────────────────────────────────────────────────
+
+/// The `Codec:` line and the `Total: N frame(s)` count of a decode.
+fn codec_and_total(out: &Output) -> (String, usize) {
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let codec = stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("Codec:"))
+        .map(|c| c.trim().to_string())
+        .unwrap_or_default();
+    let total = stdout
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("Total: "))
+        .and_then(|t| t.split_whitespace().next()?.parse().ok())
+        .unwrap_or(0);
+    (codec, total)
+}
+
+/// Every raw Annex B clip of test_data, opened without a codec flag, decodes as the codec
+/// `ffprobe -show_entries stream=codec_name` names (h264 / hevc), not always HEVC.
+#[test]
+fn every_annex_b_clip_decodes_as_its_own_codec_without_a_flag() {
+    let dir = test_data("");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let want = match ext {
+            "h264" | "264" => "AVC/H.264",
+            "hevc" | "265" => "HEVC/H.265",
+            _ => continue,
+        };
+        let out = decode(&path, &[]);
+        assert!(out.status.success(), "{path:?}: {out:?}");
+        let (codec, total) = codec_and_total(&out);
+        assert_eq!(codec, want, "{path:?}");
+        assert!(total > 0, "{path:?}");
+        seen += 1;
+    }
+    assert!(seen >= 28, "{seen}");
+}
+
+/// The bytes decide over the name: an H.264 clip saved as `.hevc` or with no known extension.
+#[test]
+fn a_misnamed_h264_clip_still_decodes_as_h264() {
+    let data = std::fs::read(test_data("avc_x264_baseline_slices4_64x64.h264")).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    for name in ["clip.hevc", "clip.bin", "clip"] {
+        let file = tmp.path().join(name);
+        std::fs::write(&file, &data).unwrap();
+        let out = decode(&file, &[]);
+        assert!(out.status.success(), "{name}: {out:?}");
+        let (codec, total) = codec_and_total(&out);
+        assert_eq!(codec, "AVC/H.264", "{name}");
+        assert!(total > 0, "{name}");
+    }
+    // a forced codec is still obeyed
+    let out = decode(&tmp.path().join("clip.bin"), &["--hevc"]);
+    assert_eq!(codec_and_total(&out).0, "HEVC/H.265");
+}
+
+/// Bytes that tell no codec and an extension that tells none: an error naming the flags.
+#[test]
+fn an_annex_b_stream_of_no_telling_codec_is_an_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("clip.bin");
+    std::fs::write(&file, [0, 0, 0, 1, 0x00, 0x01, 0x80].repeat(8)).unwrap();
+    let out = decode(&file, &[]);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("--avc"),
+        "{out:?}"
+    );
+}
+
 // #925 ─────────────────────────────────────────────────────────────────────────
 
 /// `hevc_x265_cra_poc100_64x32.hevc` with an end of sequence NAL unit before its CRA: the CRA
