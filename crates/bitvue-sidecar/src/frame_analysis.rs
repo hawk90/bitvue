@@ -629,6 +629,21 @@ globalmotion/2/bit_grid d5915201b123675a 1265";
         );
     }
 
+    /// #998: the QP map carries each block's `get_qindex(0, segment_id)` (spec 7.12.2), not the
+    /// frame's `base_q_idx` (15 on this key frame). The four 64x64 cells show the first block of
+    /// each (#1008): dav1d gives them qindex 26, 18, 2 and 2 (segments 7, 5, 0, 0).
+    #[test]
+    fn get_frame_analysis_qp_grid_carries_the_segment_qindex_of_the_blocks() {
+        let clip = include_bytes!("../../../test_data/av1_aomenc_segmentation_palette.ivf");
+        let result = get_frame_analysis(clip, 0).unwrap();
+        let qp_grid = &result["qp_grid"];
+        assert_eq!(qp_grid["qp"], json!([26, 18, 2, 2]));
+        assert_eq!(
+            (qp_grid["qp_min"].as_i64(), qp_grid["qp_max"].as_i64()),
+            (Some(2), Some(26))
+        );
+    }
+
     #[test]
     fn get_frame_analysis_partition_grid_has_real_leaf_blocks() {
         let result = get_frame_analysis(AV1_IVF_FIXTURE, 0).unwrap();

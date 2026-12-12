@@ -406,6 +406,6 @@ mod fixture_test;
 #[cfg(test)]
 mod oracle_test;
 #[cfg(test)]
-mod test_support;
+pub(super) mod test_support;
 #[cfg(test)]
 mod tile_range_test;
