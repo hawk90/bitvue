@@ -129,22 +129,49 @@ impl FfmpegDecoder {
             .map_err(|e| DecodeError::Decode(format!("Failed to send packet: {}", e)))?;
 
         // Receive all available frames
+        self.receive_frames(|decoder, frame| decoder.receive_frame(frame));
+        Ok(())
+    }
+
+    /// Reads pictures with `receive` until libavcodec has no more for now (EAGAIN) or at all
+    /// (EOF), queueing each for `get_frame` (#880). Any other error is a decode error of one
+    /// picture: it is queued in that picture's place and reading goes on, because libavcodec
+    /// can still hand out the pictures after it (measured: with frame threading a corrupt
+    /// access unit fails one `receive_frame` of the end-of-stream drain and the next calls
+    /// return the two pictures after it). It used to be logged and the loop broke, dropping the
+    /// error and every picture behind it. `MAX_FRAME_BUFFER_SIZE` errors in a row end the read,
+    /// so a decoder that keeps failing cannot hold the call.
+    fn receive_frames(
+        &mut self,
+        mut receive: impl FnMut(
+            &mut decoder::Video,
+            &mut Video,
+        ) -> std::result::Result<(), ffmpeg::Error>,
+    ) {
+        let mut errors_in_a_row = 0;
         loop {
             let mut decoded = Video::empty();
-            match self.decoder.receive_frame(&mut decoded) {
-                Ok(_) => self.take_frame(&decoded),
+            match receive(&mut self.decoder, &mut decoded) {
+                Ok(()) => {
+                    errors_in_a_row = 0;
+                    self.take_frame(&decoded);
+                }
+                Err(ffmpeg::Error::Eof) => break,
+                Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::util::error::EAGAIN => {
+                    break
+                }
                 Err(e) => {
-                    // EAGAIN means we need more data, other errors are fatal
-                    let err_str = format!("{:?}", e);
-                    if !err_str.contains("EAGAIN") && !err_str.contains("EOF") {
-                        error!("Decoder error: {}", e);
+                    error!("Decoder error: {}", e);
+                    self.buffer(Err(DecodeError::Decode(format!(
+                        "Failed to receive frame: {e}"
+                    ))));
+                    errors_in_a_row += 1;
+                    if errors_in_a_row >= MAX_FRAME_BUFFER_SIZE {
+                        break;
                     }
-                    break;
                 }
             }
         }
-
-        Ok(())
     }
 
     /// Converts a picture libavcodec handed out and queues it for `get_frame`.
@@ -408,14 +435,8 @@ impl Decoder for FfmpegDecoder {
         // Send flush packet
         let _ = self.decoder.send_eof();
 
-        // Drain remaining frames
-        loop {
-            let mut frame = Video::empty();
-            match self.decoder.receive_frame(&mut frame) {
-                Ok(_) => self.take_frame(&frame),
-                Err(_) => break,
-            }
-        }
+        // Drain remaining frames: the same rules as after a packet (#880)
+        self.receive_frames(|decoder, frame| decoder.receive_frame(frame));
     }
 
     fn reset(&mut self) -> Result<()> {
@@ -743,5 +764,155 @@ mod tests {
             .buffer(Err(DecodeError::Decode("injected".to_string())));
         let err = decoder.decode_all(&data).unwrap_err();
         assert_eq!(err.to_string(), "Decode failed: injected");
+    }
+
+    // ---- receive_frame errors (#880) ----------------------------------------------------------
+
+    fn x264_422() -> Vec<u8> {
+        std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../test_data/avc_x264_34x18_422.h264"
+        ))
+        .unwrap()
+    }
+
+    /// An H.264 decoder reading with frame threads, where libavcodec reports a corrupt access
+    /// unit from `receive_frame` rather than `send_packet` (one thread, the decoder's own
+    /// setting, reports it from `send_packet`: `send_data`'s error).
+    fn frame_threaded() -> FfmpegDecoder {
+        let mut decoder = FfmpegDecoder::new(Codec::Avc).unwrap();
+        let mut context = Context::new();
+        context.set_threading(ffmpeg::threading::Config {
+            kind: ffmpeg::threading::Type::Frame,
+            count: 4,
+        });
+        decoder.decoder = context
+            .decoder()
+            .open_as(ffmpeg::decoder::find(codec::Id::H264).unwrap())
+            .unwrap()
+            .video()
+            .unwrap();
+        decoder
+    }
+
+    /// The real decoder: access unit 1 (the P picture) of the 4:2:2 clip garbled, sent unit by
+    /// unit (garbled bytes can make a start code, so the stream is not split again). libavcodec
+    /// fails one `receive_frame` of the end-of-stream drain and then hands out the two pictures
+    /// it still has; the error is reported in its place and both pictures come after it. The
+    /// drain used to stop at the error (`Err(_) => break`): no error, no pictures.
+    #[test]
+    fn a_receive_error_is_reported_and_the_pictures_after_it_kept() {
+        let data = x264_422();
+        let mut units: Vec<Vec<u8>> =
+            crate::annex_b::split_access_units(crate::annex_b::AnnexBCodec::H264, &data)
+                .into_iter()
+                .map(<[u8]>::to_vec)
+                .collect();
+        assert_eq!(units.len(), 3);
+        let len = units[1].len();
+        for b in units[1][len / 4..].iter_mut().step_by(3) {
+            *b ^= 0xA5;
+        }
+        let mut decoder = frame_threaded();
+        for unit in &units {
+            decoder.send_data(unit, None).unwrap();
+        }
+        decoder.flush();
+        let got = outcomes(&mut decoder);
+        assert_eq!(got.len(), 3, "{got:?}");
+        assert!(
+            got[0]
+                .as_ref()
+                .unwrap_err()
+                .starts_with("Decode failed: Failed to receive frame: "),
+            "{got:?}"
+        );
+        assert_eq!(got[1..], [Ok((34, 18)), Ok((34, 18))], "{got:?}");
+
+        // the clean clip on the same setting: three pictures, no error
+        let mut clean = frame_threaded();
+        send_access_units(&mut clean, crate::annex_b::AnnexBCodec::H264, &data, None).unwrap();
+        clean.flush();
+        assert_eq!(outcomes(&mut clean), vec![Ok((34, 18)); 3]);
+    }
+
+    /// The read loop on a script: a picture, then each error kind libavcodec can give besides
+    /// EAGAIN and EOF, then a picture, then the stop (EAGAIN or EOF). Every error is queued
+    /// between the pictures around it and the read goes on; the stop ends it without a word.
+    #[test]
+    fn receive_errors_are_queued_in_place_and_eagain_or_eof_ends_the_read() {
+        let errors = || {
+            [
+                ffmpeg::Error::InvalidData,
+                ffmpeg::Error::Other {
+                    errno: ffmpeg::util::error::EINVAL,
+                },
+                ffmpeg::Error::Bug,
+            ]
+        };
+        let stops = [
+            ffmpeg::Error::Eof,
+            ffmpeg::Error::Other {
+                errno: ffmpeg::util::error::EAGAIN,
+            },
+        ];
+        for stop in stops {
+            for error in errors() {
+                let mut script: std::collections::VecDeque<_> =
+                    [Ok(4u32), Err(error), Ok(6), Err(stop), Ok(8)].into();
+                let mut decoder = FfmpegDecoder::new(Codec::Avc).unwrap();
+                decoder.receive_frames(|_, frame| {
+                    let step = script.pop_front().expect("read past the stop");
+                    step.map(|w| *frame = video(Pixel::YUV420P, w, 2))
+                });
+                let got = outcomes(&mut decoder);
+                let case = format!("{error:?} then {stop:?}");
+                assert_eq!(got.len(), 3, "{case}: {got:?}");
+                assert_eq!(got[0], Ok((4, 2)), "{case}");
+                assert_eq!(
+                    got[1],
+                    Err(format!("Decode failed: Failed to receive frame: {error}")),
+                    "{case}"
+                );
+                assert_eq!(got[2], Ok((6, 2)), "{case}");
+                assert_eq!(script.len(), 1, "{case}: nothing is read past the stop");
+            }
+        }
+    }
+
+    /// A decoder that fails every read is given up on after `MAX_FRAME_BUFFER_SIZE` errors in a
+    /// row, each of them reported; a picture between errors resets the count.
+    #[test]
+    fn a_decoder_that_keeps_failing_is_given_up_on() {
+        let mut decoder = FfmpegDecoder::new(Codec::Avc).unwrap();
+        let mut reads = 0;
+        decoder.receive_frames(|_, frame| {
+            reads += 1;
+            if reads == 5 {
+                *frame = video(Pixel::YUV420P, 4, 2);
+                return Ok(());
+            }
+            Err(ffmpeg::Error::InvalidData)
+        });
+        assert_eq!(reads, 4 + 1 + MAX_FRAME_BUFFER_SIZE);
+        let got = outcomes(&mut decoder);
+        // the buffer keeps the last MAX_FRAME_BUFFER_SIZE: all errors after the picture
+        assert_eq!(got.len(), MAX_FRAME_BUFFER_SIZE);
+        assert!(got.iter().all(|r| r.is_err()));
+    }
+
+    /// A receive error is the error of a whole-stream decode (all or nothing, #843).
+    #[test]
+    fn a_receive_error_is_the_error_of_a_whole_stream_decode() {
+        let mut decoder = H264Decoder::new().unwrap();
+        let mut once = Some(ffmpeg::Error::InvalidData);
+        decoder
+            .inner
+            .receive_frames(|_, _| Err(once.take().unwrap_or(ffmpeg::Error::Eof)));
+        let err = decoder.decode_all(&x264_422()).unwrap_err().to_string();
+        assert!(
+            err.starts_with("Decode failed: Failed to receive frame: "),
+            "{err}"
+        );
     }
 }
