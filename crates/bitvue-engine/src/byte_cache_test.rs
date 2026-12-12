@@ -673,6 +673,7 @@ mod change_detection_tests {
 
     /// A file truncated on disk (to one byte short, and to empty) is reported by `validate()`.
     /// The mapping is not read afterwards: pages past the new end could fault.
+    #[cfg(unix)]
     #[test]
     fn a_truncated_file_is_reported_by_validate() {
         for new_len in [9u64, 1, 0] {
@@ -684,6 +685,28 @@ mod change_detection_tests {
                 .set_len(new_len)
                 .unwrap();
             assert_eq!(file_modified(cache.validate()), (10, new_len), "len {new_len}");
+        }
+    }
+
+    /// Windows refuses to truncate a file while a mapped view of it is open
+    /// (`ERROR_USER_MAPPED_FILE`, 1224), so the truncation case above cannot happen there: the
+    /// file and the mapping stay as they were and `validate()` still passes.
+    #[cfg(windows)]
+    #[test]
+    fn a_mapped_file_cannot_be_truncated_on_windows() {
+        const ERROR_USER_MAPPED_FILE: i32 = 1224;
+        for new_len in [9u64, 1, 0] {
+            let bytes = pattern(10);
+            let (_dir, path, cache) = cache_of(&bytes);
+            let err = fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_len(new_len)
+                .unwrap_err();
+            assert_eq!(err.raw_os_error(), Some(ERROR_USER_MAPPED_FILE), "len {new_len}");
+            cache.validate().unwrap();
+            assert_eq!(cache.read_range(0, 10).unwrap(), bytes.as_slice());
         }
     }
 
