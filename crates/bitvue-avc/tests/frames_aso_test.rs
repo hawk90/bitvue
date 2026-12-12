@@ -493,7 +493,7 @@ proptest! {
     /// An IDR then random pictures (reference ones advance frame_num, non-reference ones share
     /// it, POC lsb steps by 2) with slices in random order: one frame per picture, in order,
     /// with the picture's NAL units and POC, its first slice in stream order, and
-    /// frame_count() pictures.
+    /// frame_count() pictures; parse_avc_quick and the byte-level count say as many.
     #[test]
     fn one_frame_per_picture(pics in prop::collection::vec(picture(), 1..8)) {
         let mut parts = vec![slice_nal(&idr(0))];
@@ -529,6 +529,9 @@ proptest! {
         }
         let s = parse_avc(&data).unwrap();
         prop_assert_eq!(s.frame_count(), want.len());
+        // the quick count and the byte-level rule of the index scans agree (#966)
+        prop_assert_eq!(bitvue_avc::parse_avc_quick(&data).unwrap().frame_count, want.len());
+        prop_assert_eq!(bitvue_engine::annex_b::count_avc_pictures(&data), want.len());
         // POC type 0 within MaxPicOrderCntLsb 16: the lsb wraps, PicOrderCntMsb grows; the POC
         // of each frame is its first slice's
         let firsts: Vec<i32> = s.slices.iter().filter(|s| s.first_in_picture).map(|s| s.poc).collect();

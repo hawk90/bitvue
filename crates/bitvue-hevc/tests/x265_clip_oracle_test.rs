@@ -173,6 +173,12 @@ fn every_slice_segment_of_the_multi_slice_clip_is_parsed_like_ffmpeg() {
     let s = stream(SLICES_CLIP);
     assert_eq!(s.slices.len(), 16, "two slice segments per picture");
     assert_eq!(s.frame_count(), 8);
+    // ffprobe -count_frames: 8 pictures, each the two segments in a row (#971)
+    let pictures = s.pictures();
+    assert_eq!(
+        pictures,
+        (0..8).map(|p| 2 * p..2 * p + 2).collect::<Vec<_>>()
+    );
     for (i, slice) in s.slices.iter().enumerate() {
         let (nal_type, slice_type, lsb, poc) = SLICES_PICTURES[i / 2];
         let second = i % 2 == 1;

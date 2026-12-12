@@ -4,7 +4,7 @@
 
 use crate::nal::NalUnitType;
 use crate::slice::{SliceHeader, SliceType};
-use crate::{parse_avc, ParsedSlice};
+use crate::{parse_avc, AvcStream, ParsedSlice};
 use bitvue_engine::BitvueError;
 use serde::{Deserialize, Serialize};
 
@@ -227,51 +227,70 @@ impl AvcFrameType {
     }
 }
 
-/// Extract frames from H.264 Annex B byte stream
-///
-/// This function parses the byte stream and groups NAL units into frames: the VCL NAL units of
-/// one primary coded picture (slices, slice data partitions).
-///
-/// A frame takes the slice header, type and POC of its first slice that has a parsed header
-/// ([`crate::ParsedSlice::poc`], H.264 8.2.1). A slice starts a new frame when
-/// [`crate::ParsedSlice::first_in_picture`] says so: the 7.4.1.2.4 rule [`parse_avc`] derives
-/// POC with, so slices of a picture in arbitrary order stay together and redundant slices
-/// (redundant_pic_cnt > 0) stay in the frame of their primary picture. A slice data partition A
-/// carries the slice header (7.3.2.9.1) and is a slice like the others; partitions B and C
-/// (7.3.2.9.2, 7.3.2.9.3) always join the current frame, the one of their partition A. A slice
-/// whose header does not parse joins the current frame unless IdrPicFlag changes, and the first
-/// parsed slice after such units (or after partitions B, C whose partition A is cut off before
-/// the data) joins their frame unless IdrPicFlag changes. An access unit delimiter ends the
-/// frame. Only VCL NAL units ([`NalUnitType::is_vcl`], Table 7-1 Annex A) are in frames:
-/// slices of auxiliary coded pictures (nal_unit_type 19) and slice extensions (20, 21: other
-/// layers or views) are not part of the primary coded picture and are left out.
-pub fn extract_annex_b_frames(data: &[u8]) -> Result<Vec<AvcFrame>, BitvueError> {
-    // First, parse the full stream to get slice information
-    let stream = parse_avc(data).map_err(|e| BitvueError::Parse {
-        offset: 0,
-        message: e.to_string(),
-    })?;
+/// The VCL NAL units of one primary coded picture (frame or field) of an [`AvcStream`], in
+/// stream order: what [`pictures`] groups and [`extract_annex_b_frames`] turns into an
+/// [`AvcFrame`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    /// Indices in [`AvcStream::nal_units`]; never empty.
+    pub nal_units: Vec<usize>,
+    /// The first slice of the picture whose header parsed (an index in [`AvcStream::slices`]).
+    pub first_slice: Option<usize>,
+    /// IdrPicFlag of the picture's first VCL NAL unit.
+    pub is_idr: bool,
+    /// nal_ref_idc != 0 on the picture's first VCL NAL unit.
+    pub is_ref: bool,
+}
 
-    // Extract frame dimensions from the first SPS in the stream
-    let (stream_width, stream_height) = stream
-        .sps_map
-        .values()
-        .next()
-        .map(|sps| (sps.pic_width(), sps.pic_height()))
-        .unwrap_or((0, 0));
-
-    // The parsed slice of each NAL unit (ParsedSlice::nal_index indexes stream.nal_units)
-    let mut slice_of_unit: Vec<Option<&ParsedSlice>> = vec![None; stream.nal_units.len()];
-    for slice in &stream.slices {
-        slice_of_unit[slice.nal_index] = Some(slice);
+impl Picture {
+    /// Where the picture's first NAL unit starts (its start code) in the stream.
+    pub fn offset(&self, stream: &AvcStream) -> usize {
+        stream.nal_units[self.nal_units[0]].offset
     }
 
-    let mut frames = Vec::new();
-    let mut current: Option<PendingFrame> = None;
+    /// The bytes of the picture's NAL units, start codes included; non-VCL units between them
+    /// are not counted.
+    pub fn size(&self, stream: &AvcStream) -> usize {
+        self.nal_units
+            .iter()
+            .map(|&i| stream.nal_units[i].size)
+            .sum()
+    }
+
+    /// The picture's first parsed slice.
+    pub fn first_slice<'a>(&self, stream: &'a AvcStream) -> Option<&'a ParsedSlice> {
+        self.first_slice.map(|i| &stream.slices[i])
+    }
+}
+
+/// The pictures of a parsed stream: its VCL NAL units grouped into primary coded pictures. This
+/// is the one picture grouping of the crate; every frame count or frame list of an H.264 stream
+/// is one entry per picture here (#966).
+///
+/// A picture takes the slice header of its first slice that has a parsed header. A slice starts
+/// a new picture when [`crate::ParsedSlice::first_in_picture`] says so: the 7.4.1.2.4 rule
+/// [`parse_avc`] derives POC with, so slices of a picture in arbitrary order stay together and
+/// redundant slices (redundant_pic_cnt > 0) stay in the picture of their primary picture. A
+/// slice data partition A carries the slice header (7.3.2.9.1) and is a slice like the others;
+/// partitions B and C (7.3.2.9.2, 7.3.2.9.3) always join the current picture, the one of their
+/// partition A. A slice whose header does not parse joins the current picture unless IdrPicFlag
+/// changes, and the first parsed slice after such units (or after partitions B, C whose
+/// partition A is cut off before the data) joins their picture unless IdrPicFlag changes. An
+/// access unit delimiter ends the picture. Only VCL NAL units ([`NalUnitType::is_vcl`], Table
+/// 7-1 Annex A) are in pictures: slices of auxiliary coded pictures (nal_unit_type 19) and slice
+/// extensions (20, 21: other layers or views) are not part of the primary coded picture and are
+/// left out.
+pub fn pictures(stream: &AvcStream) -> Vec<Picture> {
+    // The parsed slice of each NAL unit (ParsedSlice::nal_index indexes stream.nal_units)
+    let mut slice_of_unit: Vec<Option<usize>> = vec![None; stream.nal_units.len()];
+    for (index, slice) in stream.slices.iter().enumerate() {
+        slice_of_unit[slice.nal_index] = Some(index);
+    }
+
+    let mut pictures = Vec::new();
+    let mut current: Option<Picture> = None;
 
     for (unit_index, nal) in stream.nal_units.iter().enumerate() {
-        // From the start code to the end of the unit
-        let (nal_start, nal_end) = (nal.offset, nal.offset + nal.size);
         let nal_header = &nal.header;
         let nal_type = nal_header.nal_unit_type;
 
@@ -282,83 +301,88 @@ pub fn extract_annex_b_frames(data: &[u8]) -> Result<Vec<AvcFrame>, BitvueError>
             // (7.4.1.2.5): they never start a picture.
             let partition_bc = nal_type.is_partition_b_or_c();
 
-            let new_frame = match (&current, slice) {
+            let new_picture = match (&current, slice) {
                 (None, _) => true,
-                (Some(frame), Some(s)) if frame.first_slice.is_some() => s.first_in_picture,
-                // A frame of unparsed units so far takes the first parsed slice after them,
+                (Some(picture), Some(s)) if picture.first_slice.is_some() => {
+                    stream.slices[s].first_in_picture
+                }
+                // A picture of unparsed units so far takes the first parsed slice after them,
                 // unless IdrPicFlag differs (7.4.1.2.4; partitions B and C have IdrPicFlag 0)
-                (Some(frame), Some(_)) => frame.is_idr != is_idr,
+                (Some(picture), Some(_)) => picture.is_idr != is_idr,
                 (Some(_), None) if partition_bc => false,
                 // Without a header only IdrPicFlag (the NAL unit type) is known
-                (Some(frame), None) => frame.is_idr != is_idr,
+                (Some(picture), None) => picture.is_idr != is_idr,
             };
 
-            if new_frame {
-                if let Some(frame) = current.take() {
-                    frames.push(frame.finish(frames.len(), data, stream_width, stream_height));
-                }
+            if new_picture {
+                pictures.extend(current.take());
             }
-            let frame = current.get_or_insert_with(|| PendingFrame {
-                nals: Vec::new(),
+            let picture = current.get_or_insert_with(|| Picture {
+                nal_units: Vec::new(),
+                first_slice: None,
                 is_idr,
                 is_ref: nal_header.nal_ref_idc != 0,
-                first_slice: None,
             });
-            if frame.first_slice.is_none() {
-                frame.first_slice = slice;
+            if picture.first_slice.is_none() {
+                picture.first_slice = slice;
             }
-            frame.nals.push((nal_start, nal_end));
+            picture.nal_units.push(unit_index);
         } else if nal_type == NalUnitType::Aud {
-            // An access unit delimiter ends the current frame
-            if let Some(frame) = current.take() {
-                frames.push(frame.finish(frames.len(), data, stream_width, stream_height));
+            // An access unit delimiter ends the current picture
+            pictures.extend(current.take());
+        }
+    }
+    pictures.extend(current);
+    pictures
+}
+
+/// Extract frames from H.264 Annex B byte stream
+///
+/// Parses the byte stream and makes one frame of each picture of [`pictures`]: its VCL NAL
+/// units (slices, slice data partitions), the slice header, type and POC of its first parsed
+/// slice ([`crate::ParsedSlice::poc`], H.264 8.2.1).
+pub fn extract_annex_b_frames(data: &[u8]) -> Result<Vec<AvcFrame>, BitvueError> {
+    let stream = parse_avc(data).map_err(|e| BitvueError::Parse {
+        offset: 0,
+        message: e.to_string(),
+    })?;
+
+    // Extract frame dimensions from the first SPS in the stream
+    let (width, height) = stream
+        .sps_map
+        .values()
+        .next()
+        .map(|sps| (sps.pic_width(), sps.pic_height()))
+        .unwrap_or((0, 0));
+
+    Ok(pictures(&stream)
+        .iter()
+        .enumerate()
+        .map(|(frame_index, picture)| {
+            let mut nal_data = Vec::new();
+            for &i in &picture.nal_units {
+                let nal = &stream.nal_units[i];
+                nal_data.extend_from_slice(&data[nal.offset..nal.offset + nal.size]);
             }
-        }
-    }
-
-    if let Some(frame) = current.take() {
-        frames.push(frame.finish(frames.len(), data, stream_width, stream_height));
-    }
-
-    Ok(frames)
-}
-
-/// The VCL NAL units of the frame being collected, and its first parsed slice.
-struct PendingFrame<'a> {
-    nals: Vec<(usize, usize)>,
-    is_idr: bool,
-    /// nal_ref_idc != 0 on the frame's first VCL NAL unit.
-    is_ref: bool,
-    first_slice: Option<&'a ParsedSlice>,
-}
-
-impl PendingFrame<'_> {
-    fn finish(self, frame_index: usize, data: &[u8], width: u32, height: u32) -> AvcFrame {
-        let offset = self.nals[0].0;
-        let mut size = 0;
-        let mut nal_data = Vec::new();
-        for &(start, end) in &self.nals {
-            size += end - start;
-            nal_data.extend_from_slice(&data[start..end]);
-        }
-        let first = self.first_slice;
-        AvcFrame {
-            frame_index,
-            frame_type: first.map_or(AvcFrameType::Unknown, |s| {
-                AvcFrameType::from_slice_type(s.header.slice_type)
-            }),
-            nal_data,
-            offset,
-            size,
-            poc: first.map_or(0, |s| s.poc),
-            frame_num: first.map_or(0, |s| s.header.frame_num),
-            is_idr: self.is_idr,
-            is_ref: self.is_ref,
-            slice_header: first.map(|s| s.header.clone()),
-            width,
-            height,
-        }
-    }
+            let first = picture.first_slice(&stream);
+            AvcFrame {
+                frame_index,
+                frame_type: first.map_or(AvcFrameType::Unknown, |s| {
+                    AvcFrameType::from_slice_type(s.header.slice_type)
+                }),
+                nal_data,
+                offset: picture.offset(&stream),
+                size: picture.size(&stream),
+                poc: first.map_or(0, |s| s.poc),
+                frame_num: first.map_or(0, |s| s.header.frame_num),
+                is_idr: picture.is_idr,
+                is_ref: picture.is_ref,
+                slice_header: first.map(|s| s.header.clone()),
+                width,
+                height,
+            }
+        })
+        .collect())
 }
 
 /// Extract a single frame by index from Annex B byte stream

@@ -317,3 +317,133 @@ fn no_progress_report_is_made_for_a_cancelled_run() {
     );
     assert_eq!(*reports.borrow(), 0);
 }
+
+// #966: one frame per picture ────────────────────────────────────────────────────
+
+/// A slice NAL unit with first_mb_in_slice 0 (first payload bit 1) or not.
+fn slice(header: u8, mb0: bool, payload_len: usize) -> Vec<u8> {
+    let mut v = START4.to_vec();
+    v.push(header);
+    v.push(if mb0 { 0x88 } else { 0x28 });
+    v.extend(std::iter::repeat_n(0xAA, payload_len));
+    v
+}
+
+fn clip(name: &str) -> Vec<u8> {
+    std::fs::read(format!(
+        "{}/../../test_data/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap()
+}
+
+#[test]
+fn the_slices_of_a_picture_are_one_frame_running_to_its_last_slice() {
+    let mut data = slice(IDR, true, 3);
+    data.extend(slice(IDR, false, 3));
+    data.extend(slice(IDR, false, 3));
+    let picture_end = data.len();
+    data.extend(slice(SLICE, true, 2));
+    data.extend(slice(SLICE, false, 2));
+    let frames = full(data.clone()).unwrap();
+    let got: Vec<_> = frames
+        .iter()
+        .map(|f| (f.byte_offset, f.size, f.is_keyframe, f.display_idx))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (0, picture_end as u64, true, 0),
+            (
+                picture_end as u64,
+                (data.len() - picture_end) as u64,
+                false,
+                1
+            )
+        ]
+    );
+}
+
+/// The frame of a picture spans from its first start code to the end of its last slice, so a
+/// unit between two of its slices is inside it.
+#[test]
+fn a_unit_between_two_slices_of_a_picture_is_inside_its_frame() {
+    let mut data = slice(IDR, true, 3);
+    data.extend(nal(&START4, 0x06, 4)); // SEI
+    data.extend(slice(IDR, false, 3));
+    let frames = full(data.clone()).unwrap();
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].size, data.len() as u64);
+}
+
+#[test]
+fn data_partitions_join_the_picture_of_their_partition_a() {
+    let mut data = slice(0x42, true, 3); // partition A
+    data.extend(nal(&START4, 0x43, 3)); // B
+    data.extend(nal(&START4, 0x44, 3)); // C
+    data.extend(slice(0x42, false, 3)); // second slice, partition A
+    let second = data.len();
+    data.extend(slice(0x42, true, 3)); // next picture
+    data.extend(nal(&START4, 0x43, 3));
+    let frames = full(data.clone()).unwrap();
+    let got: Vec<_> = frames.iter().map(|f| (f.byte_offset, f.size)).collect();
+    assert_eq!(
+        got,
+        [
+            (0, second as u64),
+            (second as u64, (data.len() - second) as u64)
+        ]
+    );
+    assert!(frames.iter().all(|f| !f.is_keyframe));
+}
+
+/// The 4-slice clip is 8 pictures (`ffprobe -count_frames`), each a frame from its first slice's
+/// start code: the P pictures' frames are FFmpeg's packets (`ffprobe -show_entries
+/// packet=size`: 260 241 180, 272 247 168), the I pictures' less the SPS, PPS and SEI. It used to
+/// be 32 frames, and the quick index 8 seek points for its 2 IDR pictures.
+#[test]
+fn the_four_slice_clip_is_eight_frames() {
+    let data = clip("avc_x264_baseline_slices4_64x64.h264");
+    let frames = full(data.clone()).unwrap();
+    let got: Vec<_> = frames
+        .iter()
+        .map(|f| (f.byte_offset, f.size, f.is_keyframe))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (668, 1175, true),
+            (1843, 260, false),
+            (2103, 241, false),
+            (2344, 180, false),
+            (2560, 1306, true),
+            (3866, 272, false),
+            (4138, 247, false),
+            (4385, 168, false),
+        ]
+    );
+    let quick = H264IndexExtractor::new()
+        .extract_quick_index(&mut Cursor::new(data))
+        .unwrap();
+    let points: Vec<_> = quick
+        .seek_points
+        .iter()
+        .map(|s| (s.display_idx, s.byte_offset))
+        .collect();
+    assert_eq!(points, [(0, 668), (4, 2560)]);
+}
+
+/// Every H.264 clip: as many frames as pictures (ffprobe; 8 for the ASO clip, test_data/README),
+/// the same count as the byte-level rule of `annex_b::count_avc_pictures`.
+#[test]
+fn every_h264_clip_is_as_many_frames_as_pictures() {
+    for (name, pictures) in crate::annex_b::avc_picture::tests::AVC_CLIPS {
+        let data = clip(name);
+        let frames = full(data.clone()).unwrap();
+        assert_eq!(frames.len(), pictures, "{name}");
+        // the frames tile the stream from the first picture on: no gaps but non-VCL units
+        assert!(frames
+            .windows(2)
+            .all(|w| w[0].byte_offset + w[0].size <= w[1].byte_offset));
+    }
+}

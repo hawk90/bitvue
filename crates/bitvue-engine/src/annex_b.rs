@@ -8,6 +8,14 @@
 //! last byte is never `00`, so the bytes of a NAL unit are exactly those between its start code
 //! `00 00 01` and the next one, **minus the zero bytes in front of that next start code** (the
 //! optional `zero_byte` and any `trailing_zero_8bits`). Everything here follows that one rule.
+//!
+//! [`detect`] tells which of the three codecs a byte stream carries; [`avc_picture`] finds
+//! H.264 picture boundaries without parsing slice headers.
+
+pub mod avc_picture;
+pub mod detect;
+pub use avc_picture::{count_avc_pictures, AvcPictureBoundary};
+pub use detect::detect_codec;
 
 /// One NAL unit of an Annex B byte stream, as byte offsets into the data it was found in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

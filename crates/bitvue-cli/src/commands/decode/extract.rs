@@ -24,6 +24,10 @@ pub(super) struct FrameRecord {
     pub(super) key_frame: bool,
     /// Raw compressed data — populated only when --md5 is requested.
     pub(super) md5_hex: Option<String>,
+    /// The byte ranges (start, end) the frame is made of when it is not the one range
+    /// `offset..offset + size`: the NAL units of an H.264 picture of several slices, which
+    /// non-VCL units may separate. `size` is their total.
+    pub(super) parts: Vec<(usize, usize)>,
 }
 
 // ─── Frame extraction ─────────────────────────────────────────────────────────
@@ -53,14 +57,18 @@ pub(super) fn extract_frames(
     }
 }
 
-pub(super) fn md5_hex(data: &[u8]) -> String {
-    let digest = md5::compute(data);
-    format!("{:x}", digest)
+/// MD5 of the bytes of `parts` one after the other.
+pub(super) fn md5_hex<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> String {
+    let mut ctx = md5::Context::new();
+    for part in parts {
+        ctx.consume(part);
+    }
+    format!("{:x}", ctx.finalize())
 }
 
 fn maybe_md5(data: &[u8], want: bool) -> Option<String> {
     if want {
-        Some(md5_hex(data))
+        Some(md5_hex([data]))
     } else {
         None
     }
@@ -100,6 +108,7 @@ fn extract_av1_frames(
             offset: frame_offset,
             key_frame: false, // filled from frame_type
             md5_hex: maybe_md5(&frame.data, want_md5),
+            parts: Vec::new(),
         });
         // Fix key_frame
         let last = records.last_mut().unwrap();
@@ -131,6 +140,9 @@ fn av1_frame_type(data: &[u8]) -> (String, bool) {
 
 // HEVC ─────────────────────────────────────────────────────────────────────────
 
+/// One row per picture of [`bitvue_hevc::HevcStream::pictures`]: its slice segments, grouped
+/// by first_slice_segment_in_pic_flag (#971: it was one row per segment). Type, POC, period and
+/// key flag are its first segment's; size and MD5 are over all its segments' NAL units.
 fn extract_hevc_frames(
     data: &[u8],
     limit: usize,
@@ -142,18 +154,15 @@ fn extract_hevc_frames(
     let mut records = Vec::new();
     let mut period = 0;
 
-    // Use slice records to associate NAL offset/size/type
-    for (idx, slice) in stream.slices.iter().enumerate() {
-        if records.len() >= limit {
-            break;
-        }
-
+    for (idx, picture) in stream.pictures().into_iter().enumerate().take(limit) {
+        let segments = &stream.slices[picture];
+        let slice = &segments[0];
         let nal = &stream.nal_units[slice.nal_index];
         let nal_type = nal.header.nal_unit_type;
         // A picture with NoRaslOutputFlag 1 (IDR, BLA, and a CRA that is the first picture or
-        // follows an end of sequence NAL unit, H.265 8.1.3) sets PicOrderCntMsb to 0 (8.3.1);
-        // the picture's first slice segment opens the period, so its other segments stay in it.
-        if slice.header.first_slice_segment_in_pic_flag && slice.no_rasl_output_flag {
+        // follows an end of sequence NAL unit, H.265 8.1.3) sets PicOrderCntMsb to 0 (8.3.1),
+        // so it opens a POC period.
+        if slice.no_rasl_output_flag {
             period += 1;
         }
         let key_frame = nal_type.is_idr();
@@ -165,20 +174,26 @@ fn extract_hevc_frames(
         } else {
             format!("{:?}", nal_type)
         };
-        let offset = nal.offset;
-        let size = nal.size as usize;
-        let end = (offset as usize + size).min(data.len());
-        let frame_data = &data[offset as usize..end];
+        let parts: Vec<(usize, usize)> = segments
+            .iter()
+            .map(|s| {
+                let nal = &stream.nal_units[s.nal_index];
+                let start = nal.offset as usize;
+                (start, (start + nal.size as usize).min(data.len()))
+            })
+            .collect();
+        let md5_hex = want_md5.then(|| md5_hex(parts.iter().map(|&(s, e)| &data[s..e])));
 
         records.push(FrameRecord {
             index: idx,
             frame_type,
-            size,
+            size: parts.iter().map(|(s, e)| e - s).sum(),
             pts: Some(i64::from(slice.poc)),
             poc_period: period,
-            offset,
+            offset: nal.offset,
             key_frame,
-            md5_hex: maybe_md5(frame_data, want_md5),
+            md5_hex,
+            parts: if parts.len() > 1 { parts } else { Vec::new() },
         });
     }
 
@@ -187,51 +202,57 @@ fn extract_hevc_frames(
 
 // AVC ──────────────────────────────────────────────────────────────────────────
 
+/// One row per picture (frame or field) of [`bitvue_avc::frames::pictures`], the 7.4.1.2.4
+/// grouping: a picture of several slices is one row (#966: it was one row per slice). Type,
+/// POC and period are its first parsed slice's; a picture none of whose slice headers parse
+/// (no parameter sets) is a row of type `?` with no POC.
 fn extract_avc_frames(
     data: &[u8],
     limit: usize,
     want_md5: bool,
 ) -> Result<(Vec<FrameRecord>, usize)> {
-    use bitvue_avc::{parse_avc, NalUnitType};
+    use bitvue_avc::{frames::pictures, parse_avc};
 
     let stream = parse_avc(data).map_err(|e| anyhow::anyhow!("AVC parse error: {}", e))?;
     let mut records = Vec::new();
     let mut period = 0;
 
-    for (idx, slice) in stream.slices.iter().enumerate() {
-        if records.len() >= limit {
-            break;
-        }
-
-        let nal = &stream.nal_units[slice.nal_index];
-        let is_idr = nal.header.nal_unit_type == NalUnitType::IdrSlice;
+    for (idx, picture) in pictures(&stream).iter().enumerate().take(limit) {
+        let slice = picture.first_slice(&stream);
         // An IDR picture, or one with memory_management_control_operation 5, restarts POC
-        // (H.264 8.2.1); the first slice (first_mb_in_slice 0) opens the period.
-        let resets_poc = is_idr
-            || slice
-                .header
-                .dec_ref_pic_marking
-                .mmco_operations
-                .iter()
-                .any(|&(op, _, _)| op == 5);
-        if resets_poc && slice.header.first_mb_in_slice == 0 {
+        // (H.264 8.2.1) and opens a period. dec_ref_pic_marking is the same in every slice of
+        // a picture (7.4.3.3), so the first parsed slice tells.
+        let resets_poc = picture.is_idr
+            || slice.is_some_and(|s| {
+                s.header
+                    .dec_ref_pic_marking
+                    .mmco_operations
+                    .iter()
+                    .any(|&(op, _, _)| op == 5)
+            });
+        if resets_poc {
             period += 1;
         }
-        let frame_type = format!("{:?}", slice.header.slice_type);
-        let offset = nal.offset;
-        let size = nal.size;
-        let end = (offset + size).min(data.len());
-        let frame_data = &data[offset..end];
+        let parts: Vec<(usize, usize)> = picture
+            .nal_units
+            .iter()
+            .map(|&i| {
+                let nal = &stream.nal_units[i];
+                (nal.offset, nal.offset + nal.size)
+            })
+            .collect();
+        let md5_hex = want_md5.then(|| md5_hex(parts.iter().map(|&(s, e)| &data[s..e])));
 
         records.push(FrameRecord {
             index: idx,
-            frame_type,
-            size,
-            pts: Some(i64::from(slice.poc)),
+            frame_type: slice.map_or("?".to_string(), |s| format!("{:?}", s.header.slice_type)),
+            size: picture.size(&stream),
+            pts: slice.map(|s| i64::from(s.poc)),
             poc_period: period,
-            offset: offset as u64,
-            key_frame: is_idr,
-            md5_hex: maybe_md5(frame_data, want_md5),
+            offset: picture.offset(&stream) as u64,
+            key_frame: picture.is_idr,
+            md5_hex,
+            parts: if parts.len() > 1 { parts } else { Vec::new() },
         });
     }
 
@@ -305,6 +326,7 @@ fn extract_vp9_frames(
             offset: *file_offset,
             key_frame,
             md5_hex: maybe_md5(payload, want_md5),
+            parts: Vec::new(),
         });
     }
 
@@ -336,6 +358,7 @@ fn extract_avs3_frames(
             offset: frame.offset as u64,
             key_frame: frame.is_key_frame(),
             md5_hex: maybe_md5(frame_data, want_md5),
+            parts: Vec::new(),
         });
     }
 
@@ -365,6 +388,7 @@ fn extract_jpegxs_frames(
             offset: frame.offset as u64,
             key_frame: true, // JPEG XS is intra-only
             md5_hex: maybe_md5(frame_data, want_md5),
+            parts: Vec::new(),
         });
     }
 
@@ -394,6 +418,7 @@ fn extract_vc3_frames_cli(
             offset: frame.offset as u64,
             key_frame: true, // VC-3 frames are all intra
             md5_hex: maybe_md5(frame_data, want_md5),
+            parts: Vec::new(),
         });
     }
 
@@ -620,28 +645,119 @@ mod tests {
         assert_eq!(periods(&records), [0, 1, 1, 2, 2]);
     }
 
-    /// The second slice of a picture (first_mb_in_slice 1) stays in the period its first slice
-    /// opened, and the stable sort keeps the two slices together in decode order.
+    /// The second slice of a picture (first_mb_in_slice 1) is part of its picture's row, not a
+    /// row of its own (#966), and so stays in the period its first slice opened.
     #[test]
-    fn a_later_slice_of_an_idr_does_not_open_a_period() {
-        let records = avc(&[
-            IDR,
-            Idr {
-                first_mb: 1,
-                lsb: 0,
-            },
-            p(2),
-            P {
-                first_mb: 1,
-                lsb: 2,
-                mmco5: false,
-            },
-        ]);
-        assert_eq!(periods(&records), [1, 1, 1, 1]);
-        let offsets: Vec<_> = records.iter().map(|r| r.offset).collect();
-        let mut sorted = records;
-        super::super::sort_display_order(&mut sorted);
-        assert_eq!(sorted.iter().map(|r| r.offset).collect::<Vec<_>>(), offsets);
+    fn a_later_slice_of_a_picture_is_in_the_picture_s_row() {
+        let idr1 = Idr {
+            first_mb: 1,
+            lsb: 0,
+        };
+        let p1 = P {
+            first_mb: 1,
+            lsb: 2,
+            mmco5: false,
+        };
+        let data = avc_stream(&[IDR, idr1, p(2), p1]);
+        let records = extract_frames(Codec::Avc, &data, 100, false).unwrap().0;
+        assert_eq!(periods(&records), [1, 1]);
+        assert_eq!(pts(&records), [Some(0), Some(2)]);
+        let units = bitvue_engine::annex_b::find_nal_ranges(&data);
+        // SPS, PPS, then two NAL units per picture
+        for (record, pair) in records.iter().zip(units[2..].chunks(2)) {
+            assert_eq!(record.offset as usize, pair[0].start_code);
+            let ranges: Vec<_> = pair.iter().map(|u| (u.start_code, u.end)).collect();
+            assert_eq!(record.parts, ranges);
+            assert_eq!(
+                record.size,
+                ranges.iter().map(|(s, e)| e - s).sum::<usize>()
+            );
+        }
+    }
+
+    /// One row per picture, whatever its slice count; `--frames` limits pictures, not slices.
+    #[test]
+    fn rows_are_pictures_and_the_limit_counts_pictures() {
+        let slice = |first_mb, lsb| P {
+            first_mb,
+            lsb,
+            mmco5: false,
+        };
+        let data = avc_stream(&[IDR, slice(0, 2), slice(1, 2), slice(0, 4), slice(1, 4)]);
+        let all = extract_frames(Codec::Avc, &data, 100, false).unwrap().0;
+        assert_eq!(pts(&all), [Some(0), Some(2), Some(4)]);
+        assert_eq!(all.iter().map(|r| r.index).collect::<Vec<_>>(), [0, 1, 2]);
+        assert!(
+            all[0].parts.is_empty(),
+            "one NAL unit: offset and size say it"
+        );
+        for limit in 0..=4 {
+            let some = extract_frames(Codec::Avc, &data, limit, false).unwrap().0;
+            assert_eq!(some.len(), limit.min(3), "limit {limit}");
+        }
+    }
+
+    /// The MD5 and size of a picture are over its slice NAL units only: an SEI between two of
+    /// its slices is not part of it.
+    #[test]
+    fn a_picture_s_md5_and_size_skip_units_between_its_slices() {
+        let slice = |first_mb| P {
+            first_mb,
+            lsb: 2,
+            mmco5: false,
+        };
+        let clean = avc_stream(&[IDR, slice(0), slice(1)]);
+        let units = bitvue_engine::annex_b::find_nal_ranges(&clean);
+        // SPS, PPS, IDR, then the picture's two slices: put an SEI between them
+        let (first, second) = (units[3], units[4]);
+        let sei = [0u8, 0, 0, 1, 0x06, 0x05, 0x01, 0xAA, 0x80];
+        let mut data = clean[..second.start_code].to_vec();
+        data.extend_from_slice(&sei);
+        data.extend_from_slice(&clean[second.start_code..]);
+        let (first_start, first_end) = (first.start_code, first.end);
+        let second_slice = &clean[second.start_code..];
+        let (records, _) = extract_frames(Codec::Avc, &data, 100, true).unwrap();
+        assert_eq!(records.len(), 2);
+        let picture = &records[1];
+        let vcl = [&data[first_start..first_end], second_slice].concat();
+        assert_eq!(picture.size, vcl.len());
+        assert_eq!(
+            picture.md5_hex.as_deref(),
+            Some(md5_hex([&vcl[..]]).as_str())
+        );
+        let gap = second.start_code - first_end; // zero bytes before the next start code
+        assert_eq!(
+            picture.parts,
+            [
+                (first_start, first_end),
+                (first_end + gap + sei.len(), data.len())
+            ]
+        );
+    }
+
+    /// Slices without a PPS do not parse: their picture is a row of unknown type and POC, one
+    /// row for both slices of one IdrPicFlag.
+    #[test]
+    fn a_picture_whose_slices_do_not_parse_is_one_row() {
+        let data = [
+            0, 0, 1, 0x65, 0x88, 0x80, // IDR slice, no parameter sets
+            0, 0, 1, 0x65, 0x28, 0x80, // another
+            0, 0, 1, 0x41, 0x88, 0x80, // P slice
+        ];
+        let (records, _) = extract_frames(Codec::Avc, &data, 100, false).unwrap();
+        let rows: Vec<_> = records
+            .iter()
+            .map(|r| (r.frame_type.as_str(), r.pts, r.key_frame, r.size))
+            .collect();
+        assert_eq!(rows, [("?", None, true, 12), ("?", None, false, 6)]);
+        assert_eq!(periods(&records), [1, 1]);
+    }
+
+    /// The MD5 of the parts is the MD5 of their bytes back to back.
+    #[test]
+    fn md5_of_parts_is_md5_of_the_concatenation() {
+        assert_eq!(md5_hex([&b"ab"[..], b"", b"cd"]), md5_hex([&b"abcd"[..]]));
+        assert_eq!(md5_hex([]), format!("{:x}", md5::compute(b"")));
     }
 
     /// x265 `--radl 2`: the RADL pictures (POC -1, -2) belong to the second IDR's period and are
@@ -783,11 +899,35 @@ mod tests {
         }
     }
 
-    /// A second slice segment of an IDR picture stays in the period its first segment opened:
-    /// the RADL clip with the second IDR's NAL repeated, `first_slice_segment_in_pic_flag`
-    /// cleared (a 64x32 picture is one CTB, so no `slice_segment_address` bits follow).
+    /// x265 `--slices 2`: 8 pictures of two segments each, one row each (#971), with FFmpeg's
+    /// POC ("Decoded frame with POC", `bitvue-hevc` `x265_clip_oracle_test.rs`); the CRA is
+    /// not the first picture, so all 8 are in the IDR's period.
     #[test]
-    fn hevc_a_later_slice_segment_does_not_open_a_period() {
+    fn hevc_two_segment_pictures_are_one_row_each() {
+        let (records, _) = extract_frames(
+            Codec::Hevc,
+            &clip("hevc_x265_slices_64x64.hevc"),
+            100,
+            false,
+        )
+        .unwrap();
+        assert_eq!(pts(&records), [0, 3, 2, 1, 4, 7, 6, 5].map(Some));
+        assert_eq!(periods(&records), [1; 8]);
+        assert!(records.iter().all(|r| r.parts.len() == 2));
+        let types: Vec<_> = records.iter().map(|r| r.frame_type.as_str()).collect();
+        assert_eq!(types[..5], ["IDR", "TrailR", "TrailR", "TrailN", "CRA"]);
+        // --frames counts pictures
+        let (some, _) =
+            extract_frames(Codec::Hevc, &clip("hevc_x265_slices_64x64.hevc"), 3, false).unwrap();
+        assert_eq!(pts(&some), [Some(0), Some(3), Some(2)]);
+    }
+
+    /// A second slice segment of an IDR picture is part of its picture's row (#971), which keeps
+    /// the period it opened: the RADL clip with the second IDR's NAL repeated,
+    /// `first_slice_segment_in_pic_flag` cleared (a 64x32 picture is one CTB, so no
+    /// `slice_segment_address` bits follow).
+    #[test]
+    fn hevc_a_later_slice_segment_is_in_its_picture_s_row() {
         let mut data = clip("hevc_x265_radl_64x32.hevc");
         let idr = data
             .windows(4)
@@ -798,9 +938,22 @@ mod tests {
         let mut segment = vec![0, 0, 1];
         segment.extend_from_slice(&data[idr..end]);
         segment[5] &= 0x7f;
+        let segment_len = segment.len();
         data.splice(end..end, segment);
-        let (records, _) = extract_frames(Codec::Hevc, &data, 100, false).unwrap();
-        assert_eq!(periods(&records), [1, 1, 2, 2, 2, 2, 2, 2]);
+        let (records, _) = extract_frames(Codec::Hevc, &data, 100, true).unwrap();
+        assert_eq!(periods(&records), [1, 1, 2, 2, 2, 2, 2]);
+        // the IDR row: both segments' NAL units (no start codes), back to back here
+        let row = &records[2];
+        assert_eq!(row.frame_type, "IDR");
+        assert_eq!(row.offset as usize, idr);
+        // the zero_byte of the next 4-byte start code is in `data[idr..end]`, not in the unit
+        let zeros = data[idr..end].iter().rev().take_while(|&&b| b == 0).count();
+        let first = (idr, end - zeros);
+        let second = (end + 3, end + segment_len - zeros);
+        assert_eq!(row.parts, [first, second]);
+        assert_eq!(row.size, 2 * (end - zeros - idr));
+        let bytes = [&data[first.0..first.1], &data[second.0..second.1]];
+        assert_eq!(row.md5_hex.as_deref(), Some(md5_hex(bytes).as_str()));
     }
 
     /// Records with equal keys (the slices of one picture) keep their decode order, past the
@@ -817,6 +970,7 @@ mod tests {
                 offset: i as u64,
                 key_frame: false,
                 md5_hex: None,
+                parts: Vec::new(),
             })
             .collect();
         super::super::sort_display_order(&mut records);

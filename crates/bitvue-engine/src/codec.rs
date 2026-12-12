@@ -57,6 +57,18 @@ impl Codec {
         }
     }
 
+    /// The codec a raw Annex B file's extension names (`.264`, `.hevc`, ...; any case), `None` for
+    /// an extension no H.264 / H.265 / H.266 elementary stream is commonly saved with. The bytes
+    /// say it better ([`crate::annex_b::detect_codec`]); this is for when they cannot.
+    pub fn from_annex_b_extension(ext: &str) -> Option<Codec> {
+        match ext.to_ascii_lowercase().as_str() {
+            "h264" | "264" | "avc" | "26l" | "jsv" => Some(Codec::Avc),
+            "h265" | "265" | "hevc" => Some(Codec::Hevc),
+            "h266" | "266" | "vvc" => Some(Codec::Vvc),
+            _ => None,
+        }
+    }
+
     /// The codec an MP4 sample entry (`avc1`, `hev1`, ...) names, `None` for an unknown entry.
     pub fn from_mp4_sample_entry(entry: &str) -> Option<Codec> {
         match entry {
@@ -108,6 +120,28 @@ mod tests {
         assert_eq!(Codec::from_ivf_fourcc(b"av01"), None);
         assert_eq!(Codec::from_ivf_fourcc(b"VP80"), None);
         assert_eq!(Codec::from_ivf_fourcc(b"\0\0\0\0"), None);
+    }
+
+    #[test]
+    fn annex_b_extensions_name_their_codec() {
+        for (ext, codec) in [
+            ("h264", Codec::Avc),
+            ("264", Codec::Avc),
+            ("AVC", Codec::Avc),
+            ("26l", Codec::Avc),
+            ("jsv", Codec::Avc),
+            ("h265", Codec::Hevc),
+            ("265", Codec::Hevc),
+            ("HEVC", Codec::Hevc),
+            ("h266", Codec::Vvc),
+            ("266", Codec::Vvc),
+            ("Vvc", Codec::Vvc),
+        ] {
+            assert_eq!(Codec::from_annex_b_extension(ext), Some(codec), "{ext}");
+        }
+        for other in ["", "ivf", "mp4", "bin", "es", "h26", "h2644"] {
+            assert_eq!(Codec::from_annex_b_extension(other), None, "{other}");
+        }
     }
 
     #[test]

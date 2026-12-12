@@ -37,6 +37,320 @@ fn table_rows(stdout: &[u8]) -> Vec<(String, i64)> {
         .collect()
 }
 
+// #965 ─────────────────────────────────────────────────────────────────────────
+
+/// The `Codec:` line and the `Total: N frame(s)` count of a decode.
+fn codec_and_total(out: &Output) -> (String, usize) {
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let codec = stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("Codec:"))
+        .map(|c| c.trim().to_string())
+        .unwrap_or_default();
+    let total = stdout
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("Total: "))
+        .and_then(|t| t.split_whitespace().next()?.parse().ok())
+        .unwrap_or(0);
+    (codec, total)
+}
+
+/// Every raw Annex B clip of test_data, opened without a codec flag, decodes as the codec
+/// `ffprobe -show_entries stream=codec_name` names (h264 / hevc), not always HEVC.
+#[test]
+fn every_annex_b_clip_decodes_as_its_own_codec_without_a_flag() {
+    let dir = test_data("");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let want = match ext {
+            "h264" | "264" => "AVC/H.264",
+            "hevc" | "265" => "HEVC/H.265",
+            _ => continue,
+        };
+        let out = decode(&path, &[]);
+        assert!(out.status.success(), "{path:?}: {out:?}");
+        let (codec, total) = codec_and_total(&out);
+        assert_eq!(codec, want, "{path:?}");
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let pictures = AVC_PICTURES
+            .iter()
+            .chain(&HEVC_PICTURES)
+            .find(|(clip, _)| *clip == name)
+            .unwrap_or_else(|| panic!("{name}: no picture count recorded"))
+            .1;
+        assert_eq!(total, pictures, "{name}");
+        seen += 1;
+    }
+    assert!(seen >= 28, "{seen}");
+}
+
+// #966 ─────────────────────────────────────────────────────────────────────────
+
+/// Pictures of the H.264 clips: `ffprobe -count_frames -show_entries stream=nb_read_frames`,
+/// except the ASO clip, which FFmpeg splits at each first_mb_in_slice 0 slice into 16; it holds
+/// the 8 pictures of the ordered clip (test_data/README.md).
+const AVC_PICTURES: [(&str, usize); 10] = [
+    ("avc_test.h264", 30),
+    ("avc_x264_33x17_444.h264", 3),
+    ("avc_x264_34x18_420_10bit.h264", 3),
+    ("avc_x264_34x18_422.h264", 3),
+    ("avc_x264_baseline_aso_64x64.h264", 8),
+    ("avc_x264_baseline_slices4_64x64.h264", 8),
+    ("avc_x264_mmco5_poc0_64x32.h264", 30),
+    ("avc_x264_mmco5_poc2_64x32.h264", 15),
+    ("avc_x264_slices4_mbaff_64x128.h264", 12),
+    ("sample_h264.264", 60),
+];
+
+// #971 ─────────────────────────────────────────────────────────────────────────
+
+/// Pictures of the HEVC clips: `ffprobe -count_frames -show_entries stream=nb_read_frames`,
+/// except the two synthetic header clips, whose third picture FFmpeg does not decode (SCC not
+/// implemented, duplicate POC); FFmpeg's parser makes 3 packets of each (`-show_entries
+/// packet=size`), one per first_slice_segment_in_pic_flag 1 segment.
+const HEVC_PICTURES: [(&str, usize); 18] = [
+    ("hevc_synthetic_pps_multilayer.hevc", 3),
+    ("hevc_synthetic_scc_headers.hevc", 3),
+    ("hevc_test.hevc", 30),
+    ("hevc_x265_cra_poc100_64x32.hevc", 104),
+    ("hevc_x265_cra_rasl_64x32.hevc", 9),
+    ("hevc_x265_hrd_vui_64x64.hevc", 3),
+    ("hevc_x265_radl_64x32.hevc", 7),
+    ("hevc_x265_scaling_list_64x64.hevc", 3),
+    ("hevc_x265_skip_corner_lossless_64x64.hevc", 8),
+    ("hevc_x265_skip_wpp_sao_64x64.hevc", 8),
+    ("hevc_x265_slices_64x64.hevc", 8),
+    ("hevc_x265_sps_ext_64x64.hevc", 3),
+    ("hevc_x265_sps_rps_64x64.hevc", 8),
+    ("hevc_x265_sps_rps_interpred_64x64.hevc", 8),
+    ("hevc_x265_vps_hrd_64x64.hevc", 3),
+    ("hevc_x265_weighted_pred_400_64x64.hevc", 12),
+    ("hevc_x265_weighted_pred_64x64.hevc", 12),
+    ("sample_hevc.265", 60),
+];
+
+/// The HEVC VCL NAL units (type < 32) of an Annex B stream, without start codes or the zero
+/// bytes in front of the next one.
+fn hevc_vcl_units(data: &[u8]) -> Vec<&[u8]> {
+    let starts: Vec<usize> = (0..data.len().saturating_sub(2))
+        .filter(|&k| data[k..k + 3] == [0, 0, 1])
+        .map(|k| k + 3)
+        .collect();
+    let mut units = Vec::new();
+    for (n, &start) in starts.iter().enumerate() {
+        let mut end = starts.get(n + 1).map_or(data.len(), |&next| next - 3);
+        while end > start && data[end - 1] == 0 {
+            end -= 1;
+        }
+        if (data[start] >> 1) & 0x3F < 32 {
+            units.push(&data[start..end]);
+        }
+    }
+    units
+}
+
+/// The two x265 clips of two slice segments per picture: one row per picture (16 rows before),
+/// whose size is FFmpeg's packet (`ffprobe -show_entries packet=size`) less the two start codes
+/// (4 + 3 bytes; HEVC rows count NAL units without them); the first packet also holds the VPS,
+/// SPS and PPS. Each row is the picture's two NAL units: their MD5 is the MD5 of those bytes.
+#[test]
+fn an_hevc_picture_of_two_slice_segments_is_one_row() {
+    for (clip, ffprobe_sizes, params) in [
+        (
+            "hevc_x265_slices_64x64.hevc",
+            [961, 139, 37, 51, 936, 138, 72, 53],
+            86,
+        ),
+        (
+            "hevc_x265_skip_wpp_sao_64x64.hevc",
+            [1110, 38, 33, 34, 41, 36, 35, 41],
+            87,
+        ),
+    ] {
+        let out = decode(&test_data(clip), &["--md5"]);
+        assert!(out.status.success(), "{out:?}");
+        let rows = size_md5_rows(&out.stdout);
+        let sizes: Vec<usize> = rows.iter().map(|r| r.0).collect();
+        let want: Vec<usize> = ffprobe_sizes
+            .iter()
+            .enumerate()
+            .map(|(i, s)| if i == 0 { s - params } else { s - 7 })
+            .collect();
+        assert_eq!(sizes, want, "{clip}");
+        // the MD5 of a row is over its two NAL units, header bytes first
+        let data = std::fs::read(test_data(clip)).unwrap();
+        let units = hevc_vcl_units(&data);
+        assert_eq!(units.len(), 16, "{clip}");
+        for (row, pair) in rows.iter().zip(units.chunks(2)) {
+            let md5 = format!("{:x}", md5::compute(pair.concat()));
+            assert_eq!(row.1, md5, "{clip}");
+        }
+    }
+}
+
+/// (Size, MD5) of each row of a `--md5` frame table.
+fn size_md5_rows(stdout: &[u8]) -> Vec<(usize, String)> {
+    String::from_utf8_lossy(stdout)
+        .lines()
+        .skip_while(|l| !l.starts_with("---"))
+        .skip(1)
+        .map_while(|l| {
+            let cols: Vec<_> = l.split_whitespace().collect();
+            cols.first()?.parse::<usize>().ok()?;
+            Some((cols.get(2)?.parse().ok()?, cols.last()?.to_string()))
+        })
+        .collect()
+}
+
+/// A picture of four slices is one row whose size and MD5 are its four NAL units': FFmpeg's
+/// packets (`ffmpeg -i <clip> -c copy -f framemd5 -`) of the P pictures hold exactly those
+/// bytes (the I pictures' packets also hold the SPS, PPS and SEI before them). It used to be
+/// four rows, 32 for the clip.
+#[test]
+fn a_picture_of_four_slices_is_one_row_with_ffmpeg_s_packet_size_and_md5() {
+    let out = decode(
+        &test_data("avc_x264_baseline_slices4_64x64.h264"),
+        &["--avc", "--md5"],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let rows = size_md5_rows(&out.stdout);
+    assert_eq!(rows.len(), 8);
+    let ffmpeg = [
+        (1, 260, "f50003ab34785f79d7c06d9994508aa5"),
+        (2, 241, "3faee790f6c8b8866d349ce5c1261f49"),
+        (3, 180, "024614d6e41a049aa89b9d6b6661c042"),
+        (5, 272, "3d760435c5eb6eec1f2ea0a1a12a46d5"),
+        (6, 247, "2fb9afcd1f4db1ae592c4b7651eb4ede"),
+        (7, 168, "85f0ae72b6bc241cea8bd122b9327bbc"),
+    ];
+    for (row, size, md5) in ffmpeg {
+        assert_eq!(rows[row], (size, md5.to_string()), "row {row}");
+    }
+    // the I pictures: FFmpeg's packet less the SPS, PPS and SEI in front (1843 - 668, 1342 - 36)
+    assert_eq!((rows[0].0, rows[4].0), (1175, 1306));
+}
+
+/// The same pictures with their slices in arbitrary order: 8 rows of the same sizes, POC
+/// 0 2 4 6 0 2 4 6 (FFmpeg `-debug pict` on the ordered clip).
+#[test]
+fn arbitrary_slice_order_gives_the_same_pictures() {
+    let ordered = decode(&test_data("avc_x264_baseline_slices4_64x64.h264"), &[]);
+    let aso = decode(&test_data("avc_x264_baseline_aso_64x64.h264"), &[]);
+    let (o, a) = (table_rows(&ordered.stdout), table_rows(&aso.stdout));
+    assert_eq!(a, o);
+    let pts: Vec<_> = a.iter().map(|(_, p)| *p).collect();
+    assert_eq!(pts, [0, 2, 4, 6, 0, 2, 4, 6]);
+    let sizes =
+        |out: &Output| -> Vec<usize> { size_md5_rows(&out.stdout).iter().map(|r| r.0).collect() };
+    let with_md5 = |name| decode(&test_data(name), &["--md5"]);
+    assert_eq!(
+        sizes(&with_md5("avc_x264_baseline_aso_64x64.h264")),
+        sizes(&with_md5("avc_x264_baseline_slices4_64x64.h264"))
+    );
+}
+
+/// MBAFF, four slices per picture, B pyramid: in display order the picture types are FFmpeg's
+/// (`ffprobe -show_entries frame=pict_type`), one per picture.
+#[test]
+fn mbaff_pictures_in_display_order_have_ffprobe_s_types() {
+    let out = decode(
+        &test_data("avc_x264_slices4_mbaff_64x128.h264"),
+        &["--display-order"],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let types: Vec<_> = table_rows(&out.stdout)
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect();
+    assert_eq!(
+        types,
+        ["I", "P", "B", "B", "B", "P", "B", "B", "B", "P", "B", "P"]
+    );
+}
+
+/// `bitvue export` lists the same 8 pictures (it listed 32 slices), the IDR ones as key frames.
+#[test]
+fn export_lists_pictures() {
+    let tmp = tempfile::tempdir().unwrap();
+    let csv = tmp.path().join("frames.csv");
+    for clip in [
+        "avc_x264_baseline_slices4_64x64.h264",
+        "avc_x264_baseline_aso_64x64.h264",
+    ] {
+        let out = bitvue(&[
+            "export",
+            "--file",
+            test_data(clip).to_str().unwrap(),
+            "--output",
+            csv.to_str().unwrap(),
+            "--format",
+            "csv",
+        ]);
+        assert!(out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).starts_with("Exported 8 frames"));
+        let text = std::fs::read_to_string(&csv).unwrap();
+        let keys: Vec<_> = text
+            .lines()
+            .skip(1)
+            .map(|l| l.split(',').nth(5).unwrap() == "true")
+            .collect();
+        assert_eq!(
+            keys,
+            [true, false, false, false, true, false, false, false],
+            "{clip}"
+        );
+    }
+}
+
+/// `--regress` counts pictures too.
+#[test]
+fn regress_counts_pictures() {
+    let out = decode(
+        &test_data("avc_x264_baseline_slices4_64x64.h264"),
+        &["--regress"],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "REGRESS OK: 8 frames, 0 errors"
+    );
+}
+
+/// The bytes decide over the name: an H.264 clip saved as `.hevc` or with no known extension.
+#[test]
+fn a_misnamed_h264_clip_still_decodes_as_h264() {
+    let data = std::fs::read(test_data("avc_x264_baseline_slices4_64x64.h264")).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    for name in ["clip.hevc", "clip.bin", "clip"] {
+        let file = tmp.path().join(name);
+        std::fs::write(&file, &data).unwrap();
+        let out = decode(&file, &[]);
+        assert!(out.status.success(), "{name}: {out:?}");
+        let (codec, total) = codec_and_total(&out);
+        assert_eq!(codec, "AVC/H.264", "{name}");
+        assert!(total > 0, "{name}");
+    }
+    // a forced codec is still obeyed
+    let out = decode(&tmp.path().join("clip.bin"), &["--hevc"]);
+    assert_eq!(codec_and_total(&out).0, "HEVC/H.265");
+}
+
+/// Bytes that tell no codec and an extension that tells none: an error naming the flags.
+#[test]
+fn an_annex_b_stream_of_no_telling_codec_is_an_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("clip.bin");
+    std::fs::write(&file, [0, 0, 0, 1, 0x00, 0x01, 0x80].repeat(8)).unwrap();
+    let out = decode(&file, &[]);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("--avc"),
+        "{out:?}"
+    );
+}
+
 // #925 ─────────────────────────────────────────────────────────────────────────
 
 /// `hevc_x265_cra_poc100_64x32.hevc` with an end of sequence NAL unit before its CRA: the CRA

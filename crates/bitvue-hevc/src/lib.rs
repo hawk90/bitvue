@@ -176,6 +176,25 @@ impl HevcStream {
             .map(|sps| sps.chroma_format_idc)
     }
 
+    /// The pictures of the stream, as runs of [`HevcStream::slices`] indices: a slice segment
+    /// with first_slice_segment_in_pic_flag 1 starts a picture (7.4.7.1), the segments after it
+    /// with the flag 0 belong to it. The first parsed segment of the stream starts a picture
+    /// whatever its flag (a stream cut inside a picture), so unlike [`HevcStream::frame_count`]
+    /// every parsed segment is in a picture. Segments whose header does not parse are not in
+    /// [`HevcStream::slices`] and so in no picture.
+    pub fn pictures(&self) -> Vec<std::ops::Range<usize>> {
+        let mut pictures: Vec<std::ops::Range<usize>> = Vec::new();
+        for (index, slice) in self.slices.iter().enumerate() {
+            match pictures.last_mut() {
+                Some(picture) if !slice.header.first_slice_segment_in_pic_flag => {
+                    picture.end = index + 1;
+                }
+                _ => pictures.push(index..index + 1),
+            }
+        }
+        pictures
+    }
+
     /// Count frames (VCL NAL units that start a new picture).
     pub fn frame_count(&self) -> usize {
         self.slices
