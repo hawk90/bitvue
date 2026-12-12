@@ -1131,6 +1131,10 @@ mod tests {
             serde_json::json!({"frame_index": 0, "mode": 3}),
             serde_json::json!({"frame_index": 0, "mode": "diff", "amplify": -1}),
             serde_json::json!({"frame_index": 0, "mode": "diff", "amplify": "8"}),
+            serde_json::json!({"frame_index": 0, "mode": "amplified", "amplify": 4_294_967_296u64}),
+            // usize::MAX + 1: a JSON number past u64 is not an index.
+            serde_json::from_str(r#"{"frame_index": 18446744073709551616, "mode": "reference"}"#)
+                .unwrap(),
         ];
         for state in [fresh_debug_yuv_state(), loaded.clone()] {
             let invalid = |response: Response, id: u32| {
@@ -1870,6 +1874,50 @@ mod tests {
         assert_eq!(view("amplified", Some(255)), expect(128, 0));
         for amplify in [None, Some(1), Some(13)] {
             assert_eq!(view("diff", amplify), expect(0, 10), "{amplify:?}");
+        }
+    }
+
+    /// The largest `frame_index` the wire accepts, set against an offset that reaches it, is
+    /// FRAME_NOT_FOUND with the true reference index -- the old i64 arithmetic wrapped it to
+    /// reference frame 0 (offset 1) or called it negative (offset 0) (#761).
+    #[test]
+    fn the_largest_wire_frame_index_is_out_of_range_under_any_offset() {
+        let file = crate::test_support::write_i420_fixture(4, 4, &[5]);
+        let state = load_i420_reference(file.path(), 4, 4);
+        let core = Core::new();
+        for (offset, want) in [
+            (
+                0i64,
+                "reference frame 18446744073709551615 out of range (file has 1 frames)",
+            ),
+            (
+                1,
+                "reference frame 18446744073709551616 out of range (file has 1 frames)",
+            ),
+            (
+                i64::MAX,
+                "reference frame 27670116110564327422 out of range (file has 1 frames)",
+            ),
+        ] {
+            let response = set_debug_yuv_offset(
+                &state,
+                &req(
+                    431,
+                    "set_debug_yuv_offset",
+                    serde_json::json!({"offset": offset}),
+                ),
+            );
+            assert!(response.ok);
+            let reply = frame(
+                &core,
+                &state,
+                serde_json::json!({"frame_index": u64::MAX, "mode": "reference"}),
+            );
+            assert_eq!(
+                wire_error(lone_control(reply)),
+                (400, WireErrorCode::FrameNotFound, want.to_string()),
+                "offset {offset}"
+            );
         }
     }
 }
