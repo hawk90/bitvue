@@ -77,7 +77,7 @@ fn ts_pes_header_split_over_two_packets_keeps_its_pts() {
         let mut av1 = data.clone();
         av1[TS..2 * TS].copy_from_slice(&pmt_packet(&[(0x06, VIDEO_PID)]));
         let info = ts::parse_ts(&av1).unwrap();
-        assert_eq!(info.timestamps, [pts], "split at {split}");
+        assert_eq!(info.timestamps, [Some(pts)], "split at {split}");
         assert_eq!(info.samples, [es.to_vec()]);
     }
 }
@@ -98,7 +98,7 @@ fn ts_av1_pes_without_payload_gives_no_sample() {
     data.extend_from_slice(&pes_packets(VIDEO_PID, 12000, b""));
     let info = ts::parse_ts(&data).unwrap();
     assert_eq!(info.samples, [b"tu-1".to_vec(), b"tu-3".to_vec()]);
-    assert_eq!(info.timestamps, [3000, 9000]);
+    assert_eq!(info.timestamps, [Some(3000), Some(9000)]);
     assert_eq!(info.sample_count, 2);
     assert_eq!(
         ts::extract_av1_samples(&data).unwrap(),

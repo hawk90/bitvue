@@ -476,6 +476,32 @@ and the FNV-1a digest of the `"{rng} {cnt} {dif}\n"` lines. The film grain diges
 with a second print at the end of `film_grain_params()` in `src/obu.c`: every field of `hdr->film_grain.data`
 (after `load_grain_params`), one `key=value` line per frame that applies grain.
 
+## Container clips (#892)
+
+Self-encoded with FFmpeg 9.1 (libx264 0.165, libx265, SVT-AV1 4.3.0), `testsrc2`. Expected values in
+`crates/bitvue-formats/tests/container_formats_test.rs` are ffprobe 9.1's
+`ffprobe -show_packets -show_entries packet=stream_index,pts,size,flags -of csv <clip>`.
+
+| file | what |
+|---|---|
+| `ts_h264_hevc_two_programs.ts` | 18.6 KB, two programs: program 1 = MP2 audio (PID 0x100) then H.264 (0x101), program 2 = HEVC (0x102); 4 video frames each. Program 2's PMT is always the last PSI packet (track selection: the first program's first video stream) |
+| `av1_svtav1_64x64.ts` | 4.7 KB, 4 AV1 temporal units in TS as FFmpeg writes them (stream type 0x06, no descriptor) |
+
+```bash
+# ts_h264_hevc_two_programs.ts  sha256 2307e0e41c72a793c4aef2d4742a0e4b7805770868b9a613305f3b05da7a4429
+ffmpeg -f lavfi -i testsrc2=size=64x64:rate=25 -f lavfi -i sine=frequency=440:sample_rate=48000 \
+  -f lavfi -i testsrc2=size=64x64:rate=25 -map 1:a -map 0:v -map 2:v -t 0.16 \
+  -c:a mp2 -b:a 64k -c:v:0 libx264 -preset ultrafast -g 2 -bf 0 \
+  -c:v:1 libx265 -x265-params log-level=error:keyint=2 -preset ultrafast \
+  -program program_num=1:title=one:st=0:st=1 -program program_num=2:title=two:st=2 \
+  -mpegts_flags +resend_headers -muxrate 0 -f mpegts ts_h264_hevc_two_programs.ts
+
+# av1_svtav1_64x64.ts  sha256 e650dc006aa9a8af8fe10969bf69d97a38cbffa46f5d79ad088b112d6a1e3c8c
+ffmpeg -f lavfi -i testsrc2=size=64x64:rate=25 -frames:v 4 -c:v libsvtav1 -preset 10 -g 2 \
+  -svtav1-params lookahead=0 av1.mkv
+ffmpeg -i av1.mkv -c copy -muxrate 0 -f mpegts av1_svtav1_64x64.ts
+```
+
 ## Derived fixtures elsewhere
 
 | fixture | derived from | how |

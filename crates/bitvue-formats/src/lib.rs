@@ -66,6 +66,22 @@
 /// MP4 tracks of 56 minutes at 30 fps).
 pub const MAX_SAMPLES_PER_TRACK: usize = 1_000_000;
 
+/// Appends one sample of a track, or fails when the track already holds
+/// [`MAX_SAMPLES_PER_TRACK`]; `what` names the track in the error.
+pub(crate) fn push_sample<T>(
+    samples: &mut Vec<T>,
+    sample: T,
+    what: &str,
+) -> Result<(), bitvue_engine::BitvueError> {
+    if samples.len() >= MAX_SAMPLES_PER_TRACK {
+        return Err(bitvue_engine::BitvueError::InvalidData(format!(
+            "{what} has more than {MAX_SAMPLES_PER_TRACK} samples"
+        )));
+    }
+    samples.push(sample);
+    Ok(())
+}
+
 pub mod container;
 pub mod ivf_writer;
 pub mod mkv;
@@ -78,6 +94,24 @@ pub use ivf_writer::IvfWriter;
 pub use mkv::MkvInfo;
 pub use mp4::{BoxHeader, Mp4Info};
 pub use ts::{TsInfo, VideoSample};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn push_sample_stops_at_the_track_limit() {
+        let mut samples = vec![(); MAX_SAMPLES_PER_TRACK - 1];
+        push_sample(&mut samples, (), "track").unwrap();
+        assert_eq!(samples.len(), MAX_SAMPLES_PER_TRACK);
+        let err = push_sample(&mut samples, (), "MKV track 3").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Invalid data: MKV track 3 has more than 1000000 samples"
+        );
+        assert_eq!(samples.len(), MAX_SAMPLES_PER_TRACK);
+    }
+}
 
 #[cfg(test)]
 bitvue_test_alloc::install!();

@@ -389,7 +389,7 @@ fn ts_pes_with_a_bad_start_code_is_dropped() {
 
     let info = ts::parse_ts(&data).unwrap();
     assert_eq!(info.samples, vec![b"first".to_vec(), b"last".to_vec()]);
-    assert_eq!(info.timestamps, vec![0, 9000]);
+    assert_eq!(info.timestamps, vec![Some(0), Some(9000)]);
     assert_eq!(info.sample_count, 2);
 }
 

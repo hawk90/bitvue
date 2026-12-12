@@ -233,4 +233,104 @@ fn fixture_bytes(name: &str) -> Vec<u8> {
     .unwrap()
 }
 
+fn clip(name: &str) -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test_data")
+        .join(name);
+    std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// Oracle: ffprobe 9.1 on `ts_h264_hevc_two_programs.ts` (program 1: MP2 audio on PID 0x100, then
+/// H.264 on 0x101; program 2: HEVC on 0x102; the three PMTs repeat, program 2's always last):
+/// `ffprobe -show_packets -show_entries packet=stream_index,pts,size,flags -of csv`. The video
+/// stream is program 1's first video stream (track-selection rule, #892), so the H.264 access
+/// units come back with ffprobe's PTS, sizes and key flags, and there is no HEVC stream: the last
+/// PMT seen used to win, which made this file HEVC-only and its H.264 invisible. The samples
+/// widen every start code to 4 bytes: the two key units have 2 and 1 three-byte start codes in
+/// the PES (counted with a script over the PES payloads), hence ffprobe's 2754 and 2027 + those.
+#[test]
+fn ts_with_two_programs_gives_the_first_programs_first_video_stream() {
+    let data = clip("ts_h264_hevc_two_programs.ts");
+    let aus = bitvue_formats::ts::extract_avc_video_samples(&data).unwrap();
+    let got: Vec<(Option<u64>, usize, bool)> =
+        aus.iter().map(|a| (a.pts, a.size, a.key_frame)).collect();
+    assert_eq!(
+        got,
+        [
+            (Some(126_902), 2754 + 2, true),
+            (Some(130_502), 425, false),
+            (Some(134_102), 2027 + 1, true),
+            (Some(137_702), 480, false),
+        ]
+    );
+    assert!(!bitvue_formats::ts::extract_avc_samples(&data)
+        .unwrap()
+        .is_empty());
+    assert!(bitvue_formats::ts::extract_hevc_samples(&data)
+        .unwrap()
+        .is_empty());
+    assert!(bitvue_formats::ts::extract_hevc_video_samples(&data)
+        .unwrap()
+        .is_empty());
+    assert_eq!(bitvue_formats::ts::parse_ts(&data).unwrap().video_pid, None);
+}
+
+/// Oracle: ffprobe 9.1 on `av1_svtav1_64x64.ts` (ffmpeg's muxer writes AV1 as stream type 0x06
+/// with no descriptor; ffprobe lists it as data but splits the same packets): 4 temporal units
+/// with these PTS and sizes. They concatenate to the IVF-free OBU stream of the source.
+#[test]
+fn av1_ts_from_ffmpeg_gives_ffprobes_packets() {
+    let data = clip("av1_svtav1_64x64.ts");
+    let info = bitvue_formats::ts::parse_ts(&data).unwrap();
+    assert_eq!(info.video_pid, Some(0x100));
+    let got: Vec<(Option<u64>, usize)> = info
+        .timestamps
+        .iter()
+        .zip(&info.samples)
+        .map(|(&pts, s)| (pts, s.len()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (Some(126_000), 1300),
+            (Some(129_600), 270),
+            (Some(133_200), 1341),
+            (Some(136_800), 199),
+        ]
+    );
+    // the first temporal unit starts with the sequence header OBU (ffmpeg drops delimiters)
+    assert_eq!(info.samples[0][0], 0x0A);
+    assert_eq!(info.sample_count, 4);
+}
+
+/// Error injection, truncation at every byte of the AV1 TS: never an error or a panic; bytes
+/// past the last whole 188-byte packet change nothing; the sample count never drops as the
+/// prefix grows; and every sample but the last (which may be cut) is the whole file's sample.
+#[test]
+fn av1_ts_cut_at_every_byte_keeps_the_whole_samples_before_the_cut() {
+    let data = clip("av1_svtav1_64x64.ts");
+    let whole = bitvue_formats::ts::parse_ts(&data).unwrap();
+    let mut previous = 0;
+    for len in 0..=data.len() {
+        let info = bitvue_formats::ts::parse_ts(&data[..len]).unwrap();
+        let aligned = bitvue_formats::ts::parse_ts(&data[..len / 188 * 188]).unwrap();
+        assert_eq!(
+            (&info.samples, &info.timestamps),
+            (&aligned.samples, &aligned.timestamps),
+            "len {len}"
+        );
+        let n = info.sample_count;
+        assert!(n >= previous && n <= whole.sample_count, "len {len}: {n}");
+        previous = n;
+        let settled = n.saturating_sub(1);
+        assert_eq!(
+            info.samples[..settled],
+            whole.samples[..settled],
+            "len {len}"
+        );
+        assert_eq!(info.timestamps[..n], whole.timestamps[..n], "len {len}");
+    }
+    assert_eq!(previous, whole.sample_count);
+}
+
 bitvue_test_alloc::install!();
