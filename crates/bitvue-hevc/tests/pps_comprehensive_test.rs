@@ -440,6 +440,8 @@ fn test_pps_all_true_flags() {
         pps_3d_extension_flag: true,
         pps_scc_extension_flag: true,
         chroma_qp_offset_list_enabled_flag: false,
+        multilayer: None,
+        three_d: None,
         scc: None,
         ..Default::default()
     };

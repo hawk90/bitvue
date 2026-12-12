@@ -152,8 +152,8 @@ struct PicCfg {
     deblocking_override: bool,
     /// pps_range_extension() with chroma_qp_offset_list_enabled_flag before the SCC extension.
     chroma_qp_offset_list: bool,
-    /// pps_multilayer_extension_flag / pps_3d_extension_flag set (nothing written for them:
-    /// the parse stops looking for the SCC extension).
+    /// pps_multilayer_extension() / pps_3d_extension() before the SCC extension, both empty
+    /// (no reference location offsets, colour mapping or depth lookup tables).
     multilayer: bool,
     three_d: bool,
     scc: Option<PpsSccExtension>,
@@ -226,7 +226,15 @@ fn pps_rbsp(p: &PicCfg) -> Vec<u8> {
                 .ue(0)
                 .ue(0);
         }
-        if let (Some(e), false, false) = (&p.scc, p.multilayer, p.three_d) {
+        if p.multilayer {
+            // poc_reset_info_present_flag, pps_infer_scaling_list_flag, num_ref_loc_offsets,
+            // colour_mapping_enabled_flag
+            w.flag(true).flag(false).ue(0).flag(false);
+        }
+        if p.three_d {
+            w.flag(false); // dlts_present_flag
+        }
+        if let Some(e) = &p.scc {
             write_pps_scc(&mut w, e);
         }
     }
@@ -283,7 +291,7 @@ impl SliceCfg {
 
 /// The header bits (no byte_alignment()).
 fn slice_bits(s: SeqCfg, p: &PicCfg, c: &SliceCfg) -> BitWriter {
-    let scc = p.scc.as_ref().filter(|_| !p.multilayer && !p.three_d);
+    let scc = p.scc.as_ref();
     let mut w = BitWriter::default();
     w.flag(true);
     if c.idr {
@@ -379,9 +387,7 @@ fn check(s: SeqCfg, p: &PicCfg, c: &SliceCfg, h: &SliceHeader) {
     let act_present = p
         .scc
         .as_ref()
-        .is_some_and(|e| e.pps_slice_act_qp_offsets_present_flag)
-        && !p.multilayer
-        && !p.three_d;
+        .is_some_and(|e| e.pps_slice_act_qp_offsets_present_flag);
     let inter = c.slice_type < 2;
     let want_integer = inter
         && if s.mvr == 2 {
@@ -660,10 +666,10 @@ fn pps_scc_extension_is_read_field_for_field() {
     }
 }
 
-/// A pps_multilayer_extension() or pps_3d_extension() before it: the SCC extension is not
-/// looked for (neither is parsed), the flags are kept.
+/// A pps_multilayer_extension() or pps_3d_extension() before it is read, so the SCC extension
+/// after it is found (#936; before, it was left None).
 #[test]
-fn pps_scc_extension_after_unparsed_extensions_is_not_read() {
+fn pps_scc_extension_after_multilayer_and_3d_extensions_is_read() {
     for (multilayer, three_d) in [(true, false), (false, true), (true, true)] {
         let pps = parse_pps(&pps_rbsp(&PicCfg {
             multilayer,
@@ -677,7 +683,9 @@ fn pps_scc_extension_after_unparsed_extensions_is_not_read() {
             (pps.pps_multilayer_extension_flag, pps.pps_3d_extension_flag),
             (multilayer, three_d)
         );
-        assert!(pps.scc.is_none());
+        assert_eq!(pps.scc, Some(act(true)));
+        assert_eq!(pps.multilayer.is_some(), multilayer);
+        assert_eq!(pps.three_d.is_some(), three_d);
     }
 }
 
@@ -1019,7 +1027,7 @@ proptest! {
             deblocking_override: deblocking,
             chroma_qp_offset_list: chroma_list,
             multilayer: multilayer && scc.is_some() && entry == 1,
-            three_d: false,
+            three_d: multilayer && deblocking,
             scc,
         };
         // An IDR picture has no RPS: with the current picture NumPicTotalCurr is 1 and list

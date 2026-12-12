@@ -19,22 +19,35 @@ fn slice_poc_keeps_one_picture_across_colour_planes_and_splits_on_a_repeated_mb0
     let mut cur = None;
     let mut h = header();
     h.frame_num = 1;
-    // three colour planes of one picture, each starting at MB 0: one POC, one derivation
+    // three colour planes of one picture, each starting at MB 0: one POC, one derivation, the
+    // first slice starts the picture
     for plane in 0..3 {
         h.colour_plane_id = plane;
-        assert_eq!(slice_poc(Some(&s), &h, false, 2, &mut state, &mut cur), 2);
+        assert_eq!(
+            slice_poc(Some(&s), &h, false, 2, &mut state, &mut cur),
+            (2, plane == 0)
+        );
     }
     // a slice at MB 5 of plane 0 still belongs to it
     h.first_mb_in_slice = 5;
-    assert_eq!(slice_poc(Some(&s), &h, false, 2, &mut state, &mut cur), 2);
+    assert_eq!(
+        slice_poc(Some(&s), &h, false, 2, &mut state, &mut cur),
+        (2, false)
+    );
     // MB 0 of plane 1 again: a new picture, with the same frame_num (prevFrameNum 1, POC 2)
     h.first_mb_in_slice = 0;
     h.colour_plane_id = 1;
-    assert_eq!(slice_poc(Some(&s), &h, false, 2, &mut state, &mut cur), 2);
+    assert_eq!(
+        slice_poc(Some(&s), &h, false, 2, &mut state, &mut cur),
+        (2, true)
+    );
     assert_eq!(state.prev_frame_num, 1);
     // no SPS: 0 and nothing changes
     let before = state;
-    assert_eq!(slice_poc(None, &h, false, 2, &mut state, &mut cur), 0);
+    assert_eq!(
+        slice_poc(None, &h, false, 2, &mut state, &mut cur),
+        (0, true)
+    );
     assert_eq!(state, before);
 }
 
@@ -47,11 +60,20 @@ fn slice_poc_starting_at_a_later_mb_opens_a_picture_too() {
     let mut h = header();
     h.first_mb_in_slice = 4; // arbitrary slice order: the picture's first slice is not at MB 0
     h.frame_num = 3;
-    assert_eq!(slice_poc(Some(&s), &h, false, 0, &mut state, &mut cur), 5);
+    assert_eq!(
+        slice_poc(Some(&s), &h, false, 0, &mut state, &mut cur),
+        (5, true)
+    );
     h.first_mb_in_slice = 0;
-    assert_eq!(slice_poc(Some(&s), &h, false, 0, &mut state, &mut cur), 5);
+    assert_eq!(
+        slice_poc(Some(&s), &h, false, 0, &mut state, &mut cur),
+        (5, false)
+    );
     h.first_mb_in_slice = 0; // MB 0 again: next picture
-    assert_eq!(slice_poc(Some(&s), &h, false, 0, &mut state, &mut cur), 5);
+    assert_eq!(
+        slice_poc(Some(&s), &h, false, 0, &mut state, &mut cur),
+        (5, true)
+    );
     assert_eq!(state.prev_frame_num, 3);
 }
 

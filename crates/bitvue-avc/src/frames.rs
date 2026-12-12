@@ -229,13 +229,19 @@ impl AvcFrameType {
 
 /// Extract frames from H.264 Annex B byte stream
 ///
-/// This function parses the byte stream and groups NAL units into frames.
-/// Each frame consists of one or more NAL units (slice, slice data partitions, etc.)
+/// This function parses the byte stream and groups NAL units into frames: the VCL NAL units of
+/// one primary coded picture (slices, slice data partitions).
 ///
 /// A frame takes the slice header, type and POC of its first slice that has a parsed header
-/// ([`crate::ParsedSlice::poc`], H.264 8.2.1). A slice starts a new frame when IdrPicFlag or
-/// frame_num changes or it starts at macroblock 0; an access unit delimiter ends the frame.
-/// Redundant slices (redundant_pic_cnt > 0) stay in the frame of their primary picture.
+/// ([`crate::ParsedSlice::poc`], H.264 8.2.1). A slice starts a new frame when
+/// [`crate::ParsedSlice::first_in_picture`] says so: the 7.4.1.2.4 rule [`parse_avc`] derives
+/// POC with, so slices of a picture in arbitrary order stay together and redundant slices
+/// (redundant_pic_cnt > 0) stay in the frame of their primary picture. A slice whose header does
+/// not parse (and a slice data partition) joins the current frame unless IdrPicFlag changes,
+/// and the first parsed slice after such units joins their frame. An access unit delimiter ends
+/// the frame. Slices of auxiliary coded pictures
+/// (nal_unit_type 19) and slice extensions (20, 21: other layers or views) are not part of the
+/// primary coded picture and are left out.
 pub fn extract_annex_b_frames(data: &[u8]) -> Result<Vec<AvcFrame>, BitvueError> {
     // First, parse the full stream to get slice information
     let stream = parse_avc(data).map_err(|e| BitvueError::Parse {
@@ -266,22 +272,16 @@ pub fn extract_annex_b_frames(data: &[u8]) -> Result<Vec<AvcFrame>, BitvueError>
         let nal_header = &nal.header;
         let nal_type = nal_header.nal_unit_type;
 
-        if nal_type.is_vcl() {
+        if is_primary_picture_vcl(nal_type) {
             let is_idr = nal_type == NalUnitType::IdrSlice;
             let slice = slice_of_unit[unit_index];
 
             let new_frame = match (&current, slice) {
                 (None, _) => true,
-                (Some(frame), _) if frame.is_idr != is_idr => true,
-                (Some(frame), Some(s)) => match &frame.first_slice {
-                    Some(first) => {
-                        s.header.redundant_pic_cnt == 0
-                            && (s.header.frame_num != first.header.frame_num
-                                || s.header.first_mb_in_slice == 0)
-                    }
-                    None => false,
-                },
-                (Some(_), None) => false,
+                // A frame of unparsed units so far takes the first parsed slice after them
+                (Some(frame), Some(s)) => frame.first_slice.is_some() && s.first_in_picture,
+                // Without a header only IdrPicFlag (the NAL unit type) is known
+                (Some(frame), None) => frame.is_idr != is_idr,
             };
 
             if new_frame {
@@ -312,6 +312,20 @@ pub fn extract_annex_b_frames(data: &[u8]) -> Result<Vec<AvcFrame>, BitvueError>
     }
 
     Ok(frames)
+}
+
+/// VCL NAL units of a primary coded picture (Table 7-1, Annex A): coded slices of non-IDR and IDR
+/// pictures and slice data partitions A, B, C. Not nal_unit_type 19 (auxiliary coded picture)
+/// or 20 / 21 (slice extensions of Annexes G, H, I, J), which [`NalUnitType::is_vcl`] includes.
+fn is_primary_picture_vcl(nal_type: NalUnitType) -> bool {
+    matches!(
+        nal_type,
+        NalUnitType::NonIdrSlice
+            | NalUnitType::SliceDataA
+            | NalUnitType::SliceDataB
+            | NalUnitType::SliceDataC
+            | NalUnitType::IdrSlice
+    )
 }
 
 /// The VCL NAL units of the frame being collected, and its first parsed slice.

@@ -85,16 +85,29 @@ pub struct PredWeightTable {
     pub luma_offset_l0: Vec<i16>,
     /// Chroma weights for L0.
     pub chroma_weight_l0: Vec<[i16; 2]>,
-    /// Chroma offsets for L0.
-    pub chroma_offset_l0: Vec<[i16; 2]>,
+    /// Chroma offsets for L0 (delta_chroma_offset_l0: -4 * WpOffsetHalfRangeC..=, up to 2^17
+    /// in magnitude with high_precision_offsets_enabled_flag).
+    pub chroma_offset_l0: Vec<[i32; 2]>,
     /// Luma weights for L1.
     pub luma_weight_l1: Vec<i16>,
     /// Luma offsets for L1.
     pub luma_offset_l1: Vec<i16>,
     /// Chroma weights for L1.
     pub chroma_weight_l1: Vec<[i16; 2]>,
-    /// Chroma offsets for L1.
-    pub chroma_offset_l1: Vec<[i16; 2]>,
+    /// Chroma offsets for L1 (delta_chroma_offset_l1: -4 * WpOffsetHalfRangeC..=, up to 2^17
+    /// in magnitude with high_precision_offsets_enabled_flag).
+    pub chroma_offset_l1: Vec<[i32; 2]>,
+}
+
+/// Where an entry of RefPicList0 / RefPicList1 comes from (8.3.4): the i-th picture of
+/// RefPicSetStCurrBefore, RefPicSetStCurrAfter or RefPicSetLtCurr (8.3.2), or the current
+/// picture itself (pps_curr_pic_ref_enabled_flag).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RefPicListEntry {
+    StCurrBefore(u8),
+    StCurrAfter(u8),
+    LtCurr(u8),
+    CurrPic,
 }
 
 /// HEVC Slice Header.
@@ -301,6 +314,118 @@ impl SliceHeader {
             0
         }
     }
+
+    /// RefPicList0 and RefPicList1 of a P or B slice (8.3.4), as the RPS entries they hold;
+    /// RefPicList1 is empty for a P slice, both are empty for an I slice. The pictures are
+    /// those of the base layer: inter-layer reference pictures (F.8.3.4) are not included.
+    ///
+    /// Without any picture in NumPicTotalCurr (not allowed in a P or B slice, 7.4.7.2) the lists
+    /// are empty.
+    pub fn ref_pic_lists(
+        &self,
+        sps: &Sps,
+        pps: &Pps,
+    ) -> (Vec<RefPicListEntry>, Vec<RefPicListEntry>) {
+        if !self.is_inter() {
+            return (vec![], vec![]);
+        }
+        let rps = match (&self.st_ref_pic_set, self.short_term_ref_pic_set_sps_flag) {
+            (Some(set), _) => Some(set),
+            (None, true) => sps
+                .st_ref_pic_sets
+                .get(usize::from(self.short_term_ref_pic_set_idx)),
+            (None, false) => None,
+        };
+        let used =
+            |flags: Option<&Vec<bool>>| flags.map_or(0, |f| f.iter().filter(|&&u| u).count());
+        let before = used(rps.map(|r| &r.used_by_curr_pic_s0));
+        let after = used(rps.map(|r| &r.used_by_curr_pic_s1));
+        let lt = used(Some(&self.used_by_curr_pic_lt));
+        let curr = pps
+            .scc
+            .as_ref()
+            .is_some_and(|e| e.pps_curr_pic_ref_enabled_flag);
+        let modification = self.ref_pic_list_modification.as_ref();
+
+        let entries =
+            |kind: fn(u8) -> RefPicListEntry, n: usize| (0..n).map(move |i| kind(i as u8));
+        let lt_entries = || entries(RefPicListEntry::LtCurr, lt);
+        let list0 = build_ref_pic_list(
+            entries(RefPicListEntry::StCurrBefore, before)
+                .chain(entries(RefPicListEntry::StCurrAfter, after))
+                .chain(lt_entries())
+                .collect(),
+            curr,
+            self.num_pic_total_curr,
+            self.num_ref_idx_l0_active_minus1,
+            modification
+                .filter(|m| m.ref_pic_list_modification_flag_l0)
+                .map(|m| m.list_entry_l0.as_slice()),
+            true,
+        );
+        let list1 = if self.slice_type == SliceType::B {
+            build_ref_pic_list(
+                entries(RefPicListEntry::StCurrAfter, after)
+                    .chain(entries(RefPicListEntry::StCurrBefore, before))
+                    .chain(lt_entries())
+                    .collect(),
+                curr,
+                self.num_pic_total_curr,
+                self.num_ref_idx_l1_active_minus1,
+                modification
+                    .filter(|m| m.ref_pic_list_modification_flag_l1)
+                    .map(|m| m.list_entry_l1.as_slice()),
+                false,
+            )
+        } else {
+            vec![]
+        };
+        (list0, list1)
+    }
+}
+
+/// One reference picture list from the RPS pictures in candidate order (8-8 / 8-10): the
+/// pictures, then the current picture when `curr` (pps_curr_pic_ref_enabled_flag), repeated up
+/// to NumRpsCurrTempListX = Max(num_ref_idx_lX_active_minus1 + 1, NumPicTotalCurr); then picked
+/// by list_entry_lX or in order. For list 0 (8-9) the last entry is the current picture when
+/// `curr`, the list is not modified and NumRpsCurrTempList0 > num_ref_idx_l0_active_minus1 + 1.
+fn build_ref_pic_list(
+    rps_pictures: Vec<RefPicListEntry>,
+    curr: bool,
+    num_pic_total_curr: u32,
+    num_active_minus1: u8,
+    list_entries: Option<&[u8]>,
+    list0: bool,
+) -> Vec<RefPicListEntry> {
+    let num_active = usize::from(num_active_minus1) + 1;
+    let num_temp = num_active.max(num_pic_total_curr as usize);
+    if rps_pictures.is_empty() && !curr {
+        return vec![];
+    }
+    let mut temp = Vec::with_capacity(num_temp + 1);
+    while temp.len() < num_temp {
+        for &e in &rps_pictures {
+            if temp.len() < num_temp {
+                temp.push(e);
+            }
+        }
+        if curr {
+            temp.push(RefPicListEntry::CurrPic);
+        }
+    }
+    let mut list: Vec<RefPicListEntry> = match list_entries {
+        // list_entry_lX < NumPicTotalCurr <= the length of the temporary list (checked when the
+        // header is read; a header built by hand may break it, those entries are left out)
+        Some(idx) => idx
+            .iter()
+            .filter_map(|&i| temp.get(usize::from(i)).copied())
+            .collect(),
+        None => temp[..num_active].to_vec(),
+    };
+    if list0 && curr && list_entries.is_none() && num_temp > num_active {
+        list[num_active - 1] = RefPicListEntry::CurrPic;
+    }
+    list
 }
 
 /// Ceil(Log2(n)) for n >= 1 (0 for n <= 1): the width of the u(v) elements indexed by a count.
@@ -735,7 +860,7 @@ fn parse_inter_fields(
     if (pps.weighted_pred_flag && header.slice_type == SliceType::P)
         || (pps.weighted_bipred_flag && is_b)
     {
-        header.pred_weight_table = Some(parse_pred_weight_table(reader, header, sps)?);
+        header.pred_weight_table = Some(parse_pred_weight_table(reader, header, sps, pps)?);
     }
 
     // five_minus_max_num_merge_cand: MaxNumMergeCand 1..=5
@@ -796,12 +921,35 @@ fn parse_ref_pic_lists_modification(
 
 /// pred_weight_table() (7.3.6.3). Weights are LumaWeightLX / ChromaWeightLX (7.4.7.3); offsets
 /// are the coded luma_offset_lX and delta_chroma_offset_lX.
+///
+/// luma_weight_lX_flag[i] and chroma_weight_lX_flag[i] are coded only when RefPicListX[i] is
+/// not the current picture (PicOrderCnt or layer differs); with pps_curr_pic_ref_enabled_flag
+/// an entry can be the current picture, its flags are then inferred to be 0 (default weights).
 fn parse_pred_weight_table(
     reader: &mut BitReader,
     header: &SliceHeader,
     sps: &Sps,
+    pps: &Pps,
 ) -> Result<PredWeightTable> {
     let chroma = chroma_array_type(sps) != 0;
+    // WpOffsetHalfRangeY / C (7-56, 7-57): 1 << 7, or 1 << (BitDepth - 1) with
+    // high_precision_offsets_enabled_flag
+    let high_precision = sps
+        .sps_extension
+        .range
+        .as_ref()
+        .is_some_and(|r| r.high_precision_offsets_enabled_flag);
+    let half_range = |bit_depth_minus8: u8| -> i32 {
+        if high_precision {
+            1 << (bit_depth_minus8 + 7)
+        } else {
+            1 << 7
+        }
+    };
+    let (half_y, half_c) = (
+        half_range(sps.bit_depth_luma_minus8),
+        half_range(sps.bit_depth_chroma_minus8),
+    );
     let mut t = PredWeightTable::default();
     let luma_denom = read_ue_at_most(reader, "luma_log2_weight_denom", 7)?;
     t.luma_log2_weight_denom = luma_denom as u8;
@@ -822,15 +970,22 @@ fn parse_pred_weight_table(
     if header.slice_type == SliceType::B {
         lists.push(header.num_ref_idx_l1_active_minus1);
     }
+    let (ref_list0, ref_list1) = header.ref_pic_lists(sps, pps);
     for (list, &n_minus1) in lists.iter().enumerate() {
         let n = usize::from(n_minus1) + 1;
-        let luma_flags = (0..n)
-            .map(|_| reader.read_bit())
-            .collect::<Result<Vec<_>>>()?;
+        let refs = if list == 0 { &ref_list0 } else { &ref_list1 };
+        let coded: Vec<bool> = (0..n)
+            .map(|i| refs.get(i) != Some(&RefPicListEntry::CurrPic))
+            .collect();
+        let read_flags = |reader: &mut BitReader| -> Result<Vec<bool>> {
+            coded
+                .iter()
+                .map(|&c| if c { reader.read_bit() } else { Ok(false) })
+                .collect()
+        };
+        let luma_flags = read_flags(reader)?;
         let chroma_flags = if chroma {
-            (0..n)
-                .map(|_| reader.read_bit())
-                .collect::<Result<Vec<_>>>()?
+            read_flags(reader)?
         } else {
             vec![false; n]
         };
@@ -839,16 +994,17 @@ fn parse_pred_weight_table(
             let (mut weight, mut offset) = (1i16 << luma_denom, 0i16);
             if luma_flags[i] {
                 weight += read_se_in(reader, "delta_luma_weight", -128, 127)? as i16;
-                offset = read_se_in(reader, "luma_offset", -32768, 32767)? as i16;
+                offset = read_se_in(reader, "luma_offset", -half_y, half_y - 1)? as i16;
             }
             lw.push(weight);
             lo.push(offset);
             let mut weights = [1i16 << chroma_denom; 2];
-            let mut offsets = [0i16; 2];
+            let mut offsets = [0i32; 2];
             if chroma_flags[i] {
                 for j in 0..2 {
                     weights[j] += read_se_in(reader, "delta_chroma_weight", -128, 127)? as i16;
-                    offsets[j] = read_se_in(reader, "delta_chroma_offset", -32768, 32767)? as i16;
+                    offsets[j] =
+                        read_se_in(reader, "delta_chroma_offset", -4 * half_c, 4 * half_c - 1)?;
                 }
             }
             cw.push(weights);

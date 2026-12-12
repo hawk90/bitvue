@@ -90,6 +90,12 @@ pub struct ParsedSlice {
     pub poc: i32,
     /// Frame number.
     pub frame_num: u32,
+    /// The slice is the first one of a new primary coded picture: 7.4.1.2.4, or a second slice
+    /// at macroblock 0 of a colour plane, or the first slice after an access unit delimiter.
+    /// Slices of a picture may come in any order (arbitrary slice order), so it need not be at
+    /// first_mb_in_slice 0. A redundant slice (redundant_pic_cnt > 0) never is.
+    #[serde(default)]
+    pub first_in_picture: bool,
 }
 
 impl AvcStream {
@@ -147,12 +153,10 @@ impl AvcStream {
             .map(|sps| sps.chroma_format_idc)
     }
 
-    /// Count frames (slices that start a new picture).
+    /// Count pictures: the slices that start a new primary coded picture
+    /// ([`ParsedSlice::first_in_picture`]). A field pair counts as two.
     pub fn frame_count(&self) -> usize {
-        self.slices
-            .iter()
-            .filter(|s| s.header.first_mb_in_slice == 0)
-            .count()
+        self.slices.iter().filter(|s| s.first_in_picture).count()
     }
 
     /// Get all IDR frames.
@@ -215,6 +219,9 @@ pub fn parse_avc(data: &[u8]) -> Result<AvcStream> {
                     sei_messages.extend(messages);
                 }
             }
+            // An access unit delimiter starts a new access unit (7.4.1.2.3): the next primary
+            // slice starts a new picture.
+            NalUnitType::Aud => current_picture = None,
             NalUnitType::IdrSlice | NalUnitType::NonIdrSlice => {
                 // Parse slice header
                 if let Ok(header) = slice::parse_slice_header(
@@ -229,7 +236,7 @@ pub fn parse_avc(data: &[u8]) -> Result<AvcStream> {
                     let sps = pps_map
                         .get(&header.pic_parameter_set_id)
                         .and_then(|pps| sps_map.get(&pps.seq_parameter_set_id));
-                    let poc = slice_poc(
+                    let (poc, first_in_picture) = slice_poc(
                         sps,
                         &header,
                         is_idr,
@@ -243,6 +250,7 @@ pub fn parse_avc(data: &[u8]) -> Result<AvcStream> {
                         header: header.clone(),
                         poc,
                         frame_num: header.frame_num,
+                        first_in_picture,
                     });
                 }
             }
@@ -268,13 +276,15 @@ struct CurrentPicture {
     planes_at_mb0: u8,
 }
 
-/// POC of a slice: derived (8.2.1) on the first slice of a picture, the same value for the
-/// other slices of it. Redundant slices (redundant_pic_cnt > 0) take the POC of the primary
-/// picture and leave the state alone.
+/// POC of a slice and whether it starts a new picture. The POC is derived (8.2.1) on the first
+/// slice of a picture and is the same value for the other slices of it. Redundant slices
+/// (redundant_pic_cnt > 0) take the POC of the primary picture and leave the state alone.
 ///
 /// A slice starts a new picture when 7.4.1.2.4 says so, or when it starts at macroblock 0 of a
 /// colour plane that already had one: the two pictures around an mmco 5 can share every field
-/// 7.4.1.2.4 compares (frame_num 1 before and after, POC type 2).
+/// 7.4.1.2.4 compares (frame_num 1 before and after, POC type 2). Any other slice belongs to
+/// the current picture wherever it starts (arbitrary slice order). This is the one picture
+/// boundary rule of the crate: [`frames::extract_annex_b_frames`] groups slices by it.
 fn slice_poc(
     sps: Option<&Sps>,
     header: &SliceHeader,
@@ -282,14 +292,15 @@ fn slice_poc(
     ref_idc: u8,
     state: &mut poc::PocState,
     current: &mut Option<CurrentPicture>,
-) -> i32 {
+) -> (i32, bool) {
+    // Unreachable from parse_avc: the slice header does not parse without its SPS.
     let Some(sps) = sps else {
-        return 0;
+        return (0, true);
     };
     let plane = 1u8 << (header.colour_plane_id & 3);
     if let Some(cur) = current.as_mut() {
         if header.redundant_pic_cnt > 0 {
-            return cur.poc;
+            return (cur.poc, false);
         }
         let (first, first_idr, first_ref) = &cur.first;
         let repeated_mb0 = header.first_mb_in_slice == 0 && cur.planes_at_mb0 & plane != 0;
@@ -303,7 +314,7 @@ fn slice_poc(
             if header.first_mb_in_slice == 0 {
                 cur.planes_at_mb0 |= plane;
             }
-            return cur.poc;
+            return (cur.poc, false);
         }
     }
     let input = poc::PocInput::new(header, is_idr, ref_idc);
@@ -321,7 +332,7 @@ fn slice_poc(
             0
         },
     });
-    value
+    (value, true)
 }
 
 /// Quick parse to extract basic stream info without full parsing.
