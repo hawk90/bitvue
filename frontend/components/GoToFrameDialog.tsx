@@ -6,6 +6,11 @@
  */
 
 import { memo, useState, useEffect, useRef, useCallback } from "react";
+import {
+  formatFrameNumber,
+  lastFrameNumber,
+  parseFrameNumber,
+} from "../utils/frameNumber";
 import "./GoToFrameDialog.css";
 
 interface GoToFrameDialogProps {
@@ -30,7 +35,7 @@ export const GoToFrameDialog = memo(function GoToFrameDialog({
   // Reset and focus when opened
   useEffect(() => {
     if (isOpen) {
-      setValue(String(currentIndex + 1)); // 1-based display
+      setValue(formatFrameNumber(currentIndex));
       setError(null);
       setTimeout(() => {
         inputRef.current?.focus();
@@ -40,12 +45,12 @@ export const GoToFrameDialog = memo(function GoToFrameDialog({
   }, [isOpen, currentIndex]);
 
   const handleSubmit = useCallback(() => {
-    const num = parseInt(value, 10);
-    if (isNaN(num) || num < 1 || num > totalFrames) {
-      setError(`Enter a number between 1 and ${totalFrames}`);
+    const index = parseFrameNumber(value, totalFrames);
+    if (index === null) {
+      setError(`Enter a number between 0 and ${lastFrameNumber(totalFrames)}`);
       return;
     }
-    onGoTo(num - 1); // convert to 0-based
+    onGoTo(index);
     onClose();
   }, [value, totalFrames, onGoTo, onClose]);
 
@@ -80,15 +85,15 @@ export const GoToFrameDialog = memo(function GoToFrameDialog({
 
         <div className="goto-body">
           <label className="goto-label" htmlFor="goto-input">
-            Frame number (1–{totalFrames})
+            Frame number (0–{lastFrameNumber(totalFrames)})
           </label>
           <input
             id="goto-input"
             ref={inputRef}
             className={`goto-input${error ? " goto-input--error" : ""}`}
             type="number"
-            min={1}
-            max={totalFrames}
+            min={0}
+            max={lastFrameNumber(totalFrames)}
             value={value}
             onChange={(e) => {
               setValue(e.target.value);

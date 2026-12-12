@@ -5,7 +5,11 @@
  */
 
 import { memo, useCallback, useMemo } from "react";
-import { type FrameInfo, AlignmentQuality } from "../../types/video";
+import {
+  type FrameInfo,
+  AlignmentQuality,
+  getFrameTypeColorClass,
+} from "../../types/video";
 import { VideoCanvas } from "../panels/YuvViewerPanel/VideoCanvas";
 import { FrameNavigationControls } from "../panels/YuvViewerPanel/FrameNavigationControls";
 import {
@@ -13,6 +17,7 @@ import {
   bridgeYuvToFrame,
 } from "../../services/electronBridgeService";
 import { useBridgeQuery } from "../../hooks/useBridgeQuery";
+import { formatFramePosition } from "../../utils/frameNumber";
 import "./StreamPlayer.css";
 
 interface StreamPlayerProps {
@@ -55,7 +60,7 @@ function StreamPlayer({
           case AlignmentQuality.Gap:
             return "var(--color-error)";
           default:
-            return "var(--color-text-secondary)";
+            return "var(--text-secondary)";
         }
       },
     [],
@@ -107,11 +112,11 @@ function StreamPlayer({
         {currentFrameData && (
           <div className="frame-overlay">
             <span className="frame-number">
-              {streamLabel}: {currentFrame + 1} / {frames.length}
+              {streamLabel}: {formatFramePosition(currentFrame, frames.length)}
             </span>
             {currentFrameData.frame_type && (
               <span
-                className={`frame-type frame-${currentFrameData.frame_type.toLowerCase()}`}
+                className={`frame-type ${getFrameTypeColorClass(currentFrameData.frame_type)}`}
               >
                 {currentFrameData.frame_type}
               </span>

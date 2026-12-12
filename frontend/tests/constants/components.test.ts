@@ -16,7 +16,6 @@ import {
   SIZES,
   CSS_CLASSES,
   SUPPORTED_FORMATS,
-  FRAME_TYPE_COLORS,
   CHART,
   FILMSTRIP,
   VIEW_MODE_LABELS,
@@ -169,17 +168,6 @@ describe("SUPPORTED_FORMATS", () => {
     expect(SUPPORTED_FORMATS.AV1).toBe(".av1");
     expect(SUPPORTED_FORMATS.VP9).toBe(".vp9");
     expect(SUPPORTED_FORMATS.IVF).toBe(".ivf");
-  });
-});
-
-describe("FRAME_TYPE_COLORS", () => {
-  it("should have all expected frame type colors", () => {
-    expect(FRAME_TYPE_COLORS.I).toBe("--frame-i");
-    expect(FRAME_TYPE_COLORS.P).toBe("--frame-p");
-    expect(FRAME_TYPE_COLORS.B).toBe("--frame-b");
-    expect(FRAME_TYPE_COLORS.KEY).toBe("--frame-i");
-    expect(FRAME_TYPE_COLORS.INTRA).toBe("--frame-i");
-    expect(FRAME_TYPE_COLORS.INTER).toBe("--frame-p");
   });
 });
 

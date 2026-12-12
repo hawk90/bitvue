@@ -165,7 +165,7 @@ export const LineChart = memo(function LineChart({
             y1={padding.top}
             x2={x}
             y2={innerHeight + padding.top}
-            stroke="var(--border-color)"
+            stroke="var(--border-default)"
             strokeWidth="1"
             strokeDasharray="4"
           />
@@ -193,7 +193,7 @@ export const LineChart = memo(function LineChart({
             y1={y}
             x2={innerWidth + padding.left}
             y2={y}
-            stroke="var(--border-color)"
+            stroke="var(--border-default)"
             strokeWidth="1"
             strokeDasharray="4"
           />

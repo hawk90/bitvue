@@ -140,3 +140,42 @@ describe("StreamPlayer decoded-frame fetch", () => {
     errSpy.mockRestore();
   });
 });
+
+describe("StreamPlayer frame label (#706)", () => {
+  it.each([
+    [0, "A", "A: 0 / 3"],
+    [2, "B", "B: 2 / 3"],
+  ] as const)(
+    "frame %i of stream %s reads %j (0-based, same as the filmstrip)",
+    async (currentFrame, label, text) => {
+      const { container } = render(ui(currentFrame, label));
+      await act(async () => {});
+      expect(container.querySelector(".frame-number")?.textContent).toBe(text);
+    },
+  );
+});
+
+describe("StreamPlayer frame-type badge class (#611)", () => {
+  it.each([
+    ["KEY", "frame-i"],
+    ["INTER", "frame-p"],
+    ["B", "frame-b"],
+    ["SW", "frame-switch"],
+    ["?", "frame-unknown"],
+  ])(
+    "%s gets the kind class %s (so --frame-color is set)",
+    async (type, cls) => {
+      const { container } = render(
+        <StreamPlayer
+          frames={[{ frame_index: 0, frame_type: type, size: 1 } as FrameInfo]}
+          currentFrame={0}
+          onFrameChange={() => {}}
+          streamLabel="A"
+        />,
+      );
+      await act(async () => {});
+      const badge = container.querySelector(".frame-overlay .frame-type");
+      expect(badge?.className).toBe(`frame-type ${cls}`);
+    },
+  );
+});

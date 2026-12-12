@@ -16,13 +16,13 @@ describe("TimelineHeader", () => {
   it("should render frame count", () => {
     render(<TimelineHeader currentFrame={42} totalFrames={100} />);
 
-    expect(screen.getByText("43 / 100")).toBeInTheDocument();
+    expect(screen.getByText("42 / 100")).toBeInTheDocument();
   });
 
-  it("should display current frame + 1 (0-indexed to 1-indexed)", () => {
+  it("should display the 0-based frame index (#706)", () => {
     render(<TimelineHeader currentFrame={0} totalFrames={100} />);
 
-    expect(screen.getByText("1 / 100")).toBeInTheDocument();
+    expect(screen.getByText("0 / 100")).toBeInTheDocument();
   });
 
   it("should handle edge cases", () => {
@@ -30,10 +30,10 @@ describe("TimelineHeader", () => {
       <TimelineHeader currentFrame={0} totalFrames={1} />,
     );
 
-    expect(screen.getByText("1 / 1")).toBeInTheDocument();
+    expect(screen.getByText("0 / 1")).toBeInTheDocument();
 
     rerender(<TimelineHeader currentFrame={99} totalFrames={100} />);
-    expect(screen.getByText("100 / 100")).toBeInTheDocument();
+    expect(screen.getByText("99 / 100")).toBeInTheDocument();
   });
 
   it("should have graph icon", () => {

@@ -6,6 +6,7 @@
 
 import { memo } from "react";
 import { PtsQualityBadge } from "./common/PtsQualityBadge";
+import { formatFramePosition } from "../utils/frameNumber";
 
 interface TimelineHeaderProps {
   currentFrame: number;
@@ -27,7 +28,7 @@ export const TimelineHeader = memo(function TimelineHeader({
         <PtsQualityBadge ptsQuality={ptsQuality ?? null} />
       </div>
       <div className="timeline-info" role="status" aria-live="polite">
-        {currentFrame + 1} / {totalFrames}
+        {formatFramePosition(currentFrame, totalFrames)}
       </div>
     </div>
   );

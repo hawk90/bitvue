@@ -21,17 +21,19 @@ import {
   qpSegments,
   segmentPath,
 } from "../../utils/bitrateQp";
+import {
+  type FrameKind,
+  frameKind,
+  frameTypeColor,
+} from "../../utils/frameType";
 import "./BitrateGraphPanel.css";
 
-const FRAME_TYPE_COLORS: Record<string, string> = {
-  I: "#3b82f6",
-  KEY: "#3b82f6",
-  P: "#10b981",
-  INTER: "#10b981",
-  B: "#f59e0b",
-  SKIP: "#6b7280",
-  UNKNOWN: "#9ca3af",
-};
+/** Kinds with a counter above the chart and a legend swatch, in that order. */
+const COUNTED_KINDS = [
+  { kind: "i", label: "I" },
+  { kind: "p", label: "P" },
+  { kind: "b", label: "B" },
+] as const;
 
 const AXIS_TICK_PX = 44;
 
@@ -40,9 +42,9 @@ function maxAxisTicks(width: number): number {
   return Math.min(5, Math.max(2, Math.floor(width / AXIS_TICK_PX)));
 }
 
-function getFrameColor(frameType: string): string {
-  return FRAME_TYPE_COLORS[frameType] ?? FRAME_TYPE_COLORS.UNKNOWN;
-}
+// Bars, counters and legend use the theme's frame colours (`frameTypeColor`, #707); the panel
+// used to have its own table that drew I blue and B amber while the filmstrip drew I red, B blue.
+const getFrameColor = frameTypeColor;
 
 interface BitrateGraphPanelProps {
   /** The open stream's frames when the caller already has them (App passes `FrameDataContext`'s).
@@ -118,13 +120,17 @@ export const BitrateGraphPanel = memo(function BitrateGraphPanel({
 
   const avgSize = frames.length > 0 ? totalSize / frames.length : 0;
 
-  const iFrameCount = frames.filter(
-    (f) => f.frame_type === "I" || f.frame_type === "KEY",
-  ).length;
-  const pFrameCount = frames.filter(
-    (f) => f.frame_type === "P" || f.frame_type === "INTER",
-  ).length;
-  const bFrameCount = frames.filter((f) => f.frame_type === "B").length;
+  const kindCounts = useMemo(() => {
+    const counts: Record<FrameKind, number> = {
+      i: 0,
+      p: 0,
+      b: 0,
+      switch: 0,
+      unknown: 0,
+    };
+    for (const f of frames) counts[frameKind(f.frame_type)]++;
+    return counts;
+  }, [frames]);
 
   const displayFrames = frames.slice(0, 500); // cap render to 500 bars
   const qpOn = hasQp && showQp;
@@ -210,18 +216,16 @@ export const BitrateGraphPanel = memo(function BitrateGraphPanel({
           <span className="stat-label">Avg</span>
           <span className="stat-value">{(avgSize / 1024).toFixed(1)} KB</span>
         </div>
-        <div className="bitrate-stat" style={{ color: "#3b82f6" }}>
-          <span className="stat-label">I</span>
-          <span className="stat-value">{iFrameCount}</span>
-        </div>
-        <div className="bitrate-stat" style={{ color: "#10b981" }}>
-          <span className="stat-label">P</span>
-          <span className="stat-value">{pFrameCount}</span>
-        </div>
-        <div className="bitrate-stat" style={{ color: "#f59e0b" }}>
-          <span className="stat-label">B</span>
-          <span className="stat-value">{bFrameCount}</span>
-        </div>
+        {COUNTED_KINDS.map(({ kind, label }) => (
+          <div
+            key={kind}
+            className="bitrate-stat"
+            style={{ color: frameTypeColor(label) }}
+          >
+            <span className="stat-label">{label}</span>
+            <span className="stat-value">{kindCounts[kind]}</span>
+          </div>
+        ))}
       </div>
 
       {/* Bar Chart */}
@@ -339,17 +343,15 @@ export const BitrateGraphPanel = memo(function BitrateGraphPanel({
             <span>QP (right axis)</span>
           </div>
         )}
-        {Object.entries(FRAME_TYPE_COLORS)
-          .filter(([k]) => !["INTER", "KEY", "UNKNOWN"].includes(k))
-          .map(([type, color]) => (
-            <div key={type} className="bitrate-legend-item">
-              <div
-                className="bitrate-legend-swatch"
-                style={{ backgroundColor: color }}
-              />
-              <span>{type}</span>
-            </div>
-          ))}
+        {COUNTED_KINDS.map(({ kind, label }) => (
+          <div key={kind} className="bitrate-legend-item">
+            <div
+              className="bitrate-legend-swatch"
+              style={{ backgroundColor: frameTypeColor(label) }}
+            />
+            <span>{label}</span>
+          </div>
+        ))}
       </div>
     </div>
   );

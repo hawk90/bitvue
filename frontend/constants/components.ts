@@ -173,18 +173,6 @@ export const SUPPORTED_FORMATS = {
 } as const;
 
 /**
- * Frame type colors (CSS variable names)
- */
-export const FRAME_TYPE_COLORS = {
-  I: "--frame-i",
-  P: "--frame-p",
-  B: "--frame-b",
-  KEY: "--frame-i",
-  INTRA: "--frame-i",
-  INTER: "--frame-p",
-} as const;
-
-/**
  * Chart constants
  */
 export const CHART = {

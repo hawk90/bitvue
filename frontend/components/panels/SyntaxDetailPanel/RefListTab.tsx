@@ -9,6 +9,7 @@
 import { memo } from "react";
 import { useBridgeQuery } from "../../../hooks/useBridgeQuery";
 import { getCodecExtendedInfo } from "../../../services/electronBridgeService";
+import { frameTypeColor } from "../../../utils/frameType";
 
 interface RefEntry {
   list_idx: number;
@@ -28,18 +29,8 @@ interface RefListTabProps {
   frameType?: string;
 }
 
-const FRAME_TYPE_COLORS: Record<string, string> = {
-  I: "#4fc3f7",
-  KEY: "#4fc3f7",
-  IDR: "#4fc3f7",
-  P: "#66bb6a",
-  B: "#ffa726",
-  BI: "#ff7043",
-};
-
-function frameColor(type: string): string {
-  return FRAME_TYPE_COLORS[type.toUpperCase()] ?? "#78909c";
-}
+// Theme colour of the referenced frame's type, the same as the filmstrip's (#707).
+const frameColor = frameTypeColor;
 
 const RefRow = memo(function RefRow({ entry }: { entry: RefEntry }) {
   const pocStr = entry.poc > 0 ? `+${entry.poc}` : String(entry.poc);

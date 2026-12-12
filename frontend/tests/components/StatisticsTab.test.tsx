@@ -189,3 +189,43 @@ describe("StatisticsTab calculations", () => {
     expect(screen.getByText("I Frames:")).toBeInTheDocument();
   });
 });
+
+describe("StatisticsTab colours come from the theme (#707)", () => {
+  const frames = [
+    { frame_index: 0, frame_type: "I", size: 50000 },
+    { frame_index: 1, frame_type: "P", size: 30000 },
+    { frame_index: 2, frame_type: "B", size: 20000 },
+  ];
+
+  it("colours the current frame's type with --frame-<kind>", () => {
+    const { container } = render(
+      <StatisticsTab currentFrame={frames[0]} frames={frames} />,
+    );
+    const typeValue = Array.from(
+      container.querySelectorAll(".stats-label"),
+    ).find((el) => el.textContent === "Type:")?.nextElementSibling as
+      HTMLElement | undefined;
+    expect(typeValue?.textContent).toBe("I");
+    expect(typeValue?.style.color).toBe("var(--frame-i)");
+  });
+
+  it("uses no hardcoded fill on pie slices or size bars", () => {
+    const { container } = render(
+      <StatisticsTab currentFrame={frames[1]} frames={frames} />,
+    );
+    const shapes = Array.from(
+      container.querySelectorAll("svg path, svg rect, svg circle"),
+    ) as SVGElement[];
+    const fills = shapes
+      .map((el) => el.style.fill || el.getAttribute("fill"))
+      .filter((f) => f && f !== "none");
+    expect(fills.length).toBeGreaterThan(0);
+    // every frame-type fill is a theme variable (the QP histogram is not frame-typed)
+    for (const f of fills.filter((f) => !/^(hsl|rgb)/.test(f!))) {
+      expect(f).toMatch(
+        /^var\(--(frame-(i|p|b|switch|unknown)|text-bright)\)$/,
+      );
+    }
+    expect(fills).toContain("var(--frame-b)");
+  });
+});

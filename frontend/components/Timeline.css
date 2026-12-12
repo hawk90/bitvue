@@ -70,14 +70,14 @@
   justify-content: center;
   height: 100%;
   color: var(--text-secondary);
-  gap: var(--space-sm);
+  gap: var(--space-2);
   animation: fadeIn var(--transition-slow) var(--ease-out);
 }
 
 .timeline-empty .codicon {
   font-size: 24px;
   opacity: 0.4;
-  margin-bottom: var(--space-xs);
+  margin-bottom: var(--space-1);
   transition: all var(--transition-normal) var(--ease-default);
 }
 

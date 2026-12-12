@@ -91,7 +91,7 @@ describe("BitrateGraphPanel", () => {
     await waitFor(() =>
       expect(screen.getByText("Bitrate Graph")).toBeInTheDocument(),
     );
-    // Legend renders I/P/B/SKIP swatches (FRAME_TYPE_COLORS minus INTER/KEY/UNKNOWN aliases) --
+    // Legend renders I/P/B swatches in the theme colours (frameTypeColor) --
     // "I"/"P"/"B" also appear as stat labels above, so scope to the legend container.
     const legend = container.querySelector(".bitrate-legend");
     expect(legend).toBeInTheDocument();

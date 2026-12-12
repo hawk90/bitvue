@@ -11,26 +11,16 @@
   line-height: 1.4;
 }
 
-.frame-type-i {
-  background: rgb(208 64 64 / 20%);
+/* One rule for every kind: the colors come from the kind class's `--frame-color*` variables
+   (theme/colors.css), so the badge follows the theme and matches the filmstrip/timeline. This is
+   the only stylesheet with `.frame-type-<kind>` rules (#611): filmstrip-shared.css used to repeat
+   them with other colors, and whichever loaded last won. */
+.frame-type-i,
+.frame-type-p,
+.frame-type-b,
+.frame-type-switch,
+.frame-type-unknown {
+  background: var(--frame-color-bg);
   color: var(--frame-color);
-  border: 1px solid rgb(208 64 64 / 30%);
-}
-
-.frame-type-p {
-  background: rgb(80 192 80 / 20%);
-  color: var(--frame-color);
-  border: 1px solid rgb(80 192 80 / 30%);
-}
-
-.frame-type-b {
-  background: rgb(80 144 208 / 20%);
-  color: var(--frame-color);
-  border: 1px solid rgb(80 144 208 / 30%);
-}
-
-.frame-type-switch {
-  background: rgb(212 167 23 / 20%);
-  color: var(--frame-color);
-  border: 1px solid rgb(212 167 23 / 30%);
+  border: 1px solid var(--frame-color-border);
 }

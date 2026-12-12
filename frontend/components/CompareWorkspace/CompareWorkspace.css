@@ -17,7 +17,7 @@
   justify-content: space-between;
   padding: 8px 16px;
   background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-default);
   gap: 16px;
 }
 
@@ -30,6 +30,7 @@
 .compare-subtitle {
   font-size: 12px;
   color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 /* Actions */
@@ -44,7 +45,7 @@
 .split-orientation-toggle {
   display: flex;
   align-items: center;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-default);
   border-radius: 6px;
   overflow: hidden;
 }
@@ -53,7 +54,7 @@
   padding: 4px 10px;
   background: var(--bg-tertiary);
   border: none;
-  border-right: 1px solid var(--border-color);
+  border-right: 1px solid var(--border-default);
   color: var(--text-secondary);
   font-size: 12px;
   cursor: pointer;
@@ -80,6 +81,7 @@
   align-items: center;
   gap: 6px;
   font-size: 13px;
+  white-space: nowrap;
   cursor: pointer;
   user-select: none;
 }
@@ -91,7 +93,7 @@
 .diff-mode-select {
   padding: 4px 8px;
   background: var(--bg-tertiary);
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-default);
   border-radius: 4px;
   color: var(--text-primary);
   font-size: 12px;
@@ -100,7 +102,7 @@
 .find-first-diff-button {
   padding: 4px 10px;
   background: var(--bg-tertiary);
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-default);
   border-radius: 4px;
   color: var(--text-primary);
   font-size: 12px;
@@ -120,7 +122,7 @@
 .export-diff-bundle-button {
   padding: 4px 10px;
   background: var(--bg-tertiary);
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-default);
   border-radius: 4px;
   color: var(--text-primary);
   font-size: 12px;
@@ -135,7 +137,7 @@
   padding: 8px 16px;
   background: var(--color-warning-bg);
   border-bottom: 1px solid var(--color-warning);
-  color: var(--color-warning-fg);
+  color: var(--color-warning-text);
   font-size: 13px;
 }
 
@@ -182,7 +184,7 @@
   justify-content: space-between;
   padding: 8px 16px;
   background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-default);
 }
 
 .stream-header h3 {
@@ -207,7 +209,7 @@
 /* Divider */
 .compare-divider {
   width: 1px;
-  background: var(--border-color);
+  background: var(--border-default);
 }
 
 /* Footer */
@@ -217,7 +219,7 @@
   justify-content: space-between;
   padding: 8px 16px;
   background: var(--bg-secondary);
-  border-top: 1px solid var(--border-color);
+  border-top: 1px solid var(--border-default);
   font-size: 12px;
 }
 
@@ -235,15 +237,15 @@
 
 .quality-high {
   background: var(--color-success-bg);
-  color: var(--color-success-fg);
+  color: var(--color-success);
 }
 
 .quality-medium {
   background: var(--color-warning-bg);
-  color: var(--color-warning-fg);
+  color: var(--color-warning-text);
 }
 
 .quality-low {
   background: var(--color-error-bg);
-  color: var(--color-error-fg);
+  color: var(--color-error-text);
 }

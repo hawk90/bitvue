@@ -43,10 +43,9 @@ describe("StatusBar", () => {
   it("should display frame count", () => {
     const { container } = render(<StatusBar {...defaultProps} />);
 
-    // Component shows 1-based frame number (currentFrameIndex + 1)
+    // 0-based frame number, the same one the filmstrip shows (#706)
     const frameSection = container.querySelector(".status-section");
-    expect(frameSection?.textContent).toContain("43"); // 42 + 1
-    expect(frameSection?.textContent).toContain("1000");
+    expect(frameSection?.textContent).toBe("Frame 42 / 1000");
   });
 
   it("should display current mode", () => {
@@ -97,9 +96,8 @@ describe("StatusBar", () => {
       <StatusBar {...defaultProps} totalFrames={1} currentFrameIndex={0} />,
     );
 
-    // 1-based: frame 0 → "Frame 1 / 1"
     const frameSection = container.querySelector(".status-section");
-    expect(frameSection?.textContent).toContain("1 / 1");
+    expect(frameSection?.textContent).toBe("Frame 0 / 1");
   });
 
   it("should handle zero zoom", () => {
@@ -133,10 +131,8 @@ describe("StatusBar formatting", () => {
       />,
     );
 
-    // 1-based: frame 50000 → "Frame 50001 / 100000"
     const frameSection = container.querySelector(".status-section");
-    expect(frameSection?.textContent).toContain("50001");
-    expect(frameSection?.textContent).toContain("100000");
+    expect(frameSection?.textContent).toBe("Frame 50000 / 100000");
   });
 
   it("should handle 0-indexed frame", () => {
@@ -144,9 +140,8 @@ describe("StatusBar formatting", () => {
       <StatusBar {...defaultProps} currentFrameIndex={0} />,
     );
 
-    // 1-based: frame 0 → "Frame 1 / ..."
     const frameSection = container.querySelector(".status-section");
-    expect(frameSection?.textContent).toContain("1 /");
+    expect(frameSection?.textContent).toBe("Frame 0 / 1000");
   });
 
   it("should display different mode names", () => {
@@ -178,9 +173,8 @@ describe("StatusBar edge cases", () => {
       <StatusBar {...defaultProps} totalFrames={0} currentFrameIndex={0} />,
     );
 
-    // 1-based: frame 0 → "Frame 1 / 0"
     const frameSection = container.querySelector(".status-section");
-    expect(frameSection?.textContent).toContain("1 / 0");
+    expect(frameSection?.textContent).toBe("Frame 0 / 0");
   });
 
   it("should handle very fast playback speed", () => {
@@ -232,21 +226,21 @@ describe("StatusBar layout", () => {
 // Additional edge case tests
 // ---------------------------------------------------------------------------
 
-describe("StatusBar 1-based frame display", () => {
-  it("frame index 0 displays as Frame 1", () => {
+describe("StatusBar 0-based frame display (#706)", () => {
+  it("frame index 0 displays as Frame 0", () => {
     render(
       <StatusBar {...defaultProps} currentFrameIndex={0} totalFrames={100} />,
     );
 
-    expect(screen.getByText(/Frame 1 \/ 100/i)).toBeInTheDocument();
+    expect(screen.getByText("Frame 0 / 100")).toBeInTheDocument();
   });
 
-  it("frame index 99 displays as Frame 100", () => {
+  it("frame index 99 displays as Frame 99", () => {
     render(
       <StatusBar {...defaultProps} currentFrameIndex={99} totalFrames={100} />,
     );
 
-    expect(screen.getByText(/Frame 100 \/ 100/i)).toBeInTheDocument();
+    expect(screen.getByText("Frame 99 / 100")).toBeInTheDocument();
   });
 });
 

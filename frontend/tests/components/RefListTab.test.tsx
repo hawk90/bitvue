@@ -107,3 +107,27 @@ describe("RefListTab sidecar call", () => {
     await waitFor(() => expect(getCodecExtendedInfo).toHaveBeenCalledTimes(2));
   });
 });
+
+describe("RefListTab type colour (#707)", () => {
+  beforeEach(() => {
+    getCodecExtendedInfo.mockReset();
+  });
+
+  it.each([
+    ["KEY", "var(--frame-i)"],
+    ["P", "var(--frame-p)"],
+    ["B", "var(--frame-b)"],
+    ["BI", "var(--frame-unknown)"],
+  ])(
+    "a %s reference is drawn in %s, the filmstrip's colour",
+    async (type, color) => {
+      getCodecExtendedInfo.mockResolvedValue({
+        l0_refs: [{ ...entry(0, 4), frame_type: type }],
+        l1_refs: [],
+      });
+      render(<RefListTab filePath="a.ivf" frameIndex={5} frameType="P" />);
+      const label = await screen.findByText(type);
+      expect(label.style.color).toBe(color);
+    },
+  );
+});

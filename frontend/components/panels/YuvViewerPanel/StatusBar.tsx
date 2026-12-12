@@ -8,6 +8,7 @@ import { memo } from "react";
 import type { VisualizationMode } from "../../../contexts/ModeContext";
 import type { CodecModeEntry } from "../../../utils/codecModeRegistry";
 import type { AnalysisProvenance } from "../../../types/video";
+import { formatFramePosition } from "../../../utils/frameNumber";
 
 interface StatusBarProps {
   currentFrameIndex: number;
@@ -70,7 +71,7 @@ export const StatusBar = memo(function StatusBar({
   return (
     <div className="yuv-status-bar">
       <span className="status-section">
-        Frame {currentFrameIndex + 1} / {totalFrames}
+        Frame {formatFramePosition(currentFrameIndex, totalFrames)}
       </span>
       <span className="status-section">Zoom: {Math.round(zoom * 100)}%</span>
       <span className="status-section yuv-mode-indicator">

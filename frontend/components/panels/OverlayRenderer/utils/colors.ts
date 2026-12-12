@@ -5,7 +5,7 @@
  */
 
 import type { ColorStop } from "../types";
-import { getCssVar } from "../../../../utils/css";
+import { resolveFrameTypeColor } from "../../../../utils/frameType";
 
 /**
  * 4-stop RGB ramp for QP heatmap
@@ -93,21 +93,11 @@ export const TX_SIZE_COLORS: Record<number, string> = {
 };
 
 /**
- * Get frame type color from CSS variables
- * Note: Canvas rendering needs hex fallbacks since CSS variables don't resolve in canvas
+ * Frame type color for canvas drawing: the theme's `--frame-<kind>` resolved to a concrete color
+ * (canvas cannot use `var()`). Same mapping as every DOM panel (#707).
  */
 export function getFrameTypeColor(frameType: string): string {
-  switch (frameType) {
-    case "I":
-    case "KEY":
-      return getCssVar("--frame-i") || "#e03131";
-    case "P":
-      return getCssVar("--frame-p") || "#2da44e";
-    case "B":
-      return getCssVar("--frame-b") || "#1f7ad9";
-    default:
-      return getCssVar("--text-secondary") || "#cccccc";
-  }
+  return resolveFrameTypeColor(frameType);
 }
 
 /**

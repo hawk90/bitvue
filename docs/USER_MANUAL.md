@@ -23,8 +23,8 @@ With the sample clip, a healthy screen looks like this:
 | Where | Expected |
 |---|---|
 | Filmstrip title | `FILMSTRIP (12 FRAMES)` |
-| Top right of the timeline | `1 / 12` |
-| `INFO` panel | `Frames: 12`, `Current Frame: 1`, the file path |
+| Top right of the timeline | `0 / 12` |
+| `INFO` panel | `Frames: 12`, `Current Frame: 0`, the file path |
 | Status bar at the bottom | the file path and `12 frames` |
 
 ## 2. Window layout
@@ -49,7 +49,7 @@ With the sample clip, a healthy screen looks like this:
 |---|---|
 | `TIMELINE` | One cell per frame. The current frame is highlighted and `current / total` is shown at the top right. Red is an I (key) frame, green is a P frame |
 | `FILMSTRIP` | A row of frame thumbnails. The current frame has a white border. The drop-down at the top right changes the view ([chapter 4](#4-filmstrip-views)) |
-| Toolbar | Frame navigation buttons, frame number box (`n / total`), play, speed (`1x`), codec badge (`AV1`), `Mode`, `Overlay`, full screen, zoom |
+| Toolbar | Frame navigation buttons, frame number box (`n / total`; frame numbers start at 0, see [chapter 3](#3-moving-between-frames)), play, speed (`1x`), codec badge (`AV1`), `Mode`, `Overlay`, full screen, zoom |
 | Player | The picture for the selected `Mode`. The bottom line shows `Frame n / total`, `Zoom`, the mode name and `Paused` |
 | Left side | `Stream Tree` (the frame list as a tree) and `Syntax Detail` (the syntax of one frame) |
 | Four bottom panels | `INFO`, `DETAILS`, `STATS`, `DIAGNOSTICS` |
@@ -60,14 +60,15 @@ With the sample clip, a healthy screen looks like this:
 |---|---|
 | Keyboard `Left` / `Right` | Previous / next frame |
 | Navigation buttons in the toolbar | First, previous, next, last frame |
-| Frame number box | Type a frame number |
+| Frame number box | Type a frame number. Every panel numbers frames from 0, so the last frame of a 12-frame stream is 11 and reads `11 / 12`. The number in the box, the timeline (`6 / 12`), the status line (`Frame 6 / 12`), `INFO` `Current Frame`, the filmstrip header (`Frame 6`), the thumbnail label and `D:`/`C:` badges, Syntax Detail `Frame:`, the Stream Tree (`Frame #6`) and `Go to Frame` (Ctrl+G, `0` to `11`) are the same number for the same frame (#706) |
 | Click a thumbnail | Goes to that frame (the player, `INFO`, `DETAILS` and the reference arrows all update) |
 | Play button and speed (`1x`) | Present in the toolbar (playback itself is listed in [Features not yet verified](#10-features-not-yet-verified)) |
 
 When the current frame is a P frame, **reference arrows** are drawn in the filmstrip. Lines run from the current frame to
 the frames it references, labelled `REF0`, `REF1`, ... (sample clip, frame 3: `REF0` to `REF5` point to frame 0, `REF6`
 points to frame 1). Hovering over a thumbnail shows a tooltip with the frame number, type, `Size`, `PTS`, `Temporal` and
-`References`.
+`References`. The type is a small badge (text, tinted fill and outline in the frame-type colour of the current theme); the
+same badge is used in Syntax Detail `Type:` and Selection Info (#611).
 The filmstrip opens 210px tall, enough for the deepest AV1 reference stack (7 lines) at the default window size (1280x800)
 and above. On a window shorter than 700px it opens at 30% of the window height so the player keeps its room, and the
 deepest lines can sit below its lower edge (900x600, sample clip frame 6: two of four lines fully visible); scroll the
@@ -155,9 +156,9 @@ Below it a drop-down switches the lower panel between four views:
 
 | Tab | Content |
 |---|---|
-| `FRAME` | `Frame:` (number), `Type:` (I/P) and the OBU tree (`obu_0`, ...). Expand the tree to see syntax elements |
-| `REFS` | The references of the current frame as an `L0` list (sample clip, frame 3: `L0`, `6 references`, rows such as `[3] #0 POC -3` where `#0` is the referenced frame). On frame 0 it shows only a "no data" icon |
-| `STATS` | Statistics of the current frame, starting with `Current Frame`: `Index`, `Type`, `Size`, `Temporal ID` |
+| `FRAME` | `Frame:` (number), `Type:` (I/P badge, same colours as the filmstrip) and the OBU tree (`obu_0`, ...). Expand the tree to see syntax elements |
+| `REFS` | The references of the current frame as an `L0` list (sample clip, frame 3: `L0`, `6 references`, rows such as `[3] #0 POC -3` where `#0` is the referenced frame; the type letter has the filmstrip colour of that frame, #707). On frame 0 it shows only a "no data" icon |
+| `STATS` | Statistics of the current frame, starting with `Current Frame`: `Index`, `Type`, `Size`, `Temporal ID`, then `Frame Type Distribution` and `Intra / Inter Ratio` pies and a `Frame Sizes` bar per frame (the current frame white, the light theme black). Types use the filmstrip colours (I red, P green, B blue, #707) |
 | `SEARCH` | Find a frame by type, number or PTS (`Search by frame type, number, or PTS...`) |
 
 `Unit HEX` tabs:
@@ -174,7 +175,7 @@ Below it a drop-down switches the lower panel between four views:
 
 | Panel | Content | Expected value (sample clip, frame 3) |
 |---|---|---|
-| `INFO` | File path, total frames, current frame, type | `Frames: 12`, `Current Frame: 4`, `Frame: P` |
+| `INFO` | File path, total frames, current frame, type | `Frames: 12`, `Current Frame: 3`, `Frame: P` |
 | `DETAILS` | `Temporal Layer`, `Display Order`, `Coding Order`, `References` | `0`, `3`, `3`, `0, 0, 0, 0, 0, 0, 1` |
 | `STATS` | Count of each frame type (`Frame Types`), `Total`, `Keyframes`, `Avg Size` | Sample clip: 1 I frame and 11 P frames, `Total: 12`, `Keyframes: 1` (the application currently shows `I: 4`, see [Known issues](#known-issues)) |
 | `BITRATE` | Size of every frame as a bar, along a time axis (see below) | Sample clip: 12 bars, the first two (3.7 KB, 6.0 KB) clearly taller than the rest |
@@ -184,7 +185,7 @@ Below it a drop-down switches the lower panel between four views:
 
 The `BITRATE` panel sits between `STATS` and `DIAGNOSTICS` in the bottom row. It is always visible once a file is open; drag the dividers in the bottom row, or enlarge the window, to give it more room. If the panel is cut off, scroll inside it.
 
-- **Bars.** One bar per frame, coloured by frame type (I blue, P green, B amber). `Frame Size` draws each frame's size; `Smoothed` draws the average size of the surrounding frames (10 before and after), which shows the bitrate trend. Hover a bar to read its frame number, type, size and PTS. Only the first 500 frames are drawn; a note says so for longer streams.
+- **Bars.** One bar per frame, coloured by frame type in the same colours as the timeline and filmstrip (I red, P green, B blue; the light theme uses its own shades of the same colours) (#707). `Frame Size` draws each frame's size; `Smoothed` draws the average size of the surrounding frames (10 before and after), which shows the bitrate trend. Hover a bar to read its frame number, type, size and PTS. Only the first 500 frames are drawn; a note says so for longer streams.
 - **Counters** above the chart: number of frames, total and average size, and the I, P and B counts.
 - **X axis.** Bars follow display order (sorted by PTS), so a stream with B-frames is drawn in time order, not decode order. If any frame has no PTS, or two frames share one, the bars stay in decode order and the caption under the axis says so. Tick labels are bar numbers (`#0`, `#15`, ...). Seconds are not shown, because the application does not yet know the stream's frame rate (#615).
 - **No QP curve yet.** The panel shows frame sizes only; a per-frame QP series needs sidecar support (#614).
@@ -195,8 +196,8 @@ Open a second stream with `File` > `Open dependent bitstream...`. The window cha
 
 | Part | Content |
 |---|---|
-| Toolbar | `unlink` / `Sync` (follow the other stream), `Offset` with `-`, `+` and `Reset`, a match badge (`PtsExact High`), the layout switch `Side-by-Side` / `Split`, the `Show Diff` checkbox, `Temperature`, `Find First Diff`, `Export Diff Bundle` |
-| Stream panels | `Stream A` and `Stream B`, each with its size and frame count (`320x240 • 12 frames`), its own navigation buttons and frame box, and a badge with the frame number, type and size (`A: 1 / 12`, `I`, `3.7 KB`) |
+| Toolbar | `unlink` / `Sync` (follow the other stream; outlined red while sync is off), `Offset` with `-`, `+` and `Reset`, a match badge (`PtsExact High`), the layout switch `Side-by-Side` / `Split`, the `Show Diff` checkbox, `Temperature`, `Find First Diff`, `Export Diff Bundle`. Buttons have outlines and a line separates the toolbar from the stream panels (these were missing while the stylesheet named undefined colour variables, #713); at 1280x800 the toolbar fits on one line |
+| Stream panels | `Stream A` and `Stream B`, each with its size and frame count (`320x240 • 12 frames`), its own navigation buttons and frame box, and a badge with the frame number, type and size (`A: 0 / 12`, `I`, `3.7 KB`; 0-based like every other panel) |
 | Diff panel | `Temperature Map (real diff heatmap)` with `min`/`max` and a `Low` to `High` scale. Identical streams give `min: 0.0  max: 0.0` |
 | Bottom line | `Gap: 0 frames`, `Offset: 0` and a confidence badge (`High`); an `EXACT` badge when the two streams match exactly |
 

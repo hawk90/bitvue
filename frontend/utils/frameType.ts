@@ -47,3 +47,48 @@ export function frameKindClass(
 ): string {
   return `${prefix}-${frameKind(frameType)}`;
 }
+
+/** Display order of the kinds in legends and counters. */
+export const FRAME_KINDS: readonly FrameKind[] = [
+  "i",
+  "p",
+  "b",
+  "switch",
+  "unknown",
+];
+
+/**
+ * The one place a frame type turns into a color (#707): the theme's `--frame-<kind>` variable,
+ * so every panel paints the same type the same color and follows the light/dark theme. Use this
+ * in DOM/SVG styles; a canvas cannot resolve `var()`, so canvas code uses
+ * `resolveFrameTypeColor`.
+ */
+export function frameTypeColor(frameType: string | null | undefined): string {
+  return `var(--frame-${frameKind(frameType)})`;
+}
+
+/** Dark-theme values of `--frame-<kind>` (theme/colors.css), used when no stylesheet is loaded. */
+export const FRAME_KIND_FALLBACK_COLORS: Readonly<Record<FrameKind, string>> = {
+  i: "#e03131",
+  p: "#2da44e",
+  b: "#1f7ad9",
+  switch: "#d4a717",
+  unknown: "#666",
+};
+
+/**
+ * `frameTypeColor` resolved to a concrete color for canvas drawing: the current theme's value of
+ * `--frame-<kind>` on the document root, or the dark-theme value when the variable is not set.
+ */
+export function resolveFrameTypeColor(
+  frameType: string | null | undefined,
+): string {
+  const kind = frameKind(frameType);
+  const value =
+    typeof document === "undefined"
+      ? ""
+      : getComputedStyle(document.documentElement)
+          .getPropertyValue(`--frame-${kind}`)
+          .trim();
+  return value || FRAME_KIND_FALLBACK_COLORS[kind];
+}
