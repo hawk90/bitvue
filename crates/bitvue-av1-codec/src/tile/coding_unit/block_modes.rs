@@ -269,17 +269,18 @@ pub(super) fn clear_residual_contexts(
     // see "none" over its whole footprint (dav1d: `lcoef`/`ccoef` set to 0x40), not whatever
     // an earlier block left there.
     tile_ctx.set_residual_ctx(x4, y4, width_4x4, height_4x4, 0, None);
-    if frame.tx_type_flags.subsampling_x
-        && frame.tx_type_flags.subsampling_y
-        && contexts::has_chroma(mi, &frame.tx_type_flags)
-    {
+    // Chroma: the block's chroma footprint in chroma 4x4 units (dav1d `cbx4`/`cbw4`), for every
+    // subsampling.
+    if contexts::has_chroma(mi, &frame.tx_type_flags) {
+        let ss_x = u32::from(frame.tx_type_flags.subsampling_x);
+        let ss_y = u32::from(frame.tx_type_flags.subsampling_y);
         for plane in 0..2 {
             tile_ctx.set_residual_ctx_chroma(
                 plane,
-                x4 >> 1,
-                y4 >> 1,
-                (width_4x4 + 1) >> 1,
-                (height_4x4 + 1) >> 1,
+                x4 >> ss_x,
+                y4 >> ss_y,
+                (width_4x4 + ss_x) >> ss_x,
+                (height_4x4 + ss_y) >> ss_y,
                 0,
                 None,
             );
@@ -299,20 +300,25 @@ mod tests {
         f
     }
 
-    /// A tile whose luma and chroma residual contexts are dirty over the block at `mi`.
-    fn dirty(mi: MiRect) -> TileContext {
+    /// Chroma footprint of the block at `mi` in chroma 4x4 units: `(cx4, cy4, cw4, ch4)`.
+    fn chroma_area(mi: MiRect, (sx, sy): (bool, bool)) -> (u32, u32, u32, u32) {
+        let (sx, sy) = (u32::from(sx), u32::from(sy));
+        (
+            mi.x4 >> sx,
+            mi.y4 >> sy,
+            (mi.width + sx) >> sx,
+            (mi.height + sy) >> sy,
+        )
+    }
+
+    /// A tile whose luma and chroma residual contexts are dirty over the block at `mi`, the
+    /// chroma ones over its footprint for subsampling `ss`.
+    fn dirty(mi: MiRect, ss: (bool, bool)) -> TileContext {
         let mut ctx = TileContext::new(32, 32);
         ctx.set_residual_ctx(mi.x4, mi.y4, mi.width, mi.height, 9, Some(1));
+        let (cx4, cy4, cw4, ch4) = chroma_area(mi, ss);
         for plane in 0..2 {
-            ctx.set_residual_ctx_chroma(
-                plane,
-                mi.x4 >> 1,
-                mi.y4 >> 1,
-                (mi.width + 1) >> 1,
-                (mi.height + 1) >> 1,
-                9,
-                Some(1),
-            );
+            ctx.set_residual_ctx_chroma(plane, cx4, cy4, cw4, ch4, 9, Some(1));
         }
         ctx
     }
@@ -324,19 +330,13 @@ mod tests {
         at(ctx) != at(&TileContext::new(32, 32))
     }
 
-    fn chroma_dirty(ctx: &TileContext, mi: MiRect, plane: usize) -> bool {
-        ctx.txb_skip_context_chroma(
-            plane,
-            mi.x4 >> 1,
-            mi.y4 >> 1,
-            (mi.width + 1) >> 1,
-            (mi.height + 1) >> 1,
-            false,
-        ) != 0
+    fn chroma_dirty(ctx: &TileContext, mi: MiRect, ss: (bool, bool), plane: usize) -> bool {
+        let (cx4, cy4, cw4, ch4) = chroma_area(mi, ss);
+        ctx.txb_skip_context_chroma(plane, cx4, cy4, cw4, ch4, false) != 0
     }
 
     #[test]
-    fn a_skipped_block_clears_luma_always_and_chroma_only_when_it_owns_420_chroma() {
+    fn a_skipped_block_clears_luma_always_and_chroma_whenever_it_has_chroma() {
         let mi = MiRect {
             x4: 4,
             y4: 4,
@@ -346,19 +346,24 @@ mod tests {
         // (subsampling_x, subsampling_y, mono, chroma cleared?)
         for (sx, sy, mono, chroma_cleared) in [
             (true, true, false, true),
-            (true, false, false, false), // 4:2:2: this model keeps no chroma contexts for it
-            (false, true, false, false),
-            (false, false, false, false),
+            (true, false, false, true), // 4:2:2 (#864: its chroma contexts used to stay dirty)
+            (false, true, false, true),
+            (false, false, false, true),
             (true, true, true, false), // monochrome has no chroma
         ] {
-            let mut ctx = dirty(mi);
-            assert!(luma_dirty(&ctx, mi) && chroma_dirty(&ctx, mi, 0) && chroma_dirty(&ctx, mi, 1));
+            let ss = (sx, sy);
+            let mut ctx = dirty(mi, ss);
+            assert!(
+                luma_dirty(&ctx, mi)
+                    && chroma_dirty(&ctx, mi, ss, 0)
+                    && chroma_dirty(&ctx, mi, ss, 1)
+            );
             clear_residual_contexts(&mut ctx, mi, &frame(sx, sy, mono));
             let label = format!("sx {sx} sy {sy} mono {mono}");
             assert!(!luma_dirty(&ctx, mi), "{label}: luma is always cleared");
             for plane in 0..2 {
                 assert_eq!(
-                    !chroma_dirty(&ctx, mi, plane),
+                    !chroma_dirty(&ctx, mi, ss, plane),
                     chroma_cleared,
                     "{label} plane {plane}"
                 );
@@ -375,10 +380,11 @@ mod tests {
             width: 1,
             height: 1,
         };
-        let mut ctx = dirty(mi);
+        let s420 = (true, true);
+        let mut ctx = dirty(mi, s420);
         clear_residual_contexts(&mut ctx, mi, &frame(true, true, false));
         assert!(!luma_dirty(&ctx, mi));
-        assert!(chroma_dirty(&ctx, mi, 0) && chroma_dirty(&ctx, mi, 1));
+        assert!(chroma_dirty(&ctx, mi, s420, 0) && chroma_dirty(&ctx, mi, s420, 1));
 
         // At an odd position it does, and covers the rounded-up chroma footprint.
         let mi = MiRect {
@@ -387,8 +393,28 @@ mod tests {
             width: 1,
             height: 1,
         };
-        let mut ctx = dirty(mi);
+        let mut ctx = dirty(mi, s420);
         clear_residual_contexts(&mut ctx, mi, &frame(true, true, false));
-        assert!(!chroma_dirty(&ctx, mi, 0) && !chroma_dirty(&ctx, mi, 1));
+        assert!(!chroma_dirty(&ctx, mi, s420, 0) && !chroma_dirty(&ctx, mi, s420, 1));
+    }
+
+    #[test]
+    fn a_skipped_444_block_clears_its_full_size_chroma_footprint() {
+        // 4:4:4: the chroma footprint is the luma one, at the luma position (#864).
+        let mi = MiRect {
+            x4: 6,
+            y4: 2,
+            width: 4,
+            height: 2,
+        };
+        let s444 = (false, false);
+        let mut ctx = dirty(mi, s444);
+        clear_residual_contexts(&mut ctx, mi, &frame(false, false, false));
+        for plane in 0..2 {
+            assert!(!chroma_dirty(&ctx, mi, s444, plane), "plane {plane}");
+            // The last column of the footprint is cleared too (a 4:2:0-sized clear stops at
+            // half of it, from column 3).
+            assert_eq!(ctx.txb_skip_context_chroma(plane, 9, 2, 1, 1, false), 0);
+        }
     }
 }

@@ -55,6 +55,7 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `av1_aomenc_114x136_palette.ivf` | aomenc 3.15.2, 114x136, 2 frames of `testsrc2`, palette on and most other tools off: blocks reaching past the right edge (`oracle_test.rs`) | commands below |
 | `av1_aomenc_33x17_420.ivf`, `_422.ivf`, `_444.ivf`, `_420_10bit.ivf`, `_mono.ivf` | aomenc, 33x17 (odd width and height), 3 frames of `testsrc2` scaled down, one per chroma layout (profile 0, 2, 1), a 10-bit 4:2:0 and a monochrome (profile 0, `--monochrome`, no chroma planes): chroma planes rounded up to 17x9 / 17x17 (#757, #814; `bitvue-decode/tests/odd_dimensions_test.rs`, sidecar `decode_bridge`, CLI `decode_golden.rs`) | commands below |
 | `av1_aomenc_33x17_render.ivf` | `av1_aomenc_33x17_420.ivf` with a 66x17 render size coded on its key frame (`render_and_frame_size_different` = 1; same pixels as the source): 2:1 pixels, dav1d writes `A2:1` (#857; CLI `yuv_dump.rs`, `decode_golden.rs`) | `scripts/patch_av1_render_size.py`, below |
+| `av1_aomenc_72x40_422_palette.ivf`, `av1_aomenc_98x50_422.ivf`, `av1_aomenc_128x128_422_sb128.ivf`, `av1_aomenc_24x24_422_lossless.ivf` and the same four with `444` | aomenc 3.15.3, 4:2:2 (profile 2) and 4:4:4 (profile 1) `testsrc2`: a screen-content key frame with palette and CfL (72x40), 8 frames with inter frames (98x50, not a multiple of 8), 128x128 superblocks with 128x128 / 128x64 coded blocks (64x64 chunks), lossless (24x24). Each decodes symbol for symbol like dav1d (#864; `bitvue-av1-codec` `oracle_test.rs`) | commands below |
 | `av1_aomenc_segmentation_palette.ivf` | aomenc, 128x128, 8 frames of `testsrc2`, `--aq-mode=1`: segmentation on every frame (78 key-frame blocks outside segment 0) and 63 palette blocks on the key frame (`tests/tool_fixtures.rs`) | commands below |
 | `av1_aomenc_skipmode_palette.ivf` | aomenc, 128x128, 8 frames of a 4x4 tiling of a 32x32 `testsrc2` crop, `--tune-content=screen`: 8 palette blocks on the key frame, `skip_mode_present` on frame 4 with 4 skip-mode blocks (`tests/tool_fixtures.rs`) | commands below |
 | `av1_svtav1_intrabc_allowed.ivf` | SVT-AV1 4.2.0, 128x128, 3 frames of the same tiling, `--scm 1 --enable-intrabc 1`: the key frame sets `allow_intrabc` (no block uses it; the copy itself is covered by `av1_aomenc_intrabc_glyphs.ivf`) (`tests/tool_fixtures.rs`) | commands below |
@@ -137,6 +138,28 @@ python3 scripts/patch_av1_render_size.py av1_aomenc_33x17_420.ivf av1_aomenc_33x
 ffmpeg -y -f lavfi -i "testsrc2=s=64x32:r=30:d=0.1,scale=33:17" -pix_fmt yuv420p -strict -1 -f yuv4mpegpipe src.y4m
 aomenc -q --cpu-used=8 --profile=0 --bit-depth=8 --monochrome --limit=3 --lag-in-frames=0 \
   --end-usage=q --cq-level=30 --ivf -o av1_aomenc_33x17_mono.ivf src.y4m
+```
+
+`av1_aomenc_{72x40,98x50,128x128,24x24}_{422,444}*.ivf` (FFmpeg 9.1, aomenc 3.15.3; #864). FNV-1a 64 of
+`dav1d -i <clip> -o out.yuv` (dav1d 1.5.5): `72x40_422_palette` `0xdd621cd1a6368a14`,
+`72x40_444_palette` `0xd8a943474addd0ed`, `98x50_422` `0x29eb3c7942177b84`, `98x50_444` `0xc5a1a216edd59c71`,
+`128x128_422_sb128` `0xb6a615737177e515`, `128x128_444_sb128` `0x7e42a89bdfece3ec`, `24x24_422_lossless`
+`0xf1136d1322da827d`, `24x24_444_lossless` `0x357b38eba0f93311`.
+
+```bash
+enc() { # <name> <pix_fmt> <profile> <filter> <frames> <aomenc options...>
+  local n=$1 pf=$2 pr=$3 vf=$4 fr=$5; shift 5
+  ffmpeg -y -f lavfi -i "$vf" -pix_fmt "$pf" -f yuv4mpegpipe src.y4m
+  aomenc -q --profile="$pr" --limit="$fr" --end-usage=q --cpu-used=6 --ivf -o "av1_aomenc_$n.ivf" "$@" src.y4m
+}
+for l in 422:yuv422p:2 444:yuv444p:1; do IFS=: read s pf pr <<< "$l"
+  enc 72x40_${s}_palette "$pf" "$pr" "testsrc2=size=72x40:rate=30:duration=1" 1 \
+    --cq-level=30 --tune-content=screen --enable-palette=1 --enable-intrabc=0
+  enc 98x50_${s} "$pf" "$pr" "testsrc2=size=98x50:rate=30:duration=1" 8 --cq-level=40
+  enc 128x128_${s}_sb128 "$pf" "$pr" "testsrc2=size=16x16:rate=30:duration=1,scale=128x128:flags=bilinear" 3 \
+    --cq-level=25 --sb-size=128
+  enc 24x24_${s}_lossless "$pf" "$pr" "testsrc2=size=24x24:rate=30:duration=1" 2 --lossless=1
+done
 ```
 
 `av1_aomenc_114x136_palette.ivf`:

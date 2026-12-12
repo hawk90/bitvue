@@ -84,6 +84,7 @@ fn tile_context_for(parsed: &ParsedFrame) -> crate::tile::TileContext {
         (dims.sb_rows * dims.sb_size).div_ceil(4),
     );
     tile_ctx.set_frame_extent(dims.width, dims.height);
+    tile_ctx.set_chroma_subsampling(parsed.subsampling_x, parsed.subsampling_y);
     tile_ctx.set_sign_bias(parsed.ref_frame_sign_bias);
     tile_ctx.set_global_motion(
         parsed.gm_type,

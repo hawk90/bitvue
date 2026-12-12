@@ -214,13 +214,18 @@ struct ChromaTiling {
     tiles_y: u32,
 }
 
-/// The chroma block of an 8x8-or-larger luma block is half its size; a 4-wide/tall block (which
-/// shares its chroma with its neighbours) still has a 4-sample chroma side. Each axis is capped at
-/// 32 samples per transform block, except in a lossless frame, where spec 5.11.34's `residual()`
-/// uses `TX_4X4` for every plane (`txSz = Lossless ? TX_4X4 : get_tx_size(plane, TxSize)`): the
-/// chroma block is then cut into 4x4 transform blocks (#388).
-fn chroma_tiling(mi: MiRect, lossless: bool) -> ChromaTiling {
-    let (chroma_w, chroma_h) = (((mi.width + 1) >> 1) * 4, ((mi.height + 1) >> 1) * 4);
+/// The chroma block of a luma block `mi` with subsampling shifts `(ss_x, ss_y)` is
+/// `(w4 + ss_x) >> ss_x` by `(h4 + ss_y) >> ss_y` 4x4 units (dav1d `cbw4`/`cbh4`, spec
+/// `get_plane_residual_size`): half the luma side on a subsampled axis, rounded up so a 4-wide or
+/// 4-tall block (which shares its chroma with its neighbours) still has a 4-sample side, and the
+/// luma side on an axis that is not subsampled. Its transform (spec `get_tx_size` for
+/// `plane > 0`: `Max_Tx_Size_Rect` of that size, a 64-sample side cut to 32) is the whole chroma
+/// block capped at 32 samples per axis, except in a lossless frame, where spec 5.11.34's
+/// `residual()` uses `TX_4X4` for every plane (`txSz = Lossless ? TX_4X4 : get_tx_size(plane,
+/// TxSize)`): the chroma block is then cut into 4x4 transform blocks (#388).
+fn chroma_tiling(mi: MiRect, (ss_x, ss_y): (u32, u32), lossless: bool) -> ChromaTiling {
+    let chroma_w = ((mi.width + ss_x) >> ss_x) * 4;
+    let chroma_h = ((mi.height + ss_y) >> ss_y) * 4;
     let (tx_w, tx_h) = if lossless {
         (4, 4)
     } else {
@@ -234,27 +239,32 @@ fn chroma_tiling(mi: MiRect, lossless: bool) -> ChromaTiling {
     }
 }
 
-/// The index into the block's per-4x4 luma transform types of the sample co-located with chroma
-/// transform block `(tile_col, tile_row)`; chroma units are two luma 4x4s wide, and a block
-/// narrower than that clamps to its last row/column.
 /// The tiles of one plane that belong to a 64x64 luma chunk: `per_chunk` tiles per axis starting at
 /// the chunk's index, clipped to the `tiles` the block has.
 fn chunk_tiles(chunk: u32, per_chunk: u32, tiles: u32) -> std::ops::Range<u32> {
     chunk * per_chunk..((chunk + 1) * per_chunk).min(tiles)
 }
 
+/// The index into the block's per-4x4 luma transform types of the sample co-located with chroma
+/// transform block `(tile_col, tile_row)` (dav1d reads `txtp_map` at `(y << ss_ver, x << ss_hor)`
+/// from the block origin); a block narrower than that clamps to its last row/column.
 fn colocated_luma_index(
-    tile_col: u32,
-    tile_row: u32,
-    chroma_tx_w4: u32,
-    chroma_tx_h4: u32,
+    (tile_col, tile_row): (u32, u32),
+    (chroma_tx_w4, chroma_tx_h4): (u32, u32),
+    (ss_x, ss_y): (u32, u32),
     mi: MiRect,
 ) -> usize {
-    let lx = (tile_col * chroma_tx_w4 * 2).min(mi.width.saturating_sub(1));
-    let ly = (tile_row * chroma_tx_h4 * 2).min(mi.height.saturating_sub(1));
+    let lx = ((tile_col * chroma_tx_w4) << ss_x).min(mi.width.saturating_sub(1));
+    let ly = ((tile_row * chroma_tx_h4) << ss_y).min(mi.height.saturating_sub(1));
     (ly * mi.width + lx) as usize
 }
 
+/// The U then V transform blocks of 64x64 chunk `chunk` of `cu` (spec 5.11.34 `residual()` for
+/// `plane > 0`), for every chroma subsampling: the chroma plane's 4x4 grid is the luma one shifted
+/// right by `(subsampling_x, subsampling_y)`, which is also how the chroma `txb_skip`/`dc_sign`
+/// context arrays are indexed (dav1d `t->a->ccoef[pl][cbx4]`, `cbx4 = bx4 >> ss_hor`). A
+/// monochrome stream, and a 4-wide/4-tall block that leaves its chroma to a neighbour
+/// (`HasChroma`), read nothing here.
 fn read_chroma_residual(
     decoder: &mut SymbolDecoder,
     tile_ctx: &mut TileContext,
@@ -266,99 +276,82 @@ fn read_chroma_residual(
 ) -> Result<()> {
     let MiRect { x4, y4, .. } = mi;
     let tx_type_flags = frame.tx_type_flags;
-    // Chroma (U/V) residual -- required for bitstream sync (spec 5.11.34's `residual()`
-    // reads luma, then U, then V for every `HasChroma` block). Restricted to non-IntraBC luma
-    // coding blocks 8x8 through 128x128 in either dimension (real rectangular chroma tiles
-    // supported, since the luma CU itself can be non-square -- see `SymbolDecoder::
-    // read_chroma_residual_block`'s doc for the desync bug this closed: every non-square
-    // `HasChroma` block's chroma bits were previously never read at all once non-square inter
-    // var-tx made non-square CUs common). Chroma's real max transform size caps each axis at
-    // 32 independently -- spec `Max_Tx_Size_Rect`, confirmed against rav1d's
-    // `DAV1D_MAX_TXFM_SIZE_FOR_BS` table -- regardless of luma size, in a 4:2:0 stream. Not
-    // restricted to key frames: real fixture-verified on inter frames too (key-frame content
-    // here happens to only ever use unpartitioned 128x128 blocks, so an earlier
-    // key-frame-only version of this gate was accidentally *never exercised* by this fixture
-    // at all -- see `real_fixture_square_chroma_eligible_blocks_exist_and_parse_cleanly`).
-    //
-    // Position tracking: chroma tile positions are tracked at the luma CU's `x4/2`/`y4/2`
-    // origin (a coordinate-scale approximation, not a truly independent chroma-plane grid --
-    // see `TileContext`'s chroma field doc) since only above/left *adjacency* matters for
-    // context selection here, not absolute physical distance.
-    if tx_type_flags.subsampling_x
-        && tx_type_flags.subsampling_y
-        && super::contexts::has_chroma(mi, &tx_type_flags)
-    {
-        let ChromaTiling {
-            tx_w: chroma_tx_w,
-            tx_h: chroma_tx_h,
-            tiles_x: chroma_tiles_x,
-            tiles_y: chroma_tiles_y,
-        } = chroma_tiling(mi, tx_type_flags.coded_lossless);
-        let (chroma_tx_w4, chroma_tx_h4) = (chroma_tx_w / 4, chroma_tx_h / 4);
-        let not_one_blk = chroma_tiles_x * chroma_tiles_y > 1;
-        let (cx4_base, cy4_base) = (x4 / 2, y4 / 2);
-        // A 64x64 luma chunk covers 32x32 chroma samples: one tile of each plane when the chroma
-        // transform is 32 wide (or the block is smaller), and `32 / size` per axis for the 4x4
-        // transforms of a lossless frame. `chunk` picks the tiles of each plane that belong to it.
-        let (chunk_col, chunk_row) = chunk;
-        let (per_chunk_x, per_chunk_y) = ((32 / chroma_tx_w).max(1), (32 / chroma_tx_h).max(1));
-        for plane in 0..2usize {
-            for tile_row in chunk_tiles(chunk_row, per_chunk_y, chroma_tiles_y) {
-                for tile_col in chunk_tiles(chunk_col, per_chunk_x, chroma_tiles_x) {
-                    let cx4 = cx4_base + tile_col * chroma_tx_w4;
-                    let cy4 = cy4_base + tile_row * chroma_tx_h4;
-                    // Spec 5.11.35: a transform block starting outside the frame (in chroma
-                    // samples, `startX >= (MiCols * MI_SIZE) >> subX`) is not coded.
-                    if cx4 >= frame.mi_cols >> 1 || cy4 >= frame.mi_rows >> 1 {
-                        continue;
-                    }
-                    let txb_skip_ctx = tile_ctx.txb_skip_context_chroma(
-                        plane,
-                        cx4,
-                        cy4,
-                        chroma_tx_w4,
-                        chroma_tx_h4,
-                        not_one_blk,
-                    );
-                    let dc_sign_ctx = tile_ctx.dc_sign_context_chroma(
-                        plane,
-                        cx4,
-                        cy4,
-                        chroma_tx_w4,
-                        chroma_tx_h4,
-                    );
-                    // Intra chroma types come from the chroma mode (all 2D); inter chroma inherits
-                    // the luma type at the co-located 4x4 (dav1d reads `txtp_map` there).
-                    let class = if cu.is_intra() && !cu.use_intrabc {
-                        TxClass1d::TwoD
-                    } else {
-                        luma_types[colocated_luma_index(
-                            tile_col,
-                            tile_row,
-                            chroma_tx_w4,
-                            chroma_tx_h4,
-                            mi,
-                        )]
-                        .chroma_class(chroma_tx_w, chroma_tx_h)
-                    };
-                    let block = decoder.read_chroma_residual_block(
-                        chroma_tx_w,
-                        chroma_tx_h,
-                        txb_skip_ctx,
-                        dc_sign_ctx,
-                        class,
-                    )?;
-                    let cul_level = block.sum_abs_level.min(63) as u8;
-                    tile_ctx.set_residual_ctx_chroma(
-                        plane,
-                        cx4,
-                        cy4,
-                        chroma_tx_w4,
-                        chroma_tx_h4,
-                        cul_level,
-                        block.dc_sign_value,
-                    );
+    if !super::contexts::has_chroma(mi, &tx_type_flags) {
+        return Ok(());
+    }
+    let ss @ (ss_x, ss_y) = (
+        u32::from(tx_type_flags.subsampling_x),
+        u32::from(tx_type_flags.subsampling_y),
+    );
+    let ChromaTiling {
+        tx_w: chroma_tx_w,
+        tx_h: chroma_tx_h,
+        tiles_x: chroma_tiles_x,
+        tiles_y: chroma_tiles_y,
+    } = chroma_tiling(mi, ss, tx_type_flags.coded_lossless);
+    let (chroma_tx_w4, chroma_tx_h4) = (chroma_tx_w / 4, chroma_tx_h / 4);
+    // dav1d `get_skip_ctx`'s chroma `not_one_blk`: the chroma block is larger than its transform.
+    let not_one_blk = chroma_tiles_x * chroma_tiles_y > 1;
+    let (cx4_base, cy4_base) = (x4 >> ss_x, y4 >> ss_y);
+    // A 64x64 luma chunk covers `64 >> ss` chroma samples per axis: `chunk` picks the tiles of each
+    // plane that belong to it (one per axis for a 32-sample 4:2:0 transform, two for a 4:4:4 one,
+    // `32 / 4` for the 4x4 transforms of a lossless 4:2:0 frame).
+    let (chunk_col, chunk_row) = chunk;
+    let (per_chunk_x, per_chunk_y) = (
+        ((64 >> ss_x) / chroma_tx_w).max(1),
+        ((64 >> ss_y) / chroma_tx_h).max(1),
+    );
+    // Spec 5.11.35: a transform block starting outside the frame (in chroma samples,
+    // `startX >= (MiCols * MI_SIZE) >> subX`) is not coded.
+    let (max_cx, max_cy) = ((frame.mi_cols * 4) >> ss_x, (frame.mi_rows * 4) >> ss_y);
+    for plane in 0..2usize {
+        for tile_row in chunk_tiles(chunk_row, per_chunk_y, chroma_tiles_y) {
+            for tile_col in chunk_tiles(chunk_col, per_chunk_x, chroma_tiles_x) {
+                let cx4 = cx4_base + tile_col * chroma_tx_w4;
+                let cy4 = cy4_base + tile_row * chroma_tx_h4;
+                if cx4 * 4 >= max_cx || cy4 * 4 >= max_cy {
+                    continue;
                 }
+                let txb_skip_ctx = tile_ctx.txb_skip_context_chroma(
+                    plane,
+                    cx4,
+                    cy4,
+                    chroma_tx_w4,
+                    chroma_tx_h4,
+                    not_one_blk,
+                );
+                let dc_sign_ctx =
+                    tile_ctx.dc_sign_context_chroma(plane, cx4, cy4, chroma_tx_w4, chroma_tx_h4);
+                // Intra chroma types come from the chroma mode (all 2D); inter chroma inherits
+                // the luma type at the co-located 4x4 (dav1d reads `txtp_map` there).
+                let class = if cu.is_intra() && !cu.use_intrabc {
+                    TxClass1d::TwoD
+                } else {
+                    luma_types[colocated_luma_index(
+                        (tile_col, tile_row),
+                        (chroma_tx_w4, chroma_tx_h4),
+                        ss,
+                        mi,
+                    )]
+                    .chroma_class(chroma_tx_w, chroma_tx_h)
+                };
+                let block = decoder.read_chroma_residual_block(
+                    chroma_tx_w,
+                    chroma_tx_h,
+                    txb_skip_ctx,
+                    dc_sign_ctx,
+                    class,
+                )?;
+                let cul_level = block.sum_abs_level.min(63) as u8;
+                tile_ctx.set_residual_ctx_chroma(
+                    plane,
+                    cx4,
+                    cy4,
+                    chroma_tx_w4,
+                    chroma_tx_h4,
+                    cul_level,
+                    block.dc_sign_value,
+                );
             }
         }
     }
@@ -473,7 +466,7 @@ mod tests {
         // An inter-frame intra block with no transform-block list: uniform 16x16 tiles, fixed
         // contexts, and the residual context arrays are never touched.
         let (r, mi) = rect(0, 0, 8, 4); // 32x16 -> two 16x16 transforms
-        let f = frame(false, (true, false), false); // no chroma, to look at luma alone
+        let f = frame(false, (true, true), true); // monochrome: luma alone
         let mut varied = std::collections::BTreeSet::new();
         for seed in 1..=48u64 {
             let data = noise(seed, 256);
@@ -514,7 +507,7 @@ mod tests {
     #[test]
     fn a_key_frame_block_without_tx_blocks_uses_and_updates_the_real_contexts() {
         let (r, mi) = rect(0, 0, 8, 4);
-        let f = frame(true, (true, false), false);
+        let f = frame(true, (true, true), true);
         let mut context_changed = false;
         for seed in 1..=48u64 {
             let data = noise(seed, 256);
@@ -557,7 +550,7 @@ mod tests {
     #[test]
     fn an_intrabc_block_on_a_key_frame_without_tx_blocks_keeps_the_fixed_contexts() {
         let (r, mi) = rect(0, 0, 4, 4);
-        let f = frame(true, (true, false), false);
+        let f = frame(true, (true, true), true);
         let data = noise(5, 256);
         let mut cu = CodingUnit::new(0, 0, 16, 16);
         cu.use_intrabc = true;
@@ -576,7 +569,7 @@ mod tests {
     fn a_tx_block_list_overrides_the_uniform_tiling() {
         // 16x16 block with two 8x16 transforms (var-tx style); tx_size would say 16x16.
         let (r, mi) = rect(0, 0, 4, 4);
-        let f = frame(false, (true, false), false);
+        let f = frame(false, (true, true), true);
         let data = noise(11, 256);
         let mut cu = CodingUnit::new(0, 0, 16, 16);
         cu.tx_size = TxSize::Tx16x16;
@@ -611,7 +604,7 @@ mod tests {
     }
 
     #[test]
-    fn chroma_is_read_only_for_420_colour_blocks_that_own_their_chroma() {
+    fn chroma_is_read_for_every_colour_layout_and_not_for_monochrome() {
         let data = noise(21, 512);
         let luma_only = |r, mi, f: &FrameCodingParams, cu: &CodingUnit| {
             let mut d = SymbolDecoder::new(&data).unwrap();
@@ -640,32 +633,110 @@ mod tests {
             "the stored statistics are luma only"
         );
 
+        // #864: 4:2:2 and 4:4:4 blocks code U and V too (they used to be skipped, so every
+        // symbol after a block's luma coefficients was read from the wrong place).
         for (label, f) in [
-            (
-                "4:2:2 / 4:4:0 (only x subsampled)",
-                frame(false, (true, false), false),
-            ),
-            ("only y subsampled", frame(false, (false, true), false)),
+            ("4:2:2", frame(false, (true, false), false)),
+            ("4:4:0", frame(false, (false, true), false)),
             ("4:4:4", frame(false, (false, false), false)),
-            ("monochrome", frame(false, (true, true), true)),
         ] {
-            let (_, want) = luma_only(r, mi, &f, &cu);
-            assert_eq!(full(r, mi, &f, &mut cu), want, "{label}: no chroma symbols");
+            let (_, luma_bits) = luma_only(r, mi, &f, &cu);
+            assert_ne!(
+                full(r, mi, &f, &mut cu),
+                luma_bits,
+                "{label}: reads U and V"
+            );
+        }
+        let mono = frame(false, (true, true), true);
+        let (_, want) = luma_only(r, mi, &mono, &cu);
+        assert_eq!(full(r, mi, &mono, &mut cu), want, "monochrome: no chroma");
+    }
+
+    /// The chroma reads of one 16x16 intra block written out by hand: U then V, each cut into
+    /// `tx_w4` x `tx_h4` transform blocks tiling a `cw4` x `ch4` chroma block at the origin.
+    fn manual_chroma(decoder: &mut SymbolDecoder, ctx: &mut TileContext, cw4: u32, ch4: u32) {
+        let (tx_w4, tx_h4) = (cw4.min(8), ch4.min(8));
+        let not_one = cw4 > tx_w4 || ch4 > tx_h4;
+        for plane in 0..2usize {
+            for cy4 in (0..ch4).step_by(tx_h4 as usize) {
+                for cx4 in (0..cw4).step_by(tx_w4 as usize) {
+                    let skip = ctx.txb_skip_context_chroma(plane, cx4, cy4, tx_w4, tx_h4, not_one);
+                    let sign = ctx.dc_sign_context_chroma(plane, cx4, cy4, tx_w4, tx_h4);
+                    let b = decoder
+                        .read_chroma_residual_block(
+                            tx_w4 * 4,
+                            tx_h4 * 4,
+                            skip,
+                            sign,
+                            TxClass1d::TwoD,
+                        )
+                        .unwrap();
+                    ctx.set_residual_ctx_chroma(
+                        plane,
+                        cx4,
+                        cy4,
+                        tx_w4,
+                        tx_h4,
+                        b.sum_abs_level.min(63) as u8,
+                        b.dc_sign_value,
+                    );
+                }
+            }
         }
     }
 
     #[test]
-    fn a_narrow_block_codes_chroma_only_at_an_odd_position() {
-        // 4x4 blocks share a chroma block: only the one at an odd column and row owns it.
-        let f = frame(false, (true, true), false);
-        let data = noise(31, 512);
-        for (x4, y4, owns) in [
-            (0, 0, false),
-            (1, 0, false),
-            (0, 1, false),
-            (1, 1, true),
-            (3, 5, true),
+    fn a_16x16_block_s_chroma_transform_is_its_subsampled_chroma_block() {
+        // 16x16 luma: 8x8 chroma in 4:2:0, 8x16 in 4:2:2 (dav1d `RTX_8X16`), 16x8 in 4:4:0 and
+        // 16x16 in 4:4:4 -- one transform block each.
+        let (r, mi) = rect(0, 0, 4, 4);
+        for ((sx, sy), (cw4, ch4)) in [
+            ((true, true), (2, 2)),
+            ((true, false), (2, 4)),
+            ((false, true), (4, 2)),
+            ((false, false), (4, 4)),
         ] {
+            let f = frame(false, (sx, sy), false);
+            for seed in 1..=6u64 {
+                let data = noise(seed, 1024);
+                let mut cu = CodingUnit::new(0, 0, 16, 16);
+                cu.tx_size = TxSize::Tx16x16;
+                let mut d = SymbolDecoder::new(&data).unwrap();
+                let mut ctx = TileContext::new(32, 32);
+                read_residual(&mut d, &mut ctx, r, mi, &f, &mut cu, 0).unwrap();
+
+                let mut want_d = SymbolDecoder::new(&data).unwrap();
+                let mut want_ctx = TileContext::new(32, 32);
+                read_luma_residual(&mut want_d, &mut want_ctx, r, mi, &f, &cu, 0).unwrap();
+                manual_chroma(&mut want_d, &mut want_ctx, cw4, ch4);
+                assert_eq!(
+                    fingerprint(&mut d),
+                    fingerprint(&mut want_d),
+                    "ss ({sx}, {sy}) seed {seed}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_narrow_block_codes_chroma_only_at_an_odd_position_on_a_subsampled_axis() {
+        // 4:2:0: 4x4 blocks share a chroma block: only the one at an odd column and row owns it.
+        // 4:2:2: only columns are shared; 4:4:4: every 4x4 block has its own chroma.
+        let data = noise(31, 512);
+        for (ss, x4, y4, owns) in [
+            ((true, true), 0, 0, false),
+            ((true, true), 1, 0, false),
+            ((true, true), 0, 1, false),
+            ((true, true), 1, 1, true),
+            ((true, true), 3, 5, true),
+            ((true, false), 0, 0, false),
+            ((true, false), 0, 1, false),
+            ((true, false), 1, 0, true),
+            ((true, false), 3, 4, true),
+            ((false, false), 0, 0, true),
+            ((false, false), 2, 5, true),
+        ] {
+            let f = frame(false, ss, false);
             let (r, mi) = rect(x4, y4, 1, 1);
             let mut cu = CodingUnit::new(x4 * 4, y4 * 4, 4, 4);
             cu.tx_size = TxSize::Tx4x4;
@@ -677,7 +748,11 @@ mod tests {
             let mut d = SymbolDecoder::new(&data).unwrap();
             let mut ctx = TileContext::new(32, 32);
             read_residual(&mut d, &mut ctx, r, mi, &f, &mut cu, 0).unwrap();
-            assert_eq!(fingerprint(&mut d) != luma_bits, owns, "4x4 at ({x4},{y4})");
+            assert_eq!(
+                fingerprint(&mut d) != luma_bits,
+                owns,
+                "{ss:?}: 4x4 at ({x4},{y4})"
+            );
         }
     }
 
@@ -724,6 +799,69 @@ mod tests {
                 }
             }
             assert_eq!(fingerprint(&mut d), fingerprint(&mut want_d), "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn a_128x128_422_or_444_block_reads_each_chunk_s_share_of_32x32_chroma_transforms() {
+        // #864: a 64x64 chunk covers `64 >> ss` chroma samples per axis. 4:4:4: 128x128 chroma,
+        // 2x2 transforms of 32x32 per chunk; 4:2:2: 64x128 chroma, 1x2 per chunk.
+        type ChunkTiles = [&'static [(u32, u32)]; 4];
+        const T444: ChunkTiles = [
+            &[(0, 0), (8, 0), (0, 8), (8, 8)],
+            &[(16, 0), (24, 0), (16, 8), (24, 8)],
+            &[(0, 16), (8, 16), (0, 24), (8, 24)],
+            &[(16, 16), (24, 16), (16, 24), (24, 24)],
+        ];
+        const T422: ChunkTiles = [
+            &[(0, 0), (0, 8)],
+            &[(8, 0), (8, 8)],
+            &[(0, 16), (0, 24)],
+            &[(8, 16), (8, 24)],
+        ];
+        let (r, mi) = rect(0, 0, 32, 32);
+        for (ss, tiles) in [((false, false), T444), ((true, false), T422)] {
+            let mut f = frame(false, ss, false);
+            (f.mi_cols, f.mi_rows) = (32, 32);
+            for seed in 1..=8u64 {
+                let data = noise(seed, 4096);
+                let mut cu = CodingUnit::new(0, 0, 128, 128);
+                cu.tx_size = TxSize::Tx64x64;
+                let mut d = SymbolDecoder::new(&data).unwrap();
+                let mut ctx = TileContext::new(64, 64);
+                read_residual(&mut d, &mut ctx, r, mi, &f, &mut cu, 0).unwrap();
+
+                let mut want_d = SymbolDecoder::new(&data).unwrap();
+                let mut want_ctx = TileContext::new(64, 64);
+                let lumas = [(0, 0), (16, 0), (0, 16), (16, 16)];
+                for (&(lx4, ly4), chunk) in lumas.iter().zip(tiles) {
+                    manual_luma(&mut want_d, &mut want_ctx, &[(lx4, ly4, 64, 64)], false);
+                    for plane in 0..2usize {
+                        for &(cx4, cy4) in chunk {
+                            let skip =
+                                want_ctx.txb_skip_context_chroma(plane, cx4, cy4, 8, 8, true);
+                            let sign = want_ctx.dc_sign_context_chroma(plane, cx4, cy4, 8, 8);
+                            let b = want_d
+                                .read_chroma_residual_block(32, 32, skip, sign, TxClass1d::TwoD)
+                                .unwrap();
+                            want_ctx.set_residual_ctx_chroma(
+                                plane,
+                                cx4,
+                                cy4,
+                                8,
+                                8,
+                                b.sum_abs_level.min(63) as u8,
+                                b.dc_sign_value,
+                            );
+                        }
+                    }
+                }
+                assert_eq!(
+                    fingerprint(&mut d),
+                    fingerprint(&mut want_d),
+                    "ss {ss:?} seed {seed}"
+                );
+            }
         }
     }
 
@@ -899,6 +1037,7 @@ mod tests {
                     width: w4,
                     height: h4,
                 },
+                (1, 1),
                 true,
             );
             (t.tx_w, t.tx_h, t.tiles_x, t.tiles_y)
@@ -941,6 +1080,7 @@ mod tests {
                     width: w4,
                     height: h4,
                 },
+                (1, 1),
                 false,
             );
             (t.tx_w, t.tx_h, t.tiles_x, t.tiles_y)
@@ -951,6 +1091,61 @@ mod tests {
         assert_eq!(tile(16, 16), (32, 32, 1, 1)); // 64x64 luma
         assert_eq!(tile(32, 32), (32, 32, 2, 2)); // 128x128 luma
         assert_eq!(tile(32, 8), (32, 16, 2, 1)); // each axis is capped on its own
+    }
+
+    #[test]
+    fn a_422_or_444_chroma_block_keeps_the_luma_side_on_an_axis_that_is_not_subsampled() {
+        // dav1d `dav1d_max_txfm_size_for_bs` (4:2:2, 4:4:4 columns) for the valid block sizes.
+        let tile = |ss, w4, h4, lossless| {
+            let t = chroma_tiling(
+                MiRect {
+                    x4: 0,
+                    y4: 0,
+                    width: w4,
+                    height: h4,
+                },
+                ss,
+                lossless,
+            );
+            (t.tx_w, t.tx_h, t.tiles_x, t.tiles_y)
+        };
+        let s422 = (1, 0);
+        assert_eq!(tile(s422, 1, 1, false), (4, 4, 1, 1)); // 4x4: TX_4X4
+        assert_eq!(tile(s422, 2, 1, false), (4, 4, 1, 1)); // 8x4: TX_4X4
+        assert_eq!(tile(s422, 2, 2, false), (4, 8, 1, 1)); // 8x8: RTX_4X8
+        assert_eq!(tile(s422, 4, 1, false), (8, 4, 1, 1)); // 16x4: RTX_8X4
+        assert_eq!(tile(s422, 4, 4, false), (8, 16, 1, 1)); // 16x16: RTX_8X16
+        assert_eq!(tile(s422, 8, 8, false), (16, 32, 1, 1)); // 32x32: RTX_16X32
+        assert_eq!(tile(s422, 16, 4, false), (32, 16, 1, 1)); // 64x16: RTX_32X16
+        assert_eq!(tile(s422, 16, 16, false), (32, 32, 1, 2)); // 64x64: TX_32X32, 32x64 chroma
+        assert_eq!(tile(s422, 32, 32, false), (32, 32, 2, 4)); // 128x128
+        assert_eq!(tile(s422, 2, 2, true), (4, 4, 1, 2)); // lossless 8x8: two 4x4
+        let s444 = (0, 0);
+        assert_eq!(tile(s444, 1, 1, false), (4, 4, 1, 1));
+        assert_eq!(tile(s444, 2, 2, false), (8, 8, 1, 1));
+        assert_eq!(tile(s444, 1, 4, false), (4, 16, 1, 1)); // 4x16: RTX_4X16
+        assert_eq!(tile(s444, 8, 2, false), (32, 8, 1, 1)); // 32x8: RTX_32X8
+        assert_eq!(tile(s444, 4, 16, false), (16, 32, 1, 2)); // 16x64: RTX_16X32
+        assert_eq!(tile(s444, 16, 16, false), (32, 32, 2, 2)); // 64x64: TX_32X32
+        assert_eq!(tile(s444, 2, 2, true), (4, 4, 2, 2));
+    }
+
+    #[test]
+    fn the_colocated_luma_type_of_a_422_or_444_chroma_block_is_shifted_per_axis() {
+        let mi = MiRect {
+            x4: 0,
+            y4: 0,
+            width: 32,
+            height: 32,
+        };
+        // 4:4:4: the chroma offset is the luma offset.
+        assert_eq!(colocated_luma_index((1, 0), (8, 8), (0, 0), mi), 8);
+        assert_eq!(colocated_luma_index((1, 1), (8, 8), (0, 0), mi), 8 * 32 + 8);
+        // 4:2:2: doubled across, kept down.
+        assert_eq!(
+            colocated_luma_index((1, 1), (8, 8), (1, 0), mi),
+            8 * 32 + 16
+        );
     }
 
     #[test]
@@ -972,10 +1167,13 @@ mod tests {
             width: 32,
             height: 32,
         }; // 128x128 luma
-        assert_eq!(colocated_luma_index(0, 0, 8, 8, mi), 0);
-        assert_eq!(colocated_luma_index(1, 0, 8, 8, mi), 16);
-        assert_eq!(colocated_luma_index(0, 1, 8, 8, mi), 16 * 32);
-        assert_eq!(colocated_luma_index(1, 1, 8, 8, mi), 16 * 32 + 16);
+        assert_eq!(colocated_luma_index((0, 0), (8, 8), (1, 1), mi), 0);
+        assert_eq!(colocated_luma_index((1, 0), (8, 8), (1, 1), mi), 16);
+        assert_eq!(colocated_luma_index((0, 1), (8, 8), (1, 1), mi), 16 * 32);
+        assert_eq!(
+            colocated_luma_index((1, 1), (8, 8), (1, 1), mi),
+            16 * 32 + 16
+        );
         // A narrow block clamps to its last column / row.
         let narrow = MiRect {
             x4: 0,
@@ -983,7 +1181,13 @@ mod tests {
             width: 3,
             height: 5,
         };
-        assert_eq!(colocated_luma_index(1, 1, 1, 1, narrow), 2 * 3 + 2);
-        assert_eq!(colocated_luma_index(3, 3, 1, 1, narrow), 4 * 3 + 2);
+        assert_eq!(
+            colocated_luma_index((1, 1), (1, 1), (1, 1), narrow),
+            2 * 3 + 2
+        );
+        assert_eq!(
+            colocated_luma_index((3, 3), (1, 1), (1, 1), narrow),
+            4 * 3 + 2
+        );
     }
 }

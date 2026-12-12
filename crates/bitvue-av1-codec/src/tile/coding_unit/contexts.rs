@@ -40,8 +40,8 @@ pub(super) fn wedge_ctx(width_4x4: u32, height_4x4: u32) -> Option<u8> {
 }
 
 /// `HasChroma` (dav1d `decode_b`, spec 5.11.5): whether this block codes the chroma of its area.
-/// Blocks narrower or shorter than 8 luma samples share one chroma block with their neighbours
-/// (4:2:0), and only the last of them -- the one at an odd 4x4 column / row -- codes it.
+/// Blocks narrower (shorter) than 8 luma samples on a subsampled axis share one chroma block with
+/// their neighbours, and only the last of them -- the one at an odd 4x4 column (row) -- codes it.
 pub(super) fn has_chroma(mi: crate::tile::MiRect, flags: &crate::tile::TxTypeFrameFlags) -> bool {
     let ss_x = u32::from(flags.subsampling_x);
     let ss_y = u32::from(flags.subsampling_y);

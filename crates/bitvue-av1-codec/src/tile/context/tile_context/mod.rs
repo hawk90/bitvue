@@ -127,6 +127,10 @@ pub struct TileContext {
     /// `set_frame_extent` (no clipping).
     mi_cols: u32,
     mi_rows: u32,
+    /// `(subsampling_x, subsampling_y)` of the chroma planes, as shifts: the chroma context arrays
+    /// are indexed in chroma 4x4 units (`x4 >> ss_x`), and their frame extent is
+    /// `(MiCols + ss_x) >> ss_x`. `(1, 1)` (4:2:0) until `set_chroma_subsampling`.
+    chroma_ss: (u32, u32),
     above_dc_sign_category: Vec<u8>,
     left_dc_sign_category: Vec<u8>,
     /// Inter/IntraBC `read_var_tx_size()` (spec 5.11.17/18, `SymbolDecoder::read_txfm_split`)
@@ -148,11 +152,9 @@ pub struct TileContext {
     left_var_tx: Vec<i8>,
     /// Chroma-plane (`[0]`=U, `[1]`=V, real separate arrays per `recon_tmpl.c`'s `t->a->ccoef[pl]`/
     /// `t->l.ccoef[pl]`, not shared between planes) counterparts to `above_cul_level`/
-    /// `left_cul_level`/`above_dc_sign_category`/`left_dc_sign_category`, indexed at the same
-    /// coordinate scale as the luma arrays (a chroma tile's position is tracked as its luma-CU
-    /// origin's `x4/2`/`y4/2`, not a truly independent chroma-plane grid -- an approximation
-    /// consistent with this crate's other chroma simplifications, harmless here since only
-    /// relative above/left adjacency matters, not absolute physical distance). Added to fix a real
+    /// `left_cul_level`/`above_dc_sign_category`/`left_dc_sign_category`, indexed in chroma 4x4
+    /// units (`x4 >> ss_x`, `y4 >> ss_y`, dav1d `cbx4`/`cby4`; see `chroma_ss`) and sized like the
+    /// luma arrays, which is enough for 4:4:4. Added to fix a real
     /// desync bug: `read_chroma_residual_block` previously had no `ctx` parameter at all, so every
     /// chroma transform block in a CU (up to 4, for a 128x128 luma block's 2x2-tiled 64x64 chroma
     /// plane) hit the exact same global CDF slot and over-adapted it relative to what a real
@@ -244,6 +246,7 @@ impl TileContext {
             left_cul_level: vec![0; tile_height_4x4.max(1) as usize],
             mi_cols: u32::MAX,
             mi_rows: u32::MAX,
+            chroma_ss: (1, 1),
             above_dc_sign_category: vec![1; tile_width_4x4.max(1) as usize],
             left_dc_sign_category: vec![1; tile_height_4x4.max(1) as usize],
             above_var_tx: vec![VAR_TX_UNSET; tile_width_4x4.max(1) as usize],
