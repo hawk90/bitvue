@@ -1094,7 +1094,7 @@ fn decode_raw<D: PacketDecoder>(decoder: &mut D, data: Vec<u8>) -> Result<Vec<De
 /// `NoFrame`, which is the end, and nothing past it. Any other error ends the drain as its
 /// result, with its cause; the pictures before it stay in `decoded_frames`. The same rule as the
 /// sidecar's `FrameFeed` (#822).
-fn drain_frames(
+pub(crate) fn drain_frames(
     mut next_frame: impl FnMut() -> Result<DecodedFrame>,
     decoded_frames: &mut Vec<DecodedFrame>,
 ) -> Result<()> {

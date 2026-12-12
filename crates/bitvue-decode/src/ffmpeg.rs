@@ -3,7 +3,7 @@
 #[cfg(feature = "ffmpeg")]
 use ffmpeg_next as ffmpeg;
 
-use crate::decoder::{DecodeError, DecodedFrame, FrameType, Result};
+use crate::decoder::{validate_frame, DecodeError, DecodedFrame, FrameType, Result};
 use crate::plane_utils;
 use crate::traits::{Codec, Decoder, DecoderCapabilities};
 use std::collections::VecDeque;
@@ -57,7 +57,9 @@ pub struct FfmpegDecoder {
     /// Scaler context for converting to YUV420P
     scaler: Option<SafeScaler>,
     /// Frame buffer for receiving decoded frames
-    frame_buffer: VecDeque<DecodedFrame>,
+    /// Pictures in output order, and in their place each picture that did not convert or
+    /// validate (#873): `get_frame` hands the failure out where the picture would have been.
+    frame_buffer: VecDeque<Result<DecodedFrame>>,
     /// Current timestamp
     timestamp: i64,
     /// True once any `send_data` carried a caller timestamp: frames then keep the value libavcodec
@@ -130,21 +132,7 @@ impl FfmpegDecoder {
         loop {
             let mut decoded = Video::empty();
             match self.decoder.receive_frame(&mut decoded) {
-                Ok(_) => {
-                    // Check buffer size to prevent unbounded growth
-                    if self.frame_buffer.len() >= MAX_FRAME_BUFFER_SIZE {
-                        warn!(
-                            "Frame buffer at capacity ({}), dropping oldest frame",
-                            MAX_FRAME_BUFFER_SIZE
-                        );
-                        self.frame_buffer.pop_front(); // O(1) instead of O(n)
-                    }
-
-                    // Convert FFmpeg frame to DecodedFrame
-                    if let Ok(frame) = self.ffmpeg_frame_to_decoded(&decoded) {
-                        self.frame_buffer.push_back(frame);
-                    }
-                }
+                Ok(_) => self.take_frame(&decoded),
                 Err(e) => {
                     // EAGAIN means we need more data, other errors are fatal
                     let err_str = format!("{:?}", e);
@@ -157,6 +145,31 @@ impl FfmpegDecoder {
         }
 
         Ok(())
+    }
+
+    /// Converts a picture libavcodec handed out and queues it for `get_frame`.
+    fn take_frame(&mut self, decoded: &Video) {
+        let converted = self.ffmpeg_frame_to_decoded(decoded);
+        self.buffer(converted);
+    }
+
+    /// Queues a converted picture, validated like every other decoder's (#873), or its failure:
+    /// a picture that did not convert or validate is reported by `get_frame` in its place
+    /// rather than dropped without a word (it used to be `if let Ok(..)`).
+    fn buffer(&mut self, converted: Result<DecodedFrame>) {
+        let checked = converted.and_then(|frame| validate_frame(&frame).map(|()| frame));
+        if let Err(e) = &checked {
+            warn!("{} picture not converted: {}", self.codec_type, e);
+        }
+        // Check buffer size to prevent unbounded growth
+        if self.frame_buffer.len() >= MAX_FRAME_BUFFER_SIZE {
+            warn!(
+                "Frame buffer at capacity ({}), dropping oldest frame",
+                MAX_FRAME_BUFFER_SIZE
+            );
+            self.frame_buffer.pop_front(); // O(1) instead of O(n)
+        }
+        self.frame_buffer.push_back(checked);
     }
 
     /// The timestamp for the next frame out of the decoder; `from_frame` is what libavcodec
@@ -323,15 +336,16 @@ impl FfmpegDecoder {
         let v_plane = packed(2, chroma)?;
         let v_stride = yuv.stride(2);
 
-        // Detect frame type
-        let frame_type = if yuv.is_key() {
+        // Type and time from the source picture: the converter's output carries neither, so
+        // every converted picture was `Inter` and lost its time (#873).
+        let frame_type = if frame.is_key() {
             Some(FrameType::Key)
         } else {
             Some(FrameType::Inter)
         };
 
         // Get timestamp
-        let timestamp = self.output_timestamp(yuv.timestamp());
+        let timestamp = self.output_timestamp(frame.timestamp());
 
         debug!(
             "Decoded {} frame (converted): {}x{} {:?}",
@@ -385,7 +399,9 @@ impl Decoder for FfmpegDecoder {
     }
 
     fn get_frame(&mut self) -> Result<DecodedFrame> {
-        self.frame_buffer.pop_front().ok_or(DecodeError::NoFrame)
+        self.frame_buffer
+            .pop_front()
+            .unwrap_or(Err(DecodeError::NoFrame))
     }
 
     fn flush(&mut self) {
@@ -396,20 +412,7 @@ impl Decoder for FfmpegDecoder {
         loop {
             let mut frame = Video::empty();
             match self.decoder.receive_frame(&mut frame) {
-                Ok(_) => {
-                    // Check buffer size to prevent unbounded growth
-                    if self.frame_buffer.len() >= MAX_FRAME_BUFFER_SIZE {
-                        warn!(
-                            "Frame buffer at capacity ({}), dropping oldest frame",
-                            MAX_FRAME_BUFFER_SIZE
-                        );
-                        self.frame_buffer.pop_front(); // O(1) instead of O(n)
-                    }
-
-                    if let Ok(decoded) = self.ffmpeg_frame_to_decoded(&frame) {
-                        self.frame_buffer.push_back(decoded);
-                    }
-                }
+                Ok(_) => self.take_frame(&frame),
                 Err(_) => break,
             }
         }
@@ -444,7 +447,9 @@ fn send_access_units(
 /// `Decoder::decode_all` for the access-unit codecs. The frame buffer holds at most
 /// `MAX_FRAME_BUFFER_SIZE` pictures and drops the oldest beyond that, so the default
 /// send-everything-then-collect would lose all but the last few of a long stream: the decoded
-/// pictures are taken out after every access unit instead.
+/// pictures are taken out after every access unit instead. All or nothing, as `Av1Decoder`'s
+/// (#843, #847): a picture that did not convert or validate is the error (#873); the trait's
+/// `collect_frames` stopped at it quietly and the next access unit went on.
 #[cfg(feature = "ffmpeg")]
 fn decode_all_access_units(
     inner: &mut FfmpegDecoder,
@@ -454,7 +459,7 @@ fn decode_all_access_units(
     let mut frames = Vec::new();
     for unit in crate::annex_b::split_access_units(codec, data) {
         inner.send_data(unit, None)?;
-        frames.extend(inner.collect_frames()?);
+        crate::decoder::drain_frames(|| inner.get_frame(), &mut frames)?;
     }
     Ok(frames)
 }
@@ -637,5 +642,106 @@ impl Vp9Decoder {
         Err(DecodeError::Init(
             "VP9 decoder requires ffmpeg feature".to_string(),
         ))
+    }
+}
+
+#[cfg(all(test, feature = "ffmpeg"))]
+mod tests {
+    use super::*;
+    use crate::decoder::ChromaFormat;
+
+    /// A blank 4:2:0 picture as libavcodec would hand it out.
+    fn video(format: Pixel, width: u32, height: u32) -> Video {
+        let mut v = Video::new(format, width, height);
+        for plane in 0..v.planes() {
+            v.data_mut(plane).fill(0x80);
+        }
+        v
+    }
+
+    fn picture(width: u32, height: u32, u_len: usize) -> DecodedFrame {
+        let plane = |n: usize| -> Option<std::sync::Arc<[u8]>> { Some(vec![0u8; n].into()) };
+        DecodedFrame {
+            width,
+            height,
+            bit_depth: 8,
+            y_plane: vec![0u8; (width * height) as usize].into(),
+            y_stride: width as usize,
+            u_plane: plane(u_len),
+            u_stride: 0,
+            v_plane: plane(u_len),
+            v_stride: 0,
+            timestamp: 0,
+            frame_type: None,
+            qp_avg: None,
+            chroma_format: ChromaFormat::Yuv420,
+        }
+    }
+
+    fn outcomes(decoder: &mut FfmpegDecoder) -> Vec<std::result::Result<(u32, u32), String>> {
+        let mut out = Vec::new();
+        loop {
+            match decoder.get_frame() {
+                Err(DecodeError::NoFrame) => return out,
+                r => out.push(r.map(|f| (f.width, f.height)).map_err(|e| e.to_string())),
+            }
+        }
+    }
+
+    /// A picture that does not convert (too wide, native 4:2:0 and through the converter) is
+    /// handed out by `get_frame` in its place, between the pictures around it; it used to be
+    /// dropped without a word (#873).
+    #[test]
+    fn a_picture_that_does_not_convert_is_reported_in_its_place() {
+        for format in [Pixel::YUV420P, Pixel::YUV422P] {
+            let mut decoder = FfmpegDecoder::new(Codec::Avc).unwrap();
+            decoder.take_frame(&video(format, 4, 2));
+            decoder.take_frame(&video(format, 8000, 2));
+            decoder.take_frame(&video(format, 6, 4));
+            let got = outcomes(&mut decoder);
+            assert_eq!(got.len(), 3, "{format:?}");
+            assert_eq!(got[0], Ok((4, 2)), "{format:?}");
+            assert!(
+                got[1].as_ref().unwrap_err().contains("8000x2"),
+                "{format:?}: {:?}",
+                got[1]
+            );
+            assert_eq!(got[2], Ok((6, 4)), "{format:?}");
+        }
+    }
+
+    /// Every picture is validated before it is queued (#873): one whose chroma planes are of no
+    /// format's size is reported, not handed out.
+    #[test]
+    fn a_picture_that_does_not_validate_is_reported() {
+        let mut decoder = FfmpegDecoder::new(Codec::Avc).unwrap();
+        decoder.buffer(Ok(picture(4, 2, 2)));
+        decoder.buffer(Ok(picture(4, 2, 3)));
+        let got = outcomes(&mut decoder);
+        assert_eq!(got[0], Ok((4, 2)));
+        assert!(
+            got[1].as_ref().unwrap_err().contains("U plane size"),
+            "{got:?}"
+        );
+    }
+
+    /// A whole-stream decode is all or nothing: a picture that failed is its error, not a quiet
+    /// stop before the next access unit (the trait's `collect_frames` stops and logs).
+    #[test]
+    fn a_failed_picture_is_the_error_of_a_whole_stream_decode() {
+        let data = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../test_data/avc_x264_34x18_422.h264"
+        ))
+        .unwrap();
+        let mut clean = H264Decoder::new().unwrap();
+        // the I picture; B and P wait for the flush
+        assert_eq!(clean.decode_all(&data).unwrap().len(), 1);
+        let mut decoder = H264Decoder::new().unwrap();
+        decoder
+            .inner
+            .buffer(Err(DecodeError::Decode("injected".to_string())));
+        let err = decoder.decode_all(&data).unwrap_err();
+        assert_eq!(err.to_string(), "Decode failed: injected");
     }
 }

@@ -205,3 +205,51 @@ fn converted_pictures_have_packed_planes() {
         }
     }
 }
+
+/// The clips the converter handles, with x264's display order I B P (decode order I P B).
+const CONVERTED: [&str; 3] = [
+    "avc_x264_34x18_422.h264",
+    "avc_x264_33x17_444.h264",
+    "avc_x264_34x18_420_10bit.h264",
+];
+
+/// A converted picture keeps the source picture's type and time (#873): they used to be read
+/// from the converter's output, which carries neither, so every picture was `Inter` and a caller's
+/// timestamps came back as the last one sent. Types as ffprobe reports them (`key_frame`,
+/// `pict_type`), the same as the native 4:2:0 path gives; times both as numbered by the decoder
+/// (no times sent) and as sent with each access unit, which the B picture comes out of order.
+#[test]
+fn converted_pictures_keep_the_source_type_and_time() {
+    use bitvue_decode::decoder::FrameType::{Inter, Key};
+    for file in CONVERTED {
+        let mut decoder = H264Decoder::new().unwrap();
+        let mut frames = decoder.decode_all(&clip(file)).unwrap();
+        decoder.flush();
+        frames.extend(decoder.collect_frames().unwrap());
+        let types: Vec<_> = frames.iter().map(|f| f.frame_type).collect();
+        assert_eq!(types, vec![Some(Key), Some(Inter), Some(Inter)], "{file}");
+        let stamps: Vec<i64> = frames.iter().map(|f| f.timestamp).collect();
+        assert_eq!(stamps, vec![0, 1, 2], "{file}: numbered in display order");
+
+        let mut decoder = H264Decoder::new().unwrap();
+        let mut frames = Vec::new();
+        for (i, unit) in split_access_units(AnnexBCodec::H264, &clip(file))
+            .into_iter()
+            .enumerate()
+        {
+            decoder.send_data(unit, Some(1000 + 10 * i as i64)).unwrap();
+            while let Ok(f) = decoder.get_frame() {
+                frames.push(f);
+            }
+        }
+        decoder.flush();
+        while let Ok(f) = decoder.get_frame() {
+            frames.push(f);
+        }
+        let stamps: Vec<i64> = frames.iter().map(|f| f.timestamp).collect();
+        // display order I B P: the B picture was the third access unit sent
+        assert_eq!(stamps, vec![1000, 1020, 1010], "{file}: the times sent");
+        let types: Vec<_> = frames.iter().map(|f| f.frame_type).collect();
+        assert_eq!(types, vec![Some(Key), Some(Inter), Some(Inter)], "{file}");
+    }
+}
