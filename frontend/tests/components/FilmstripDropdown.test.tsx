@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@/test/test-utils";
 import { FilmstripDropdown } from "@/components/FilmstripDropdown";
+import { trackListeners } from "@/test/listenerTracker";
 
 describe("FilmstripDropdown", () => {
   const mockOnViewChange = vi.fn();
@@ -197,5 +198,50 @@ describe("FilmstripDropdown", () => {
     // The callback reference should be stable (this is a conceptual test)
     // In practice, we'd use spy to verify the function isn't recreated
     expect(mockOnViewChange).toBe(firstCallback);
+  });
+});
+
+// #560: the document click-outside listener of the view menu.
+describe("FilmstripDropdown click-outside listener", () => {
+  const open = () =>
+    fireEvent.mouseDown(screen.getByRole("button", { name: /view mode/i }));
+
+  it.each([false, true])(
+    "subscribes only while open; trigger/menu clicks keep it, outside click closes (strict=%s)",
+    (strict) => {
+      const t = trackListeners();
+      try {
+        render(
+          <FilmstripDropdown displayView="thumbnails" onViewChange={vi.fn()} />,
+          { reactStrictMode: strict },
+        );
+        expect(t.added("document", "click")).toBe(0);
+        open();
+        expect(t.live("document", "click")).toBe(1);
+        fireEvent.click(screen.getByRole("button", { name: /view mode/i }));
+        expect(screen.getByText("B-Pyramid")).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("listbox"));
+        expect(screen.getByText("B-Pyramid")).toBeInTheDocument();
+        fireEvent.click(document.body);
+        expect(screen.queryByText("B-Pyramid")).not.toBeInTheDocument();
+        t.expectAllRemoved("document", ["click"]);
+      } finally {
+        t.restore();
+      }
+    },
+  );
+
+  it("removes the listener when unmounted while open", () => {
+    const t = trackListeners();
+    try {
+      const { unmount } = render(
+        <FilmstripDropdown displayView="thumbnails" onViewChange={vi.fn()} />,
+      );
+      open();
+      unmount();
+      t.expectAllRemoved("document", ["click"]);
+    } finally {
+      t.restore();
+    }
   });
 });

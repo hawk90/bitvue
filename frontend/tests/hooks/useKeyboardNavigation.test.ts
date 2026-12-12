@@ -14,6 +14,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { renderHook } from "@testing-library/react";
 import { useKeyboardNavigation } from "@/hooks/useKeyboardNavigation";
 import * as keyboardShortcuts from "@/utils/keyboardShortcuts";
+import { trackListeners } from "@/test/listenerTracker";
 
 function baseCallbacks() {
   return {
@@ -102,5 +103,79 @@ describe("useKeyboardNavigation -- cross-platform modifier for Go to Frame etc."
 
     dispatchKeydown("o", { ctrlKey: true, metaKey: true });
     expect(onOpenFile).not.toHaveBeenCalled();
+  });
+});
+
+// #560: the single window keydown listener that feeds globalShortcutHandler.
+describe("useKeyboardNavigation -- window keydown listener lifecycle", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([false, true])(
+    "one listener; a key reaches its callback exactly once (strict=%s)",
+    (strict) => {
+      const t = trackListeners();
+      const cb = baseCallbacks();
+      renderHook(
+        () =>
+          useKeyboardNavigation({
+            currentIndex: 3,
+            totalFrames: 10,
+            callbacks: cb,
+          }),
+        { reactStrictMode: strict },
+      );
+      expect(t.live("window", "keydown")).toBe(1);
+      dispatchKeydown("ArrowRight");
+      dispatchKeydown("Home");
+      expect(cb.onNextFrame).toHaveBeenCalledTimes(1);
+      expect(cb.onFirstFrame).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("reads the latest index and callbacks without re-subscribing", () => {
+    const t = trackListeners();
+    const a = baseCallbacks();
+    const b = baseCallbacks();
+    const { rerender } = renderHook(
+      ({ i, cb }) =>
+        useKeyboardNavigation({
+          currentIndex: i,
+          totalFrames: 10,
+          callbacks: cb,
+        }),
+      { initialProps: { i: 3, cb: a } },
+    );
+    const added = t.added("window", "keydown");
+    rerender({ i: 9, cb: b });
+    dispatchKeydown("ArrowRight");
+    dispatchKeydown("ArrowLeft");
+    expect(a.onNextFrame).not.toHaveBeenCalled();
+    expect(a.onPreviousFrame).not.toHaveBeenCalled();
+    expect(b.onNextFrame).not.toHaveBeenCalled(); // already at the last frame
+    expect(b.onPreviousFrame).toHaveBeenCalledTimes(1);
+    expect(t.added("window", "keydown")).toBe(added);
+  });
+
+  it("removes the listener and its shortcuts on unmount", () => {
+    const t = trackListeners();
+    const cb = baseCallbacks();
+    const { unmount } = renderHook(() =>
+      useKeyboardNavigation({
+        currentIndex: 3,
+        totalFrames: 10,
+        callbacks: cb,
+      }),
+    );
+    unmount();
+    t.expectAllRemoved("window", ["keydown"]);
+    dispatchKeydown("ArrowRight");
+    expect(cb.onNextFrame).not.toHaveBeenCalled();
+    expect(
+      keyboardShortcuts.globalShortcutHandler
+        .getAllShortcuts()
+        .filter((s) => s.description === "Next frame"),
+    ).toEqual([]);
   });
 });

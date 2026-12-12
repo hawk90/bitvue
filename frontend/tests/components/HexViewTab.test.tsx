@@ -11,6 +11,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@/test/test-utils";
 import { HexViewTab } from "../HexViewTab";
 import { muteBridgeUnavailableLogs } from "@/test/muteBridgeUnavailable";
+import { trackListeners } from "@/test/listenerTracker";
 
 const { getHexRange, getContextMenuItems } = vi.hoisted(() => ({
   getHexRange: vi.fn(),
@@ -671,5 +672,56 @@ describe("HexViewTab", () => {
       await new Promise((r) => setTimeout(r, 0));
       expect(screen.queryByText("stale failure")).not.toBeInTheDocument();
     });
+  });
+});
+
+// #560: the global mouseup listener that commits a drag-select.
+describe("HexViewTab window mouseup listener", () => {
+  beforeEach(() => {
+    getHexRange.mockImplementation(
+      (_stream: string, offset: number, len: number) =>
+        Promise.resolve({ offset, len, bytes: generateMockBytes(offset, len) }),
+    );
+  });
+
+  it.each([false, true])(
+    "one listener while mounted, removed with the same function on unmount (strict=%s)",
+    async (strict) => {
+      const t = trackListeners();
+      try {
+        const { container, unmount } = render(
+          <HexViewTab frameIndex={0} frames={mockFrames} />,
+          { reactStrictMode: strict },
+        );
+        expect(t.live("window", "mouseup")).toBe(1);
+        const bytes = await waitFor(() => {
+          const els = container.querySelectorAll(".hex-byte:not(.hex-padding)");
+          expect(els.length).toBeGreaterThan(3);
+          return els;
+        });
+        fireEvent.mouseDown(bytes[0]);
+        fireEvent.mouseEnter(bytes[1]);
+        unmount();
+        t.expectAllRemoved("window", ["mouseup"]);
+        // A drag still in progress at unmount must not commit afterwards.
+        expect(() => fireEvent.mouseUp(window)).not.toThrow();
+      } finally {
+        t.restore();
+      }
+    },
+  );
+
+  it("a stray window mouseup with no drag in progress selects nothing", async () => {
+    const { container } = render(
+      <HexViewTab frameIndex={0} frames={mockFrames} />,
+    );
+    await waitFor(() =>
+      expect(
+        container.querySelectorAll(".hex-byte:not(.hex-padding)").length,
+      ).toBeGreaterThan(0),
+    );
+    fireEvent.mouseUp(window);
+    expect(screen.queryByText("Value:")).not.toBeInTheDocument();
+    expect(screen.queryByText("Range:")).not.toBeInTheDocument();
   });
 });

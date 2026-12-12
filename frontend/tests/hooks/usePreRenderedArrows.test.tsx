@@ -9,6 +9,7 @@
  */
 
 import { describe, it, expect, vi } from "vitest";
+import { trackListeners } from "@/test/listenerTracker";
 import { act, render } from "@testing-library/react";
 import { useRef } from "react";
 import {
@@ -366,5 +367,84 @@ describe("offsetWithin (#702)", () => {
     // circle -> track padding edge (5) + track border (2) + track offset (46) from origin's
     // padding edge.
     expect(offsetWithin(circle, origin)).toEqual({ left: 53, top: 26 });
+  });
+});
+
+// #560: the window resize listener that re-reads the container's scrollWidth.
+describe("usePreRenderedArrows window resize listener", () => {
+  const withRefs: FrameInfoBase[] = [
+    { frame_index: 0, frame_type: "I", size: 100 },
+    { frame_index: 1, frame_type: "P", size: 100, ref_frames: [0] },
+  ];
+  const noRefs: FrameInfoBase[] = [
+    { frame_index: 0, frame_type: "I", size: 100 },
+  ];
+  const setScrollWidth = (el: Element, w: number) =>
+    Object.defineProperty(el, "scrollWidth", { value: w, configurable: true });
+  const resize = () =>
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+
+  async function mount(frames: FrameInfoBase[], strict: boolean) {
+    let latest: ReturnType<typeof usePreRenderedArrows> | null = null;
+    const r = render(
+      <TestHarness frames={frames} onResult={(x) => (latest = x)} />,
+      { reactStrictMode: strict },
+    );
+    stubFrameRects(r.container);
+    setScrollWidth(r.container.firstElementChild!, 300);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150);
+    });
+    return { ...r, get: () => latest! };
+  }
+
+  it.each([false, true])(
+    "one listener; resize re-reads scrollWidth when there are arrows (strict=%s)",
+    async (strict) => {
+      vi.useFakeTimers();
+      const t = trackListeners();
+      try {
+        const { container, get } = await mount(withRefs, strict);
+        expect(t.live("window", "resize")).toBe(1);
+        expect(get().allArrowData.length).toBe(1);
+        expect(get().svgWidth).toBe(300);
+        setScrollWidth(container.firstElementChild!, 777);
+        resize();
+        expect(get().svgWidth).toBe(777);
+      } finally {
+        t.restore();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("resize leaves svgWidth alone when there are no arrows", async () => {
+    vi.useFakeTimers();
+    try {
+      const { container, get } = await mount(noRefs, false);
+      expect(get().allArrowData.length).toBe(0);
+      const before = get().svgWidth;
+      setScrollWidth(container.firstElementChild!, 999);
+      resize();
+      expect(get().svgWidth).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("removes the same listener on unmount", async () => {
+    vi.useFakeTimers();
+    const t = trackListeners();
+    try {
+      const { unmount } = await mount(withRefs, false);
+      unmount();
+      t.expectAllRemoved("window", ["resize"]);
+      expect(() => resize()).not.toThrow();
+    } finally {
+      t.restore();
+      vi.useRealTimers();
+    }
   });
 });

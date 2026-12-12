@@ -5,6 +5,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { act, renderAct, screen, fireEvent } from "@/test/test-utils";
 import { FrameSizesLegend } from "@/components/FrameSizesLegend";
+import { trackListeners } from "@/test/listenerTracker";
 
 type SizeMetrics = {
   showBitrateBar: boolean;
@@ -425,6 +426,83 @@ describe("FrameSizesLegend", () => {
       ).toBe("8px");
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+// #560: the document mousemove/mouseup listeners that exist only while dragging.
+describe("FrameSizesLegend drag listeners", () => {
+  const move = (x: number, y: number) =>
+    act(() => {
+      document.dispatchEvent(
+        new MouseEvent("mousemove", { clientX: x, clientY: y }),
+      );
+    });
+  const up = () =>
+    act(() => {
+      document.dispatchEvent(new MouseEvent("mouseup"));
+    });
+
+  it.each([false, true])(
+    "subscribes on drag start, follows the pointer, unsubscribes on mouseup (strict=%s)",
+    async (strict) => {
+      const t = trackListeners();
+      try {
+        const { container } = await renderAct(
+          <FrameSizesLegend
+            sizeMetrics={mockSizeMetrics}
+            onToggleMetric={vi.fn()}
+          />,
+          { reactStrictMode: strict },
+        );
+        const legend = container.querySelector(
+          ".frame-sizes-legend",
+        ) as HTMLElement;
+        const x0 = parseFloat(legend.style.left);
+        const y0 = parseFloat(legend.style.top);
+        expect(t.added("document", "mousemove")).toBe(0);
+        // mousedown outside the handle does not start a drag
+        fireEvent.mouseDown(container.querySelector(".legend-content")!);
+        expect(t.added("document", "mousemove")).toBe(0);
+        fireEvent.mouseDown(container.querySelector(".legend-drag-handle")!, {
+          clientX: x0 + 10,
+          clientY: y0 + 10,
+        });
+        expect(t.live("document", "mousemove")).toBe(1);
+        expect(t.live("document", "mouseup")).toBe(1);
+        expect(legend.style.cursor).toBe("grabbing");
+        move(110, 120);
+        expect(parseFloat(legend.style.left)).toBe(100);
+        expect(parseFloat(legend.style.top)).toBe(110);
+        up();
+        expect(legend.style.cursor).toBe("default");
+        t.expectAllRemoved("document", ["mousemove", "mouseup"]);
+        move(300, 300);
+        expect(parseFloat(legend.style.left)).toBe(100);
+      } finally {
+        t.restore();
+      }
+    },
+  );
+
+  it("removes both listeners when unmounted mid-drag", async () => {
+    const t = trackListeners();
+    try {
+      const { container, unmount } = await renderAct(
+        <FrameSizesLegend
+          sizeMetrics={mockSizeMetrics}
+          onToggleMetric={vi.fn()}
+        />,
+      );
+      fireEvent.mouseDown(container.querySelector(".legend-drag-handle")!, {
+        clientX: 10,
+        clientY: 10,
+      });
+      unmount();
+      t.expectAllRemoved("document", ["mousemove", "mouseup"]);
+      expect(() => move(50, 50)).not.toThrow();
+    } finally {
+      t.restore();
     }
   });
 });

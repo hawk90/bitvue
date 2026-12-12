@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { act } from "@testing-library/react";
 import { render, screen, fireEvent } from "@/test/test-utils";
+import { trackListeners } from "@/test/listenerTracker";
 import {
   DockableLayout,
   PANEL_SIZES,
@@ -633,5 +634,61 @@ describe("DockableLayout panel size units", () => {
     for (const v of sizes) expect(v).toMatch(/^\d+(\.\d+)?(%|px)$/);
     expect(sizes).toContain("20%"); // PANEL_MIN_SIZES.BOTTOM_PANEL, the #617 floor
     expect(sizes).toContain("50%"); // a bottom-row panel's own defaultSize
+  });
+});
+
+// #560: the document click-outside listener of the inspectors dropdown.
+describe("DockableLayout dropdown click-outside listener", () => {
+  const leftPanels = [
+    { id: "panel1", title: "Panel 1", component: MockPanel1, icon: "icon-1" },
+    { id: "panel2", title: "Panel 2", component: MockPanel2, icon: "icon-2" },
+  ];
+  const pinnedLeftPanel = {
+    id: "stream",
+    title: "Stream",
+    component: MockPanel3,
+    icon: "symbol-tree",
+  };
+  const ui = (
+    <DockableLayout
+      pinnedLeftPanel={pinnedLeftPanel}
+      leftPanels={leftPanels}
+      mainView={MockMainView}
+    />
+  );
+  const toggle = () =>
+    fireEvent.mouseDown(screen.getByRole("button", { name: /inspectors/i }));
+
+  it.each([false, true])(
+    "subscribes only while open; inside click keeps it, outside click closes (strict=%s)",
+    (strict) => {
+      const t = trackListeners();
+      try {
+        render(ui, { reactStrictMode: strict });
+        expect(t.added("document", "click")).toBe(0);
+        toggle();
+        expect(t.live("document", "click")).toBe(1);
+        fireEvent.click(screen.getByRole("button", { name: /inspectors/i }));
+        expect(screen.queryAllByRole("option").length).toBe(2);
+        fireEvent.click(document.body);
+        expect(screen.queryAllByRole("option").length).toBe(0);
+        t.expectAllRemoved("document", ["click"]);
+      } finally {
+        t.restore();
+      }
+    },
+  );
+
+  it("removes the listener when unmounted while open", () => {
+    const t = trackListeners();
+    try {
+      const { unmount } = render(ui);
+      toggle();
+      unmount();
+      t.expectAllRemoved("document", ["click"]);
+      expect(() => fireEvent.click(document.body)).not.toThrow();
+    } finally {
+      t.restore();
+    }
   });
 });
