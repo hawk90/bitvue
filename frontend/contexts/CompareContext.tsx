@@ -59,9 +59,9 @@ interface CompareContextType {
   // Compare workspace state
   workspace: CompareWorkspaceSummary | null;
   isLoading: boolean;
-  /** Last failed workspace call (create, sync mode, offset, aligned-frame lookup), shown by
-   *  CompareWorkspace (#899). Create/sync/offset clear it when they start; findFirstDiffFrame
-   *  returns its failure instead of setting this. */
+  /** Last failed call on an open workspace (sync mode, offset, aligned-frame lookup), shown by
+   *  CompareWorkspace (#899). Create/sync/offset clear it when they start; createWorkspace and
+   *  findFirstDiffFrame return their failure instead of setting this. */
   error: string | null;
 
   // CMP-04: true while findFirstDiffFrame's frame-by-frame scan is in flight (can take real
@@ -76,7 +76,10 @@ interface CompareContextType {
   currentFrameB: number;
 
   // Actions
-  createWorkspace: () => Promise<void>;
+  /** Resolves `null` once the workspace exists, or the failure message -- never rejects. The
+   *  failure is not put in `error` (no workspace is on screen to show it): the caller reports it
+   *  (useAppFileOperations shows it above the main view, #899). */
+  createWorkspace: () => Promise<string | null>;
   closeWorkspace: () => void;
   setFrameA: (index: number) => void;
   setFrameB: (index: number) => void;
@@ -121,9 +124,10 @@ export function CompareProvider({ children }: { children: ReactNode }) {
       setFramesB(loadedFramesB);
       setCurrentFrameA(0);
       setCurrentFrameB(0);
+      return null;
     } catch (err) {
-      setError(toMessage(err));
       console.error("Failed to create compare workspace:", err);
+      return toMessage(err);
     } finally {
       setIsLoading(false);
     }

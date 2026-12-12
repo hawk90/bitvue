@@ -4,7 +4,8 @@
  * Tests main App component with file operations, keyboard shortcuts, and layout
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { useState } from "react";
 import { act, render, screen, fireEvent, waitFor } from "@/test/test-utils";
 import App from "@/App";
 import { useTheme } from "@/contexts/ThemeContext";
@@ -81,7 +82,7 @@ vi.mock("@/contexts/CompareContext", () => ({
     pathB: null,
     currentFrameA: 0,
     currentFrameB: 0,
-    createWorkspace: vi.fn().mockResolvedValue(undefined),
+    createWorkspace: vi.fn().mockResolvedValue(null),
     closeWorkspace: vi.fn(),
     setFrameA: vi.fn(),
     setFrameB: vi.fn(),
@@ -101,6 +102,40 @@ vi.mock("@/services/electronBridgeService", () => ({
   setHasOpenFile,
   onSidecarRestarted: vi.fn(() => () => {}),
 }));
+
+// The real hook by default; a test can swap in fixed file state (an open stream A plus an
+// openError) to reach the main view without driving a whole open through the bridge (#899).
+const fileOps = vi.hoisted(() => ({
+  override: null as null | ((cb: unknown) => unknown),
+}));
+vi.mock("@/hooks/useAppFileOperations", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/hooks/useAppFileOperations")>();
+  return {
+    ...actual,
+    useAppFileOperations: (
+      cb: Parameters<typeof actual.useAppFileOperations>[0],
+    ) =>
+      fileOps.override ? fileOps.override(cb) : actual.useAppFileOperations(cb),
+  };
+});
+
+/** File state with stream A open and `initialError` as openError; setOpenError is real state. */
+function fakeFileOps(initialError: string | null) {
+  return function useFakeFileOps() {
+    const [openError, setOpenError] = useState(initialError);
+    return {
+      fileInfo: { success: true, path: "/c/a.ivf" },
+      setFileInfo: vi.fn(),
+      openError,
+      setOpenError,
+      handleOpenFile: vi.fn(),
+      openFileAtPath: vi.fn(),
+      handleCloseFile: vi.fn(),
+      handleOpenDependentFile: vi.fn(),
+    };
+  };
+}
 
 // Mock components
 vi.mock("@/components/ErrorBoundary", () => ({
@@ -182,37 +217,20 @@ vi.mock("@/components/StatusBar", () => ({
 }));
 
 vi.mock("@/components/panels", () => ({
+  // Lists the panel ids only: the panels' real components need contexts this file does not
+  // provide, and no test here looks inside them.
   DockableLayout: ({
     pinnedLeftPanel,
     leftPanels,
-    mainView,
     topPanels,
     bottomRowPanels,
   }: any) => (
     <div className="dockable-layout" data-testid="dockable-layout">
-      {pinnedLeftPanel && (
-        <div className={`panel-${pinnedLeftPanel.id}`}>
-          {pinnedLeftPanel.component()}
-        </div>
-      )}
-      {leftPanels?.map((panel: any) => (
-        <div key={panel.id} className={`panel-${panel.id}`}>
-          {panel.component()}
-        </div>
-      ))}
-      <div className="main-view" data-testid="main-view">
-        {mainView()}
-      </div>
-      {topPanels?.map((panel: any) => (
-        <div key={panel.id} className={`panel-${panel.id}`}>
-          {panel.component()}
-        </div>
-      ))}
-      {bottomRowPanels?.map((panel: any) => (
-        <div key={panel.id} className={`panel-${panel.id}`}>
-          {panel.component()}
-        </div>
-      ))}
+      {[pinnedLeftPanel, ...leftPanels, ...topPanels, ...bottomRowPanels]
+        .filter(Boolean)
+        .map((panel: any) => (
+          <div key={panel.id} className={`panel-${panel.id}`} />
+        ))}
     </div>
   ),
   YuvViewerPanel: ({ currentFrameIndex, totalFrames }: any) => (
@@ -616,6 +634,52 @@ describe("AppContent - main content state", () => {
     expect(props).toHaveAttribute("data-codec", "AV1");
     expect(props).toHaveAttribute("data-width", "1280");
     expect(props).toHaveAttribute("data-height", "720");
+  });
+
+  describe("open errors with a stream already open (#899)", () => {
+    afterEach(() => {
+      fileOps.override = null;
+    });
+
+    it("shows the error above the main view, which stays", () => {
+      fileOps.override = fakeFileOps(
+        "Could not compare with /c/b.ivf: stream B is not open",
+      );
+      render(<App />);
+      expect(screen.getByTestId("dockable-layout")).toBeInTheDocument();
+      expect(screen.queryByTestId("welcome-screen")).toBeNull();
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(
+        "Could not compare with /c/b.ivf: stream B is not open",
+      );
+      expect(alert).toHaveClass("compare-warning");
+      // outside .app-container, whose direct div children are stretched to full height
+      expect(alert.closest(".app-container")).toBeNull();
+    });
+
+    it("the close button removes it", () => {
+      fileOps.override = fakeFileOps("Failed to open dependent bitstream");
+      render(<App />);
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getByTestId("dockable-layout")).toBeInTheDocument();
+    });
+
+    it("no error, no banner", () => {
+      fileOps.override = fakeFileOps(null);
+      render(<App />);
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("the welcome screen keeps showing the error itself: no second banner", () => {
+      fileOps.override = () => ({
+        ...(fakeFileOps("bad file") as () => object)(),
+        fileInfo: null,
+      });
+      render(<App />);
+      expect(screen.getByText("Error: bad file")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
   });
 
   it("should show dockable layout when frames are loaded", () => {

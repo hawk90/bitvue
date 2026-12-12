@@ -330,7 +330,11 @@ export function useAppFileOperations(
 
       // Create compare workspace -- always operates on whichever streams are open as A/B, see
       // this function's own doc.
-      await createWorkspace();
+      const createError = await createWorkspace();
+      if (createError !== null) {
+        setOpenError(`Could not compare with ${pathB}: ${createError}`);
+        return;
+      }
 
       logger.info(
         `Compare workspace created successfully: ${fileInfo.path} vs ${pathB}`,

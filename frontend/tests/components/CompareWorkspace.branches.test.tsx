@@ -144,7 +144,10 @@ function Harness({
     />
   );
 }
-const harness: { create?: () => Promise<void>; error?: string | null } = {};
+const harness: {
+  create?: () => Promise<string | null>;
+  error?: string | null;
+} = {};
 
 async function mount(
   ws: CompareWorkspaceSummary | Error,
@@ -164,10 +167,11 @@ async function mount(
       <Harness framesA={framesA} onFrameChangeA={onFrameChangeA} />
     </CompareProvider>,
   );
+  let created: string | null = null;
   await act(async () => {
-    await harness.create!();
+    created = await harness.create!();
   });
-  return { ...utils, onFrameChangeA };
+  return { ...utils, onFrameChangeA, created };
 }
 
 beforeEach(() => {
@@ -192,27 +196,24 @@ describe("CompareWorkspace — loading", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("creating the workspace fails: says so instead of an empty view (#899)", async () => {
+  it("creating the workspace fails: returns the message for the caller, renders nothing (#899)", async () => {
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    const { container } = await mount(
+    const { container, created } = await mount(
       new Error(
         "bitvue-sidecar request failed [NO_STREAM]: stream B is not open",
       ),
     );
-    expect(harness.error).toBe(
+    expect(created).toBe(
       "bitvue-sidecar request failed [NO_STREAM]: stream B is not open",
     );
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Compare workspace could not be created: bitvue-sidecar request failed [NO_STREAM]: stream B is not open",
-    );
-    // only the banner: no players or toolbar for a workspace that does not exist
-    expect(container.querySelector(".compare-workspace")).not.toBeNull();
-    expect(screen.queryByTestId("player-A")).toBeNull();
-    expect(screen.queryByText("Find First Diff")).toBeNull();
+    // not put in `error` too: useAppFileOperations shows it once, above the main view
+    expect(harness.error).toBeNull();
+    expect(container.querySelector(".compare-workspace")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
     errSpy.mockRestore();
   });
 
-  it("loading stream B's frames fails: says so too (#899)", async () => {
+  it("loading stream B's frames fails: returned the same way (#899)", async () => {
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     bridge.createCompareWorkspace.mockResolvedValue(summary());
     bridge.getFramesChunk.mockRejectedValue(new Error("index not ready"));
@@ -221,15 +222,19 @@ describe("CompareWorkspace — loading", () => {
         <Harness framesA={FRAMES_A} onFrameChangeA={vi.fn()} />
       </CompareProvider>,
     );
+    let created: string | null = null;
     await act(async () => {
-      await harness.create!();
+      created = await harness.create!();
     });
-    expect(container.querySelector(".compare-workspace")).not.toBeNull();
-    expect(harness.error).toBe("index not ready");
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Compare workspace could not be created: index not ready",
-    );
+    expect(created).toBe("index not ready");
+    expect(harness.error).toBeNull();
+    expect(container.querySelector(".compare-workspace")).toBeNull();
     errSpy.mockRestore();
+  });
+
+  it("a workspace that is created resolves null", async () => {
+    const { created } = await mount(summary());
+    expect(created).toBeNull();
   });
 });
 

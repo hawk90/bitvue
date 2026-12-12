@@ -155,16 +155,10 @@ function CompareWorkspace({
     });
   }, [findFirstDiffFrame, handleFrameChangeA]);
 
+  // App.tsx mounts this only while a workspace exists; a failed create is reported by
+  // useAppFileOperations above the main view (#899).
   if (!workspace) {
-    // A failed create leaves no workspace: say why rather than render nothing (#899).
-    return error ? (
-      <div className="compare-workspace">
-        <div className="compare-warning" role="alert">
-          <span className="warning-icon">⚠</span>
-          Compare workspace could not be created: {error}
-        </div>
-      </div>
-    ) : null;
+    return null;
   }
 
   const currentFrameAData = framesA[currentFrameA] || null;
