@@ -49,8 +49,8 @@ fn read_intra_size(
     input: &SizeAndRefsInput,
 ) -> Result<SizeAndRefs> {
     let mut allow_intrabc = false;
-    let size = read_frame_size(reader, seq, input.frame_size_override_flag)?;
-    read_render_size(reader)?;
+    let mut size = read_frame_size(reader, seq, input.frame_size_override_flag)?;
+    read_render_size(reader, &mut size)?;
     if input.allow_screen_content_tools && size.upscaled_width == size.width {
         allow_intrabc = reader.read_bit()?;
     }
@@ -94,8 +94,8 @@ fn read_inter_size_and_refs(
             }
         }
     }
-    let size = read_frame_size(reader, seq, frame_size_override_flag)?;
-    read_render_size(reader)?;
+    let mut size = read_frame_size(reader, seq, frame_size_override_flag)?;
+    read_render_size(reader, &mut size)?;
 
     let allow_high_precision_mv = if force_integer_mv {
         false

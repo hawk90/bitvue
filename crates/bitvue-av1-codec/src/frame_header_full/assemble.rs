@@ -81,6 +81,8 @@ pub(super) fn assemble_frame_header(sections: HeaderSections) -> FrameHeader {
         upscaled_height,
         use_superres,
         superres_denom,
+        render_width,
+        render_height,
     } = refs.size;
     FrameHeader {
         frame_type: prelude.frame_type,
@@ -112,6 +114,8 @@ pub(super) fn assemble_frame_header(sections: HeaderSections) -> FrameHeader {
         height,
         upscaled_width,
         upscaled_height,
+        render_width,
+        render_height,
         reference_select: tools.reference_select,
         allow_intrabc: refs.allow_intrabc,
         allow_screen_content_tools: prelude.allow_screen_content_tools,

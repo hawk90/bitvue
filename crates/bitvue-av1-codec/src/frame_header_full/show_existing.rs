@@ -50,6 +50,8 @@ pub(super) fn parse_show_existing_frame(
         height: 0,
         upscaled_width: 0,
         upscaled_height: 0,
+        render_width: 0,
+        render_height: 0,
         reference_select: false,
         allow_intrabc: false,
         allow_screen_content_tools: false,

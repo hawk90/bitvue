@@ -229,7 +229,7 @@ fn every_chroma_layout_writes_its_y4m_tag() {
         let header = std::str::from_utf8(&bytes[..header_end]).unwrap();
         assert_eq!(
             header,
-            format!("YUV4MPEG2 W33 H17 F30:1 Ip A0:0 C{tag}"),
+            format!("YUV4MPEG2 W33 H17 F30:1 Ip A1:1 C{tag}"),
             "{clip}"
         );
         let frame = len / 3;
@@ -243,6 +243,31 @@ fn every_chroma_layout_writes_its_y4m_tag() {
         assert!(rest.is_empty(), "{clip}: {} trailing bytes", rest.len());
         assert_eq!(fnv1a(&body, 0xcbf2_9ce4_8422_2325), hash, "{clip}");
     }
+}
+
+/// The whole `--y4m` file, header included, is the bytes of `dav1d -i <clip> -o out.y4m`
+/// (dav1d 1.5.5; FNV-1a in test_data/README.md): `F` from the IVF header and `A` from the render
+/// size, which used to be fixed at `F30:1 A0:0` (#857). `av1_aomenc_33x17_render.ivf` codes a
+/// 66x17 render size on its 33x17 key frame, so its pixels are 2:1.
+#[test]
+fn a_y4m_dump_is_dav1d_s_y4m() {
+    for (clip, hash) in [
+        ("420", 0xa2f5_298a_701e_2da3u64),
+        ("422", 0x7462_6634_b369_36cb),
+        ("444", 0x6966_46f3_93f9_c0e9),
+        ("420_10bit", 0x5ccd_c099_aeda_4e91),
+        ("mono", 0x3e81_7be6_7b61_c21e),
+        ("render", 0x0169_e464_6e3e_c268),
+    ] {
+        let bytes = dump(
+            &format!("test_data/av1_aomenc_33x17_{clip}.ivf"),
+            &["--y4m"],
+            "y4m",
+        );
+        assert_eq!(fnv1a(&bytes, 0xcbf2_9ce4_8422_2325), hash, "{clip}");
+    }
+    let render = dump("test_data/av1_aomenc_33x17_render.ivf", &["--y4m"], "y4m");
+    assert!(render.starts_with(b"YUV4MPEG2 W33 H17 F30:1 Ip A2:1 C420jpeg\n"));
 }
 
 /// `--dump-bitdepth 8` on the 10-bit clip is the bytes of `aomdec --rawvideo --output-bit-depth=8`
@@ -261,7 +286,7 @@ fn a_10_bit_dump_at_8_bits_is_aomdec_s_output() {
         &["--dump-bitdepth", "8", "--y4m"],
         "y4m",
     );
-    assert!(header.starts_with(b"YUV4MPEG2 W33 H17 F30:1 Ip A0:0 C420jpeg\n"));
+    assert!(header.starts_with(b"YUV4MPEG2 W33 H17 F30:1 Ip A1:1 C420jpeg\n"));
 }
 
 /// `--film-grain` writes its pre- and post-grain dumps through the same layout-aware writer:

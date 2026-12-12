@@ -234,6 +234,11 @@ pub struct FrameHeader {
     pub upscaled_width: u32,
     /// Upscaled height (super-resolution)
     pub upscaled_height: u32,
+    /// `RenderWidth` (spec 7.21; 0 if not parsed): `render_size()`'s width, else the upscaled
+    /// width. Only `parse_frame_header_full` reads it.
+    pub render_width: u32,
+    /// `RenderHeight` (0 if not parsed), as `render_width`.
+    pub render_height: u32,
     /// `reference_select` (spec 5.9.23 `frame_reference_mode()`) -- whether compound (2-reference)
     /// prediction is enabled for this frame. Always `false` from `parse_frame_header_basic` (it
     /// doesn't reach this field's bit position -- see that function's doc); real value only from

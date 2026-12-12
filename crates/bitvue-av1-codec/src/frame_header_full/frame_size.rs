@@ -12,6 +12,10 @@ pub(super) struct FrameSize {
     pub(super) upscaled_height: u32,
     pub(super) use_superres: bool,
     pub(super) superres_denom: u32,
+    /// `RenderWidth`/`RenderHeight` (spec 7.21): the upscaled frame size unless `render_size()`
+    /// codes its own.
+    pub(super) render_width: u32,
+    pub(super) render_height: u32,
 }
 
 /// `frame_size()` + `superres_params()` (AV1 spec 5.9.5/5.9.9) combined -- superres only ever
@@ -47,14 +51,17 @@ pub(super) fn read_frame_size(
         upscaled_height: height,
         use_superres,
         superres_denom: denom,
+        render_width: upscaled_width,
+        render_height: height,
     })
 }
 
-pub(super) fn read_render_size(reader: &mut BitReader) -> Result<()> {
+/// `render_size()` (spec 5.9.6): overrides `size`'s render size when it codes one.
+pub(super) fn read_render_size(reader: &mut BitReader, size: &mut FrameSize) -> Result<()> {
     let render_and_frame_size_different = reader.read_bit()?;
     if render_and_frame_size_different {
-        reader.read_bits(16)?; // render_width_minus_1
-        reader.read_bits(16)?; // render_height_minus_1
+        size.render_width = reader.read_bits(16)? + 1;
+        size.render_height = reader.read_bits(16)? + 1;
     }
     Ok(())
 }

@@ -4,7 +4,9 @@ use super::extract::FrameRecord;
 use super::{codec_name, Codec, DecodeConfig};
 use anyhow::{Context, Result};
 use bitvue_av1_codec::sequence::ChromaSamplePosition;
-use bitvue_av1_codec::{parse_all_obus, parse_ivf_frames, parse_sequence_header, ObuType};
+use bitvue_av1_codec::{
+    parse_all_obus, parse_ivf_frames, parse_sequence_header, FrameHeader, ObuType, PacketHeaders,
+};
 use bitvue_decode::decoder::ChromaFormat;
 use std::fs::File;
 use std::io::Write as IoWrite;
@@ -202,7 +204,7 @@ fn write_yuv_frames(
         writeln!(
             out,
             "{}",
-            y4m_header(first, target_bd, chroma_sample_position(file_data))
+            y4m_header(first, target_bd, &y4m_stream(file_data))
         )?;
     }
 
@@ -308,18 +310,131 @@ fn y4m_colorspace(chroma: ChromaFormat, bit_depth: u8, csp: ChromaSamplePosition
     }
 }
 
-/// The stream header line, from the first frame's size, layout and written bit depth.
-fn y4m_header(first: &YuvFrame, target_bd: Option<u8>, csp: ChromaSamplePosition) -> String {
+/// What the Y4M stream header takes from the stream rather than the picture.
+struct Y4mStream {
+    /// Only the 8-bit 4:2:0 `C` tag depends on it.
+    csp: ChromaSamplePosition,
+    /// `F`: [`ivf_frame_rate`].
+    fps: (u32, u32),
+    /// `RenderWidth`/`RenderHeight` of the first picture shown, for `A`; `None` when its header
+    /// does not parse.
+    render: Option<(u32, u32)>,
+}
+
+fn y4m_stream(data: &[u8]) -> Y4mStream {
+    Y4mStream {
+        csp: chroma_sample_position(data),
+        fps: ivf_frame_rate(data),
+        render: first_render_size(data),
+    }
+}
+
+/// The stream header line, written as dav1d's Y4M writer does (`tools/output/y4m2.c`): size and
+/// layout of the first picture at the written bit depth, `F` from the IVF header and `A` from the
+/// picture's render size (#857: both used to be fixed at `F30:1 A0:0`).
+fn y4m_header(first: &YuvFrame, target_bd: Option<u8>, stream: &Y4mStream) -> String {
+    let (aw, ah) = stream.render.map_or((0, 0), |render| {
+        y4m_aspect(first.width as u64, first.height as u64, render)
+    });
     format!(
-        "YUV4MPEG2 W{} H{} F30:1 Ip A0:0 C{}",
+        "YUV4MPEG2 W{} H{} F{}:{} Ip A{aw}:{ah} C{}",
         first.width,
         first.height,
+        stream.fps.0,
+        stream.fps.1,
         y4m_colorspace(
             first.chroma,
             output_bit_depth(first.bit_depth, target_bd),
-            csp
+            stream.csp
         )
     )
+}
+
+fn gcd(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+/// Pixel aspect ratio of a `width` x `height` picture shown at its render size: `height *
+/// RenderWidth : width * RenderHeight`, reduced (1:1 when they are the same size).
+fn y4m_aspect(width: u64, height: u64, (rw, rh): (u32, u32)) -> (u64, u64) {
+    let (aw, ah) = (height * u64::from(rw), width * u64::from(rh));
+    match gcd(aw, ah) {
+        0 => (0, 0),
+        g => (aw / g, ah / g),
+    }
+}
+
+/// The frame rate dav1d's IVF reader gives its output (`tools/input/ivf.c`): header rate
+/// (bytes 16..20) times the packets in the file, over header scale (20..24) times the header's
+/// frame count (24..28), reduced and then halved together until both fit in 32 bits; `0:0` when
+/// either side is 0. Packets are counted as dav1d does: every 12-byte packet header present,
+/// whether or not its payload is complete.
+fn ivf_frame_rate(data: &[u8]) -> (u32, u32) {
+    let u32_at = |at: usize| {
+        data.get(at..at + 4)
+            .map_or(0, |b| u64::from(u32::from_le_bytes(b.try_into().unwrap())))
+    };
+    let (rate, scale, length) = (u32_at(16), u32_at(20), u32_at(24));
+    let mut packets = 0u64;
+    let mut pos = 32usize;
+    while pos.saturating_add(12) <= data.len() {
+        packets += 1;
+        pos = pos.saturating_add(12).saturating_add(u32_at(pos) as usize);
+    }
+    let (mut num, mut den) = (rate * packets, scale * length);
+    if num == 0 || den == 0 {
+        return (0, 0);
+    }
+    let g = gcd(num, den);
+    (num, den) = (num / g, den / g);
+    while (num | den) > u64::from(u32::MAX) {
+        num >>= 1;
+        den >>= 1;
+    }
+    if num == 0 || den == 0 {
+        return (0, 0);
+    }
+    (num as u32, den as u32)
+}
+
+/// Render size of the first picture shown, from the stream's frame headers in order (reading
+/// stops at the first packet that does not parse).
+fn first_render_size(data: &[u8]) -> Option<(u32, u32)> {
+    let (_, packets) = parse_ivf_frames(data).ok()?;
+    let mut reader = PacketHeaders::new();
+    first_shown_render(
+        packets
+            .iter()
+            .map_while(|packet| reader.read(&packet.data))
+            .flatten(),
+    )
+}
+
+/// The first shown frame's render size, or for a `show_existing_frame` the render size of the
+/// frame last stored in that slot (dav1d's picture carries the shown frame's header). A hidden
+/// frame before it only fills the slots its `refresh_frame_flags` name.
+fn first_shown_render(headers: impl IntoIterator<Item = FrameHeader>) -> Option<(u32, u32)> {
+    let mut slots = [None; 8];
+    for header in headers {
+        if header.show_existing_frame {
+            return slots[usize::from(header.frame_to_show_map_idx?) % 8];
+        }
+        let render =
+            Some((header.render_width, header.render_height)).filter(|&(w, h)| w > 0 && h > 0);
+        if header.show_frame {
+            return render;
+        }
+        let refresh = header.refresh_frame_flags.unwrap_or(0);
+        for (i, slot) in slots.iter_mut().enumerate() {
+            if refresh >> i & 1 == 1 {
+                *slot = render;
+            }
+        }
+    }
+    None
 }
 
 /// `chroma_sample_position` of the first sequence header in the IVF stream; `Unknown` when
@@ -543,18 +658,181 @@ mod tests {
         }
     }
 
+    fn stream(fps: (u32, u32), render: Option<(u32, u32)>) -> Y4mStream {
+        Y4mStream {
+            csp: ChromaSamplePosition::Unknown,
+            fps,
+            render,
+        }
+    }
+
     /// The header names the written bit depth: a 10-bit source dumped at 8 bits is `420jpeg`.
     #[test]
     fn y4m_header_names_the_written_bit_depth() {
         let f = frame(ChromaFormat::Yuv420, 33, 17, 10);
+        let s = stream((30, 1), Some((33, 17)));
         assert_eq!(
-            y4m_header(&f, Some(8), ChromaSamplePosition::Unknown),
-            "YUV4MPEG2 W33 H17 F30:1 Ip A0:0 C420jpeg"
+            y4m_header(&f, Some(8), &s),
+            "YUV4MPEG2 W33 H17 F30:1 Ip A1:1 C420jpeg"
         );
         assert_eq!(
-            y4m_header(&f, None, ChromaSamplePosition::Unknown),
-            "YUV4MPEG2 W33 H17 F30:1 Ip A0:0 C420p10"
+            y4m_header(&f, None, &s),
+            "YUV4MPEG2 W33 H17 F30:1 Ip A1:1 C420p10"
         );
+    }
+
+    /// `F` and `A` come from the stream; an unknown render size is `A0:0`, an unknown rate `F0:0`.
+    #[test]
+    fn y4m_header_takes_rate_and_aspect_from_the_stream() {
+        let f = frame(ChromaFormat::Yuv444, 33, 17, 8);
+        assert_eq!(
+            y4m_header(&f, None, &stream((30000, 1001), Some((66, 17)))),
+            "YUV4MPEG2 W33 H17 F30000:1001 Ip A2:1 C444"
+        );
+        assert_eq!(
+            y4m_header(&f, None, &stream((0, 0), None)),
+            "YUV4MPEG2 W33 H17 F0:0 Ip A0:0 C444"
+        );
+    }
+
+    /// `height * RenderWidth : width * RenderHeight`, reduced: equal sizes are 1:1 whatever the
+    /// shape, and a render size that stretches one axis gives that stretch.
+    #[test]
+    fn y4m_aspect_is_the_reduced_pixel_aspect() {
+        assert_eq!(y4m_aspect(33, 17, (33, 17)), (1, 1));
+        assert_eq!(y4m_aspect(33, 17, (66, 17)), (2, 1));
+        assert_eq!(y4m_aspect(33, 17, (33, 34)), (1, 2));
+        assert_eq!(y4m_aspect(720, 480, (640, 480)), (8, 9));
+        assert_eq!(y4m_aspect(1, 1, (65536, 1)), (65536, 1));
+        assert_eq!(y4m_aspect(65536, 65536, (65536, 65536)), (1, 1));
+    }
+
+    /// An IVF header with the given rate, scale and frame count, then `sizes` packets.
+    fn ivf_header(rate: u32, scale: u32, length: u32, sizes: &[u32]) -> Vec<u8> {
+        let mut v = vec![0u8; 32];
+        v[..4].copy_from_slice(b"DKIF");
+        v[6] = 32;
+        v[8..12].copy_from_slice(b"AV01");
+        v[16..20].copy_from_slice(&rate.to_le_bytes());
+        v[20..24].copy_from_slice(&scale.to_le_bytes());
+        v[24..28].copy_from_slice(&length.to_le_bytes());
+        for &size in sizes {
+            v.extend_from_slice(&size.to_le_bytes());
+            v.extend_from_slice(&[0; 8]);
+            v.extend(std::iter::repeat_n(0, size as usize));
+        }
+        v
+    }
+
+    /// dav1d's `rate * packets / (scale * length)`: the packets counted in the file, not the
+    /// header's frame count, reduced, `0:0` for a zero on either side, halved to fit 32 bits.
+    #[test]
+    fn ivf_frame_rate_follows_dav1d_s_reader() {
+        assert_eq!(ivf_frame_rate(&ivf_header(30, 1, 3, &[1, 1, 1])), (30, 1));
+        assert_eq!(ivf_frame_rate(&ivf_header(60, 2, 3, &[1, 1, 1])), (30, 1));
+        assert_eq!(
+            ivf_frame_rate(&ivf_header(30000, 1001, 2, &[5, 5])),
+            (30000, 1001)
+        );
+        // 11 packets where the header says 10: 33/1, as dav1d.
+        assert_eq!(ivf_frame_rate(&ivf_header(30, 1, 10, &[0; 11])), (33, 1));
+        // A zero frame count (rav1e), rate or scale, or no packets: unknown.
+        assert_eq!(ivf_frame_rate(&ivf_header(30, 1, 0, &[1])), (0, 0));
+        assert_eq!(ivf_frame_rate(&ivf_header(0, 1, 1, &[1])), (0, 0));
+        assert_eq!(ivf_frame_rate(&ivf_header(30, 0, 1, &[1])), (0, 0));
+        assert_eq!(ivf_frame_rate(&ivf_header(30, 1, 1, &[])), (0, 0));
+        assert_eq!(ivf_frame_rate(&[]), (0, 0));
+        // u32::MAX * 3 packets over 4 (odd over a power of two): halved twice to fit 32 bits.
+        let big = ivf_header(u32::MAX, 4, 1, &[0, 0, 0]);
+        assert_eq!(
+            ivf_frame_rate(&big),
+            (((u64::from(u32::MAX) * 3) >> 2) as u32, 1)
+        );
+        // Over 2 the denominator halves to 0 before the numerator fits: 0:0, as dav1d.
+        assert_eq!(
+            ivf_frame_rate(&ivf_header(u32::MAX, 2, 1, &[0, 0, 0])),
+            (0, 0)
+        );
+        // A denominator past 32 bits halves too, even when the numerator fits: 2 / (3 * (2^32 -
+        // 1)) halves to 0 over 3221225471, so 0:0.
+        assert_eq!(ivf_frame_rate(&ivf_header(1, u32::MAX, 3, &[0, 0])), (0, 0));
+        // A packet whose payload runs past the end still counts; a cut 12-byte header does not.
+        let mut cut = ivf_header(30, 1, 2, &[1, 1]);
+        cut.truncate(cut.len() - 1);
+        assert_eq!(ivf_frame_rate(&cut), (30, 1));
+        cut.truncate(32 + 13 + 11);
+        assert_eq!(ivf_frame_rate(&cut), (15, 1));
+    }
+
+    /// The first shown frame's render size: coded (the render clip's 66x17) or the frame size.
+    #[test]
+    fn first_render_size_reads_the_first_shown_header() {
+        assert_eq!(
+            first_render_size(&clip("av1_aomenc_33x17_render.ivf")),
+            Some((66, 17))
+        );
+        assert_eq!(
+            first_render_size(&clip("av1_aomenc_33x17_420.ivf")),
+            Some((33, 17))
+        );
+        assert_eq!(first_render_size(b"not an ivf"), None);
+        assert_eq!(first_render_size(&ivf_header(30, 1, 1, &[])), None);
+    }
+
+    /// A `show_existing_frame` header of slot 0 (the one parse that needs no payload), as a base.
+    fn base() -> FrameHeader {
+        bitvue_av1_codec::parse_frame_header_basic(&[0b1000_0000]).unwrap()
+    }
+
+    fn header(show: bool, render: (u32, u32), refresh: u8) -> FrameHeader {
+        FrameHeader {
+            show_frame: show,
+            render_width: render.0,
+            render_height: render.1,
+            show_existing_frame: false,
+            frame_to_show_map_idx: None,
+            refresh_frame_flags: Some(refresh),
+            ..base()
+        }
+    }
+
+    fn show_existing(slot: u8) -> FrameHeader {
+        FrameHeader {
+            show_existing_frame: true,
+            frame_to_show_map_idx: Some(slot),
+            ..base()
+        }
+    }
+
+    /// Hidden frames before the first shown one do not give the size; a `show_existing_frame`
+    /// takes the size of the frame its slot holds, and a size of 0 (not parsed) is unknown.
+    #[test]
+    fn first_shown_render_skips_hidden_frames_and_follows_slots() {
+        let hidden = header(false, (66, 17), 0b0000_0100);
+        let other = header(false, (10, 10), 0b0000_1000);
+        let shown = header(true, (33, 17), 0xff);
+        assert_eq!(
+            first_shown_render([hidden.clone(), shown.clone()]),
+            Some((33, 17))
+        );
+        assert_eq!(
+            first_shown_render([hidden.clone(), other.clone(), show_existing(2)]),
+            Some((66, 17))
+        );
+        assert_eq!(
+            first_shown_render([hidden.clone(), other, show_existing(3)]),
+            Some((10, 10))
+        );
+        // A later hidden frame refreshing the same slot replaces it.
+        let over = header(false, (8, 8), 0b0000_0100);
+        assert_eq!(
+            first_shown_render([hidden.clone(), over, show_existing(2)]),
+            Some((8, 8))
+        );
+        assert_eq!(first_shown_render([hidden.clone(), show_existing(5)]), None);
+        assert_eq!(first_shown_render([header(true, (0, 0), 0xff)]), None);
+        assert_eq!(first_shown_render([hidden]), None);
+        assert_eq!(first_shown_render([]), None);
     }
 
     fn clip(name: &str) -> Vec<u8> {
