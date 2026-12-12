@@ -274,6 +274,27 @@ fn calculator_rejects_empty_and_mismatched_planes() {
     assert_eq!(c.calculate_psnr_y(&[9, 9], &[9, 9]), Some(100.0));
 }
 
+/// #884: the bit depth sets the PSNR peak; outside 1..=16 there is no calculator.
+#[test]
+fn calculator_bit_depth_contract() {
+    for bd in [0u8, 17, 32, u8::MAX] {
+        assert!(MetricCalculator::try_new(bd).is_none(), "{bd}");
+    }
+    for (bd, peak) in [(1u8, 1.0f32), (8, 255.0), (12, 4095.0), (16, 65535.0)] {
+        let c = MetricCalculator::try_new(bd).unwrap();
+        assert_eq!(c.bit_depth, bd);
+        let p = c.calculate_psnr_y(&[0, 0], &[1, 1]).unwrap();
+        assert!((p - 20.0 * peak.log10()).abs() < 1e-3, "{bd}: {p}");
+    }
+    assert_eq!(MetricCalculator::default().bit_depth, 8);
+}
+
+#[test]
+#[should_panic(expected = "bit_depth must be 1..=16")]
+fn calculator_new_panics_outside_the_bit_depth_range() {
+    MetricCalculator::new(0);
+}
+
 #[test]
 fn lane_normalization_and_comparison_tolerance() {
     let lane = MetricSeriesLane::from_series(&series(MetricType::SsimY, &[]), 0.5);

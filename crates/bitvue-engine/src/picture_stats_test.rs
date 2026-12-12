@@ -414,3 +414,82 @@ mod table_tests {
         assert!(header.contains("frame_type"));
     }
 }
+
+#[cfg(test)]
+mod float_sort_tests {
+    use super::*;
+
+    /// #884: bpp and QP sort a row without a value first, then by `total_cmp`, NaN last. With
+    /// `partial_cmp(..).unwrap_or(Equal)` a NaN compared equal to every row, and the order of the
+    /// rest depended on where the NaN sat in the input.
+    #[test]
+    fn float_columns_sort_nan_last_and_none_first() {
+        let values = [
+            Some(2.0f32),
+            Some(f32::NAN),
+            None,
+            Some(-1.0),
+            Some(f32::INFINITY),
+            Some(0.5),
+        ];
+        for column in [PictureStatsSortColumn::Bpp, PictureStatsSortColumn::QpAvg] {
+            // Every rotation of the input gives the same order.
+            for rotate in 0..values.len() {
+                let mut table = PictureStatsTable::new(&[create_test_frame(0, "I", 100, crate::timeline::FrameMarker::Key)], 64, 64);
+                let template = table.rows[0].clone();
+                table.rows = (0..values.len())
+                    .map(|i| {
+                        let v = values[(i + rotate) % values.len()];
+                        let mut row = template.clone();
+                        row.display_idx = i;
+                        match column {
+                            PictureStatsSortColumn::Bpp => row.bpp = v,
+                            _ => row.qp_avg = v,
+                        }
+                        row
+                    })
+                    .collect();
+                table.set_sort(column);
+                let got: Vec<Option<f32>> = table
+                    .get_view()
+                    .iter()
+                    .map(|r| match column {
+                        PictureStatsSortColumn::Bpp => r.bpp,
+                        _ => r.qp_avg,
+                    })
+                    .collect();
+                let shown: Vec<String> = got.iter().map(|v| format!("{v:?}")).collect();
+                assert_eq!(
+                    shown,
+                    [
+                        "None",
+                        "Some(-1.0)",
+                        "Some(0.5)",
+                        "Some(2.0)",
+                        "Some(inf)",
+                        "Some(NaN)"
+                    ],
+                    "{column:?} rotate {rotate}"
+                );
+                // Descending is the exact reverse.
+                table.set_sort(column);
+                let back: Vec<String> = table
+                    .get_view()
+                    .iter()
+                    .map(|r| {
+                        format!(
+                            "{:?}",
+                            match column {
+                                PictureStatsSortColumn::Bpp => r.bpp,
+                                _ => r.qp_avg,
+                            }
+                        )
+                    })
+                    .collect();
+                let mut rev = shown.clone();
+                rev.reverse();
+                assert_eq!(back, rev, "{column:?} rotate {rotate}");
+            }
+        }
+    }
+}

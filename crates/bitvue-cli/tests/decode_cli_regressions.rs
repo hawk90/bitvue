@@ -351,4 +351,346 @@ fn av1_dump_of_a_clip_with_a_garbage_packet_size_keeps_the_packets_before_it() {
     assert!(decode(&clean, &["--av1", "--regress"]).status.success());
 }
 
+// #929 ─────────────────────────────────────────────────────────────────────────
+
+use bitvue_cli::commands::quality::{compute_frame_metrics, FrameMetrics};
+
+fn bitvue(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_bitvue"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+/// `av1_aomenc_33x17_420.ivf` with one bit of packet 0's tile data flipped (file byte 420):
+/// dav1d still decodes all three frames, each far from the clean ones, so a comparison
+/// against the clean clip has finite PSNRs. `garbage` packets are then overwritten with 0xFF,
+/// which dav1d refuses.
+fn distorted_clip(dir: &Path, garbage: &[usize]) -> PathBuf {
+    let mut ivf = std::fs::read(test_data("av1_aomenc_33x17_420.ivf")).unwrap();
+    ivf[420] ^= 1;
+    let packets = ivf_packets(&ivf);
+    for &k in garbage {
+        let (at, size) = packets[k];
+        ivf[at..at + size].fill(0xff);
+    }
+    let file = dir.join(format!("flip420_garbage{garbage:?}.ivf"));
+    std::fs::write(&file, ivf).unwrap();
+    file
+}
+
+fn metrics(reference: &Path, distorted: &Path) -> Vec<FrameMetrics> {
+    compute_frame_metrics(reference, distorted, "all", true, true).unwrap()
+}
+
+/// PSNR of the clean clip against the bit-flipped one, frame by frame: 10 log10(255² / MSE)
+/// with the luma MSE of each pair computed outside bitvue from the two Y4M dumps
+/// (633.2317290552585, 632.9001782531194, 633.2317290552585), and matching ffmpeg 8.0
+/// `-lavfi "[0][1]psnr=stats_file=-"` on the same dumps: mse_y 633.23 / 632.90 / 633.23,
+/// psnr_y 20.12 for each.
+const ORACLE_MSE: [f64; 3] = [633.2317290552585, 632.9001782531194, 633.2317290552585];
+
+#[test]
+fn quality_values_match_an_outside_psnr_oracle() {
+    let tmp = tempfile::tempdir().unwrap();
+    let clean = test_data("av1_aomenc_33x17_420.ivf");
+    let rows = metrics(&clean, &distorted_clip(tmp.path(), &[]));
+    assert_eq!(rows.len(), 3);
+    for (row, mse) in rows.iter().zip(ORACLE_MSE) {
+        let want = 10.0 * (65025.0 / mse).log10();
+        let got = row.psnr_db.unwrap();
+        assert!(
+            (got - want).abs() < 1e-9,
+            "frame {}: {got} vs {want}",
+            row.frame
+        );
+        assert!(row.skipped.is_none());
+    }
+}
+
+/// Error injection, metamorphic: refusing packet k on one side, or on both, leaves row k
+/// skipped and every other row exactly as it was. The refused packet used to end the whole
+/// comparison ("Decode send error").
+#[test]
+fn a_refused_packet_is_a_skipped_row_and_moves_nothing_else() {
+    let tmp = tempfile::tempdir().unwrap();
+    let clean = test_data("av1_aomenc_33x17_420.ivf");
+    let base = metrics(&clean, &distorted_clip(tmp.path(), &[]));
+    for k in [1usize, 2] {
+        let dist_only = metrics(&clean, &distorted_clip(tmp.path(), &[k]));
+        let garbled_ref = with_garbage_packet(tmp.path(), k);
+        let both_sides = metrics(&garbled_ref, &distorted_clip(tmp.path(), &[k]));
+        let ref_only = metrics(&garbled_ref, &distorted_clip(tmp.path(), &[]));
+        for (case, rows, refused) in [
+            ("distorted", &dist_only, &["distorted"][..]),
+            ("both", &both_sides, &["reference", "distorted"]),
+            ("reference", &ref_only, &["reference"]),
+        ] {
+            assert_eq!(rows.len(), 3, "{case} {k}");
+            for (row, before) in rows.iter().zip(&base) {
+                assert_eq!(row.frame, before.frame);
+                if row.frame == k {
+                    let reason = row.skipped.as_deref().unwrap();
+                    for side in refused {
+                        assert!(
+                            reason.contains(&format!("{side} packet {k} (ts={k}) refused")),
+                            "{case}: {reason}"
+                        );
+                    }
+                    assert_eq!(reason.matches("refused").count(), refused.len());
+                    assert_eq!((row.psnr_db, row.ssim), (None, None));
+                } else {
+                    assert_eq!(row, before, "{case} packet {k}");
+                }
+            }
+        }
+    }
+}
+
+/// PSNR and SSIM are symmetric: swapping reference and distorted changes no row, skipped
+/// rows included (only the side named in the reason swaps).
+#[test]
+fn swapping_reference_and_distorted_changes_no_value() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = test_data("av1_aomenc_33x17_420.ivf");
+    let b = distorted_clip(tmp.path(), &[1]);
+    let ab = metrics(&a, &b);
+    let ba = metrics(&b, &a);
+    for (x, y) in ab.iter().zip(&ba) {
+        assert_eq!((x.frame, x.psnr_db), (y.frame, y.psnr_db));
+        match (x.ssim, y.ssim) {
+            (Some(p), Some(q)) => assert!((p - q).abs() < 1e-12, "{p} {q}"),
+            (p, q) => assert_eq!(p, q),
+        }
+        assert_eq!(
+            x.skipped
+                .as_deref()
+                .map(|r| r.replace("distorted", "reference")),
+            y.skipped.as_deref().map(str::to_string),
+        );
+    }
+}
+
+/// The fuzz clip against itself: packet 3 is refused on both sides, so row 3 is skipped and
+/// every other row is a frame against itself, PSNR inf and SSIM 1. Both `quality` and
+/// `decode --psnr` list the 12 rows and say what the averages leave out.
+#[test]
+fn the_fuzz_clip_against_itself() {
+    let clip = test_data(HANG_CLIP);
+    let rows = metrics(&clip, &clip);
+    assert_eq!(rows.len(), 12);
+    for r in &rows {
+        if r.frame == 3 {
+            assert_eq!(
+                r.skipped.as_deref(),
+                Some(
+                    "reference packet 3 (ts=3) refused: Decode failed: Invalid argument; \
+                     distorted packet 3 (ts=3) refused: Decode failed: Invalid argument"
+                )
+            );
+        } else {
+            assert_eq!(
+                (r.psnr_db, r.ssim),
+                (Some(f64::INFINITY), Some(1.0)),
+                "{r:?}"
+            );
+        }
+    }
+
+    let clip = clip.to_str().unwrap();
+    let out = bitvue(&[
+        "quality",
+        "--reference",
+        clip,
+        "--distorted",
+        clip,
+        "-f",
+        "all",
+    ]);
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("\n3        skipped: reference packet 3 (ts=3) refused"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("PSNR  avg=inf dB  min=inf dB"), "{stdout}");
+    assert!(stdout.contains("SSIM  avg=1.0000  min=1.0000"), "{stdout}");
+    assert!(
+        stdout.contains("Skipped 1 of 12 frame(s); avg/min are over the other 11"),
+        "{stdout}"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    for side in ["reference", "distorted"] {
+        assert!(
+            stderr.contains(&format!("Warning: {side} packet 3 (ts=3) skipped")),
+            "{stderr}"
+        );
+    }
+
+    let out = decode(
+        &test_data(HANG_CLIP),
+        &["--av1", "--psnr", "--reference", clip],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let psnr = &stdout[stdout.find("── PSNR").unwrap()..];
+    assert_eq!(psnr.matches(" inf\n").count(), 11, "{psnr}");
+    assert!(psnr.contains("\n3        skipped: "), "{psnr}");
+    assert!(psnr.contains("Skipped 1 of 12 frame(s)"), "{psnr}");
+}
+
+/// Boundary: selecting only the skipped row gives no average at all, just the skip count.
+/// All packets refused (packet 0, the sequence header, garbled): nothing to compare, an error.
+#[test]
+fn only_skipped_rows_and_nothing_decoded() {
+    let tmp = tempfile::tempdir().unwrap();
+    let clean = test_data("av1_aomenc_33x17_420.ivf");
+    let dist = distorted_clip(tmp.path(), &[1]);
+    let out = bitvue(&[
+        "quality",
+        "--reference",
+        clean.to_str().unwrap(),
+        "--distorted",
+        dist.to_str().unwrap(),
+        "-f",
+        "1",
+        "-m",
+        "psnr",
+    ]);
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("1        skipped: distorted packet 1"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("avg="), "{stdout}");
+    assert!(stdout.contains("Skipped 1 of 1 frame(s); avg/min are over the other 0"));
+
+    let dead = with_garbage_packet(tmp.path(), 0);
+    let err = compute_frame_metrics(&clean, &dead, "all", true, false).unwrap_err();
+    assert_eq!(err.to_string(), "No frames decoded from distorted file");
+    let err = compute_frame_metrics(&dead, &clean, "all", true, false).unwrap_err();
+    assert_eq!(err.to_string(), "No frames decoded from reference file");
+}
+
+/// `decode --psnr` is `quality --metrics psnr` (differential): same rows for a 10-bit
+/// reference. It used to take the low byte of each 10-bit sample, 7.35 dB on this pair
+/// instead of about 50.
+#[test]
+fn decode_psnr_matches_quality_on_a_10_bit_reference() {
+    let dist = test_data("av1_aomenc_33x17_420.ivf");
+    let reference = test_data("av1_aomenc_33x17_420_10bit.ivf");
+    let rows = compute_frame_metrics(&reference, &dist, "all", true, false).unwrap();
+    assert_eq!(rows.len(), 3);
+    let out = decode(
+        &dist,
+        &[
+            "--av1",
+            "--psnr",
+            "--reference",
+            reference.to_str().unwrap(),
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for r in &rows {
+        let v = r.psnr_db.unwrap();
+        assert!(v > 45.0, "{v}");
+        assert!(
+            stdout.contains(&format!("\n{:<8} {:.2}\n", r.frame, v)),
+            "{stdout}"
+        );
+    }
+}
+
+/// #928 and #929 together: a garbage tail on the distorted clip is one truncation warning,
+/// and the packets before it are compared as usual; a refused packet inside it is still a
+/// skipped row.
+#[test]
+fn quality_of_a_clip_with_a_garbage_tail_and_a_refused_packet() {
+    let tmp = tempfile::tempdir().unwrap();
+    let clean = test_data("av1_aomenc_33x17_420.ivf");
+    let base = metrics(&clean, &distorted_clip(tmp.path(), &[]));
+    for garbage in [&[][..], &[1]] {
+        let mut ivf = std::fs::read(distorted_clip(tmp.path(), garbage)).unwrap();
+        ivf.extend(0xFFFF_FF00u32.to_le_bytes());
+        ivf.extend([0x77; 9]);
+        let file = tmp.path().join(format!("tail{garbage:?}.ivf"));
+        std::fs::write(&file, &ivf).unwrap();
+        let rows = metrics(&clean, &file);
+        assert_eq!(rows.len(), 3, "{garbage:?}");
+        for (row, before) in rows.iter().zip(&base) {
+            if garbage.contains(&row.frame) {
+                assert!(row.skipped.is_some(), "{row:?}");
+            } else {
+                assert_eq!(row, before);
+            }
+        }
+        let out = bitvue(&[
+            "quality",
+            "--reference",
+            clean.to_str().unwrap(),
+            "--distorted",
+            file.to_str().unwrap(),
+            "-f",
+            "all",
+        ]);
+        assert!(out.status.success(), "{out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            stderr.matches("Warning: IVF packet 3 at byte").count(),
+            1,
+            "{stderr}"
+        );
+    }
+}
+
+/// The inputs `compute_frame_metrics` refuses before decoding anything.
+#[test]
+fn quality_input_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ivf = test_data("av1_aomenc_33x17_420.ivf");
+    let missing = tmp.path().join("missing.ivf");
+    let err = |r: &Path, d: &Path, p, s| {
+        compute_frame_metrics(r, d, "all", p, s)
+            .unwrap_err()
+            .to_string()
+    };
+    assert!(err(&missing, &ivf, true, false).starts_with("Reference file not found"));
+    assert!(err(&ivf, &missing, true, false).starts_with("Distorted file not found"));
+    assert_eq!(
+        err(&ivf, &ivf, false, false),
+        "At least one of psnr/ssim must be requested"
+    );
+    let hevc = test_data("hevc_x265_cra_poc100_64x32.hevc");
+    assert!(err(&ivf, &hevc, true, false).starts_with("Quality metrics currently require AV1 IVF"));
+    assert!(err(&hevc, &ivf, true, false).starts_with("Quality metrics currently require AV1 IVF"));
+    // A frame spec past the rows is a warning, not a row; a bad spec is an error.
+    assert!(compute_frame_metrics(&ivf, &ivf, "9", true, false)
+        .unwrap()
+        .is_empty());
+    assert!(compute_frame_metrics(&ivf, &ivf, "x", true, false).is_err());
+    let out = bitvue(&[
+        "quality",
+        "--reference",
+        ivf.to_str().unwrap(),
+        "--distorted",
+        ivf.to_str().unwrap(),
+        "-m",
+        "vmaf",
+    ]);
+    assert!(!out.status.success());
+    let out = bitvue(&[
+        "quality",
+        "--reference",
+        ivf.to_str().unwrap(),
+        "--distorted",
+        ivf.to_str().unwrap(),
+        "-m",
+        "ssim",
+    ]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("SSIM  avg=1.0000"));
+}
+
 bitvue_test_alloc::install!();

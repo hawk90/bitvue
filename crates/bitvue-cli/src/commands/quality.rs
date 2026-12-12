@@ -5,23 +5,37 @@
 
 use anyhow::{Context, Result};
 use bitvue_decode::Av1Decoder;
-use bitvue_engine::alignment::AlignmentEngine;
+use bitvue_engine::alignment::{AlignmentEngine, AlignmentMethod};
 use bitvue_engine::frame_identity::{FrameIndexMap, FrameMetadata};
 use bitvue_formats::container::{detect_container_format, ContainerFormat};
 use bitvue_metrics::{psnr, ssim};
 use std::path::PathBuf;
 
-#[derive(Debug)]
+/// One row of the comparison: the metrics of a reference/distorted frame pair, or why the
+/// row has none.
+#[derive(Debug, Clone, PartialEq)]
 pub struct FrameMetrics {
+    /// Position of the row in the aligned timeline. A frame missing on one side, or whose
+    /// packet the decoder refused, keeps its row (as a skipped one), so the rows around it
+    /// keep their numbers (#929).
     pub frame: usize,
     pub psnr_db: Option<f64>,
     pub ssim: Option<f64>,
+    /// Why the row was not compared: a packet the decoder refused on either side, a frame
+    /// with no counterpart, or a dimension mismatch. Such a row has no metric and is left out
+    /// of every average.
+    pub skipped: Option<String>,
 }
 
 /// Decodes `reference`/`distorted` (AV1 IVF only) and computes per-frame PSNR/SSIM for the
-/// frames selected by `frames` ("0", "0,1,2", or "all"). Shared by `quality`'s CLI output and
-/// `bd-rate`'s per-file average-quality extraction -- both need the same decode+compare, just a
-/// different summary of the result.
+/// rows selected by `frames` ("0", "0,1,2", or "all"). Shared by `quality`'s CLI output,
+/// `decode --psnr` and `bd-rate`'s per-file average-quality extraction -- all need the same
+/// decode+compare, just a different summary of the result.
+///
+/// A packet the decoder refuses does not end the comparison (#929): it takes its place in its
+/// stream as a skipped slot with the packet's timestamp, the streams are aligned by timestamp,
+/// and the row it lands in is returned with `skipped` set. Its counterpart on the other side
+/// is not paired with a neighbour, so no other row moves or changes.
 pub fn compute_frame_metrics(
     reference: &std::path::Path,
     distorted: &std::path::Path,
@@ -57,138 +71,222 @@ pub fn compute_frame_metrics(
         );
     }
 
-    // Decode reference frames
-    let ref_decoded = decode_ivf_frames(&ref_data).context("Failed to decode reference frames")?;
-    let dist_decoded =
-        decode_ivf_frames(&dist_data).context("Failed to decode distorted frames")?;
+    let ref_slots = decode_ivf_luma(&ref_data).context("Failed to decode reference frames")?;
+    let dist_slots = decode_ivf_luma(&dist_data).context("Failed to decode distorted frames")?;
+    report_refused_packets("reference", &ref_slots);
+    report_refused_packets("distorted", &dist_slots);
 
-    if ref_decoded.is_empty() {
+    if !ref_slots.iter().any(|s| s.picture.is_ok()) {
         anyhow::bail!("No frames decoded from reference file");
     }
-    if dist_decoded.is_empty() {
+    if !dist_slots.iter().any(|s| s.picture.is_ok()) {
         anyhow::bail!("No frames decoded from distorted file");
     }
 
-    // Align reference and distorted frames by PTS rather than raw array position:
-    // if either stream ever drops a frame, index-based pairing silently compares
-    // frame N of one stream against frame N±1 of the other for every frame after
-    // the drop. `AlignmentEngine` (bitvue-engine) does real PTS-based nearest-
-    // neighbor matching with gap detection; we only feed metrics from pairs it
-    // reports as complete (i.e. both sides matched within the gap threshold).
-    let matched_pairs = align_frame_pairs(&ref_decoded, &dist_decoded);
-
-    // Determine which pairs (by position in the matched-pair sequence) to compare
-    let total_pairs = matched_pairs.len();
-    let frame_indices: Vec<usize> = parse_frame_spec(frames, total_pairs)?;
+    let rows = align_frame_pairs(&ref_slots, &dist_slots);
+    let frame_indices: Vec<usize> = parse_frame_spec(frames, rows.len())?;
 
     let mut results: Vec<FrameMetrics> = Vec::new();
-
     for &idx in &frame_indices {
-        let Some(&(ref_i, dist_i)) = matched_pairs.get(idx) else {
+        let Some(&row) = rows.get(idx) else {
             eprintln!("Warning: frame {} out of range, skipping", idx);
             continue;
         };
-        let (ref_frame, ref_w, ref_h, _) = &ref_decoded[ref_i];
-        let (dist_frame, dist_w, dist_h, _) = &dist_decoded[dist_i];
-
-        if ref_w != dist_w || ref_h != dist_h {
-            eprintln!(
-                "Warning: frame {} dimension mismatch ({}x{} vs {}x{}), skipping",
-                idx, ref_w, ref_h, dist_w, dist_h
-            );
-            continue;
-        }
-
-        let width = *ref_w;
-        let height = *ref_h;
-
-        let psnr_val = if want_psnr {
-            psnr(ref_frame, dist_frame, width, height).ok()
-        } else {
-            None
-        };
-
-        let ssim_val = if want_ssim {
-            ssim(ref_frame, dist_frame, width, height).ok()
-        } else {
-            None
-        };
-
-        results.push(FrameMetrics {
-            frame: idx,
-            psnr_db: psnr_val,
-            ssim: ssim_val,
-        });
+        results.push(compare_row(
+            idx,
+            row,
+            &ref_slots,
+            &dist_slots,
+            want_psnr,
+            want_ssim,
+        ));
     }
 
+    let skipped = results.iter().filter(|r| r.skipped.is_some()).count();
+    if skipped > 0 {
+        eprintln!(
+            "Warning: {skipped} of {} frame(s) not compared (refused packet or no frame to \
+             pair with); they are left out of every average",
+            results.len()
+        );
+    }
     Ok(results)
 }
 
-/// PTS-align two decoded-frame sequences and return the list of matched
-/// `(ref_vec_index, dist_vec_index)` pairs, in ascending-PTS order.
+/// One position of a decoded AV1 stream: a picture, or the packet the decoder refused.
+#[derive(Debug, Clone)]
+struct LumaSlot {
+    /// IVF packet the picture came from (0-based).
+    packet: usize,
+    /// That packet's IVF timestamp.
+    pts: i64,
+    /// The 8-bit luma plane, or why the packet gave none.
+    picture: std::result::Result<LumaPicture, String>,
+}
+
+#[derive(Debug, Clone)]
+struct LumaPicture {
+    y: Vec<u8>,
+    width: usize,
+    height: usize,
+}
+
+/// A row of the aligned timeline: indices into the reference and distorted slots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Row {
+    Both(usize, usize),
+    RefOnly(usize),
+    DistOnly(usize),
+}
+
+/// Timestamp-align two slot sequences (refused packets included, with their packet's
+/// timestamp) into timeline rows, in ascending-timestamp order.
 ///
-/// Frames that `AlignmentEngine` could not confidently match (gaps/drops on
-/// either side) are excluded entirely rather than paired with a neighbor --
-/// silently pairing a dropped frame with the wrong neighbor is exactly the
-/// bug this replaces. A warning summarizing how many frames were dropped is
-/// printed to stderr so the caller knows the comparison isn't 1:1 complete.
-fn align_frame_pairs(
-    ref_decoded: &[(Vec<u8>, usize, usize, i64)],
-    dist_decoded: &[(Vec<u8>, usize, usize, i64)],
-) -> Vec<(usize, usize)> {
-    let to_frame_meta = |frames: &[(Vec<u8>, usize, usize, i64)]| -> Vec<FrameMetadata> {
-        frames
+/// A slot that `AlignmentEngine` cannot match within its gap threshold gets a row of its own
+/// instead of being paired with a neighbour: silently pairing a dropped frame with the wrong
+/// neighbour is the bug PTS alignment replaced. With unusable timestamps the engine falls back
+/// to position, which still lines up because a refused packet keeps its slot.
+fn align_frame_pairs(ref_slots: &[LumaSlot], dist_slots: &[LumaSlot]) -> Vec<Row> {
+    let to_frame_meta = |slots: &[LumaSlot]| -> Vec<FrameMetadata> {
+        slots
             .iter()
-            .map(|&(_, _, _, ts)| FrameMetadata {
-                pts: u64::try_from(ts).ok(),
+            .map(|s| FrameMetadata {
+                pts: u64::try_from(s.pts).ok(),
                 dts: None,
             })
             .collect()
     };
 
-    let ref_meta = to_frame_meta(ref_decoded);
-    let dist_meta = to_frame_meta(dist_decoded);
-
-    let ref_map = FrameIndexMap::new(&ref_meta);
-    let dist_map = FrameIndexMap::new(&dist_meta);
-
+    let ref_map = FrameIndexMap::new(&to_frame_meta(ref_slots));
+    let dist_map = FrameIndexMap::new(&to_frame_meta(dist_slots));
     let alignment = AlignmentEngine::new(&ref_map, &dist_map);
 
-    let mut matched = Vec::new();
-    let mut dropped_ref = 0usize;
-    let mut dropped_dist = 0usize;
-
-    for pair in &alignment.frame_pairs {
-        match (pair.stream_a_idx, pair.stream_b_idx) {
-            (Some(a_display), Some(b_display)) if !pair.has_gap => {
-                let a_idx = ref_map.display_to_decode_idx(a_display);
-                let b_idx = dist_map.display_to_decode_idx(b_display);
-                if let (Some(a_idx), Some(b_idx)) = (a_idx, b_idx) {
-                    matched.push((a_idx, b_idx));
-                }
+    let mut rows: Vec<Row> = alignment
+        .frame_pairs
+        .iter()
+        .filter_map(|pair| {
+            let a = pair
+                .stream_a_idx
+                .and_then(|i| ref_map.display_to_decode_idx(i));
+            let b = pair
+                .stream_b_idx
+                .and_then(|i| dist_map.display_to_decode_idx(i));
+            match (a, b) {
+                (Some(a), Some(b)) if !pair.has_gap => Some(Row::Both(a, b)),
+                (Some(a), _) => Some(Row::RefOnly(a)),
+                (None, b) => b.map(Row::DistOnly),
             }
-            (Some(_), _) => dropped_ref += 1,
-            (_, Some(_)) => dropped_dist += 1,
-            (None, None) => {}
+        })
+        .collect();
+
+    if alignment.method != AlignmentMethod::DisplayIdx {
+        // The engine lists the reference frames first and the unmatched distorted ones last;
+        // the timeline is in timestamp order. The sort is stable, so equal timestamps keep
+        // the engine's order.
+        rows.sort_by_key(|row| match *row {
+            Row::Both(a, _) | Row::RefOnly(a) => ref_slots[a].pts,
+            Row::DistOnly(b) => dist_slots[b].pts,
+        });
+    }
+    rows
+}
+
+/// The metrics of one timeline row, or the reason it has none.
+fn compare_row(
+    frame: usize,
+    row: Row,
+    ref_slots: &[LumaSlot],
+    dist_slots: &[LumaSlot],
+    want_psnr: bool,
+    want_ssim: bool,
+) -> FrameMetrics {
+    let skip = |reason: String| FrameMetrics {
+        frame,
+        psnr_db: None,
+        ssim: None,
+        skipped: Some(reason),
+    };
+    let (r, d) = match row {
+        Row::Both(a, b) => (&ref_slots[a], &dist_slots[b]),
+        Row::RefOnly(a) => {
+            return skip(format!("no distorted frame at ts={}", ref_slots[a].pts));
+        }
+        Row::DistOnly(b) => {
+            return skip(format!("no reference frame at ts={}", dist_slots[b].pts));
+        }
+    };
+    let (rp, dp) = match (&r.picture, &d.picture) {
+        (Ok(rp), Ok(dp)) => (rp, dp),
+        _ => {
+            let refused: Vec<String> = [("reference", r), ("distorted", d)]
+                .iter()
+                .filter_map(|(side, s)| {
+                    s.picture
+                        .as_ref()
+                        .err()
+                        .map(|e| format!("{side} packet {} (ts={}) refused: {e}", s.packet, s.pts))
+                })
+                .collect();
+            return skip(refused.join("; "));
+        }
+    };
+    if (rp.width, rp.height) != (dp.width, dp.height) {
+        return skip(format!(
+            "dimension mismatch ({}x{} vs {}x{})",
+            rp.width, rp.height, dp.width, dp.height
+        ));
+    }
+    FrameMetrics {
+        frame,
+        psnr_db: want_psnr
+            .then(|| psnr(&rp.y, &dp.y, rp.width, rp.height).ok())
+            .flatten(),
+        ssim: want_ssim
+            .then(|| ssim(&rp.y, &dp.y, rp.width, rp.height).ok())
+            .flatten(),
+        skipped: None,
+    }
+}
+
+/// Every refused packet of one stream on stderr, worded like the YUV dump's (#862).
+fn report_refused_packets(side: &str, slots: &[LumaSlot]) {
+    for s in slots {
+        if let Err(e) = &s.picture {
+            eprintln!(
+                "Warning: {side} packet {} (ts={}) skipped: {e}",
+                s.packet, s.pts
+            );
         }
     }
+}
 
-    if dropped_ref > 0 || dropped_dist > 0 {
-        eprintln!(
-            "Warning: frame alignment ({}) dropped {} unmatched reference frame(s) and {} \
-             unmatched distorted frame(s) out of {}/{} total; {} pair(s) will be compared. \
-             Confidence: {}",
-            alignment.method.display_text(),
-            dropped_ref,
-            dropped_dist,
-            ref_decoded.len(),
-            dist_decoded.len(),
-            matched.len(),
-            alignment.confidence().display_text(),
+/// Write the rows `compute_frame_metrics` gave, one per line, then the averages over the
+/// compared rows and how many were skipped. Used by `quality` and `decode --psnr`.
+fn print_summary(results: &[FrameMetrics], want_psnr: bool, want_ssim: bool) {
+    let psnr_vals: Vec<f64> = results.iter().filter_map(|r| r.psnr_db).collect();
+    let ssim_vals: Vec<f64> = results.iter().filter_map(|r| r.ssim).collect();
+    let stats = |v: &[f64]| {
+        (
+            v.iter().sum::<f64>() / v.len() as f64,
+            v.iter().copied().fold(f64::INFINITY, f64::min),
+        )
+    };
+    if want_psnr && !psnr_vals.is_empty() {
+        let (avg, min) = stats(&psnr_vals);
+        println!("PSNR  avg={:.2} dB  min={:.2} dB", avg, min);
+    }
+    if want_ssim && !ssim_vals.is_empty() {
+        let (avg, min) = stats(&ssim_vals);
+        println!("SSIM  avg={:.4}  min={:.4}", avg, min);
+    }
+    let skipped = results.iter().filter(|r| r.skipped.is_some()).count();
+    if skipped > 0 {
+        println!(
+            "Skipped {skipped} of {} frame(s); avg/min are over the other {}",
+            results.len(),
+            results.len() - skipped
         );
     }
-
-    matched
 }
 
 pub fn run(reference: PathBuf, distorted: PathBuf, frames: &str, metrics: &str) -> Result<()> {
@@ -208,113 +306,142 @@ pub fn run(reference: PathBuf, distorted: PathBuf, frames: &str, metrics: &str) 
 
     let results = compute_frame_metrics(&reference, &distorted, frames, want_psnr, want_ssim)?;
 
-    // Print per-frame results
-    if want_psnr && want_ssim {
-        println!("{:<8} {:<12} {:<12}", "Frame", "PSNR (dB)", "SSIM");
-        println!("{}", "-".repeat(34));
-        for r in &results {
-            println!(
+    let na =
+        |v: Option<f64>, digits: usize| v.map_or("N/A".to_string(), |v| format!("{v:.digits$}"));
+    let (header, rule) = match (want_psnr, want_ssim) {
+        (true, true) => (
+            format!("{:<8} {:<12} {:<12}", "Frame", "PSNR (dB)", "SSIM"),
+            34,
+        ),
+        (true, false) => (format!("{:<8} PSNR (dB)", "Frame"), 20),
+        _ => (format!("{:<8} SSIM", "Frame"), 16),
+    };
+    println!("{header}");
+    println!("{}", "-".repeat(rule));
+    for r in &results {
+        if let Some(reason) = &r.skipped {
+            println!("{:<8} skipped: {}", r.frame, reason);
+            continue;
+        }
+        match (want_psnr, want_ssim) {
+            (true, true) => println!(
                 "{:<8} {:<12} {:<12}",
                 r.frame,
-                r.psnr_db.map_or("N/A".to_string(), |v| format!("{:.2}", v)),
-                r.ssim.map_or("N/A".to_string(), |v| format!("{:.4}", v)),
-            );
-        }
-    } else if want_psnr {
-        println!("{:<8} PSNR (dB)", "Frame");
-        println!("{}", "-".repeat(20));
-        for r in &results {
-            println!(
-                "{:<8} {}",
-                r.frame,
-                r.psnr_db.map_or("N/A".to_string(), |v| format!("{:.2}", v)),
-            );
-        }
-    } else {
-        println!("{:<8} SSIM", "Frame");
-        println!("{}", "-".repeat(16));
-        for r in &results {
-            println!(
-                "{:<8} {}",
-                r.frame,
-                r.ssim.map_or("N/A".to_string(), |v| format!("{:.4}", v)),
-            );
+                na(r.psnr_db, 2),
+                na(r.ssim, 4)
+            ),
+            (true, false) => println!("{:<8} {}", r.frame, na(r.psnr_db, 2)),
+            _ => println!("{:<8} {}", r.frame, na(r.ssim, 4)),
         }
     }
 
-    // Summary
     println!();
-    let psnr_vals: Vec<f64> = results.iter().filter_map(|r| r.psnr_db).collect();
-    let ssim_vals: Vec<f64> = results.iter().filter_map(|r| r.ssim).collect();
-
-    if !psnr_vals.is_empty() {
-        let avg = psnr_vals.iter().sum::<f64>() / psnr_vals.len() as f64;
-        let min = psnr_vals.iter().cloned().fold(f64::INFINITY, f64::min);
-        println!("PSNR  avg={:.2} dB  min={:.2} dB", avg, min);
-    }
-    if !ssim_vals.is_empty() {
-        let avg = ssim_vals.iter().sum::<f64>() / ssim_vals.len() as f64;
-        let min = ssim_vals.iter().cloned().fold(f64::INFINITY, f64::min);
-        println!("SSIM  avg={:.4}  min={:.4}", avg, min);
-    }
-
+    print_summary(&results, want_psnr, want_ssim);
     Ok(())
 }
 
-/// Decoded luma plane: (y_plane_8bit, width, height, timestamp).
-type LumaFrame = (Vec<u8>, usize, usize, i64);
+/// `decode --psnr`: the PSNR rows of `distorted` against `reference`, the first `limit` of
+/// them (the frames `decode` listed), in the same format.
+pub(crate) fn print_psnr_rows(
+    distorted: &std::path::Path,
+    reference: &std::path::Path,
+    limit: usize,
+) -> Result<()> {
+    let mut results = compute_frame_metrics(reference, distorted, "all", true, false)?;
+    results.truncate(limit);
+    println!("── PSNR (luma, AV1) ───────────────────────────────");
+    println!("{:<8} PSNR (dB)", "Frame");
+    println!("{}", "-".repeat(18));
+    for r in &results {
+        match (&r.skipped, r.psnr_db) {
+            (Some(reason), _) => println!("{:<8} skipped: {}", r.frame, reason),
+            (None, Some(v)) => println!("{:<8} {:.2}", r.frame, v),
+            (None, None) => println!("{:<8} N/A", r.frame),
+        }
+    }
+    println!();
+    print_summary(&results, true, false);
+    Ok(())
+}
 
-/// Decode all frames from an AV1 IVF file, returning (y_plane_8bit, width, height, timestamp)
-/// per frame.
+/// Decode an AV1 IVF file into one slot per picture, in output order, plus one per packet the
+/// decoder refused (#929), in its place.
+///
+/// Each packet goes to dav1d with its packet index as the timestamp, so a picture names the
+/// packet it came from whatever the IVF timestamps are (duplicates included); the slot gets
+/// that packet's IVF timestamp back. A packet that is refused, or whose picture fails, and
+/// gives no picture becomes a skipped slot carrying the error, and decoding goes on with the
+/// next packet, as the YUV dump does (#862). A broken container is still an error.
 ///
 /// Only 8-bit luma planes are returned; 10/12-bit frames are downsampled by
 /// taking the top 8 bits of each 16-bit sample (see `downconvert_high_bitdepth_luma`).
-fn decode_ivf_frames(data: &[u8]) -> Result<Vec<LumaFrame>> {
-    let (_header, ivf_frames, _) = super::read_ivf_packets(data, "IVF")?;
-
+fn decode_ivf_luma(data: &[u8]) -> Result<Vec<LumaSlot>> {
+    // A truncated or garbage tail is one warning; the whole packets before it still count.
+    let (_header, packets, _) = super::read_ivf_packets(data, "IVF")?;
     let mut decoder =
         Av1Decoder::new().map_err(|e| anyhow::anyhow!("Decoder init error: {}", e))?;
+    let pts_of = |p: usize| packets.get(p).map_or(0, |f| f.timestamp as i64);
+    let mut slots: Vec<LumaSlot> = Vec::with_capacity(packets.len());
 
-    let mut decoded: Vec<LumaFrame> = Vec::with_capacity(ivf_frames.len());
+    // Pictures out of the decoder as slots; whether one came from packet `k`.
+    let take = |frames: Vec<bitvue_decode::DecodedFrame>, k: usize, slots: &mut Vec<_>| {
+        let mut from_k = false;
+        for f in frames {
+            let packet = usize::try_from(f.timestamp)
+                .ok()
+                .filter(|&p| p < packets.len())
+                .unwrap_or(k);
+            from_k |= packet == k;
+            slots.push(LumaSlot {
+                packet,
+                pts: pts_of(packet),
+                picture: Ok(decoded_frame_to_luma(f)),
+            });
+        }
+        from_k
+    };
 
-    for frame in &ivf_frames {
-        decoder
-            .send_data_owned(frame.data.clone(), frame.timestamp as i64)
-            .map_err(|e| anyhow::anyhow!("Decode send error: {}", e))?;
-
-        loop {
-            match decoder.get_frame() {
-                Ok(f) => {
-                    decoded.push(decoded_frame_to_luma(f));
-                }
-                Err(bitvue_decode::decoder::DecodeError::NoFrame) => break,
-                Err(e) => return Err(anyhow::anyhow!("Decode error: {}", e)),
-            }
+    for (k, packet) in packets.iter().enumerate() {
+        let sent = decoder.send_data_owned(packet.data.clone(), k as i64);
+        // Not decoder.flush() -- see bitvue_decode::Av1Decoder::drain_decoder_frames' doc:
+        // flush() clears dav1d's internal state (for seeking) instead of draining buffered
+        // frames.
+        let mut frames = Vec::new();
+        let drained = decoder.drain_decoder_frames(&mut frames);
+        let produced = take(frames, k, &mut slots);
+        let error = sent.err().or(drained.err());
+        match error {
+            Some(e) if !produced => slots.push(LumaSlot {
+                packet: k,
+                pts: pts_of(k),
+                picture: Err(e.to_string()),
+            }),
+            Some(e) => eprintln!("Warning: packet {k} (ts={}): {e}", pts_of(k)),
+            None => {}
         }
     }
 
-    // Not decoder.flush() -- see bitvue_decode::Av1Decoder::drain_decoder_frames' doc: flush()
-    // clears dav1d's internal state (for seeking) instead of draining buffered frames, which
-    // silently dropped every frame on streams shorter than dav1d's thread-pipeline depth.
-    let mut remaining = Vec::new();
-    decoder
-        .drain_decoder_frames(&mut remaining)
-        .map_err(|e| anyhow::anyhow!("Decode drain error: {}", e))?;
-    for f in remaining {
-        decoded.push(decoded_frame_to_luma(f));
+    let mut frames = Vec::new();
+    let drained = decoder.drain_decoder_frames(&mut frames);
+    take(frames, packets.len().saturating_sub(1), &mut slots);
+    if let Err(e) = drained {
+        eprintln!("Warning: end-of-stream drain: {e}");
     }
-
-    Ok(decoded)
+    Ok(slots)
 }
 
-/// Convert a DecodedFrame to a densely-packed 8-bit luma plane with dimensions and timestamp.
-fn decoded_frame_to_luma(f: bitvue_decode::DecodedFrame) -> (Vec<u8>, usize, usize, i64) {
+/// Convert a DecodedFrame to a densely-packed 8-bit luma plane with its dimensions.
+fn decoded_frame_to_luma(f: bitvue_decode::DecodedFrame) -> LumaPicture {
     let y = if f.bit_depth == 8 {
         f.y_plane.iter().copied().collect()
     } else {
         downconvert_high_bitdepth_luma(&f.y_plane, f.bit_depth)
     };
-    (y, f.width as usize, f.height as usize, f.timestamp)
+    LumaPicture {
+        y,
+        width: f.width as usize,
+        height: f.height as usize,
+    }
 }
 
 /// Downconvert a >8-bit luma plane (2 bytes per sample, little-endian, sample
@@ -453,91 +580,188 @@ mod tests {
             qp_avg: None,
             chroma_format: bitvue_decode::decoder::ChromaFormat::Yuv420,
         };
-        let (y, w, h, ts) = decoded_frame_to_luma(frame);
-        assert_eq!(y, vec![10, 20, 30, 255]);
-        assert_eq!((w, h, ts), (2, 2, 42));
+        let p = decoded_frame_to_luma(frame);
+        assert_eq!(p.y, vec![10, 20, 30, 255]);
+        assert_eq!((p.width, p.height), (2, 2));
     }
 
     // ------------------------------------------------------------------
     // Bug 2 (ALIGN-001/005, STAT-007): PTS-based frame alignment
     // ------------------------------------------------------------------
 
-    /// Build a fake decoded-frame list with only timestamps populated (the
-    /// luma/width/height fields are irrelevant to `align_frame_pairs`).
-    fn fake_frames(timestamps: &[i64]) -> Vec<(Vec<u8>, usize, usize, i64)> {
+    /// Slots with only timestamps (one-pixel pictures; `refused` lists positions whose packet
+    /// the decoder refused).
+    fn fake_frames_refusing(timestamps: &[i64], refused: &[usize]) -> Vec<LumaSlot> {
         timestamps
             .iter()
-            .map(|&ts| (Vec::new(), 1, 1, ts))
+            .enumerate()
+            .map(|(i, &pts)| LumaSlot {
+                packet: i,
+                pts,
+                picture: if refused.contains(&i) {
+                    Err("Invalid argument".to_string())
+                } else {
+                    Ok(LumaPicture {
+                        y: vec![i as u8],
+                        width: 1,
+                        height: 1,
+                    })
+                },
+            })
             .collect()
     }
 
-    /// Reference has 5 evenly-spaced frames; distorted is missing the
-    /// pts=2000 frame entirely (a real dropped frame, as happens with real
-    /// encoders/streams). Under the old `idx.min(len)` + index-zip pairing,
-    /// every pair from position 2 onward would silently compare the wrong
-    /// frames (ref pts=2000 vs dist pts=3000, ref pts=3000 vs dist pts=4000,
-    /// and ref pts=4000 would be dropped from comparison entirely since the
-    /// dist vec is shorter). PTS alignment must instead skip the dropped
-    /// frame and correctly re-sync every frame after it.
+    fn fake_frames(timestamps: &[i64]) -> Vec<LumaSlot> {
+        fake_frames_refusing(timestamps, &[])
+    }
+
+    fn both(rows: &[Row]) -> Vec<(usize, usize)> {
+        rows.iter()
+            .filter_map(|r| match *r {
+                Row::Both(a, b) => Some((a, b)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Reference has 5 evenly-spaced frames; distorted is missing the pts=2000 frame (a real
+    /// dropped frame). Index-zip pairing compared every pair from position 2 on against the
+    /// wrong frame; PTS alignment gives the dropped frame a row of its own and re-syncs.
     #[test]
     fn align_frame_pairs_skips_dropped_frame_and_resyncs_after_it() {
         let reference = fake_frames(&[0, 1000, 2000, 3000, 4000]);
         let distorted = fake_frames(&[0, 1000, 3000, 4000]); // pts=2000 dropped
 
-        let matched = align_frame_pairs(&reference, &distorted);
-
-        // The dropped frame (ref vec index 2, pts=2000) must not appear in
-        // any pair -- neither silently merged into a neighboring pair nor
-        // paired with the wrong dist frame.
-        assert!(
-            matched.iter().all(|&(ref_i, _)| ref_i != 2),
-            "ref frame at pts=2000 (dropped from distorted) must be excluded, not misaligned: {:?}",
-            matched
-        );
-
-        // Every remaining pair must be a genuine PTS match (same underlying
-        // timestamp on both sides), not merely a matching array index.
-        for (ref_i, dist_i) in &matched {
-            assert_eq!(
-                reference[*ref_i].3, distorted[*dist_i].3,
-                "matched pair must share the same PTS, not just position"
-            );
-        }
-
-        // Frames after the drop point must still be correctly re-synced by
-        // PTS: ref pts=3000 -> dist pts=3000 (dist vec index 2), and
-        // ref pts=4000 -> dist pts=4000 (dist vec index 3) -- NOT the
-        // index-zip results (dist index 3 / out-of-range) that the old
-        // buggy code would have produced.
-        let pair_for_ref = |ref_idx: usize| {
-            matched
-                .iter()
-                .find(|&&(r, _)| r == ref_idx)
-                .copied()
-                .unwrap_or_else(|| panic!("expected a match for ref index {}", ref_idx))
-        };
-        assert_eq!(pair_for_ref(0), (0, 0)); // pts 0 <-> pts 0
-        assert_eq!(pair_for_ref(1), (1, 1)); // pts 1000 <-> pts 1000
-        assert_eq!(pair_for_ref(3), (3, 2)); // pts 3000 <-> dist's pts 3000 (index 2, not 3)
-        assert_eq!(pair_for_ref(4), (4, 3)); // pts 4000 <-> dist's pts 4000 (index 3, not OOB)
-
+        let rows = align_frame_pairs(&reference, &distorted);
         assert_eq!(
-            matched.len(),
-            4,
-            "exactly 4 of the 5 reference frames should match"
+            rows,
+            [
+                Row::Both(0, 0),
+                Row::Both(1, 1),
+                Row::RefOnly(2),
+                Row::Both(3, 2),
+                Row::Both(4, 3)
+            ]
         );
+        for (r, d) in both(&rows) {
+            assert_eq!(reference[r].pts, distorted[d].pts);
+        }
     }
 
-    /// When PTS sequences match exactly with no drops, alignment should
-    /// reduce to the same pairing an index-zip would have produced (no
-    /// regression for the common/clean case).
+    /// When PTS sequences match exactly with no drops, alignment is the index-zip pairing.
     #[test]
     fn align_frame_pairs_identity_when_no_drops() {
         let reference = fake_frames(&[0, 1000, 2000, 3000]);
         let distorted = fake_frames(&[0, 1000, 2000, 3000]);
+        let rows = align_frame_pairs(&reference, &distorted);
+        assert_eq!(both(&rows), vec![(0, 0), (1, 1), (2, 2), (3, 3)]);
+        assert_eq!(rows.len(), 4);
+    }
 
-        let matched = align_frame_pairs(&reference, &distorted);
+    /// An unmatched distorted frame gets its row in timestamp order, not at the end.
+    #[test]
+    fn align_frame_pairs_orders_an_extra_distorted_frame_by_timestamp() {
+        let reference = fake_frames(&[0, 1000, 3000]);
+        let distorted = fake_frames(&[0, 1000, 2000, 3000]);
+        let rows = align_frame_pairs(&reference, &distorted);
+        assert_eq!(
+            rows,
+            [
+                Row::Both(0, 0),
+                Row::Both(1, 1),
+                Row::DistOnly(2),
+                Row::Both(2, 3)
+            ]
+        );
+    }
 
-        assert_eq!(matched, vec![(0, 0), (1, 1), (2, 2), (3, 3)]);
+    /// #929: a refused packet keeps its slot, so it lines up with the other stream's frame at
+    /// its timestamp (or its refused slot) and no other row moves. With timestamps the engine
+    /// cannot use (all equal), the position fallback lines up for the same reason.
+    #[test]
+    fn a_refused_packet_keeps_its_row() {
+        for pts in [[0i64, 1, 2, 3, 4], [7; 5]] {
+            for (ref_refused, dist_refused) in [(&[][..], &[2][..]), (&[2], &[]), (&[2], &[2])] {
+                let reference = fake_frames_refusing(&pts, ref_refused);
+                let distorted = fake_frames_refusing(&pts, dist_refused);
+                let rows = align_frame_pairs(&reference, &distorted);
+                assert_eq!(
+                    both(&rows),
+                    (0..5).map(|i| (i, i)).collect::<Vec<_>>(),
+                    "{pts:?} {ref_refused:?} {dist_refused:?}"
+                );
+                let results: Vec<_> = rows
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &row)| compare_row(i, row, &reference, &distorted, true, true))
+                    .collect();
+                for r in &results {
+                    assert_eq!(r.skipped.is_some(), r.frame == 2, "{r:?}");
+                    assert_eq!(r.psnr_db.is_some(), r.frame != 2, "{r:?}");
+                }
+                let reason = results[2].skipped.as_deref().unwrap();
+                assert_eq!(
+                    reason.matches("refused: Invalid argument").count(),
+                    ref_refused.len() + dist_refused.len(),
+                    "{reason}"
+                );
+                assert_eq!(
+                    reason.contains("reference packet 2"),
+                    !ref_refused.is_empty()
+                );
+                assert_eq!(
+                    reason.contains("distorted packet 2"),
+                    !dist_refused.is_empty()
+                );
+            }
+        }
+    }
+
+    /// The reasons a row is skipped, and the metrics a compared row carries.
+    #[test]
+    fn compare_row_reasons_and_metric_selection() {
+        let reference = fake_frames(&[0, 1000]);
+        let mut distorted = fake_frames(&[0, 1000]);
+        distorted[1].picture = Ok(LumaPicture {
+            y: vec![0; 2],
+            width: 2,
+            height: 1,
+        });
+        let row = |r| compare_row(4, r, &reference, &distorted, true, false);
+        assert_eq!(
+            row(Row::Both(1, 1)).skipped.as_deref(),
+            Some("dimension mismatch (1x1 vs 2x1)")
+        );
+        assert_eq!(
+            row(Row::RefOnly(1)).skipped.as_deref(),
+            Some("no distorted frame at ts=1000")
+        );
+        assert_eq!(
+            row(Row::DistOnly(0)).skipped.as_deref(),
+            Some("no reference frame at ts=0")
+        );
+        // Identical one-pixel frames: PSNR is infinite (bitvue_metrics' identical-frame value).
+        let same = row(Row::Both(0, 0));
+        assert_eq!(
+            same,
+            FrameMetrics {
+                frame: 4,
+                psnr_db: Some(f64::INFINITY),
+                ssim: None,
+                skipped: None
+            }
+        );
+        let only_ssim = compare_row(0, Row::Both(0, 0), &reference, &distorted, false, true);
+        assert!(only_ssim.psnr_db.is_none() && only_ssim.ssim.is_some());
+    }
+
+    #[test]
+    fn parse_frame_spec_edges() {
+        assert_eq!(parse_frame_spec("all", 3).unwrap(), [0, 1, 2]);
+        assert_eq!(parse_frame_spec("ALL", 0).unwrap(), Vec::<usize>::new());
+        assert_eq!(parse_frame_spec(" 2 ,,0", 1).unwrap(), [2, 0]);
+        assert!(parse_frame_spec(",", 3).is_err());
+        assert!(parse_frame_spec("1,x", 3).is_err());
+        assert!(parse_frame_spec("-1", 3).is_err());
     }
 }

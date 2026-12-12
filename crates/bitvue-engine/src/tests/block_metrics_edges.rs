@@ -146,6 +146,74 @@ fn calculator_known_values_and_dispatch() {
     assert!((p10 - 10.0 * (1023.0f32 * 1023.0 / 3.25).log10()).abs() < 1e-3);
 }
 
+/// #884: block size 0 divided by zero and bit depths from 32 on overflowed the peak's shift;
+/// both are `None` from `try_new` and a documented panic from `new`.
+#[test]
+fn degenerate_block_size_and_bit_depth() {
+    let grid = |w, h, b| BlockMetricsGrid::try_new(0, w, h, b, BlockMetricType::Psnr);
+    assert!(grid(16, 16, 0).is_none());
+    assert!(grid(0, 0, 0).is_none());
+    // A 0x0 frame is a grid with no block, for every block size.
+    for b in [1, 8, u32::MAX] {
+        let g = grid(0, 0, b).unwrap();
+        assert_eq!(
+            (g.width_blocks, g.height_blocks, g.total_blocks()),
+            (0, 0, 0)
+        );
+    }
+    // Block size 1: one block per pixel. Block size past the frame: one partial block.
+    assert_eq!(grid(3, 2, 1).unwrap().total_blocks(), 6);
+    let g = grid(3, 2, u32::MAX).unwrap();
+    assert_eq!(g.total_blocks(), 1);
+    assert_eq!(g.block_to_pixel_range(0, 0), (0, 0, 3, 2));
+    // Past the grid the pixel range saturates instead of overflowing.
+    assert_eq!(
+        g.block_to_pixel_range(u32::MAX, 5),
+        (u32::MAX, u32::MAX, 3, 2)
+    );
+    // The last pixel coordinate maps to a block past the grid, which holds no value.
+    assert_eq!(g.pixel_to_block(u32::MAX, 0), (1, 0));
+    assert_eq!(g.get(1, 0), None);
+    // More blocks than u32 counts (65536 x 65536 one-pixel blocks).
+    assert!(grid(65536, 65536, 1).is_none());
+
+    for (bd, peak) in [
+        (1u8, Some(1.0f32)),
+        (8, Some(255.0)),
+        (10, Some(1023.0)),
+        (16, Some(65535.0)),
+    ] {
+        let c = BlockMetricsCalculator::try_new(8, bd).unwrap();
+        assert_eq!(c.bit_depth, bd);
+        // The peak shows through PSNR of a one-off pixel: 10 log10(peak^2 / 1).
+        let p = c.calculate_psnr_block(&[0], &[1]);
+        assert!((p - 20.0 * peak.unwrap().log10()).abs() < 1e-3, "{bd}: {p}");
+    }
+    for bd in [0u8, 17, 31, 32, 33, u8::MAX] {
+        assert!(BlockMetricsCalculator::try_new(8, bd).is_none(), "{bd}");
+    }
+    assert!(BlockMetricsCalculator::try_new(0, 8).is_none());
+    assert_eq!(MAX_METRIC_BIT_DEPTH, 16);
+}
+
+#[test]
+#[should_panic(expected = "block_size must be >= 1")]
+fn grid_new_panics_on_block_size_zero() {
+    BlockMetricsGrid::new(0, 16, 16, 0, BlockMetricType::Mse);
+}
+
+#[test]
+#[should_panic(expected = "bit_depth 1..=16")]
+fn calculator_new_panics_on_bit_depth_32() {
+    BlockMetricsCalculator::new(8, 32);
+}
+
+#[test]
+#[should_panic(expected = "block_size must be >= 1")]
+fn calculator_new_panics_on_block_size_zero() {
+    BlockMetricsCalculator::new(0, 8);
+}
+
 #[test]
 fn ssim_of_a_single_pixel_is_defined() {
     // #876: the sample variance divided by n - 1 = 0 and gave NaN. One sample has no spread, so

@@ -18,64 +18,221 @@ fn below(x: f64) -> f64 {
     f64::from_bits(x.to_bits() - 1)
 }
 
-#[test]
-fn quality_tier_boundaries_are_inclusive() {
-    let table = [
-        (ComparisonType::PSNR, [40.0, 30.0, 20.0]),
-        (ComparisonType::SSIM, [0.95, 0.85, 0.70]),
-        (ComparisonType::VMAF, [90.0, 75.0, 60.0]),
-    ];
-    for (t, [excellent, good, fair]) in table {
-        let tier = |s| result(t, s).quality_tier();
-        assert_eq!(tier(f64::INFINITY), "Excellent", "{t}");
-        assert_eq!(tier(excellent), "Excellent", "{t}");
-        assert_eq!(tier(below(excellent)), "Good", "{t}");
-        assert_eq!(tier(good), "Good", "{t}");
-        assert_eq!(tier(below(good)), "Fair", "{t}");
-        assert_eq!(tier(fair), "Fair", "{t}");
-        assert_eq!(tier(below(fair)), "Poor", "{t}");
-        assert_eq!(tier(f64::NEG_INFINITY), "Poor", "{t}");
-        // NaN compares false everywhere and lands in the lowest tier.
-        assert_eq!(tier(f64::NAN), "Poor", "{t}");
-    }
-    for t in [
-        ComparisonType::MSE,
+/// The #884 table: (type, excellent, good, fair, higher is better).
+const TABLE: [(ComparisonType, f64, f64, f64, bool); 6] = [
+    (ComparisonType::PSNR, 40.0, 30.0, 20.0, true),
+    (ComparisonType::SSIM, 0.95, 0.85, 0.70, true),
+    (ComparisonType::VMAF, 90.0, 75.0, 60.0, true),
+    (ComparisonType::Bitwise, 99.0, 95.0, 90.0, true),
+    (ComparisonType::MSE, 6.5025, 65.025, 650.25, false),
+    (
         ComparisonType::MAE,
-        ComparisonType::Bitwise,
-        ComparisonType::Custom,
-    ] {
-        assert_eq!(result(t, 0.0).quality_tier(), "Unknown", "{t}");
+        2.55,
+        8.063_808_033_429_368,
+        25.5,
+        false,
+    ),
+];
+
+/// Next f64 on the worse side of `x`.
+fn worse(x: f64, higher_is_better: bool) -> f64 {
+    if higher_is_better {
+        below(x)
+    } else {
+        f64::from_bits(x.to_bits() + 1)
     }
 }
 
 #[test]
-fn is_excellent_and_is_good_boundaries() {
-    // (type, excellent edge, good edge, higher is better)
-    let table = [
-        (ComparisonType::PSNR, 40.0, 30.0, true),
-        (ComparisonType::SSIM, 0.95, 0.85, true),
-        (ComparisonType::VMAF, 90.0, 75.0, true),
-        (ComparisonType::Bitwise, 99.0, 95.0, true),
-        (ComparisonType::MSE, 5.0, 20.0, false),
-        (ComparisonType::MAE, 2.0, 10.0, false),
-    ];
-    for (t, ex, good, higher) in table {
-        let step = |x: f64| {
-            if higher {
-                below(x)
-            } else {
-                f64::from_bits(x.to_bits() + 1)
-            }
+fn quality_tier_boundaries_are_inclusive() {
+    // #884: MSE, MAE and Bitwise used to be "Unknown" here while is_excellent/is_good knew them.
+    for (t, excellent, good, fair, higher) in TABLE {
+        let tier = |s| result(t, s).quality_tier();
+        let (best, worst) = if higher {
+            (f64::INFINITY, f64::NEG_INFINITY)
+        } else {
+            (0.0, f64::INFINITY)
         };
+        assert_eq!(tier(best), "Excellent", "{t}");
+        assert_eq!(tier(excellent), "Excellent", "{t}");
+        assert_eq!(tier(worse(excellent, higher)), "Good", "{t}");
+        assert_eq!(tier(good), "Good", "{t}");
+        assert_eq!(tier(worse(good, higher)), "Fair", "{t}");
+        assert_eq!(tier(fair), "Fair", "{t}");
+        assert_eq!(tier(worse(fair, higher)), "Poor", "{t}");
+        assert_eq!(tier(worst), "Poor", "{t}");
+        // NaN compares false everywhere and lands in the lowest tier.
+        assert_eq!(tier(f64::NAN), "Poor", "{t}");
+    }
+    assert_eq!(
+        result(ComparisonType::Custom, 0.0).quality_tier(),
+        "Unknown"
+    );
+}
+
+#[test]
+fn is_excellent_and_is_good_boundaries() {
+    for (t, ex, good, _, higher) in TABLE {
         assert!(result(t, ex).is_excellent(), "{t} at {ex}");
-        assert!(!result(t, step(ex)).is_excellent(), "{t} past {ex}");
+        assert!(
+            !result(t, worse(ex, higher)).is_excellent(),
+            "{t} past {ex}"
+        );
         assert!(result(t, good).is_good(), "{t} at {good}");
-        assert!(!result(t, step(good)).is_good(), "{t} past {good}");
+        assert!(!result(t, worse(good, higher)).is_good(), "{t} past {good}");
         // Excellent implies good.
         assert!(result(t, ex).is_good(), "{t}");
+        assert!(!result(t, f64::NAN).is_excellent() && !result(t, f64::NAN).is_good());
     }
     assert!(!result(ComparisonType::Custom, 1e9).is_excellent());
     assert!(!result(ComparisonType::Custom, 1e9).is_good());
+}
+
+/// The predicates, the tier and the strategies' `*_threshold` all read one table (#884): for
+/// any score, `is_excellent` is the "Excellent" tier and `is_good` the top two tiers.
+#[test]
+fn predicates_tier_and_strategy_thresholds_agree() {
+    let mut types: Vec<_> = TABLE.iter().map(|row| row.0).collect();
+    types.push(ComparisonType::Custom);
+    let probes = [
+        f64::NEG_INFINITY,
+        -1.0,
+        0.0,
+        0.5,
+        0.7,
+        0.9,
+        1.0,
+        2.55,
+        5.0,
+        6.5025,
+        20.0,
+        25.5,
+        30.0,
+        59.9,
+        75.0,
+        95.0,
+        99.0,
+        100.0,
+        650.25,
+        1e6,
+        f64::INFINITY,
+        f64::NAN,
+    ];
+    for t in types {
+        for score in probes {
+            let r = result(t, score);
+            let tier = r.quality_tier();
+            assert_eq!(r.is_excellent(), tier == "Excellent", "{t} {score}");
+            assert_eq!(
+                r.is_good(),
+                matches!(tier, "Excellent" | "Good"),
+                "{t} {score}"
+            );
+        }
+    }
+    for (t, e, g, f, higher) in TABLE {
+        let th = t.thresholds().unwrap();
+        assert_eq!(
+            (th.excellent, th.good, th.fair, th.higher_is_better),
+            (e, g, f, higher)
+        );
+        // The tiers are ordered best to worst.
+        assert!(th.meets(e, g) && th.meets(g, f) && !th.meets(f, g), "{t}");
+        if let Ok(s) = ComparisonStrategyFactory::create(t) {
+            assert_eq!(
+                (
+                    s.excellent_threshold(),
+                    s.good_threshold(),
+                    s.fair_threshold()
+                ),
+                (e, g, f),
+                "{t}"
+            );
+        }
+    }
+    assert_eq!(ComparisonType::Custom.thresholds(), None);
+}
+
+/// A strategy outside the factory, of a type without thresholds: the provided `*_threshold`
+/// methods give NaN, which meets no boundary.
+#[test]
+fn a_custom_strategy_has_nan_thresholds() {
+    struct Custom;
+    impl ComparisonStrategy for Custom {
+        fn comparison_type(&self) -> ComparisonType {
+            ComparisonType::Custom
+        }
+        fn name(&self) -> &str {
+            "custom"
+        }
+        fn compare_frames(
+            &self,
+            reference: &[u8],
+            distorted: &[u8],
+            width: usize,
+            height: usize,
+        ) -> ComparisonResultType<ComparisonResult> {
+            self.check_compatibility(reference, distorted, width, height)?;
+            Ok(ComparisonResult::new(ComparisonType::Custom, 1.0))
+        }
+        fn score_unit(&self) -> &str {
+            "?"
+        }
+    }
+    let s = Custom;
+    assert!(s.excellent_threshold().is_nan());
+    assert!(s.good_threshold().is_nan());
+    assert!(s.fair_threshold().is_nan());
+    let r = s.compare_frames(&[1], &[1], 1, 1).unwrap();
+    assert_eq!(r.quality_tier(), "Unknown");
+}
+
+/// MSE boundaries are the PSNR ones converted, so a frame's MSE tier is its PSNR tier; MAE
+/// boundaries are the RMSE at those PSNRs, so a frame off by the same amount everywhere gets
+/// the PSNR tier from its MAE too.
+#[test]
+fn mse_and_mae_boundaries_are_the_psnr_ones_converted() {
+    for (db, idx) in [(40.0f64, 0), (30.0, 1), (20.0, 2)] {
+        let pick = |t: QualityThresholds| [t.excellent, t.good, t.fair][idx];
+        let mse = pick(ComparisonType::MSE.thresholds().unwrap());
+        let mae = pick(ComparisonType::MAE.thresholds().unwrap());
+        assert!((10.0 * (65025.0 / mse).log10() - db).abs() < 1e-12, "{db}");
+        assert!((mae - mse.sqrt()).abs() < 1e-12, "{db}");
+    }
+    // Uniform error d at every pixel: MSE = d², MAE = d.
+    let s = |t: ComparisonType, r: &[u8], d: &[u8]| {
+        ComparisonStrategyFactory::create(t)
+            .unwrap()
+            .compare_frames(r, d, 4, 4)
+            .unwrap()
+    };
+    for d in 0u8..=40 {
+        let r = vec![100u8; 16];
+        let x = vec![100 + d; 16];
+        let tier = s(ComparisonType::PSNR, &r, &x).quality_tier();
+        assert_eq!(s(ComparisonType::MSE, &r, &x).quality_tier(), tier, "d={d}");
+        assert_eq!(s(ComparisonType::MAE, &r, &x).quality_tier(), tier, "d={d}");
+    }
+}
+
+/// #884: the bitwise threshold is a tolerance on |a - b|, not on the XOR read as a number. 128
+/// and 127 are one apart but differ in all 8 bits (xor 0xFF), so with a threshold of 1 the old
+/// comparison counted them as 8 differing bits; 10 and 13 are 3 apart, xor 7.
+#[test]
+fn bitwise_threshold_is_a_tolerance_on_the_sample_difference() {
+    let score = |t: u8, r: &[u8], d: &[u8]| {
+        BitwiseComparisonStrategy::with_threshold(t)
+            .compare_frames(r, d, r.len(), 1)
+            .unwrap()
+            .score
+    };
+    assert_eq!(score(0, &[128], &[127]), 0.0);
+    assert_eq!(score(1, &[128], &[127]), 100.0);
+    assert_eq!(score(2, &[10], &[13]), 100.0 - 3.0 / 8.0 * 100.0);
+    assert_eq!(score(3, &[10], &[13]), 100.0);
+    // 0 and 255 are 255 apart: only the top threshold ignores them.
+    assert_eq!(score(254, &[0], &[255]), 0.0);
+    assert_eq!(score(255, &[0], &[255]), 100.0);
 }
 
 #[test]
@@ -275,8 +432,13 @@ fn factory_names_thresholds_and_units() {
     let table = [
         (ComparisonType::PSNR, "PSNR", (40.0, 30.0, 20.0), "dB"),
         (ComparisonType::SSIM, "SSIM", (0.95, 0.85, 0.70), ""),
-        (ComparisonType::MSE, "MSE", (0.0, 50.0, 200.0), ""),
-        (ComparisonType::MAE, "MAE", (0.0, 5.0, 15.0), ""),
+        (ComparisonType::MSE, "MSE", (6.5025, 65.025, 650.25), ""),
+        (
+            ComparisonType::MAE,
+            "MAE",
+            (2.55, 8.063_808_033_429_368, 25.5),
+            "",
+        ),
         (ComparisonType::Bitwise, "Bitwise", (99.0, 95.0, 90.0), "%"),
     ];
     for (t, name, (e, g, f), unit) in table {
@@ -362,5 +524,36 @@ proptest! {
         prop_assert_eq!(b == 100.0, r == d);
         let s = ssim.compare_frames(&r, &r, w, h).unwrap().score;
         prop_assert!((s - 1.0).abs() < 1e-9);
+
+        // #884 tiers: a frame's MSE tier is its PSNR tier (MSE thresholds are the PSNR ones
+        // converted) unless the score sits on a boundary to rounding; its MAE tier is never
+        // worse (MAE <= RMSE).
+        let rank = |t: &str| ["Poor", "Fair", "Good", "Excellent"].iter().position(|x| *x == t).unwrap();
+        let tier = |t: ComparisonType, v: f64| ComparisonResult::new(t, v).quality_tier();
+        let on_edge = [40.0, 30.0, 20.0].iter().any(|e| (p - e).abs() < 1e-9);
+        if !on_edge {
+            prop_assert_eq!(tier(ComparisonType::MSE, m), tier(ComparisonType::PSNR, p));
+        }
+        prop_assert!(on_edge || rank(tier(ComparisonType::MAE, a)) >= rank(tier(ComparisonType::PSNR, p)));
+    }
+
+    /// The bitwise score never falls as the threshold rises, is 100 at threshold 255, and at
+    /// threshold t equals the exact score of the frame with every pixel within t replaced by
+    /// the reference pixel.
+    #[test]
+    fn prop_bitwise_threshold_is_monotonic(
+        r in proptest::collection::vec(any::<u8>(), 1..40),
+        seed in proptest::collection::vec(any::<u8>(), 40),
+        t in any::<u8>(),
+    ) {
+        let d: Vec<u8> = r.iter().zip(&seed).map(|(a, s)| a ^ s).collect();
+        let n = r.len();
+        let at = |t: u8, d: &[u8]| BitwiseComparisonStrategy::with_threshold(t).compare_frames(&r, d, n, 1).unwrap().score;
+        if t < 255 {
+            prop_assert!(at(t, &d) <= at(t + 1, &d));
+        }
+        prop_assert_eq!(at(255, &d), 100.0);
+        let masked: Vec<u8> = r.iter().zip(&d).map(|(&a, &b)| if a.abs_diff(b) <= t { a } else { b }).collect();
+        prop_assert_eq!(at(t, &d), at(0, &masked));
     }
 }

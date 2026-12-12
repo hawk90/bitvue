@@ -720,12 +720,21 @@ impl Default for MetricCalculator {
 }
 
 impl MetricCalculator {
+    /// # Panics
+    ///
+    /// When [`Self::try_new`] gives `None`. Use `try_new` for a bit depth that comes from a
+    /// stream.
     pub fn new(bit_depth: u8) -> Self {
-        let max_value = ((1u32 << bit_depth) - 1) as f32;
-        Self {
+        Self::try_new(bit_depth).expect("MetricCalculator: bit_depth must be 1..=16")
+    }
+
+    /// `None` for a bit depth outside `1..=MAX_METRIC_BIT_DEPTH` (#884): 0 has a peak of 0
+    /// and from 32 on the peak's shift overflowed.
+    pub fn try_new(bit_depth: u8) -> Option<Self> {
+        Some(Self {
             bit_depth,
-            max_value,
-        }
+            max_value: crate::block_metrics::peak_for_bit_depth(bit_depth)?,
+        })
     }
 
     /// Calculate PSNR for Y plane
