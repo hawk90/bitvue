@@ -5,6 +5,11 @@
  * `repeating-*-gradient(...)` hard-stop patterns (the thumbnail placeholder's stripes, the HRD
  * buffer legend's dashes) are patterns, not fills, and are allowed only in the files listed
  * below, so a new one is a deliberate choice.
+ *
+ * Component code is scanned too: an inline `style={{ background: "linear-gradient(...)" }}`, a
+ * Tailwind `bg-gradient-*` class or an SVG `<linearGradient>` fill never reaches a stylesheet, and
+ * the CDEF legend, DualVideoView's difference map and the welcome logo all had one this guard
+ * could not see.
  */
 import { describe, it, expect } from "vitest";
 import { readSources, stripCssComments } from "../../test/cssSources";
@@ -111,5 +116,64 @@ describe("one .skeleton (#970)", () => {
     )![1];
     expect(body).toMatch(/background:\s*var\(--[\w-]+\);/);
     expect(body).not.toMatch(/background-(size|position)/);
+  });
+});
+
+/** `file:line: match` for every gradient in component code (comments ignored). */
+function codeGradients(path: string, code: string): string[] {
+  // Blank out comments but keep line numbers: block comments (including JSX `{/* */}`) and
+  // whole-line `//` comments. A `//` after code is left alone (it may be inside a string or URL).
+  const stripped = code
+    .replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, " "))
+    .replace(/^\s*\/\/.*$/gm, "");
+  const out: string[] = [];
+  stripped.split("\n").forEach((line, i) => {
+    for (const m of line.matchAll(
+      /(?:repeating-)?[a-z]+-gradient\s*\(|\bbg-gradient-[\w-]+|<(?:linear|radial)Gradient\b/gi,
+    )) {
+      out.push(`${path}:${i + 1}: ${m[0]}`);
+    }
+  });
+  return out;
+}
+
+describe("no gradients in component code", () => {
+  const code = readSources([".ts", ".tsx"]);
+
+  it("reads the component sources, including the files that had one", () => {
+    const paths = code.map((s) => s.path);
+    expect(paths.length).toBeGreaterThan(100);
+    for (const p of [
+      "components/Player/views/AV1FeaturesView.tsx",
+      "components/Player/views/DualVideoView.tsx",
+      "components/welcome/WelcomeHeader.tsx",
+    ]) {
+      expect(paths).toContain(p);
+    }
+  });
+
+  it("has no CSS gradient function, Tailwind gradient class or SVG gradient", () => {
+    expect(code.flatMap((s) => codeGradients(s.path, s.text))).toEqual([]);
+  });
+
+  it("the detector finds each form and skips comments", () => {
+    expect(
+      codeGradients(
+        "x.tsx",
+        [
+          `const a = { background: "linear-gradient(to right, red, yellow)" };`,
+          `<div className="w-32 bg-gradient-to-r from-blue-500" />`,
+          `<radialGradient id="g" />`,
+          `// a linear-gradient( in a line comment`,
+          `{/* bg-gradient-to-r in a JSX comment */}`,
+          `/** a <linearGradient> in a doc comment */`,
+          `const ok = "gradient descent"; // the word alone is fine`,
+        ].join("\n"),
+      ),
+    ).toEqual([
+      "x.tsx:1: linear-gradient(",
+      "x.tsx:2: bg-gradient-to-r",
+      "x.tsx:3: <radialGradient",
+    ]);
   });
 });

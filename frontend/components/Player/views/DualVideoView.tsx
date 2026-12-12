@@ -230,7 +230,7 @@ export const DualVideoView = memo(function DualVideoView({
       <div className="w-full h-full relative">
         {/* Heatmap visualization - mock */}
         <div
-          className="w-full h-full bg-gradient-to-br from-blue-900 via-purple-900 to-red-900"
+          className="w-full h-full bg-gray-900"
           onMouseMove={handleMouseMove}
           onMouseLeave={handleMouseLeave}
         >
@@ -247,7 +247,12 @@ export const DualVideoView = memo(function DualVideoView({
           <div className="text-xs text-white mb-1">Difference</div>
           <div className="flex items-center gap-1">
             <span className="text-xs text-white">0</span>
-            <div className="w-32 h-2 bg-gradient-to-r from-blue-500 via-green-500 to-red-500 rounded" />
+            {/* Stepped swatches, not a gradient (no-gradient rule). */}
+            <div className="flex w-32 h-2 rounded overflow-hidden">
+              <div className="flex-1 bg-blue-500" />
+              <div className="flex-1 bg-green-500" />
+              <div className="flex-1 bg-red-500" />
+            </div>
             <span className="text-xs text-white">Max</span>
           </div>
         </div>
