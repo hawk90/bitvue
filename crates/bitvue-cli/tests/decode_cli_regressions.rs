@@ -645,4 +645,52 @@ fn quality_of_a_clip_with_a_garbage_tail_and_a_refused_packet() {
     }
 }
 
+/// The inputs `compute_frame_metrics` refuses before decoding anything.
+#[test]
+fn quality_input_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ivf = test_data("av1_aomenc_33x17_420.ivf");
+    let missing = tmp.path().join("missing.ivf");
+    let err = |r: &Path, d: &Path, p, s| {
+        compute_frame_metrics(r, d, "all", p, s)
+            .unwrap_err()
+            .to_string()
+    };
+    assert!(err(&missing, &ivf, true, false).starts_with("Reference file not found"));
+    assert!(err(&ivf, &missing, true, false).starts_with("Distorted file not found"));
+    assert_eq!(
+        err(&ivf, &ivf, false, false),
+        "At least one of psnr/ssim must be requested"
+    );
+    let hevc = test_data("hevc_x265_cra_poc100_64x32.hevc");
+    assert!(err(&ivf, &hevc, true, false).starts_with("Quality metrics currently require AV1 IVF"));
+    assert!(err(&hevc, &ivf, true, false).starts_with("Quality metrics currently require AV1 IVF"));
+    // A frame spec past the rows is a warning, not a row; a bad spec is an error.
+    assert!(compute_frame_metrics(&ivf, &ivf, "9", true, false)
+        .unwrap()
+        .is_empty());
+    assert!(compute_frame_metrics(&ivf, &ivf, "x", true, false).is_err());
+    let out = bitvue(&[
+        "quality",
+        "--reference",
+        ivf.to_str().unwrap(),
+        "--distorted",
+        ivf.to_str().unwrap(),
+        "-m",
+        "vmaf",
+    ]);
+    assert!(!out.status.success());
+    let out = bitvue(&[
+        "quality",
+        "--reference",
+        ivf.to_str().unwrap(),
+        "--distorted",
+        ivf.to_str().unwrap(),
+        "-m",
+        "ssim",
+    ]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("SSIM  avg=1.0000"));
+}
+
 bitvue_test_alloc::install!();
