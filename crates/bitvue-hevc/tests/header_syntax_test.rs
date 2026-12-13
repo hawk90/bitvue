@@ -1758,4 +1758,60 @@ fn a_segment_after_a_lost_first_segment_does_not_take_the_previous_poc() {
     assert_eq!(got, [(0, 0), (2, 5)]);
 }
 
+// ---------------------------------------------------------------------------
+// #648 refactor pins: tile fields and frame grouping at an IDR boundary
+// ---------------------------------------------------------------------------
+
+/// tiles_enabled_flag with uniform_spacing_flag 0: column_width_minus1[] and
+/// row_height_minus1[] are read in order, then loop_filter_across_tiles_enabled_flag, and the
+/// fields after the tile block line up.
+#[test]
+fn non_uniform_tile_sizes_are_read_and_the_fields_after_them_line_up() {
+    let mut w = BitWriter::default();
+    w.ue(0).ue(0); // pps id, sps id
+    w.flag(false).flag(false).u(3, 0); // dependent slices, output flag, extra bits
+    w.flag(false).flag(false); // sign data hiding, cabac init present
+    w.ue(0).ue(0).se(0); // num_ref_idx defaults, init_qp_minus26
+    w.flag(false).flag(false).flag(false); // constrained intra, transform skip, cu qp delta
+    w.se(0).se(0).flag(false); // cb/cr qp offset, slice chroma qp offsets
+    w.flag(false).flag(false).flag(false); // weighted pred/bipred, transquant bypass
+    w.flag(true).flag(false); // tiles_enabled_flag, entropy_coding_sync_enabled_flag
+    w.ue(2).ue(1).flag(false); // num_tile_columns_minus1, num_tile_rows_minus1, uniform
+    w.ue(3).ue(5); // column_width_minus1[0..2]
+    w.ue(7); // row_height_minus1[0]
+    w.flag(true); // loop_filter_across_tiles_enabled_flag
+    w.flag(true).flag(false).flag(false); // across slices, deblocking control, scaling list
+    w.flag(true).ue(2).flag(true).flag(false); // lists mod, merge level, header ext, extension
+    let pps = parse_pps(&w.finish()).expect("PPS");
+    let tiles = pps.tile_config.as_ref().expect("tile_config");
+    assert_eq!(
+        (
+            tiles.num_tile_columns_minus1,
+            tiles.num_tile_rows_minus1,
+            tiles.uniform_spacing_flag
+        ),
+        (2, 1, false)
+    );
+    assert_eq!(tiles.column_width_minus1, [3, 5]);
+    assert_eq!(tiles.row_height_minus1, [7]);
+    assert!(pps.loop_filter_across_tiles_enabled_flag);
+    assert!(pps.pps_loop_filter_across_slices_enabled_flag);
+    assert!(pps.lists_modification_present_flag);
+    assert_eq!(pps.log2_parallel_merge_level_minus2, 2);
+    assert!(pps.slice_segment_header_extension_present_flag);
+    assert!(!pps.pps_extension_present_flag);
+}
+
+/// extract_annex_b_frames starts a new frame when a slice segment's IDR-ness differs from the
+/// frame being collected, even when its first_slice_segment_in_pic_flag is 0.
+#[test]
+fn frame_grouping_splits_at_an_idr_change_without_first_slice_flag() {
+    let mut data = annexb_nal(1, 0, &[0x80]); // TRAIL_R, first_slice_segment_in_pic_flag 1
+    data.extend(annexb_nal(19, 0, &[0x40])); // IDR_W_RADL, flag 0
+    data.extend(annexb_nal(1, 0, &[0x40])); // TRAIL_R, flag 0
+    let frames = extract_annex_b_frames(&data).expect("frames");
+    let idr: Vec<bool> = frames.iter().map(|f| f.is_idr).collect();
+    assert_eq!(idr, [false, true, false]);
+}
+
 bitvue_test_alloc::install!();

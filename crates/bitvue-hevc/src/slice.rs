@@ -573,100 +573,130 @@ fn parse_header_fields(
             ..prev.clone()
         };
     } else {
-        for _ in 0..pps.num_extra_slice_header_bits {
-            let _ = reader.read_bit()?;
-        }
-
-        // slice_type (ue(v))
-        let slice_type_raw = reader.read_ue()?;
-        header.slice_type = SliceType::from_u32(slice_type_raw).ok_or_else(|| {
-            HevcError::InvalidData(format!("Invalid slice type: {}", slice_type_raw))
-        })?;
-
-        // pic_output_flag
-        if pps.output_flag_present_flag {
-            header.pic_output_flag = reader.read_bit()?;
-        }
-
-        // colour_plane_id
-        if sps.separate_colour_plane_flag {
-            header.colour_plane_id = reader.read_bits(2)? as u8;
-        }
-
-        if !nal_type.is_idr() {
-            parse_ref_pic_set_fields(reader, &mut header, sps)?;
-        }
-        // NumPicTotalCurr (7-55) counts the current picture when it can be a reference
-        if pps
-            .scc
-            .as_ref()
-            .is_some_and(|e| e.pps_curr_pic_ref_enabled_flag)
-        {
-            header.num_pic_total_curr += 1;
-        }
-
-        // SAO flags
-        if sps.sample_adaptive_offset_enabled_flag {
-            header.slice_sao_luma_flag = reader.read_bit()?;
-            if chroma_array_type(sps) != 0 {
-                header.slice_sao_chroma_flag = reader.read_bit()?;
-            }
-        }
-
-        if header.slice_type.is_inter() {
-            parse_inter_fields(reader, &mut header, sps, pps)?;
-        }
-
-        parse_qp_and_filter_fields(reader, &mut header, sps, pps)?;
+        parse_independent_slice_fields(reader, &mut header, sps, pps, nal_type)?;
     }
 
     // Entry points for tiles or WPP
     if pps.tiles_enabled_flag || pps.entropy_coding_sync_enabled_flag {
-        // SECURITY: Limit entry point offsets to prevent DoS via memory exhaustion
-        const MAX_ENTRY_POINT_OFFSETS: u32 = 1000; // Reasonable limit
-        header.num_entry_point_offsets = reader.read_ue()?;
-
-        if header.num_entry_point_offsets > MAX_ENTRY_POINT_OFFSETS {
-            return Err(HevcError::InvalidData(format!(
-                "Entry point offsets {} exceeds maximum {}",
-                header.num_entry_point_offsets, MAX_ENTRY_POINT_OFFSETS
-            )));
-        }
-
-        if header.num_entry_point_offsets > 0 {
-            // offset_len_minus1: 0..=31 (7.4.7.1). Checked on the u32 before the `+ 1`, which
-            // used to be cut to u8 (255 became 0) and could overflow.
-            let offset_len_minus1 = reader.read_ue()?;
-            if offset_len_minus1 > 31 {
-                return Err(HevcError::InvalidData(format!(
-                    "offset_len_minus1 {} exceeds maximum 31",
-                    offset_len_minus1
-                )));
-            }
-            let offset_bits = offset_len_minus1 as u8 + 1;
-
-            for _ in 0..header.num_entry_point_offsets {
-                header
-                    .entry_point_offset_minus1
-                    .push(reader.read_bits(offset_bits)?);
-            }
-        }
+        parse_entry_point_offsets(reader, &mut header)?;
     }
 
     if pps.slice_segment_header_extension_present_flag {
-        // slice_segment_header_extension_length: 0..=256, then that many data bytes
-        let length = reader.read_ue()?;
-        if length > 256 {
-            return Err(HevcError::InvalidData(format!(
-                "slice_segment_header_extension_length {} exceeds maximum 256",
-                length
-            )));
-        }
-        reader.skip_bits(u64::from(length) * 8)?;
-        header.slice_segment_header_extension_length = length;
+        parse_slice_segment_header_extension(reader, &mut header)?;
     }
 
     Ok(header)
+}
+
+/// The slice segment header fields of an independent slice segment (7.3.6.1, the
+/// `if( !dependent_slice_segment_flag )` block): slice_type through
+/// slice_loop_filter_across_slices_enabled_flag.
+fn parse_independent_slice_fields(
+    reader: &mut BitReader,
+    header: &mut SliceHeader,
+    sps: &Sps,
+    pps: &Pps,
+    nal_type: NalUnitType,
+) -> Result<()> {
+    for _ in 0..pps.num_extra_slice_header_bits {
+        let _ = reader.read_bit()?;
+    }
+
+    // slice_type (ue(v))
+    let slice_type_raw = reader.read_ue()?;
+    header.slice_type = SliceType::from_u32(slice_type_raw)
+        .ok_or_else(|| HevcError::InvalidData(format!("Invalid slice type: {}", slice_type_raw)))?;
+
+    // pic_output_flag
+    if pps.output_flag_present_flag {
+        header.pic_output_flag = reader.read_bit()?;
+    }
+
+    // colour_plane_id
+    if sps.separate_colour_plane_flag {
+        header.colour_plane_id = reader.read_bits(2)? as u8;
+    }
+
+    if !nal_type.is_idr() {
+        parse_ref_pic_set_fields(reader, header, sps)?;
+    }
+    // NumPicTotalCurr (7-55) counts the current picture when it can be a reference
+    if pps
+        .scc
+        .as_ref()
+        .is_some_and(|e| e.pps_curr_pic_ref_enabled_flag)
+    {
+        header.num_pic_total_curr += 1;
+    }
+
+    // SAO flags
+    if sps.sample_adaptive_offset_enabled_flag {
+        header.slice_sao_luma_flag = reader.read_bit()?;
+        if chroma_array_type(sps) != 0 {
+            header.slice_sao_chroma_flag = reader.read_bit()?;
+        }
+    }
+
+    if header.slice_type.is_inter() {
+        parse_inter_fields(reader, header, sps, pps)?;
+    }
+
+    parse_qp_and_filter_fields(reader, header, sps, pps)?;
+    Ok(())
+}
+
+/// num_entry_point_offsets, offset_len_minus1 and entry_point_offset_minus1[] (7.3.6.1), read
+/// when tiles_enabled_flag or entropy_coding_sync_enabled_flag is set.
+fn parse_entry_point_offsets(reader: &mut BitReader, header: &mut SliceHeader) -> Result<()> {
+    // SECURITY: Limit entry point offsets to prevent DoS via memory exhaustion
+    const MAX_ENTRY_POINT_OFFSETS: u32 = 1000; // Reasonable limit
+    header.num_entry_point_offsets = reader.read_ue()?;
+
+    if header.num_entry_point_offsets > MAX_ENTRY_POINT_OFFSETS {
+        return Err(HevcError::InvalidData(format!(
+            "Entry point offsets {} exceeds maximum {}",
+            header.num_entry_point_offsets, MAX_ENTRY_POINT_OFFSETS
+        )));
+    }
+
+    if header.num_entry_point_offsets > 0 {
+        // offset_len_minus1: 0..=31 (7.4.7.1). Checked on the u32 before the `+ 1`, which
+        // used to be cut to u8 (255 became 0) and could overflow.
+        let offset_len_minus1 = reader.read_ue()?;
+        if offset_len_minus1 > 31 {
+            return Err(HevcError::InvalidData(format!(
+                "offset_len_minus1 {} exceeds maximum 31",
+                offset_len_minus1
+            )));
+        }
+        let offset_bits = offset_len_minus1 as u8 + 1;
+
+        for _ in 0..header.num_entry_point_offsets {
+            header
+                .entry_point_offset_minus1
+                .push(reader.read_bits(offset_bits)?);
+        }
+    }
+    Ok(())
+}
+
+/// slice_segment_header_extension_length and its data bytes (7.3.6.1), read when
+/// slice_segment_header_extension_present_flag is set.
+fn parse_slice_segment_header_extension(
+    reader: &mut BitReader,
+    header: &mut SliceHeader,
+) -> Result<()> {
+    // slice_segment_header_extension_length: 0..=256, then that many data bytes
+    let length = reader.read_ue()?;
+    if length > 256 {
+        return Err(HevcError::InvalidData(format!(
+            "slice_segment_header_extension_length {} exceeds maximum 256",
+            length
+        )));
+    }
+    reader.skip_bits(u64::from(length) * 8)?;
+    header.slice_segment_header_extension_length = length;
+    Ok(())
 }
 
 /// ChromaArrayType: 0 for monochrome or separate colour planes, else chroma_format_idc.
@@ -932,24 +962,7 @@ fn parse_pred_weight_table(
     pps: &Pps,
 ) -> Result<PredWeightTable> {
     let chroma = chroma_array_type(sps) != 0;
-    // WpOffsetHalfRangeY / C (7-56, 7-57): 1 << 7, or 1 << (BitDepth - 1) with
-    // high_precision_offsets_enabled_flag
-    let high_precision = sps
-        .sps_extension
-        .range
-        .as_ref()
-        .is_some_and(|r| r.high_precision_offsets_enabled_flag);
-    let half_range = |bit_depth_minus8: u8| -> i32 {
-        if high_precision {
-            1 << (bit_depth_minus8 + 7)
-        } else {
-            1 << 7
-        }
-    };
-    let (half_y, half_c) = (
-        half_range(sps.bit_depth_luma_minus8),
-        half_range(sps.bit_depth_chroma_minus8),
-    );
+    let (half_y, half_c) = wp_offset_half_ranges(sps);
     let mut t = PredWeightTable::default();
     let luma_denom = read_ue_at_most(reader, "luma_log2_weight_denom", 7)?;
     t.luma_log2_weight_denom = luma_denom as u8;
@@ -989,27 +1002,13 @@ fn parse_pred_weight_table(
         } else {
             vec![false; n]
         };
-        let (mut lw, mut lo, mut cw, mut co) = (vec![], vec![], vec![], vec![]);
-        for i in 0..n {
-            let (mut weight, mut offset) = (1i16 << luma_denom, 0i16);
-            if luma_flags[i] {
-                weight += read_se_in(reader, "delta_luma_weight", -128, 127)? as i16;
-                offset = read_se_in(reader, "luma_offset", -half_y, half_y - 1)? as i16;
-            }
-            lw.push(weight);
-            lo.push(offset);
-            let mut weights = [1i16 << chroma_denom; 2];
-            let mut offsets = [0i32; 2];
-            if chroma_flags[i] {
-                for j in 0..2 {
-                    weights[j] += read_se_in(reader, "delta_chroma_weight", -128, 127)? as i16;
-                    offsets[j] =
-                        read_se_in(reader, "delta_chroma_offset", -4 * half_c, 4 * half_c - 1)?;
-                }
-            }
-            cw.push(weights);
-            co.push(offsets);
-        }
+        let (lw, lo, cw, co) = parse_pred_weights(
+            reader,
+            &luma_flags,
+            &chroma_flags,
+            (luma_denom, chroma_denom),
+            (half_y, half_c),
+        )?;
         if list == 0 {
             (
                 t.luma_weight_l0,
@@ -1027,6 +1026,67 @@ fn parse_pred_weight_table(
         }
     }
     Ok(t)
+}
+
+/// WpOffsetHalfRangeY and WpOffsetHalfRangeC (7-56, 7-57): 1 << 7, or 1 << (BitDepth - 1) with
+/// high_precision_offsets_enabled_flag.
+fn wp_offset_half_ranges(sps: &Sps) -> (i32, i32) {
+    let high_precision = sps
+        .sps_extension
+        .range
+        .as_ref()
+        .is_some_and(|r| r.high_precision_offsets_enabled_flag);
+    let half_range = |bit_depth_minus8: u8| -> i32 {
+        if high_precision {
+            1 << (bit_depth_minus8 + 7)
+        } else {
+            1 << 7
+        }
+    };
+    (
+        half_range(sps.bit_depth_luma_minus8),
+        half_range(sps.bit_depth_chroma_minus8),
+    )
+}
+
+/// LumaWeightLX, luma_offset_lX, ChromaWeightLX and delta_chroma_offset_lX of one list.
+type ListWeights = (Vec<i16>, Vec<i16>, Vec<[i16; 2]>, Vec<[i32; 2]>);
+
+/// The per-entry part of pred_weight_table() for one reference list (7.3.6.3, the loop after
+/// the luma / chroma weight flags): delta_luma_weight_lX, luma_offset_lX, delta_chroma_weight_lX
+/// and delta_chroma_offset_lX for every entry whose flag is set, default weights otherwise.
+/// `denoms` is (luma_log2_weight_denom, ChromaLog2WeightDenom), `half_ranges`
+/// (WpOffsetHalfRangeY, WpOffsetHalfRangeC).
+fn parse_pred_weights(
+    reader: &mut BitReader,
+    luma_flags: &[bool],
+    chroma_flags: &[bool],
+    (luma_denom, chroma_denom): (u32, u32),
+    (half_y, half_c): (i32, i32),
+) -> Result<ListWeights> {
+    let n = luma_flags.len();
+    let (mut lw, mut lo, mut cw, mut co) = (vec![], vec![], vec![], vec![]);
+    for i in 0..n {
+        let (mut weight, mut offset) = (1i16 << luma_denom, 0i16);
+        if luma_flags[i] {
+            weight += read_se_in(reader, "delta_luma_weight", -128, 127)? as i16;
+            offset = read_se_in(reader, "luma_offset", -half_y, half_y - 1)? as i16;
+        }
+        lw.push(weight);
+        lo.push(offset);
+        let mut weights = [1i16 << chroma_denom; 2];
+        let mut offsets = [0i32; 2];
+        if chroma_flags[i] {
+            for j in 0..2 {
+                weights[j] += read_se_in(reader, "delta_chroma_weight", -128, 127)? as i16;
+                offsets[j] =
+                    read_se_in(reader, "delta_chroma_offset", -4 * half_c, 4 * half_c - 1)?;
+            }
+        }
+        cw.push(weights);
+        co.push(offsets);
+    }
+    Ok((lw, lo, cw, co))
 }
 
 /// slice_qp_delta through slice_loop_filter_across_slices_enabled_flag.

@@ -3,7 +3,7 @@
 //! This module builds a hierarchical syntax tree from parsed HEVC structures,
 //! suitable for UI display in tree views.
 
-use crate::{HevcStream, NalUnitType};
+use crate::{HevcStream, NalUnit, NalUnitType, ParsedSlice};
 use serde::{Deserialize, Serialize};
 
 /// A node in the HEVC syntax tree.
@@ -99,59 +99,7 @@ pub fn build_syntax_tree(stream: &HevcStream) -> SyntaxNode {
     let mut nal_units_node = SyntaxNode::new("NAL Units", SyntaxNodeType::Array);
 
     for (i, nal) in stream.nal_units.iter().enumerate() {
-        let nal_name = format!(
-            "[{}] {} (offset: {}, size: {})",
-            i,
-            nal.header.nal_unit_type.name(),
-            nal.offset,
-            nal.size
-        );
-        let mut nal_node = SyntaxNode::new(nal_name, SyntaxNodeType::NalUnit);
-
-        // Add NAL header fields
-        let mut header_node = SyntaxNode::new("NAL Header", SyntaxNodeType::Structure);
-        header_node.add_child(SyntaxNode::field(
-            "nal_unit_type",
-            format!(
-                "{:?} ({})",
-                nal.header.nal_unit_type, nal.header.nal_unit_type as u8
-            ),
-        ));
-        header_node.add_child(SyntaxNode::field(
-            "nuh_layer_id",
-            nal.header.nuh_layer_id.to_string(),
-        ));
-        header_node.add_child(SyntaxNode::field(
-            "nuh_temporal_id_plus1",
-            nal.header.nuh_temporal_id_plus1.to_string(),
-        ));
-        header_node.add_child(SyntaxNode::field(
-            "temporal_id",
-            nal.header.temporal_id().to_string(),
-        ));
-        nal_node.add_child(header_node);
-
-        // Add parameter set details
-        match nal.header.nal_unit_type {
-            NalUnitType::VpsNut => {
-                if let Some(vps) = stream.vps_map.values().next() {
-                    nal_node.add_child(build_vps_tree(vps));
-                }
-            }
-            NalUnitType::SpsNut => {
-                if let Some(sps) = stream.sps_map.values().next() {
-                    nal_node.add_child(build_sps_tree(sps));
-                }
-            }
-            NalUnitType::PpsNut => {
-                if let Some(pps) = stream.pps_map.values().next() {
-                    nal_node.add_child(build_pps_tree(pps));
-                }
-            }
-            _ => {}
-        }
-
-        nal_units_node.add_child(nal_node);
+        nal_units_node.add_child(build_nal_unit_node(stream, i, nal));
     }
 
     root.add_child(nal_units_node);
@@ -163,46 +111,108 @@ pub fn build_syntax_tree(stream: &HevcStream) -> SyntaxNode {
     );
 
     for slice in &stream.slices {
-        let slice_name = format!(
-            "POC {} - {} slice",
-            slice.poc,
-            slice.header.slice_type.name()
-        );
-        let mut slice_node = SyntaxNode::new(slice_name, SyntaxNodeType::SliceHeader);
-
-        slice_node.add_child(SyntaxNode::field("poc", slice.poc.to_string()));
-        slice_node.add_child(SyntaxNode::field(
-            "slice_type",
-            slice.header.slice_type.name().to_string(),
-        ));
-        slice_node.add_child(SyntaxNode::field(
-            "first_slice_segment_in_pic_flag",
-            slice.header.first_slice_segment_in_pic_flag.to_string(),
-        ));
-        slice_node.add_child(SyntaxNode::field(
-            "slice_qp_delta",
-            slice.header.slice_qp_delta.to_string(),
-        ));
-
-        if slice.header.slice_type.is_inter() {
-            slice_node.add_child(SyntaxNode::field(
-                "num_ref_idx_l0_active",
-                slice.header.num_ref_idx_l0_active().to_string(),
-            ));
-            if slice.header.slice_type == crate::SliceType::B {
-                slice_node.add_child(SyntaxNode::field(
-                    "num_ref_idx_l1_active",
-                    slice.header.num_ref_idx_l1_active().to_string(),
-                ));
-            }
-        }
-
-        slices_node.add_child(slice_node);
+        slices_node.add_child(build_slice_node(slice));
     }
 
     root.add_child(slices_node);
 
     root
+}
+
+/// The node of one NAL unit: its header fields and, for a VPS / SPS / PPS, the parameter set.
+fn build_nal_unit_node(stream: &HevcStream, i: usize, nal: &NalUnit) -> SyntaxNode {
+    let nal_name = format!(
+        "[{}] {} (offset: {}, size: {})",
+        i,
+        nal.header.nal_unit_type.name(),
+        nal.offset,
+        nal.size
+    );
+    let mut nal_node = SyntaxNode::new(nal_name, SyntaxNodeType::NalUnit);
+
+    // Add NAL header fields
+    let mut header_node = SyntaxNode::new("NAL Header", SyntaxNodeType::Structure);
+    header_node.add_child(SyntaxNode::field(
+        "nal_unit_type",
+        format!(
+            "{:?} ({})",
+            nal.header.nal_unit_type, nal.header.nal_unit_type as u8
+        ),
+    ));
+    header_node.add_child(SyntaxNode::field(
+        "nuh_layer_id",
+        nal.header.nuh_layer_id.to_string(),
+    ));
+    header_node.add_child(SyntaxNode::field(
+        "nuh_temporal_id_plus1",
+        nal.header.nuh_temporal_id_plus1.to_string(),
+    ));
+    header_node.add_child(SyntaxNode::field(
+        "temporal_id",
+        nal.header.temporal_id().to_string(),
+    ));
+    nal_node.add_child(header_node);
+
+    // Add parameter set details
+    match nal.header.nal_unit_type {
+        NalUnitType::VpsNut => {
+            if let Some(vps) = stream.vps_map.values().next() {
+                nal_node.add_child(build_vps_tree(vps));
+            }
+        }
+        NalUnitType::SpsNut => {
+            if let Some(sps) = stream.sps_map.values().next() {
+                nal_node.add_child(build_sps_tree(sps));
+            }
+        }
+        NalUnitType::PpsNut => {
+            if let Some(pps) = stream.pps_map.values().next() {
+                nal_node.add_child(build_pps_tree(pps));
+            }
+        }
+        _ => {}
+    }
+
+    nal_node
+}
+
+/// The summary node of one parsed slice segment.
+fn build_slice_node(slice: &ParsedSlice) -> SyntaxNode {
+    let slice_name = format!(
+        "POC {} - {} slice",
+        slice.poc,
+        slice.header.slice_type.name()
+    );
+    let mut slice_node = SyntaxNode::new(slice_name, SyntaxNodeType::SliceHeader);
+
+    slice_node.add_child(SyntaxNode::field("poc", slice.poc.to_string()));
+    slice_node.add_child(SyntaxNode::field(
+        "slice_type",
+        slice.header.slice_type.name().to_string(),
+    ));
+    slice_node.add_child(SyntaxNode::field(
+        "first_slice_segment_in_pic_flag",
+        slice.header.first_slice_segment_in_pic_flag.to_string(),
+    ));
+    slice_node.add_child(SyntaxNode::field(
+        "slice_qp_delta",
+        slice.header.slice_qp_delta.to_string(),
+    ));
+
+    if slice.header.slice_type.is_inter() {
+        slice_node.add_child(SyntaxNode::field(
+            "num_ref_idx_l0_active",
+            slice.header.num_ref_idx_l0_active().to_string(),
+        ));
+        if slice.header.slice_type == crate::SliceType::B {
+            slice_node.add_child(SyntaxNode::field(
+                "num_ref_idx_l1_active",
+                slice.header.num_ref_idx_l1_active().to_string(),
+            ));
+        }
+    }
+
+    slice_node
 }
 
 /// Build syntax tree for VPS.
