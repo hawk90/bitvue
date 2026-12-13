@@ -133,16 +133,20 @@ fn test_read_more_than_64_bits_fails() {
 
 #[test]
 fn test_position_overflow_protection() {
-    // Create a reader with data that would overflow if position wasn't protected
+    // `position()` saturates instead of wrapping, but a slice cannot be long enough
+    // (2^61 bytes) to reach that on a 64-bit target. What can be checked: the bit position
+    // stays exact (byte * 8 + bit) all the way to the end of a buffer, and never passes it.
     let data = [0u8; 1000];
-    let reader = BitReader::new(&data);
-
-    // Position should be safely calculated even for large offsets
-    let pos = reader.position();
-    assert!(pos < u64::MAX);
-
-    // Byte position should be within bounds
-    assert_eq!(reader.byte_position(), 0);
+    let mut reader = BitReader::new(&data);
+    assert_eq!(reader.position(), 0);
+    reader.skip_bits(7_997).unwrap();
+    assert_eq!(reader.position(), 7_997);
+    assert_eq!(reader.byte_position(), 999);
+    reader.skip_bits(3).unwrap();
+    assert_eq!(reader.position(), 8_000);
+    assert_eq!(reader.byte_position(), 1000);
+    assert!(reader.read_bit().is_err());
+    assert_eq!(reader.position(), 8_000);
 }
 
 #[test]
@@ -235,11 +239,14 @@ fn test_exp_golomb_max_leading_zeros() {
 
 #[test]
 fn test_exp_golomb_exceeds_32_leading_zeros() {
-    // Create a pattern with 33+ leading zeros
+    // Exactly 32 leading zeros (one more than the 31 a u32 ue(v) can have) is already rejected.
     let data = [0x00, 0x00, 0x00, 0x00, 0x80];
     let mut reader = BitReader::new(&data);
+    assert!(matches!(reader.read_ue(), Err(BitvueError::Parse { .. })));
 
-    // This should fail (more than 32 leading zeros)
+    // 33+ leading zeros: rejected the same way.
+    let data = [0x00, 0x00, 0x00, 0x00, 0x40];
+    let mut reader = BitReader::new(&data);
     assert!(matches!(reader.read_ue(), Err(BitvueError::Parse { .. })));
 }
 
@@ -263,8 +270,15 @@ fn test_exp_golomb_signed_edge_cases() {
     let mut reader = BitReader::new(&data);
     assert_eq!(reader.read_se().unwrap(), 0);
 
-    // se(i32::MIN) - most negative value
-    // This would require a very large ue value
+    // The largest codes: 31 zeros, a one, 31 suffix bits. ue = 2^31 - 1 + suffix.
+    // suffix 2^31 - 2 -> ue = 2^32 - 3 (odd)  -> se = +(2^31 - 1) = i32::MAX
+    // suffix 2^31 - 1 -> ue = 2^32 - 2 (even) -> se = -(2^31 - 1) = -i32::MAX
+    // i32::MIN would need ue = 2^32, one more than a 31-zero code can carry, so it never
+    // comes out of read_se.
+    let max_pos = [0x00, 0x00, 0x00, 0x01, 0xFF, 0xFF, 0xFF, 0xFC];
+    assert_eq!(BitReader::new(&max_pos).read_se().unwrap(), i32::MAX);
+    let max_neg = [0x00, 0x00, 0x00, 0x01, 0xFF, 0xFF, 0xFF, 0xFE];
+    assert_eq!(BitReader::new(&max_neg).read_se().unwrap(), -i32::MAX);
 }
 
 // ============================================================================
@@ -315,9 +329,9 @@ fn test_leb128_at_exact_boundary() {
 
     let mut reader = BitReader::new(&data);
 
-    // Should succeed (shift = 8*7 = 56, still < 64)
-    let result = reader.read_leb128();
-    assert!(result.is_ok());
+    // Should succeed (shift = 8*7 = 56, still < 64): value 0, all nine bytes consumed.
+    assert_eq!(reader.read_leb128().unwrap(), 0);
+    assert_eq!(reader.position(), 72);
 }
 
 #[test]
@@ -360,11 +374,16 @@ fn test_uvlc_max_leading_zeros() {
 
 #[test]
 fn test_uvlc_exceeds_max_leading_zeros() {
-    // 33+ leading zeros
+    // 32 leading zeros: one past the maximum of 31.
     let data = [0x00, 0x00, 0x00, 0x00, 0x80];
     let mut reader = BitReader::new(&data);
+    assert!(matches!(reader.read_uvlc(), Err(BitvueError::Parse { .. })));
+    // The bounded loop stops after the 32nd zero: it does not scan on for the stop bit.
+    assert_eq!(reader.position(), 32);
 
-    // Should fail
+    // 33+ leading zeros
+    let data = [0x00, 0x00, 0x00, 0x00, 0x40];
+    let mut reader = BitReader::new(&data);
     assert!(matches!(reader.read_uvlc(), Err(BitvueError::Parse { .. })));
 }
 
@@ -533,19 +552,29 @@ fn test_lsb_skip_overflow_protection() {
     // Reset for overflow test
     let mut reader2 = LsbBitReader::new(&data);
 
-    // Try to skip with overflow - will exceed data bounds and return UnexpectedEof
+    // From position 0 a skip of u64::MAX does not overflow, it only runs past the data.
     let result = reader2.skip_bits(u64::MAX);
-    assert!(matches!(result, Err(BitvueError::UnexpectedEof(_))));
+    assert!(matches!(result, Err(BitvueError::UnexpectedEof(0))));
+
+    // From position 1 it would overflow the position: a Decode error, position kept.
+    reader2.read_bit().unwrap();
+    let result = reader2.skip_bits(u64::MAX);
+    assert!(matches!(result, Err(BitvueError::Decode(_))));
+    assert_eq!(reader2.position(), 1);
 }
 
 #[test]
 fn test_lsb_position_calculation() {
     let data = [0xFF; 100];
-    let reader = LsbBitReader::new(&data);
-
-    let pos = reader.position();
-    assert!(pos < u64::MAX);
-    assert_eq!(pos, 0);
+    let mut reader = LsbBitReader::new(&data);
+    assert_eq!(reader.position(), 0);
+    reader.read_bits(5).unwrap();
+    assert_eq!(reader.position(), 5);
+    reader.read_bits(11).unwrap();
+    assert_eq!(reader.position(), 16);
+    reader.skip_bits(783).unwrap();
+    assert_eq!(reader.position(), 799);
+    assert_eq!(reader.remaining_bits(), 1);
 }
 
 // ============================================================================
@@ -665,8 +694,11 @@ fn test_read_bytes_when_not_aligned() {
     reader.read_bits(3).unwrap();
 
     let mut buf = [0u8; 2];
-    // Should work, but will read bit-by-bit
+    // Should work, but will read bit-by-bit: each byte straddles two input bytes.
+    // 1010_1010 1011_1011 1100_1100 after 3 bits -> 0101_0101, 1101_1110
     assert!(reader.read_bytes(&mut buf).is_ok());
+    assert_eq!(buf, [0x55, 0xDE]);
+    assert_eq!(reader.position(), 19);
 }
 
 // ============================================================================

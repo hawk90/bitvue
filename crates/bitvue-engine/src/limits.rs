@@ -29,9 +29,8 @@ pub const MAX_BUFFER_SIZE: usize = 100 * 1024 * 1024;
 /// Maximum file size in bytes (2 GB)
 ///
 /// Prevents denial-of-service via memory exhaustion from extremely large files.
-/// 2 GB is more than sufficient for any practical video analysis:
-/// - 2 hours of 4K video at 60fps ≈ 1.5 GB (raw YUV)
-/// - 10 hours of 1080p video at 30fps ≈ 1.2 GB (raw YUV)
+/// 2 GB is sized for compressed streams (2 hours at about 2.4 Mbit/s); raw YUV of the same length
+/// would be thousands of times larger (one second of 4K60 4:2:0 8-bit is about 750 MB).
 pub const MAX_FILE_SIZE: u64 = 2 * 1024 * 1024 * 1024;
 
 /// Maximum number of frames to process from a single file
@@ -195,3 +194,9 @@ mod tests {
         assert!(validate_cache_size(2000).is_err());
     }
 }
+
+// Boundary tests for the limits above. The file sat unreferenced (never compiled, never run)
+// from its first commit until the U01 audit (#775) wired it in here.
+#[cfg(test)]
+#[path = "limits_edge_cases_test.rs"]
+mod limits_edge_cases;
