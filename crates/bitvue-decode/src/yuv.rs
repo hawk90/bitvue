@@ -578,4 +578,20 @@ mod tests {
             Err("Metal not available or not implemented yet".to_string())
         );
     }
+    /// The strategy object `yuv_to_rgb` converts with is the one the registry names (NEON and
+    /// scalar give the same bytes, so only the name shows which one ran).
+    #[test]
+    fn conversions_use_the_strategy_the_registry_chose() {
+        let chosen = best_strategy_type();
+        let used = best_strategy().name();
+        match chosen {
+            #[cfg(target_arch = "aarch64")]
+            StrategyType::Neon => assert_eq!(used, "NEON"),
+            #[cfg(target_arch = "x86_64")]
+            StrategyType::Avx2 => assert_eq!(used, "AVX2"),
+            _ => assert_eq!(used, "Scalar"),
+        }
+        #[cfg(target_arch = "aarch64")]
+        assert_eq!(used, "NEON");
+    }
 }
