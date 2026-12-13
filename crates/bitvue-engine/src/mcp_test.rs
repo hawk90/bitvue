@@ -154,26 +154,38 @@ mod tests {
     #[test]
     fn get_resource_is_some_exactly_for_listed_names() {
         // Metamorphic: list_resources and get_resource describe the same set, for every
-        // subset of the optional resources.
-        for mask in 0u8..32 {
+        // subset of the eight resources.
+        for mask in 0u16..256 {
             let mut mcp = with_everything();
             let r = &mut mcp.resources;
-            if mask & 1 == 0 {
+            let keep = |bit: u16| mask & (1 << bit) != 0;
+            if !keep(0) {
+                r.selection_state = None;
+            }
+            if !keep(1) {
+                r.insight_feed = None;
+            }
+            if !keep(2) {
+                r.diagnostics = None;
+            }
+            if !keep(3) {
                 r.metrics_summary = None;
             }
-            if mask & 2 == 0 {
+            if !keep(4) {
                 r.timeline_lanes = None;
             }
-            if mask & 4 == 0 {
+            if !keep(5) {
                 r.compare = None;
             }
-            if mask & 8 == 0 {
+            if !keep(6) {
                 r.session_evidence = None;
             }
-            if mask & 16 == 0 {
+            if !keep(7) {
                 r.compliance = None;
             }
             let listed = mcp.list_resources();
+            let expected: Vec<&str> = (0..8).filter(|b| keep(*b)).map(|b| ALL_NAMES[b as usize]).collect();
+            assert_eq!(listed, expected, "mask {mask:#b}");
             for name in ALL_NAMES {
                 assert_eq!(
                     mcp.get_resource(name).is_some(),

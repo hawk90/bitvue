@@ -202,6 +202,14 @@ mod audit_discoverability_tests {
     use super::*;
     use proptest::prelude::*;
 
+    #[test]
+    fn default_is_an_empty_contextual_system() {
+        let system = DiscoverabilitySystem::default();
+        assert_eq!(system.mode(), HintMode::Contextual);
+        assert!(system.get_available_hints().is_empty());
+        assert_eq!(system.action_usage_count(&create_test_action()), 0);
+    }
+
     fn all_named_actions() -> Vec<(DiscoverableAction, &'static str)> {
         use DiscoverableAction::*;
         vec![

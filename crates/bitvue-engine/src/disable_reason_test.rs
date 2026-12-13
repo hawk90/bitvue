@@ -141,6 +141,13 @@ mod audit_disable_reason_tests {
     use proptest::prelude::*;
 
     #[test]
+    fn default_is_an_empty_matrix() {
+        let m = DisableReasonMatrix::default();
+        assert_eq!((m.enabled_count(), m.disabled_count()), (0, 0));
+        assert!(m.is_enabled(&FeatureId::HexPanel));
+    }
+
+    #[test]
     fn every_reason_has_its_label_and_prefixed_description() {
         let table = [
             (DisableReason::MissingDependency("x".into()), "Missing Dependency", "Missing dependency: x"),
