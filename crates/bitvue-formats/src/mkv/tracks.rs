@@ -1,7 +1,7 @@
 //! Segment `Info` (`TimestampScale`) and `Tracks`/`TrackEntry`: the video track's number, codec
 //! and default duration.
 
-use super::ebml::{element_id, read_element_id, read_element_size, read_string, read_uint};
+use super::ebml::{element_id, read_element_header, read_string, read_uint, ChildCount};
 use super::MkvInfo;
 use bitvue_engine::BitvueError;
 use std::io::{Cursor, Seek, SeekFrom};
@@ -13,9 +13,7 @@ pub(super) fn parse_info(
     info: &mut MkvInfo,
 ) -> Result<(), BitvueError> {
     while cursor.position() < info_end {
-        let id = read_element_id(cursor)?;
-        let size = read_element_size(cursor)?;
-        let element_end = cursor.position() + size;
+        let (id, size, element_end) = read_element_header(cursor)?;
         if id == element_id::TIMESTAMP_SCALE {
             let scale = read_uint(cursor, size as usize)?;
             if scale > 0 {
@@ -33,19 +31,11 @@ pub(super) fn parse_tracks(
     tracks_end: u64,
     info: &mut MkvInfo,
 ) -> Result<(), BitvueError> {
-    const MAX_ELEMENTS_PER_LEVEL: usize = 10_000;
-    let mut element_count = 0;
+    let mut children = ChildCount::new("Tracks");
 
     while cursor.position() < tracks_end {
-        if element_count >= MAX_ELEMENTS_PER_LEVEL {
-            return Err(BitvueError::InvalidData(
-                "Tracks element count exceeded maximum".to_string(),
-            ));
-        }
-        element_count += 1;
-        let id = read_element_id(cursor)?;
-        let size = read_element_size(cursor)?;
-        let element_end = cursor.position() + size;
+        children.next()?;
+        let (id, _, element_end) = read_element_header(cursor)?;
 
         if id == element_id::TRACK_ENTRY {
             parse_track_entry(cursor, element_end, info)?;
@@ -68,19 +58,11 @@ pub(super) fn parse_track_entry(
     let mut codec_id = None;
     let mut default_duration = None;
 
-    const MAX_ELEMENTS_PER_LEVEL: usize = 10_000;
-    let mut element_count = 0;
+    let mut children = ChildCount::new("TrackEntry");
 
     while cursor.position() < entry_end {
-        if element_count >= MAX_ELEMENTS_PER_LEVEL {
-            return Err(BitvueError::InvalidData(
-                "TrackEntry element count exceeded maximum".to_string(),
-            ));
-        }
-        element_count += 1;
-        let id = read_element_id(cursor)?;
-        let size = read_element_size(cursor)?;
-        let element_end = cursor.position() + size;
+        children.next()?;
+        let (id, size, element_end) = read_element_header(cursor)?;
 
         match id {
             element_id::TRACK_NUMBER => {

@@ -146,21 +146,69 @@ pub(super) fn is_segment_child(id: u32) -> bool {
     )
 }
 
-/// Read a string element
-pub(super) fn read_string(cursor: &mut Cursor<&[u8]>, size: usize) -> Result<String, BitvueError> {
-    const MAX_STRING_SIZE: usize = 1_000_000; // 1MB max string to prevent DoS
+/// Most children one element may have: a crafted file of many tiny elements must not keep a
+/// parser busy without end.
+pub(super) const MAX_ELEMENTS_PER_LEVEL: usize = 10_000;
 
-    if size > MAX_STRING_SIZE {
-        return Err(BitvueError::InvalidData(format!(
-            "String size {} exceeds maximum allowed {}",
-            size, MAX_STRING_SIZE
-        )));
+/// Counts the children of one element, refusing more than [`MAX_ELEMENTS_PER_LEVEL`]; `level`
+/// names the element in the error.
+pub(super) struct ChildCount {
+    level: &'static str,
+    seen: usize,
+}
+
+impl ChildCount {
+    pub(super) fn new(level: &'static str) -> Self {
+        Self { level, seen: 0 }
     }
 
+    /// Count one more child; an error when the limit was already reached.
+    pub(super) fn next(&mut self) -> Result<(), BitvueError> {
+        if self.seen >= MAX_ELEMENTS_PER_LEVEL {
+            return Err(BitvueError::InvalidData(format!(
+                "{} element count exceeded maximum",
+                self.level
+            )));
+        }
+        self.seen += 1;
+        Ok(())
+    }
+}
+
+/// Read the header of an element of known size: its ID, its size and the offset where it ends.
+pub(super) fn read_element_header(
+    cursor: &mut Cursor<&[u8]>,
+) -> Result<(u32, u64, u64), BitvueError> {
+    let id = read_element_id(cursor)?;
+    let size = read_element_size(cursor)?;
+    Ok((id, size, cursor.position() + size))
+}
+
+/// Read `size` payload bytes of a `what` element, refusing more than `max` of them.
+fn read_payload(
+    cursor: &mut Cursor<&[u8]>,
+    size: usize,
+    max: usize,
+    what: &str,
+) -> Result<Vec<u8>, BitvueError> {
+    if size > max {
+        return Err(BitvueError::InvalidData(format!(
+            "{} size {} exceeds maximum allowed {}",
+            what, size, max
+        )));
+    }
     let mut buf = vec![0u8; size];
     cursor
         .read_exact(&mut buf)
         .map_err(|_| BitvueError::UnexpectedEof(cursor.position()))?;
+    Ok(buf)
+}
+
+/// Read a string element
+pub(super) fn read_string(cursor: &mut Cursor<&[u8]>, size: usize) -> Result<String, BitvueError> {
+    const MAX_STRING_SIZE: usize = 1_000_000; // 1MB max string to prevent DoS
+
+    let buf = read_payload(cursor, size, MAX_STRING_SIZE, "String")?;
 
     // PERFORMANCE: Optimize string allocation
     // Try valid UTF-8 first (zero-copy), fall back to lossy conversion
@@ -183,17 +231,7 @@ pub(super) fn read_uint(cursor: &mut Cursor<&[u8]>, size: usize) -> Result<u64, 
     // Unsigned integers in MKV are typically 1-8 bytes
     const MAX_UINT_SIZE: usize = 16; // Allow some margin for edge cases
 
-    if size > MAX_UINT_SIZE {
-        return Err(BitvueError::InvalidData(format!(
-            "Uint size {} exceeds maximum allowed {}",
-            size, MAX_UINT_SIZE
-        )));
-    }
-
-    let mut buf = vec![0u8; size];
-    cursor
-        .read_exact(&mut buf)
-        .map_err(|_| BitvueError::UnexpectedEof(cursor.position()))?;
+    let buf = read_payload(cursor, size, MAX_UINT_SIZE, "Uint")?;
 
     let mut value = 0u64;
     for byte in buf {

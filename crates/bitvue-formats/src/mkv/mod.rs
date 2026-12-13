@@ -12,7 +12,9 @@ mod ebml;
 mod tracks;
 
 use cluster::parse_cluster;
-use ebml::{element_id, read_element_id, read_element_size, read_element_size_or_unknown};
+use ebml::{
+    element_id, read_element_id, read_element_size, read_element_size_or_unknown, ChildCount,
+};
 use tracks::{parse_info, parse_tracks};
 
 use bitvue_engine::BitvueError;
@@ -67,29 +69,29 @@ impl Default for MkvInfo {
     }
 }
 
+/// Parse an MKV file and return the samples of its video track when its CodecID is `codec_id`;
+/// otherwise an error naming the codec found (`codec_name` is what was asked for).
+fn extract_samples_for_codec(
+    data: &[u8],
+    codec_id: &str,
+    codec_name: &str,
+) -> Result<Vec<Vec<u8>>, BitvueError> {
+    let info = parse_mkv(data)?;
+    match &info.codec_id {
+        Some(found) if found == codec_id => Ok(info.samples),
+        Some(found) => Err(BitvueError::InvalidData(format!(
+            "Not an {} file: found codec '{}'",
+            codec_name, found
+        ))),
+        None => Err(BitvueError::InvalidData(
+            "No codec information found in MKV".to_string(),
+        )),
+    }
+}
+
 /// Parse MKV file and extract AV1 samples
 pub fn extract_av1_samples(data: &[u8]) -> Result<Vec<Vec<u8>>, BitvueError> {
-    let info = parse_mkv(data)?;
-
-    // Verify this is an AV1 file
-    match &info.codec_id {
-        Some(codec_id) if codec_id == "V_AV1" => {
-            // AV1 codec confirmed
-        }
-        Some(codec_id) => {
-            return Err(BitvueError::InvalidData(format!(
-                "Not an AV1 file: found codec '{}'",
-                codec_id
-            )));
-        }
-        None => {
-            return Err(BitvueError::InvalidData(
-                "No codec information found in MKV".to_string(),
-            ));
-        }
-    }
-
-    Ok(info.samples)
+    extract_samples_for_codec(data, "V_AV1", "AV1")
 }
 
 /// Parse MKV file and extract H.264/AVC samples
@@ -97,27 +99,7 @@ pub fn extract_av1_samples(data: &[u8]) -> Result<Vec<Vec<u8>>, BitvueError> {
 /// Extracts NAL units from MKV container for H.264/AVC video streams.
 /// Supports codec ID "V_MPEG4/ISO/AVC" (H.264/AVC in Matroska).
 pub fn extract_avc_samples(data: &[u8]) -> Result<Vec<Vec<u8>>, BitvueError> {
-    let info = parse_mkv(data)?;
-
-    // Verify this is an H.264/AVC file
-    match &info.codec_id {
-        Some(codec_id) if codec_id == "V_MPEG4/ISO/AVC" => {
-            // H.264/AVC codec confirmed
-        }
-        Some(codec_id) => {
-            return Err(BitvueError::InvalidData(format!(
-                "Not an H.264/AVC file: found codec '{}'",
-                codec_id
-            )));
-        }
-        None => {
-            return Err(BitvueError::InvalidData(
-                "No codec information found in MKV".to_string(),
-            ));
-        }
-    }
-
-    Ok(info.samples)
+    extract_samples_for_codec(data, "V_MPEG4/ISO/AVC", "H.264/AVC")
 }
 
 /// Parse MKV file and extract H.265/HEVC samples
@@ -125,27 +107,7 @@ pub fn extract_avc_samples(data: &[u8]) -> Result<Vec<Vec<u8>>, BitvueError> {
 /// Extracts NAL units from MKV container for H.265/HEVC video streams.
 /// Supports codec ID "V_MPEGH/ISO/HEVC" (H.265/HEVC in Matroska).
 pub fn extract_hevc_samples(data: &[u8]) -> Result<Vec<Vec<u8>>, BitvueError> {
-    let info = parse_mkv(data)?;
-
-    // Verify this is an H.265/HEVC file
-    match &info.codec_id {
-        Some(codec_id) if codec_id == "V_MPEGH/ISO/HEVC" => {
-            // H.265/HEVC codec confirmed
-        }
-        Some(codec_id) => {
-            return Err(BitvueError::InvalidData(format!(
-                "Not an H.265/HEVC file: found codec '{}'",
-                codec_id
-            )));
-        }
-        None => {
-            return Err(BitvueError::InvalidData(
-                "No codec information found in MKV".to_string(),
-            ));
-        }
-    }
-
-    Ok(info.samples)
+    extract_samples_for_codec(data, "V_MPEGH/ISO/HEVC", "H.265/HEVC")
 }
 
 /// Parse MKV file structure
@@ -165,8 +127,16 @@ pub fn parse_mkv(data: &[u8]) -> Result<MkvInfo, BitvueError> {
     info.timestamps.reserve(1000);
     info.key_frames.reserve(100); // Keyframes are typically less frequent
 
+    let segment_end = read_segment_start(&mut cursor, data.len() as u64)?;
+    parse_segment(&mut cursor, segment_end, data.len() as u64, &mut info)?;
+    Ok(info)
+}
+
+/// Skip the EBML header and read the Segment's ID and size; returns where the Segment ends (the
+/// end of the file, `file_len`, for an unknown size).
+fn read_segment_start(cursor: &mut Cursor<&[u8]>, file_len: u64) -> Result<u64, BitvueError> {
     // Parse EBML header
-    let id = read_element_id(&mut cursor)?;
+    let id = read_element_id(cursor)?;
     if id != element_id::EBML {
         return Err(BitvueError::InvalidData(format!(
             "Not a valid EBML file: expected 0x{:X}, got 0x{:X}",
@@ -175,11 +145,11 @@ pub fn parse_mkv(data: &[u8]) -> Result<MkvInfo, BitvueError> {
         )));
     }
 
-    let ebml_size = read_element_size(&mut cursor)?;
+    let ebml_size = read_element_size(cursor)?;
     cursor.seek(SeekFrom::Current(ebml_size as i64))?; // Skip EBML header
 
     // Parse Segment
-    let segment_id = read_element_id(&mut cursor)?;
+    let segment_id = read_element_id(cursor)?;
     if segment_id != element_id::SEGMENT {
         return Err(BitvueError::InvalidData(
             "Expected Segment element".to_string(),
@@ -187,31 +157,33 @@ pub fn parse_mkv(data: &[u8]) -> Result<MkvInfo, BitvueError> {
     }
 
     // An unknown Segment size means "to the end of the file".
-    let segment_end = match read_element_size_or_unknown(&mut cursor)? {
+    Ok(match read_element_size_or_unknown(cursor)? {
         Some(size) => cursor.position().saturating_add(size),
-        None => data.len() as u64,
-    };
+        None => file_len,
+    })
+}
 
+/// Parse the children of the Segment (Info, Tracks, Clusters; the rest is skipped) up to
+/// `segment_end` or the end of the file, whichever comes first.
+fn parse_segment(
+    cursor: &mut Cursor<&[u8]>,
+    segment_end: u64,
+    file_len: u64,
+    info: &mut MkvInfo,
+) -> Result<(), BitvueError> {
     // SECURITY: Limit number of elements to prevent DoS via crafted files
-    // with many small elements. Maximum 10K elements per level for defense in depth.
-    const MAX_ELEMENTS_PER_LEVEL: usize = 10_000;
-    let mut element_count = 0;
+    // with many small elements.
+    let mut children = ChildCount::new("Segment");
 
-    // Parse segment children
-    while cursor.position() < segment_end && cursor.position() < data.len() as u64 {
-        if element_count >= MAX_ELEMENTS_PER_LEVEL {
-            return Err(BitvueError::InvalidData(
-                "Segment element count exceeded maximum".to_string(),
-            ));
-        }
-        element_count += 1;
-        let element_id = read_element_id(&mut cursor)?;
-        let element_size = read_element_size_or_unknown(&mut cursor)?;
+    while cursor.position() < segment_end && cursor.position() < file_len {
+        children.next()?;
+        let element_id = read_element_id(cursor)?;
+        let element_size = read_element_size_or_unknown(cursor)?;
 
         match (element_id, element_size) {
             // An unknown-size Cluster runs until the next Segment child.
             (element_id::CLUSTER, None) => {
-                parse_cluster(&mut cursor, data.len() as u64, true, &mut info)?;
+                parse_cluster(cursor, file_len, true, info)?;
             }
             (_, None) => {
                 return Err(BitvueError::InvalidData(
@@ -221,15 +193,15 @@ pub fn parse_mkv(data: &[u8]) -> Result<MkvInfo, BitvueError> {
             }
             (element_id::TRACKS, Some(size)) => {
                 let element_end = cursor.position() + size;
-                parse_tracks(&mut cursor, element_end, &mut info)?;
+                parse_tracks(cursor, element_end, info)?;
             }
             (element_id::INFO, Some(size)) => {
                 let element_end = cursor.position() + size;
-                parse_info(&mut cursor, element_end, &mut info)?;
+                parse_info(cursor, element_end, info)?;
             }
             (element_id::CLUSTER, Some(size)) => {
                 let element_end = cursor.position() + size;
-                parse_cluster(&mut cursor, element_end, false, &mut info)?;
+                parse_cluster(cursor, element_end, false, info)?;
             }
             (_, Some(size)) => {
                 // Skip elements we do not read
@@ -238,8 +210,7 @@ pub fn parse_mkv(data: &[u8]) -> Result<MkvInfo, BitvueError> {
             }
         }
     }
-
-    Ok(info)
+    Ok(())
 }
 
 #[cfg(test)]
