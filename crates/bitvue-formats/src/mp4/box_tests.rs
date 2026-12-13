@@ -1273,3 +1273,32 @@ fn fragment_parsing_survives_random_byte_flips() {
         let _ = parse_mp4(&g).and_then(|_| extract_avc_samples(&g).map(|_| ()));
     }
 }
+
+/// The per-sample size limit is 100 MiB, written out rather than through `MAX_SAMPLE_SIZE` so a
+/// changed constant is noticed: a 2 MB sample is extracted whole, 100 MiB passes the size check
+/// (and then does not fit the file), one byte more is refused by the limit.
+#[test]
+fn sample_size_limit_is_100_mib() {
+    let sample = vec![0x5Au8; 2_000_000];
+    let f = file(b"av01", &[&sample], false, &[]);
+    let got = extract_av1_samples(&f).unwrap();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].len(), 2_000_000);
+
+    let wrap = |stbl: Vec<u8>| {
+        bx(
+            b"moov",
+            &bx(b"trak", &bx(b"mdia", &bx(b"minf", &bx(b"stbl", &stbl)))),
+        )
+    };
+    for (size, needle) in [
+        (104_857_600u32, "exceeds file size"),
+        (104_857_601, "exceeds maximum allowed 104857600"),
+    ] {
+        let mut stbl = stsd(b"av01");
+        stbl.extend(stsz(&[size]));
+        stbl.extend(stco(&[0]));
+        let e = extract_av1_samples(&wrap(stbl)).unwrap_err().to_string();
+        assert!(e.contains(needle), "{size}: {e}");
+    }
+}

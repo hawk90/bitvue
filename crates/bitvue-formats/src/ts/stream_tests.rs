@@ -1098,3 +1098,18 @@ fn malformed_section_lengths_do_not_panic() {
     )
     .is_ok());
 }
+
+/// Between one and two packets (189..=375 bytes) only the first sync byte counts: the second
+/// packet is incomplete, so its first byte is not a sync byte that must match.
+#[test]
+fn is_ts_ignores_an_incomplete_second_packet() {
+    for len in [
+        TS_PACKET_SIZE + 1,
+        TS_PACKET_SIZE + 2,
+        2 * TS_PACKET_SIZE - 1,
+    ] {
+        let mut data = vec![0u8; len];
+        data[0] = 0x47;
+        assert!(is_ts(&data), "{len} bytes");
+    }
+}
