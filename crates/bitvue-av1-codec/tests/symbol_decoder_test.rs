@@ -136,4 +136,23 @@ fn test_cdf_context_block_sizes() {
     }
 }
 
+/// #1085: aomenc `--cdf-update-mode=0` sets `disable_cdf_update` on every frame, so no symbol
+/// read may adapt a CDF (spec 8.2.6). The decoder adapts anyway, and both tiles end away from
+/// where the spec puts their padding. The clip is kept out of `test_data/` (whose clips every
+/// oracle table lists) and was made with FFmpeg 9.1 + aomenc 3.15.3:
+/// `ffmpeg -f lavfi -i testsrc2=size=64x64:rate=10 -frames:v 2 -pix_fmt yuv420p s.y4m`,
+/// `aomenc --ivf --limit=2 --cdf-update-mode=0 --cpu-used=6 -o av1_aomenc_no_cdf_update.ivf s.y4m`.
+#[test]
+#[ignore = "#1085"]
+fn frames_with_disable_cdf_update_decode_to_the_end_of_their_tiles() {
+    use bitvue_av1_codec::overlay_extraction::{frame_provenance, Provenance, StreamAnalyzer};
+    let clip = include_bytes!("fixtures/av1_aomenc_no_cdf_update.ivf");
+    let mut analyzer = StreamAnalyzer::new(clip).unwrap();
+    assert_eq!(analyzer.frame_count(), 2);
+    for i in 0..2 {
+        let frame = analyzer.analyze(i).unwrap();
+        assert_eq!(frame_provenance(&frame), Provenance::Verified, "frame {i}");
+    }
+}
+
 bitvue_test_alloc::install!();

@@ -595,6 +595,30 @@ fn arithmetic_decoder_matches_the_spec_symbol_decoder() {
     );
 }
 
+/// `padding_is_conformant` before any symbol is read (a tile with nothing coded: its trailing
+/// bit is the very first bit) agrees with `exit_symbol`, for every 1- and 2-byte tile.
+#[test]
+fn padding_before_the_first_symbol_follows_the_spec() {
+    let mut conformant = Vec::new();
+    for len in 1..=2usize {
+        for v in 0..1u32 << (8 * len) {
+            let data: Vec<u8> = (0..len).map(|i| (v >> (8 * i)) as u8).collect();
+            let ours = ArithmeticDecoder::new(&data)
+                .unwrap()
+                .padding_is_conformant();
+            assert_eq!(
+                ours,
+                SpecDecoder::new(&data).exit_is_conformant(),
+                "{data:02x?}"
+            );
+            if ours {
+                conformant.push(data);
+            }
+        }
+    }
+    assert_eq!(conformant, [vec![0x80], vec![0x80, 0x00]]);
+}
+
 /// The spec's adaptation and `update_cdf` agree on every symbol of every alphabet size, at every
 /// adaptation count, including the extreme CDF values 0 and 32767.
 #[test]
@@ -942,6 +966,399 @@ fn edge_partition_reads_match_dav1d_gather() {
         }
     }
     assert_eq!(outcomes.len(), 3, "{outcomes:?}");
+}
+
+/// One adaptive read of `cdf_of`'s CDF on `r`, the symbol as `i32`.
+fn adaptive(r: &mut SymbolDecoder, cdf_of: impl FnOnce(&mut CdfContext) -> &mut [u16]) -> i32 {
+    let cdf = cdf_of(&mut r.cdf_context);
+    i32::from(r.decoder.read_symbol_adaptive(cdf).unwrap())
+}
+
+/// Every single-symbol reader is one adaptive read of the CDF its arguments select, mapped to
+/// the syntax element's value the way dav1d's `decode_b` maps it (`== 1` for most flags,
+/// `wedge_comp`'s `== 0`, `pal_size`'s `+ 2`, `angle_delta`'s `- 3`, the `inter_mode` tree,
+/// `tx_size`'s depth). Each reader runs against a reference decoder on the same bytes; the values,
+/// the decoder states and the adapted CDFs must match, with random contexts in range.
+#[test]
+fn single_symbol_readers_map_their_cdf_read_like_dav1d() {
+    use bitvue_av1_codec::tile::BlockSize;
+    type Ours = fn(&mut SymbolDecoder, &mut Rng, &mut [u8; 4]) -> i32;
+    type Want = fn(&mut SymbolDecoder, &[u8; 4]) -> i32;
+    fn b(x: bool) -> i32 {
+        i32::from(x)
+    }
+    let cases: Vec<(&str, Ours, Want)> = vec![
+        (
+            "skip",
+            |d, g, a| {
+                a[0] = g.below(3) as u8;
+                b(d.read_skip(a[0]).unwrap())
+            },
+            |r, a| b(adaptive(r, |c| c.get_skip_cdf_mut(a[0])) == 1),
+        ),
+        (
+            "skip_mode",
+            |d, g, a| {
+                a[0] = g.below(3) as u8;
+                b(d.read_skip_mode(a[0]).unwrap())
+            },
+            |r, a| b(adaptive(r, |c| c.get_skip_mode_cdf_mut(a[0])) == 1),
+        ),
+        (
+            "is_inter",
+            |d, g, a| {
+                a[0] = g.below(4) as u8;
+                b(d.read_is_inter(a[0]).unwrap())
+            },
+            |r, a| b(adaptive(r, |c| c.get_intra_cdf_mut(a[0])) == 1),
+        ),
+        (
+            "motion_mode",
+            |d, g, a| {
+                a[0] = g.below(17) as u8;
+                i32::from(d.read_motion_mode(a[0]).unwrap())
+            },
+            |r, a| adaptive(r, |c| c.get_motion_mode_cdf_mut(a[0])),
+        ),
+        (
+            "obmc",
+            |d, g, a| {
+                a[0] = g.below(17) as u8;
+                b(d.read_obmc(a[0]).unwrap())
+            },
+            |r, a| b(adaptive(r, |c| c.get_obmc_cdf_mut(a[0])) == 1),
+        ),
+        (
+            "interintra",
+            |d, g, a| {
+                a[0] = g.below(4) as u8;
+                b(d.read_interintra(a[0]).unwrap())
+            },
+            |r, a| b(adaptive(r, |c| c.get_interintra_cdf_mut(a[0])) == 1),
+        ),
+        (
+            "interintra_mode",
+            |d, g, a| {
+                a[0] = g.below(4) as u8;
+                i32::from(d.read_interintra_mode(a[0]).unwrap())
+            },
+            |r, a| adaptive(r, |c| c.get_interintra_mode_cdf_mut(a[0])),
+        ),
+        (
+            "interintra_wedge",
+            |d, g, a| {
+                a[0] = g.below(7) as u8;
+                b(d.read_interintra_wedge(a[0]).unwrap())
+            },
+            |r, a| b(adaptive(r, |c| c.get_interintra_wedge_cdf_mut(a[0])) == 1),
+        ),
+        (
+            "wedge_idx",
+            |d, g, a| {
+                a[0] = g.below(9) as u8;
+                i32::from(d.read_wedge_idx(a[0]).unwrap())
+            },
+            |r, a| adaptive(r, |c| c.get_wedge_idx_cdf_mut(a[0])),
+        ),
+        (
+            "wedge_comp",
+            |d, g, a| {
+                a[0] = g.below(9) as u8;
+                b(d.read_wedge_comp(a[0]).unwrap())
+            },
+            |r, a| b(adaptive(r, |c| c.get_wedge_comp_cdf_mut(a[0])) == 0),
+        ),
+        (
+            "mask_comp",
+            |d, g, a| {
+                a[0] = g.below(6) as u8;
+                b(d.read_mask_comp(a[0]).unwrap())
+            },
+            |r, a| b(adaptive(r, |c| c.get_mask_comp_cdf_mut(a[0])) == 1),
+        ),
+        (
+            "jnt_comp",
+            |d, g, a| {
+                a[0] = g.below(6) as u8;
+                b(d.read_jnt_comp(a[0]).unwrap())
+            },
+            |r, a| b(adaptive(r, |c| c.get_jnt_comp_cdf_mut(a[0])) == 1),
+        ),
+        (
+            "filter",
+            |d, g, a| {
+                a[0] = g.below(2) as u8;
+                a[1] = g.below(8) as u8;
+                i32::from(d.read_filter(a[0], a[1]).unwrap())
+            },
+            |r, a| adaptive(r, |c| c.get_filter_cdf_mut(a[0], a[1])),
+        ),
+        (
+            "drl_bit",
+            |d, g, a| {
+                a[0] = g.below(3) as u8;
+                b(d.read_drl_bit(a[0]).unwrap())
+            },
+            |r, a| b(adaptive(r, |c| c.get_drl_bit_cdf_mut(a[0])) == 1),
+        ),
+        (
+            "seg_pred",
+            |d, g, a| {
+                a[0] = g.below(3) as u8;
+                b(d.read_seg_pred(a[0]).unwrap())
+            },
+            |r, a| b(adaptive(r, |c| c.get_seg_pred_cdf_mut(a[0])) == 1),
+        ),
+        (
+            "segment_id_diff",
+            |d, g, a| {
+                a[0] = g.below(3) as u8;
+                i32::from(d.read_segment_id_diff(a[0]).unwrap())
+            },
+            |r, a| adaptive(r, |c| c.get_seg_id_cdf_mut(a[0])),
+        ),
+        (
+            "use_intrabc",
+            |d, _, _| b(d.read_use_intrabc().unwrap()),
+            |r, _| b(adaptive(r, |c| c.get_use_intrabc_cdf_mut()) == 1),
+        ),
+        (
+            "has_palette_y",
+            |d, g, a| {
+                a[0] = g.below(7) as u8;
+                a[1] = g.below(3) as u8;
+                b(d.read_has_palette_y(a[0], a[1]).unwrap())
+            },
+            |r, a| b(adaptive(r, |c| c.get_pal_y_cdf_mut(a[0], a[1])) == 1),
+        ),
+        (
+            "has_palette_uv",
+            |d, g, a| {
+                a[0] = g.below(2) as u8;
+                b(d.read_has_palette_uv(a[0]).unwrap())
+            },
+            |r, a| b(adaptive(r, |c| c.get_pal_uv_cdf_mut(a[0])) == 1),
+        ),
+        (
+            "pal_size",
+            |d, g, a| {
+                a[0] = g.below(2) as u8;
+                a[1] = g.below(7) as u8;
+                i32::from(d.read_pal_size(a[0].into(), a[1]).unwrap())
+            },
+            |r, a| adaptive(r, |c| c.get_pal_sz_cdf_mut(a[0].into(), a[1])) + 2,
+        ),
+        (
+            "color_map_index",
+            |d, g, a| {
+                a[0] = g.below(2) as u8;
+                a[1] = 2 + g.below(7) as u8;
+                a[2] = g.below(5) as u8;
+                i32::from(d.read_color_map_index(a[0].into(), a[1], a[2]).unwrap())
+            },
+            |r, a| adaptive(r, |c| c.get_color_map_cdf_mut(a[0].into(), a[1], a[2])),
+        ),
+        (
+            "restore_switchable",
+            |d, _, _| i32::from(d.read_restore_switchable().unwrap()),
+            |r, _| adaptive(r, |c| c.get_restore_switchable_cdf_mut()),
+        ),
+        (
+            "restore_wiener",
+            |d, _, _| b(d.read_restore_wiener().unwrap()),
+            |r, _| b(adaptive(r, |c| c.get_restore_wiener_cdf_mut()) == 1),
+        ),
+        (
+            "restore_sgrproj",
+            |d, _, _| b(d.read_restore_sgrproj().unwrap()),
+            |r, _| b(adaptive(r, |c| c.get_restore_sgrproj_cdf_mut()) == 1),
+        ),
+        (
+            "kf_y_mode",
+            |d, g, a| {
+                a[0] = g.below(5) as u8;
+                a[1] = g.below(5) as u8;
+                i32::from(d.read_intra_mode(a[0], a[1]).unwrap())
+            },
+            |r, a| adaptive(r, |c| c.get_kfym_cdf_mut(a[0], a[1])),
+        ),
+        (
+            "y_mode",
+            |d, g, a| {
+                a[0] = g.below(4) as u8;
+                i32::from(d.read_intra_mode_inter_frame(a[0]).unwrap())
+            },
+            |r, a| adaptive(r, |c| c.get_y_mode_cdf_mut(a[0])),
+        ),
+        (
+            "angle_delta",
+            |d, g, a| {
+                a[0] = g.below(8) as u8;
+                i32::from(d.read_angle_delta(a[0]).unwrap())
+            },
+            |r, a| adaptive(r, |c| c.get_angle_delta_cdf_mut(a[0])) - 3,
+        ),
+        (
+            "uv_mode",
+            |d, g, a| {
+                a[0] = g.below(2) as u8;
+                a[1] = g.below(13) as u8;
+                i32::from(d.read_uv_mode(a[0] == 1, a[1]).unwrap())
+            },
+            |r, a| adaptive(r, |c| c.get_uv_mode_cdf_mut(a[0] == 1, a[1])),
+        ),
+        (
+            "use_filter_intra",
+            |d, g, a| {
+                a[0] = g.below(3) as u8;
+                b(d.read_use_filter_intra(
+                    [
+                        BlockSize::Block8x8,
+                        BlockSize::Block16x32,
+                        BlockSize::Block32x32,
+                    ][a[0] as usize],
+                )
+                .unwrap())
+            },
+            |r, a| {
+                b(adaptive(r, |c| {
+                    c.get_use_filter_intra_cdf_mut(
+                        [
+                            BlockSize::Block8x8,
+                            BlockSize::Block16x32,
+                            BlockSize::Block32x32,
+                        ][a[0] as usize],
+                    )
+                }) == 1)
+            },
+        ),
+        (
+            "filter_intra_mode",
+            |d, _, _| i32::from(d.read_filter_intra_mode().unwrap()),
+            |r, _| adaptive(r, |c| c.get_filter_intra_mode_cdf_mut()),
+        ),
+        (
+            "compound_mode",
+            |d, g, a| {
+                a[0] = g.below(8) as u8;
+                i32::from(d.read_compound_mode(a[0]).unwrap())
+            },
+            |r, a| adaptive(r, |c| c.get_compound_mode_cdf_mut(a[0])),
+        ),
+        (
+            "inter_mode",
+            |d, g, a| {
+                a[0] = g.below(6) as u8;
+                a[1] = g.below(2) as u8;
+                a[2] = g.below(6) as u8;
+                let ctx = u16::from(a[2]) << 4 | u16::from(a[1]) << 3 | u16::from(a[0]);
+                i32::from(d.read_inter_mode(ctx).unwrap())
+            },
+            |r, a| {
+                // dav1d `decode_b`: NEWMV unless the newmv bit; GLOBALMV unless the globalmv bit;
+                // then NEARMV (2) on the refmv bit, NEARESTMV (1) otherwise.
+                if adaptive(r, |c| c.get_newmv_mode_cdf_mut(a[0])) == 0 {
+                    return 0;
+                }
+                if adaptive(r, |c| c.get_globalmv_mode_cdf_mut(a[1])) == 0 {
+                    return 3;
+                }
+                if adaptive(r, |c| c.get_refmv_mode_cdf_mut(a[2])) == 1 {
+                    2
+                } else {
+                    1
+                }
+            },
+        ),
+        (
+            "tx_size",
+            |d, g, a| {
+                a[0] = g.below(5) as u8;
+                a[1] = g.below(3) as u8;
+                i32::from(d.read_tx_size(a[0], a[1]).unwrap())
+            },
+            |r, a| {
+                if a[0] == 0 {
+                    0
+                } else {
+                    i32::from(a[0]) - adaptive(r, |c| c.get_txsz_cdf_mut(a[0].into(), a[1]))
+                }
+            },
+        ),
+        (
+            "txfm_split",
+            |d, g, a| {
+                a[0] = g.below(7) as u8;
+                a[1] = g.below(3) as u8;
+                b(d.read_txfm_split(a[0], a[1]).unwrap())
+            },
+            |r, a| b(adaptive(r, |c| c.get_txpart_cdf_mut(a[0], a[1])) == 1),
+        ),
+    ];
+    for (name, ours, want) in cases {
+        let mut values = std::collections::HashSet::new();
+        for seed in 0..20u64 {
+            let mut rng = Rng::new(seed);
+            let data = random_bytes(&mut rng);
+            let mut d = SymbolDecoder::new(&data).unwrap();
+            let mut r = SymbolDecoder::new(&data).unwrap();
+            for i in 0..40 {
+                let mut args = [0u8; 4];
+                let got = ours(&mut d, &mut rng, &mut args);
+                assert_eq!(
+                    got,
+                    want(&mut r, &args),
+                    "{name} seed {seed} read {i} args {args:?}"
+                );
+                assert_eq!(
+                    (d.decoder.range, d.decoder.value),
+                    (r.decoder.range, r.decoder.value),
+                    "{name}"
+                );
+                values.insert(got);
+            }
+            assert_eq!(
+                format!("{:?}", d.cdf_context),
+                format!("{:?}", r.cdf_context),
+                "{name}"
+            );
+        }
+        assert!(values.len() >= 2, "{name}: only {values:?} came up");
+    }
+}
+
+/// A chroma transform block whose `all_zero` flag reads 1 stops there with `all_zero` set and
+/// nothing else read; one whose flag reads 0 goes on to the coefficients with `all_zero` clear.
+/// The flag is one adaptive read of the 4x4 chroma `txb_skip` CDF of the context passed in.
+#[test]
+fn a_chroma_block_reports_the_all_zero_flag_it_read() {
+    use bitvue_av1_codec::symbol::TxClass1d;
+    let mut seen = [0usize; 2];
+    for seed in 0..200u64 {
+        let mut rng = Rng::new(seed);
+        let data = random_bytes(&mut rng);
+        let ctx = rng.below(6) as u8;
+        let mut d = SymbolDecoder::new(&data).unwrap();
+        let mut r = SymbolDecoder::new(&data).unwrap();
+        let flag = adaptive(&mut r, |c| c.get_txb_skip_cdf_chroma_mut(0, ctx));
+        let stats = d
+            .read_chroma_residual_block(4, 4, ctx, 0, TxClass1d::TwoD)
+            .unwrap();
+        assert_eq!(stats.all_zero, flag == 1, "seed {seed}");
+        if stats.all_zero {
+            let only_the_flag = bitvue_av1_codec::symbol::ResidualBlockStats {
+                all_zero: true,
+                ..Default::default()
+            };
+            assert_eq!(stats, only_the_flag);
+            assert_eq!(
+                (d.decoder.range, d.decoder.value),
+                (r.decoder.range, r.decoder.value)
+            );
+        }
+        seen[flag as usize] += 1;
+    }
+    assert!(seen.iter().all(|&n| n > 10), "{seen:?}");
 }
 
 /// #1083: `read_symbol` documents that a malformed CDF still decodes *something*, but a CDF with
