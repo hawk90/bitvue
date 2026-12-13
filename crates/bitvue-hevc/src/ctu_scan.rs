@@ -478,6 +478,72 @@ impl Scanner<'_> {
     }
 }
 
+/// initType of a P or B slice (9.3.2.2); I slices are not scanned.
+fn cabac_init_type(header: &SliceHeader) -> Result<usize, ScanError> {
+    match header.slice_type {
+        SliceType::I => Err(ScanError::Unsupported("I slice")),
+        SliceType::P => Ok(if header.cabac_init_flag { 2 } else { 1 }),
+        SliceType::B => Ok(if header.cabac_init_flag { 1 } else { 2 }),
+    }
+}
+
+impl<'a> Scanner<'a> {
+    /// The scanner at the first CTU of the slice segment, PicSizeInCtbsY and SliceQpY.
+    fn for_slice(
+        sps: &Sps,
+        pps: &Pps,
+        header: &SliceHeader,
+        data: &'a [u8],
+        data_offset: usize,
+        init_type: usize,
+    ) -> Result<(Self, u32, i32), ScanError> {
+        let min_cb_log2 = u32::from(sps.log2_min_luma_coding_block_size_minus3) + 3;
+        let ctb_log2 = min_cb_log2 + u32::from(sps.log2_diff_max_min_luma_coding_block_size);
+        // parse_sps keeps CtbLog2SizeY in 4..=6; a hand-built Sps may not
+        if !(4..=6).contains(&ctb_log2) {
+            return Err(ScanError::Unsupported("CtbLog2SizeY outside 4..=6"));
+        }
+        let (pic_w, pic_h) = (
+            sps.pic_width_in_luma_samples,
+            sps.pic_height_in_luma_samples,
+        );
+        let width_in_ctbs = pic_w.div_ceil(1 << ctb_log2);
+        let total = width_in_ctbs * pic_h.div_ceil(1 << ctb_log2);
+        let first_ctb = header.slice_segment_address;
+        if first_ctb >= total {
+            return Err(ScanError::Desync(format!(
+                "slice_segment_address {first_ctb} not below PicSizeInCtbsY {total}"
+            )));
+        }
+        let width_in_min_cbs = pic_w.div_ceil(1 << min_cb_log2);
+        let min_cbs = (width_in_min_cbs * pic_h.div_ceil(1 << min_cb_log2)) as usize;
+        let qp = 26 + i32::from(pps.init_qp_minus26) + i32::from(header.slice_qp_delta);
+        let chroma = !sps.separate_colour_plane_flag
+            && sps.chroma_format_idc != crate::sps::ChromaFormat::Monochrome;
+
+        let s = Scanner {
+            engine: Engine::new(data, data_offset)?,
+            ctx: Contexts::new(init_type, qp),
+            pic_w,
+            pic_h,
+            ctb_log2,
+            min_cb_log2,
+            width_in_ctbs,
+            slice_addr: first_ctb,
+            depth: vec![0; min_cbs],
+            skip: vec![false; min_cbs],
+            width_in_min_cbs,
+            transquant_bypass: pps.transquant_bypass_enabled_flag,
+            max_num_merge_cand: 5u32
+                .saturating_sub(u32::from(header.five_minus_max_num_merge_cand)),
+            sao: (header.slice_sao_luma_flag, header.slice_sao_chroma_flag),
+            chroma,
+            bit_depth: (sps.bit_depth_luma(), sps.bit_depth_chroma()),
+        };
+        Ok((s, total, qp))
+    }
+}
+
 /// Scan the slice segment data of a P or B slice segment. `data` is the RBSP after the NAL unit
 /// header, `data_offset` the byte where slice_segment_data() starts.
 pub fn scan_slice(
@@ -487,23 +553,7 @@ pub fn scan_slice(
     data: &[u8],
     data_offset: usize,
 ) -> Result<SliceScan, ScanError> {
-    let init_type = match header.slice_type {
-        SliceType::I => return Err(ScanError::Unsupported("I slice")),
-        SliceType::P => {
-            if header.cabac_init_flag {
-                2
-            } else {
-                1
-            }
-        }
-        SliceType::B => {
-            if header.cabac_init_flag {
-                1
-            } else {
-                2
-            }
-        }
-    };
+    let init_type = cabac_init_type(header)?;
     if pps.tiles_enabled_flag {
         return Err(ScanError::Unsupported("tiles"));
     }
@@ -511,48 +561,9 @@ pub fn scan_slice(
         return Err(ScanError::Unsupported("dependent slice segment"));
     }
 
-    let min_cb_log2 = u32::from(sps.log2_min_luma_coding_block_size_minus3) + 3;
-    let ctb_log2 = min_cb_log2 + u32::from(sps.log2_diff_max_min_luma_coding_block_size);
-    // parse_sps keeps CtbLog2SizeY in 4..=6; a hand-built Sps may not
-    if !(4..=6).contains(&ctb_log2) {
-        return Err(ScanError::Unsupported("CtbLog2SizeY outside 4..=6"));
-    }
-    let (pic_w, pic_h) = (
-        sps.pic_width_in_luma_samples,
-        sps.pic_height_in_luma_samples,
-    );
-    let width_in_ctbs = pic_w.div_ceil(1 << ctb_log2);
-    let total = width_in_ctbs * pic_h.div_ceil(1 << ctb_log2);
     let first_ctb = header.slice_segment_address;
-    if first_ctb >= total {
-        return Err(ScanError::Desync(format!(
-            "slice_segment_address {first_ctb} not below PicSizeInCtbsY {total}"
-        )));
-    }
-    let width_in_min_cbs = pic_w.div_ceil(1 << min_cb_log2);
-    let min_cbs = (width_in_min_cbs * pic_h.div_ceil(1 << min_cb_log2)) as usize;
-    let qp = 26 + i32::from(pps.init_qp_minus26) + i32::from(header.slice_qp_delta);
-    let chroma = !sps.separate_colour_plane_flag
-        && sps.chroma_format_idc != crate::sps::ChromaFormat::Monochrome;
-
-    let mut s = Scanner {
-        engine: Engine::new(data, data_offset)?,
-        ctx: Contexts::new(init_type, qp),
-        pic_w,
-        pic_h,
-        ctb_log2,
-        min_cb_log2,
-        width_in_ctbs,
-        slice_addr: first_ctb,
-        depth: vec![0; min_cbs],
-        skip: vec![false; min_cbs],
-        width_in_min_cbs,
-        transquant_bypass: pps.transquant_bypass_enabled_flag,
-        max_num_merge_cand: 5u32.saturating_sub(u32::from(header.five_minus_max_num_merge_cand)),
-        sao: (header.slice_sao_luma_flag, header.slice_sao_chroma_flag),
-        chroma,
-        bit_depth: (sps.bit_depth_luma(), sps.bit_depth_chroma()),
-    };
+    let (mut s, total, qp) = Scanner::for_slice(sps, pps, header, data, data_offset, init_type)?;
+    let (width_in_ctbs, ctb_log2) = (s.width_in_ctbs, s.ctb_log2);
     let wpp = pps.entropy_coding_sync_enabled_flag;
     let mut wpp_saved: Option<Contexts> = None;
     let mut ctus = Vec::new();
