@@ -83,9 +83,54 @@ impl Fnv {
 
 fn err_text<T: std::fmt::Debug>(r: Result<T, bitvue_engine::BitvueError>) -> String {
     match r {
-        Ok(v) => format!("Ok({v:?})"),
+        Ok(v) => rounded_floats(&format!("Ok({v:?})")),
         Err(e) => format!("Err({e})"),
     }
+}
+
+/// `text` with every non-integer number rounded to 10 significant digits. The bit grid's costs
+/// come from `f64::log2`, whose last bits differ between the macOS and the Linux libm, so the
+/// digest of the full-precision text was not the same on every CI runner.
+fn rounded_floats(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut token = String::new();
+    let flush = |token: &mut String, out: &mut String| {
+        match token.parse::<f64>() {
+            Ok(v) if token.contains('.') => {
+                let r: f64 = format!("{v:.9e}").parse().unwrap();
+                out.push_str(&format!("{r:?}"));
+            }
+            _ => out.push_str(token),
+        }
+        token.clear();
+    };
+    for c in text.chars() {
+        let continues = c.is_ascii_digit()
+            || c == '.'
+            || (!token.is_empty() && (c == 'e' || c == 'E'))
+            || ((c == '-' || c == '+') && (token.is_empty() || token.ends_with(['e', 'E'])));
+        if continues {
+            token.push(c);
+        } else {
+            flush(&mut token, &mut out);
+            out.push(c);
+        }
+    }
+    flush(&mut token, &mut out);
+    out
+}
+
+#[test]
+fn rounded_floats_keeps_integers_and_rounds_only_the_fraction_digits() {
+    assert_eq!(
+        rounded_floats("Ok(G { bits: [0.30000000000000004, 12, -1.5e-7, 2.0], w: 4 })"),
+        "Ok(G { bits: [0.3, 12, -1.5e-7, 2.0], w: 4 })"
+    );
+    assert_eq!(rounded_floats("x1-2 e9"), "x1-2 e9");
+    assert_eq!(
+        rounded_floats("1.0000000001234"),
+        rounded_floats("1.0000000001235")
+    );
 }
 
 /// The Debug text of what each extractor returns for `parsed`, in `KINDS` order.
@@ -353,13 +398,14 @@ fn synthetic_frames_give_the_same_grids_and_errors() {
 // Recorded with `GOLDEN_PRINT=1` on the code before the #557 refactor.
 // Order: qp, mv, energy, bit, prediction mode, transform.
 const REAL_GOLDEN: [(u64, usize); 6] = [
+    // energy/bit: the digests of the text with floats rounded to 10 digits (`rounded_floats`).
     // #1008: the QP grid has a cell per 4x4 pixels (it was 64x64); only the qp digests changed.
     (3900436016417185197, 1451224),
     (9462468701204883848, 184123),
-    (5844071075137566189, 19914),
+    (14362221005215623322, 19835),
     // #866: frames 1-2 of `av1_aomenc_lossless_tiled.ivf` read `use_obmc` (integer MVs), not
     // `motion_mode`, and now spend dav1d's bits.
-    (7547416494628858888, 49682),
+    (4254854049979266597, 40484),
     (555716188603119127, 240749),
     (13465840930249902657, 228365),
 ];
@@ -372,8 +418,8 @@ const SYNTH_GOLDEN: [(u64, usize); 6] = [
     // negative ones included), which only counts with delta-Q. #1008: a cell per 4x4 pixels.
     (3193110817148303927, 15585536),
     (17170702697539259885, 106847907),
-    (10232343661937863865, 7097220),
-    (15616482689352703705, 14214236),
+    (7358536000265302249, 7097170),
+    (12545324383889886566, 14190428),
     (777749414567615704, 7103305),
     (14333610733932936203, 7131009),
 ];
@@ -553,8 +599,8 @@ const CORPUS_BROKEN_COUNTS: (usize, [usize; ALL_KINDS]) = (1450, [744, 744, 0, 0
 const CORPUS_INTACT: [(u64, usize); ALL_KINDS] = [
     (8621261861760306135, 10520686),
     (16214013084838628161, 1343476),
-    (797799853563077656, 10649164),
-    (10030262723959793069, 21346437),
+    (18110541410066324643, 10648129),
+    (18337791873468973507, 21282907),
     (13354146097101453821, 1783078),
     (8038507493685932925, 1656196),
     (541430346038777768, 3625601),
@@ -562,8 +608,8 @@ const CORPUS_INTACT: [(u64, usize); ALL_KINDS] = [
 const CORPUS_BROKEN: [(u64, usize); ALL_KINDS] = [
     (821916876143618265, 12457787),
     (8317613532762520097, 1620758),
-    (1455492449523688062, 21293580),
-    (12188528665666015101, 42581958),
+    (13558707115787973196, 21292125),
+    (15510452754432359405, 42504566),
     (3796045629149742466, 2172806),
     (8927478535437049162, 2016068),
     (10075309492902962443, 4376283),
