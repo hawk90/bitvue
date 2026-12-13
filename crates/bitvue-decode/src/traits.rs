@@ -175,6 +175,41 @@ pub trait Decoder: Send {
 pub struct DecoderFactory;
 
 impl DecoderFactory {
+    /// The built-in decoder for `codec`, or why this build has none: the one list both the
+    /// registry's built-in factories and [`Self::create`]'s fallback build from.
+    fn builtin(codec: Codec) -> Result<Box<dyn Decoder>> {
+        match codec {
+            Codec::Av1 => Ok(Box::new(crate::decoder::Av1Decoder::new()?)),
+            #[cfg(feature = "ffmpeg")]
+            Codec::Avc => Ok(Box::new(crate::ffmpeg::H264Decoder::new()?)),
+            #[cfg(not(feature = "ffmpeg"))]
+            Codec::Avc => Err(DecodeError::Init(
+                "H.264 decoder requires ffmpeg feature (rebuild with --features ffmpeg)"
+                    .to_string(),
+            )),
+            #[cfg(feature = "ffmpeg")]
+            Codec::Hevc => Ok(Box::new(crate::ffmpeg::HevcDecoder::new()?)),
+            #[cfg(not(feature = "ffmpeg"))]
+            Codec::Hevc => Err(DecodeError::Init(
+                "H.265 decoder requires ffmpeg feature (rebuild with --features ffmpeg)"
+                    .to_string(),
+            )),
+            #[cfg(feature = "ffmpeg")]
+            Codec::Vp9 => Ok(Box::new(crate::ffmpeg::Vp9Decoder::new()?)),
+            #[cfg(not(feature = "ffmpeg"))]
+            Codec::Vp9 => Err(DecodeError::Init(
+                "VP9 decoder requires ffmpeg feature (rebuild with --features ffmpeg)".to_string(),
+            )),
+            #[cfg(feature = "vvdec")]
+            Codec::Vvc => Ok(Box::new(crate::vvdec::VvcDecoder::new()?)),
+            #[cfg(not(feature = "vvdec"))]
+            Codec::Vvc => Err(DecodeError::Init(
+                "VVC decoder requires vvdec feature (rebuild with --features vvdec)".to_string(),
+            )),
+            other => Err(DecodeError::Init(format!("No decoder for {other}"))),
+        }
+    }
+
     /// Initialize the codec registry with built-in codecs
     ///
     /// This is called automatically on first use, but can be called explicitly
@@ -188,62 +223,9 @@ impl DecoderFactory {
             return;
         }
 
-        // Register built-in codecs
-        // AV1 is always available
-        let _ = guard.register(
-            Codec::Av1,
-            Box::new(|| {
-                let decoder = crate::decoder::Av1Decoder::new()?;
-                Ok(Box::new(decoder))
-            }),
-        );
-
-        // H.264 (requires ffmpeg feature)
-        #[cfg(feature = "ffmpeg")]
-        {
-            let _ = guard.register(
-                Codec::Avc,
-                Box::new(|| {
-                    let decoder = crate::ffmpeg::H264Decoder::new()?;
-                    Ok(Box::new(decoder))
-                }),
-            );
-        }
-
-        // H.265 (requires ffmpeg feature)
-        #[cfg(feature = "ffmpeg")]
-        {
-            let _ = guard.register(
-                Codec::Hevc,
-                Box::new(|| {
-                    let decoder = crate::ffmpeg::HevcDecoder::new()?;
-                    Ok(Box::new(decoder))
-                }),
-            );
-        }
-
-        // VP9 (requires ffmpeg feature)
-        #[cfg(feature = "ffmpeg")]
-        {
-            let _ = guard.register(
-                Codec::Vp9,
-                Box::new(|| {
-                    let decoder = crate::ffmpeg::Vp9Decoder::new()?;
-                    Ok(Box::new(decoder))
-                }),
-            );
-        }
-
-        // H.266/VVC (requires vvdec feature)
-        #[cfg(feature = "vvdec")]
-        {
-            let _ = guard.register(
-                Codec::Vvc,
-                Box::new(|| {
-                    let decoder = crate::vvdec::VvcDecoder::new()?;
-                    Ok(Box::new(decoder))
-                }),
-            );
+        // Register built-in codecs: AV1 always, the others as the build's features allow.
+        for codec in Self::available_codecs() {
+            let _ = guard.register(codec, Box::new(move || Self::builtin(codec)));
         }
     }
 
@@ -310,52 +292,9 @@ impl DecoderFactory {
             return guard.create(codec);
         }
 
-        // Fall back to builtin implementations
-        match codec {
-            Codec::Av1 => {
-                let decoder = crate::decoder::Av1Decoder::new()?;
-                Ok(Box::new(decoder))
-            }
-            #[cfg(feature = "ffmpeg")]
-            Codec::Avc => {
-                let decoder = crate::ffmpeg::H264Decoder::new()?;
-                Ok(Box::new(decoder))
-            }
-            #[cfg(not(feature = "ffmpeg"))]
-            Codec::Avc => Err(DecodeError::Init(
-                "H.264 decoder requires ffmpeg feature (rebuild with --features ffmpeg)"
-                    .to_string(),
-            )),
-            #[cfg(feature = "ffmpeg")]
-            Codec::Hevc => {
-                let decoder = crate::ffmpeg::HevcDecoder::new()?;
-                Ok(Box::new(decoder))
-            }
-            #[cfg(not(feature = "ffmpeg"))]
-            Codec::Hevc => Err(DecodeError::Init(
-                "H.265 decoder requires ffmpeg feature (rebuild with --features ffmpeg)"
-                    .to_string(),
-            )),
-            #[cfg(feature = "ffmpeg")]
-            Codec::Vp9 => {
-                let decoder = crate::ffmpeg::Vp9Decoder::new()?;
-                Ok(Box::new(decoder))
-            }
-            #[cfg(not(feature = "ffmpeg"))]
-            Codec::Vp9 => Err(DecodeError::Init(
-                "VP9 decoder requires ffmpeg feature (rebuild with --features ffmpeg)".to_string(),
-            )),
-            #[cfg(feature = "vvdec")]
-            Codec::Vvc => {
-                let decoder = crate::vvdec::VvcDecoder::new()?;
-                Ok(Box::new(decoder))
-            }
-            #[cfg(not(feature = "vvdec"))]
-            Codec::Vvc => Err(DecodeError::Init(
-                "VVC decoder requires vvdec feature (rebuild with --features vvdec)".to_string(),
-            )),
-            other => Err(DecodeError::Init(format!("No decoder for {other}"))),
-        }
+        // Fall back to the built-in decoders (a codec registered before the built-ins, AV1
+        // say, keeps them from being registered).
+        Self::builtin(codec)
     }
 
     /// List all available decoders
