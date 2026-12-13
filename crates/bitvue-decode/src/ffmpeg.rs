@@ -936,6 +936,29 @@ mod tests {
         }
     }
 
+    /// The scaler is rebuilt when the source format, the width or the height changes, each on
+    /// its own, and kept while all three stay: a mid-stream size change in a non-4:2:0 stream
+    /// must not be converted at the old size.
+    #[test]
+    fn the_scaler_follows_the_format_and_each_dimension() {
+        let mut decoder = FfmpegDecoder::new(Codec::Avc).unwrap();
+        let built = |d: &FfmpegDecoder| {
+            let s = d.scaler.as_ref().unwrap();
+            (s.src_format, s.width, s.height)
+        };
+        let steps = [
+            (Pixel::YUV422P, 32, 16),
+            (Pixel::YUV422P, 32, 16),
+            (Pixel::YUV422P, 64, 16),
+            (Pixel::YUV422P, 64, 8),
+            (Pixel::YUV444P, 64, 8),
+        ];
+        for (format, w, h) in steps {
+            decoder.ensure_scaler(format, w, h).unwrap();
+            assert_eq!(built(&decoder), (format, w, h));
+        }
+    }
+
     /// 1..=7680 on each axis passes; 0 or 7681 on either is refused, naming the size.
     #[test]
     fn frame_dimensions_are_one_to_7680_per_axis() {
