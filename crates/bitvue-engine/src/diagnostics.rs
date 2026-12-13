@@ -456,8 +456,7 @@ impl DiagnosticsFilter {
 
         // Text search filter
         if let Some(ref search) = self.text_search {
-            let search_lower = search.to_lowercase();
-            if !diag.message.to_lowercase().contains(&search_lower) {
+            if !crate::text_search::contains_ignore_case(&diag.message, search) {
                 return false;
             }
         }

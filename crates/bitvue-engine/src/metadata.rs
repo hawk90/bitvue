@@ -686,8 +686,7 @@ impl MetadataInspector {
 
                 // Text search (search in type name)
                 if let Some(search) = &self.filter.text_search {
-                    let search_lower = search.to_lowercase();
-                    if !m.message_type.name().to_lowercase().contains(&search_lower) {
+                    if !crate::text_search::contains_ignore_case(m.message_type.name(), search) {
                         return false;
                     }
                 }

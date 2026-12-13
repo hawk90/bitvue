@@ -109,6 +109,7 @@ pub mod disable_reason; // T8-1: Disable Reason Matrix
 pub mod discoverability; // T8-1: Discoverability System
 pub mod filmstrip; //:Filmstrip thumbnail strip
 pub mod occlusion_budget; // T8-1: Occlusion Budget System
+mod text_search;
 pub mod tooltip; // T8-1: Tooltip System // T8-2: Error & Degrade UI
 
 // Monster Pack v14: Phase 9 - Performance & Validation
