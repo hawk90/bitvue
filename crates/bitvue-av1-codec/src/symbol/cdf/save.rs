@@ -53,6 +53,15 @@ fn saved<T: ResetCounters + Clone>(tile_final: &T) -> T {
     copy
 }
 
+/// `start` itself when `keep_start`, else `tile_final` with its counters reset.
+fn start_or_saved<T: ResetCounters + Clone>(keep_start: bool, start: &T, tile_final: &T) -> T {
+    if keep_start {
+        start.clone()
+    } else {
+        saved(tile_final)
+    }
+}
+
 impl CdfContext {
     /// The CDFs to store for a frame that started from `self` and ended its (single) tile with
     /// `tile_final`, when the frame updates its CDFs at the end (`disable_frame_end_update_cdf =
@@ -68,11 +77,11 @@ impl CdfContext {
             ) => {
                 CdfContext {
                     $($always: saved(&tile_final.$always),)*
-                    $($inter_only: if frame_is_intra {
-                        self.$inter_only.clone()
-                    } else {
-                        saved(&tile_final.$inter_only)
-                    },)*
+                    $($inter_only: start_or_saved(
+                        frame_is_intra,
+                        &self.$inter_only,
+                        &tile_final.$inter_only,
+                    ),)*
                     $($from_start: self.$from_start.clone(),)*
                 }
             };

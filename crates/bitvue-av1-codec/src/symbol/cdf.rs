@@ -1,24 +1,13 @@
-//! CDF (Cumulative Distribution Function) Tables
+//! CDF (Cumulative Distribution Function) tables: the per-symbol adaptive CDFs of one tile
+//! (`CdfContext`), their spec default values (`defaults`), the accessors that select one by
+//! context (`accessors`, `coef_accessors`) and the end-of-frame save (`save`).
 //!
-//! Per AV1 Specification Section 5.11.44 (Partition CDF)
-//!
-//! CDFs represent probability distributions for symbols.
-//! Each CDF is an array where:
-//! - `cdf[0]` = 0
-//! - `cdf[i]` = cumulative probability for symbols 0..i (scaled to 0..32768)
-//! - `cdf[n]` = 32768 (total probability)
-//!
-//! ## Partition CDFs
-//!
-//! Partition symbols have different distributions based on:
-//! - Block size (larger blocks more likely to split)
-//! - Context (neighboring partition types)
-//!
-//! For MVP, we use simplified uniform distributions.
+//! A CDF of N symbols is stored as dav1d does, descending: `cdf[i] = 32768 - P(symbol <= i)` for
+//! `i < N` (so `cdf[N - 1] = 0`), then the adaptation counter in `cdf[N]`.
 
 mod accessors;
+mod coef_accessors;
 mod defaults;
-use defaults::{binary_ctx_cdf, multi_ctx_cdf};
 mod partition;
 mod save;
 
@@ -46,41 +35,14 @@ pub struct MvComponentCdfs {
     pub class_n_hp: Vec<u16>,
 }
 
-impl MvComponentCdfs {
-    fn new() -> Self {
-        Self {
-            sign: binary_ctx_cdf(16384),
-            classes: multi_ctx_cdf(&[
-                28672, 30976, 31858, 32320, 32551, 32656, 32740, 32757, 32762, 32767,
-            ]),
-            class0: binary_ctx_cdf(27648),
-            class0_fp: [
-                multi_ctx_cdf(&[16384, 24576, 26624]),
-                multi_ctx_cdf(&[12288, 21248, 24128]),
-            ],
-            class_n: [
-                17408, 17920, 18944, 20480, 22528, 24576, 28672, 29952, 29952, 30720,
-            ]
-            .map(binary_ctx_cdf),
-            class_n_fp: multi_ctx_cdf(&[8192, 17408, 21248]),
-            class0_hp: binary_ctx_cdf(20480),
-            class_n_hp: binary_ctx_cdf(16384),
-        }
-    }
-}
-
-/// CDF context (collection of all CDF tables)
-///
-/// For MVP, we maintain simplified CDFs.
-/// Full implementation would have many more contexts based on neighbors.
+/// CDF context: every adaptive CDF of the symbol decoder, each per its spec contexts.
 #[derive(Debug, Clone)]
 pub struct CdfContext {
     /// Partition CDFs indexed by `[block_size_log2 - 2][context 0..=3]` (context from
     /// `crate::tile::TileContext::partition_context`, real above/left 8x8-granularity partition
     /// bitmask -- see that method's doc). Real spec/rav1d default values (`memorysafety/rav1d`,
     /// BSD-2-Clause, `src/cdf.rs`'s `partition` field) and real per-context adaptation, like
-    /// `skip_cdf`/`kfym` -- not the "representative" placeholder every other CDF in this struct
-    /// still is.
+    /// `skip_cdf`/`kfym`.
     /// - index 0 (block_size_log2=2, 4x4): trivial 1-symbol placeholder, never actually read (no
     ///   `BlockLevel` exists for 4x4 in the real spec -- partition recursion stops one level up).
     /// - index 1 (log2=3, 8x8): 4 symbols (NONE/HORZ/VERT/SPLIT only -- no A/B/4-way splits).
@@ -91,8 +53,7 @@ pub struct CdfContext {
 
     /// Skip flag CDFs, one per context (0..=2, from `TileContext::skip_context` -- see
     /// `SymbolDecoder::read_skip`'s doc). Real spec/rav1d default values (`memorysafety/rav1d`,
-    /// BSD-2-Clause, `src/cdf.rs:4605`, `Default_Skip_Cdf`) and real per-context adaptation --
-    /// unlike every other CDF in this struct, this one is not a "representative" placeholder.
+    /// BSD-2-Clause, `src/cdf.rs:4605`, `Default_Skip_Cdf`) and real per-context adaptation.
     skip_cdf: [Vec<u16>; 3],
 
     /// `skip_mode` CDFs, one per context (0..=2, `TileContext::skip_mode_context`'s doc). Real
@@ -236,13 +197,8 @@ pub struct CdfContext {
     /// `SymbolDecoder::read_delta_lf`'s doc.
     delta_lf_cdf: [Vec<u16>; 5],
 
-    /// Residual coefficient CDFs -- see `residual` module doc (`symbol/mod.rs`) for why most of
-    /// these are still deliberately context-*independent* (one representative CDF per symbol
-    /// kind, not indexed by neighbor levels / tx-size-context / plane / is_inter like the real
-    /// spec's Section 9.24 tables) -- same simplification precedent as every other CDF in this
-    /// struct, just applied to a syntax element where getting *some* real value beats the
-    /// previous behavior of reading nothing at all. `eob_pt`/`coeff_base_eob` (below) are the
-    /// exception: real per-context CDFs + adaptation, like `skip_cdf`/`ref_frame`'s CDFs.
+    /// Residual coefficient CDFs (luma here, chroma further down), each per its spec contexts
+    /// and per qindex bucket (`new_with_qcat`).
     /// `txb_skip_cdf`: all_zero flag for one transform block (2 symbols), indexed
     /// `[tx_size_class 0..=4][ctx 0..=6]`. Real above/left neighbor context
     /// (`TileContext::txb_skip_context`) is wired for key-frame, non-IntraBC coding units (where
@@ -359,7 +315,7 @@ pub struct CdfContext {
     /// (`txtp_intra1`/`txtp_inter1`: 0..=1 only, `txtp_intra2`: 0..=2, `txtp_inter3`: 0..=3 --
     /// the other tx-size classes are unreachable for that specific CDF, see that method's doc).
     /// Source: rav1d `txtp_intra1`/`txtp_intra2`/`txtp_inter1`/`txtp_inter2`/`txtp_inter3`
-    /// (`memorysafety/rav1d`, BSD-2-Clause, `src/cdf.rs`), first qindex-bucket variant only.
+    /// (`memorysafety/rav1d`, BSD-2-Clause, `src/cdf.rs`); the spec has one set for every qindex.
     txtp_intra1_cdf: [[Vec<u16>; 13]; 2],
     txtp_intra2_cdf: [[Vec<u16>; 13]; 3],
     txtp_inter1_cdf: [Vec<u16>; 2],
@@ -370,9 +326,7 @@ pub struct CdfContext {
     /// (only classes 1..=4, i.e. 8x8..64x64 -- 4x4 never reads this symbol at all, see
     /// `SymbolDecoder::read_tx_size`'s doc). Real spec/rav1d default CDFs + real adaptation,
     /// context from `crate::tile::TileContext::tx_size_context`. Source: rav1d `m.txsz`
-    /// (`memorysafety/rav1d`, BSD-2-Clause, `src/cdf.rs`), first qindex-bucket variant only (this
-    /// one isn't itself qindex-bucketed like the residual-coefficient tables, but follows the
-    /// same "one representative variant" precedent for consistency).
+    /// (`memorysafety/rav1d`, BSD-2-Clause, `src/cdf.rs`); not qindex-bucketed.
     txsz_cdf: [[Vec<u16>; 3]; 4],
 
     /// Reference-frame selection CDFs, indexed by real above/left neighbor context (see
