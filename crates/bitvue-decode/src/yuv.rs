@@ -6,8 +6,8 @@
 
 use crate::decoder::{ChromaFormat, DecodedFrame};
 use crate::strategy::{
-    best_strategy_type, ConversionError as StrategyConversionError, ScalarStrategy, StrategyType,
-    YuvConversionStrategy,
+    best_strategy_type, read_sample, ConversionError as StrategyConversionError, ScalarStrategy,
+    StrategyType, YuvConversionStrategy,
 };
 // Debug logging now uses abseil::vlog!
 
@@ -111,53 +111,17 @@ fn rgb_buffer_len(width: usize, height: usize) -> Result<usize, Vec<u8>> {
 fn convert_frame(frame: &DecodedFrame, width: usize, height: usize, rgb: &mut [u8]) {
     let bit_depth = frame.bit_depth;
     let y_plane = &frame.y_plane[..];
-    let (format, result) = match frame.chroma_format {
+    let (layout, format) = match frame.chroma_format {
         ChromaFormat::Monochrome => {
             convert_monochrome(y_plane, width, height, rgb, bit_depth);
             return;
         }
-        ChromaFormat::Yuv420 => {
-            let Some(u_plane) = frame.u_plane.as_deref() else {
-                abseil::vlog!(1, "Yuv420 frame missing U plane, falling back to grayscale");
-                convert_monochrome(y_plane, width, height, rgb, bit_depth);
-                return;
-            };
-            let Some(v_plane) = frame.v_plane.as_deref() else {
-                abseil::vlog!(1, "Yuv420 frame missing V plane, falling back to grayscale");
-                convert_monochrome(y_plane, width, height, rgb, bit_depth);
-                return;
-            };
-            (
-                "YUV420",
-                convert_yuv420(y_plane, u_plane, v_plane, width, height, rgb, bit_depth),
-            )
-        }
-        ChromaFormat::Yuv422 => (
-            "YUV422",
-            convert_yuv422(
-                y_plane,
-                frame.u_plane.as_deref(),
-                frame.v_plane.as_deref(),
-                width,
-                height,
-                rgb,
-                bit_depth,
-            ),
-        ),
-        ChromaFormat::Yuv444 => (
-            "YUV444",
-            convert_yuv444(
-                y_plane,
-                frame.u_plane.as_deref(),
-                frame.v_plane.as_deref(),
-                width,
-                height,
-                rgb,
-                bit_depth,
-            ),
-        ),
+        ChromaFormat::Yuv420 => (Layout::Yuv420, "YUV420"),
+        ChromaFormat::Yuv422 => (Layout::Yuv422, "YUV422"),
+        ChromaFormat::Yuv444 => (Layout::Yuv444, "YUV444"),
     };
-    if let Err(e) = result {
+    let planes = (y_plane, frame.u_plane.as_deref(), frame.v_plane.as_deref());
+    if let Err(e) = convert_chroma(layout, planes, width, height, rgb, bit_depth) {
         abseil::vlog!(
             1,
             "{} conversion failed: {}, falling back to grayscale",
@@ -179,75 +143,31 @@ fn convert_monochrome(y_plane: &[u8], width: usize, height: usize, rgb: &mut [u8
     }
 }
 
-/// Convert YUV420 to RGB using the best available strategy
-fn convert_yuv420(
-    y_plane: &[u8],
-    u_plane: &[u8],
-    v_plane: &[u8],
-    width: usize,
-    height: usize,
-    rgb: &mut [u8],
-    bit_depth: u8,
-) -> Result<(), StrategyConversionError> {
-    let strategy_type = best_strategy_type();
+/// How the chroma planes of a frame relate to its luma plane.
+#[derive(Debug, Clone, Copy)]
+enum Layout {
+    Yuv420,
+    Yuv422,
+    Yuv444,
+}
 
-    // Log which strategy is being used
-    let strategy_name = strategy_type.name();
-    abseil::vlog!(
-        2,
-        "Using {} strategy for YUV420 conversion ({}x{}, {}bit)",
-        strategy_name,
-        width,
-        height,
-        bit_depth
-    );
-
-    // Dispatch based on strategy type
-    match strategy_type {
-        StrategyType::Scalar => {
-            let strategy = ScalarStrategy::new();
-            strategy.convert_yuv420_to_rgb(y_plane, u_plane, v_plane, width, height, rgb, bit_depth)
-        }
+/// The strategy `best_strategy_type()` names; one this build does not have (and Metal, not
+/// implemented yet, and Auto, which the registry never returns) is the scalar code.
+fn best_strategy() -> &'static dyn YuvConversionStrategy {
+    match best_strategy_type() {
         #[cfg(target_arch = "x86_64")]
-        StrategyType::Avx2 => {
-            let strategy = Avx2Strategy::new();
-            strategy.convert_yuv420_to_rgb(y_plane, u_plane, v_plane, width, height, rgb, bit_depth)
-        }
+        StrategyType::Avx2 => &Avx2Strategy,
         #[cfg(target_arch = "aarch64")]
-        StrategyType::Neon => {
-            let strategy = NeonStrategy::new();
-            strategy.convert_yuv420_to_rgb(y_plane, u_plane, v_plane, width, height, rgb, bit_depth)
-        }
-        #[cfg(not(target_arch = "x86_64"))]
-        StrategyType::Avx2 => {
-            // AVX2 not available on this platform, fall back to scalar
-            let strategy = ScalarStrategy::new();
-            strategy.convert_yuv420_to_rgb(y_plane, u_plane, v_plane, width, height, rgb, bit_depth)
-        }
-        #[cfg(not(target_arch = "aarch64"))]
-        StrategyType::Neon => {
-            // NEON not available on this platform, fall back to scalar
-            let strategy = ScalarStrategy::new();
-            strategy.convert_yuv420_to_rgb(y_plane, u_plane, v_plane, width, height, rgb, bit_depth)
-        }
-        StrategyType::Metal => {
-            // Metal not implemented yet, fall back to scalar
-            let strategy = ScalarStrategy::new();
-            strategy.convert_yuv420_to_rgb(y_plane, u_plane, v_plane, width, height, rgb, bit_depth)
-        }
-        StrategyType::Auto => {
-            // Should never happen, but fall back to scalar
-            let strategy = ScalarStrategy::new();
-            strategy.convert_yuv420_to_rgb(y_plane, u_plane, v_plane, width, height, rgb, bit_depth)
-        }
+        StrategyType::Neon => &NeonStrategy,
+        _ => &ScalarStrategy,
     }
 }
 
-/// Convert YUV422 to RGB using the best available strategy
-fn convert_yuv422(
-    y_plane: &[u8],
-    u_plane: Option<&[u8]>,
-    v_plane: Option<&[u8]>,
+/// Converts a frame with chroma planes using the best available strategy; a missing U or V
+/// plane is an error.
+fn convert_chroma(
+    layout: Layout,
+    (y_plane, u_plane, v_plane): (&[u8], Option<&[u8]>, Option<&[u8]>),
     width: usize,
     height: usize,
     rgb: &mut [u8],
@@ -256,193 +176,23 @@ fn convert_yuv422(
     let u_plane = u_plane.ok_or(StrategyConversionError::MissingUPlane)?;
     let v_plane = v_plane.ok_or(StrategyConversionError::MissingVPlane)?;
 
-    let strategy_type = best_strategy_type();
-
-    // Log which strategy is being used
-    let strategy_name = strategy_type.name();
+    let strategy = best_strategy();
     abseil::vlog!(
         2,
-        "Using {} strategy for YUV422 conversion ({}x{}, {}bit)",
-        strategy_name,
+        "Using {} strategy for {:?} conversion ({}x{}, {}bit)",
+        strategy.name(),
+        layout,
         width,
         height,
         bit_depth
     );
 
-    // Dispatch based on strategy type
-    match strategy_type {
-        StrategyType::Scalar => {
-            let strategy = ScalarStrategy::new();
-            strategy.convert_yuv422_to_rgb(y_plane, u_plane, v_plane, width, height, rgb, bit_depth)
-        }
-        #[cfg(target_arch = "x86_64")]
-        StrategyType::Avx2 => {
-            let strategy = Avx2Strategy::new();
-            strategy.convert_yuv422_to_rgb(y_plane, u_plane, v_plane, width, height, rgb, bit_depth)
-        }
-        #[cfg(target_arch = "aarch64")]
-        StrategyType::Neon => {
-            let strategy = NeonStrategy::new();
-            strategy.convert_yuv422_to_rgb(y_plane, u_plane, v_plane, width, height, rgb, bit_depth)
-        }
-        #[cfg(not(target_arch = "x86_64"))]
-        StrategyType::Avx2 => {
-            // AVX2 not available on this platform, fall back to scalar
-            let strategy = ScalarStrategy::new();
-            strategy.convert_yuv422_to_rgb(y_plane, u_plane, v_plane, width, height, rgb, bit_depth)
-        }
-        #[cfg(not(target_arch = "aarch64"))]
-        StrategyType::Neon => {
-            // NEON not available on this platform, fall back to scalar
-            let strategy = ScalarStrategy::new();
-            strategy.convert_yuv422_to_rgb(y_plane, u_plane, v_plane, width, height, rgb, bit_depth)
-        }
-        StrategyType::Metal => {
-            // Metal not implemented yet, fall back to scalar
-            let strategy = ScalarStrategy::new();
-            strategy.convert_yuv422_to_rgb(y_plane, u_plane, v_plane, width, height, rgb, bit_depth)
-        }
-        StrategyType::Auto => {
-            // Should never happen, but fall back to scalar
-            let strategy = ScalarStrategy::new();
-            strategy.convert_yuv422_to_rgb(y_plane, u_plane, v_plane, width, height, rgb, bit_depth)
-        }
+    let (y, u, v) = (y_plane, u_plane, v_plane);
+    match layout {
+        Layout::Yuv420 => strategy.convert_yuv420_to_rgb(y, u, v, width, height, rgb, bit_depth),
+        Layout::Yuv422 => strategy.convert_yuv422_to_rgb(y, u, v, width, height, rgb, bit_depth),
+        Layout::Yuv444 => strategy.convert_yuv444_to_rgb(y, u, v, width, height, rgb, bit_depth),
     }
-}
-
-/// Convert YUV444 to RGB using the best available strategy
-fn convert_yuv444(
-    y_plane: &[u8],
-    u_plane: Option<&[u8]>,
-    v_plane: Option<&[u8]>,
-    width: usize,
-    height: usize,
-    rgb: &mut [u8],
-    bit_depth: u8,
-) -> Result<(), StrategyConversionError> {
-    let u_plane = u_plane.ok_or(StrategyConversionError::MissingUPlane)?;
-    let v_plane = v_plane.ok_or(StrategyConversionError::MissingVPlane)?;
-
-    let strategy_type = best_strategy_type();
-
-    // Log which strategy is being used
-    let strategy_name = strategy_type.name();
-    abseil::vlog!(
-        2,
-        "Using {} strategy for YUV444 conversion ({}x{}, {}bit)",
-        strategy_name,
-        width,
-        height,
-        bit_depth
-    );
-
-    // Dispatch based on strategy type
-    match strategy_type {
-        StrategyType::Scalar => {
-            let strategy = ScalarStrategy::new();
-            strategy.convert_yuv444_to_rgb(y_plane, u_plane, v_plane, width, height, rgb, bit_depth)
-        }
-        #[cfg(target_arch = "x86_64")]
-        StrategyType::Avx2 => {
-            let strategy = Avx2Strategy::new();
-            strategy.convert_yuv444_to_rgb(y_plane, u_plane, v_plane, width, height, rgb, bit_depth)
-        }
-        #[cfg(target_arch = "aarch64")]
-        StrategyType::Neon => {
-            let strategy = NeonStrategy::new();
-            strategy.convert_yuv444_to_rgb(y_plane, u_plane, v_plane, width, height, rgb, bit_depth)
-        }
-        #[cfg(not(target_arch = "x86_64"))]
-        StrategyType::Avx2 => {
-            // AVX2 not available on this platform, fall back to scalar
-            let strategy = ScalarStrategy::new();
-            strategy.convert_yuv444_to_rgb(y_plane, u_plane, v_plane, width, height, rgb, bit_depth)
-        }
-        #[cfg(not(target_arch = "aarch64"))]
-        StrategyType::Neon => {
-            // NEON not available on this platform, fall back to scalar
-            let strategy = ScalarStrategy::new();
-            strategy.convert_yuv444_to_rgb(y_plane, u_plane, v_plane, width, height, rgb, bit_depth)
-        }
-        StrategyType::Metal => {
-            // Metal not implemented yet, fall back to scalar
-            let strategy = ScalarStrategy::new();
-            strategy.convert_yuv444_to_rgb(y_plane, u_plane, v_plane, width, height, rgb, bit_depth)
-        }
-        StrategyType::Auto => {
-            // Should never happen, but fall back to scalar
-            let strategy = ScalarStrategy::new();
-            strategy.convert_yuv444_to_rgb(y_plane, u_plane, v_plane, width, height, rgb, bit_depth)
-        }
-    }
-}
-
-/// Read a sample from plane data, handling 8/10/12bit
-#[inline]
-fn read_sample(plane: &[u8], idx: usize, bit_depth: u8) -> u8 {
-    if bit_depth > 8 {
-        // 10/12bit: read 16-bit sample and normalize to 8-bit
-        let byte_idx = idx * 2;
-        if byte_idx + 1 < plane.len() {
-            let sample16 = u16::from_le_bytes([plane[byte_idx], plane[byte_idx + 1]]);
-            // Normalize to 8-bit by right-shifting
-            (sample16 >> (bit_depth - 8)) as u8
-        } else {
-            0
-        }
-    } else {
-        // 8bit: direct read
-        plane.get(idx).copied().unwrap_or(0)
-    }
-}
-
-/// Convert a single YUV pixel to RGB using BT.601 color space
-///
-/// Uses integer arithmetic for 20-30% speedup over floating-point.
-/// The BT.601 coefficients are expressed as fixed-point with /128:
-/// - R = Y + 181/128 * V
-/// - G = Y - 44/128 * U - 91/128 * V
-/// - B = Y + 227/128 * U
-///
-/// NOTE: Kept for potential future use in:
-/// - Per-pixel conversion (not bulk conversion)
-/// - SIMD fallback implementation
-/// - Alternative conversion strategies
-#[allow(dead_code)]
-#[inline]
-fn yuv_to_rgb_pixel(y: i32, u: i32, v: i32) -> (u8, u8, u8) {
-    // BT.601 conversion with integer arithmetic
-    // Scale Y by 128 for fixed-point arithmetic
-    let y_scaled = y * 128;
-
-    // R = Y + 181/128 * V -> (Y * 128 + 181 * V) >> 7
-    let r = ((y_scaled + 181 * v) >> 7).clamp(0, 255) as u8;
-
-    // G = Y - 44/128 * U - 91/128 * V -> (Y * 128 - 44 * U - 91 * V) >> 7
-    let g = ((y_scaled - 44 * u - 91 * v) >> 7).clamp(0, 255) as u8;
-
-    // B = Y + 227/128 * U -> (Y * 128 + 227 * U) >> 7
-    let b = ((y_scaled + 227 * u) >> 7).clamp(0, 255) as u8;
-
-    (r, g, b)
-}
-
-/// Convert YUV pixel to RGB using integer arithmetic (direct from u8 samples)
-///
-/// This is a convenience wrapper that takes u8 values directly,
-/// subtracting 128 from U and V as needed.
-///
-/// NOTE: Kept for potential future use in:
-/// - Per-pixel conversion for non-bulk operations
-/// - Testing and verification
-/// - Alternative conversion paths
-#[allow(dead_code)]
-#[inline]
-fn yuv_to_rgb_pixel_u8(y: u8, u: u8, v: u8) -> (u8, u8, u8) {
-    let y_i = y as i32;
-    let u_i = (u as i32) - 128; // Center U around 0
-    let v_i = (v as i32) - 128; // Center V around 0
-    yuv_to_rgb_pixel(y_i, u_i, v_i)
 }
 
 /// Converts RGB data to an image::RgbImage

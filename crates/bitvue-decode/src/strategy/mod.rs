@@ -19,6 +19,7 @@ pub use registry::{
     available_strategies, best_strategy_type, current_strategy_type, set_strategy,
     StrategyRegistry, StrategyType,
 };
+pub(crate) use scalar::read_sample;
 pub use scalar::ScalarStrategy;
 
 #[cfg(target_arch = "x86_64")]

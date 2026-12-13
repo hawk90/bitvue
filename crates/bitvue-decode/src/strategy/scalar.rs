@@ -224,7 +224,7 @@ impl YuvConversionStrategy for ScalarStrategy {
 
 /// Read a sample from plane data, handling 8/10/12bit
 #[inline]
-pub(super) fn read_sample(plane: &[u8], idx: usize, bit_depth: u8) -> u8 {
+pub(crate) fn read_sample(plane: &[u8], idx: usize, bit_depth: u8) -> u8 {
     if bit_depth > 8 {
         // 10/12bit: read 16-bit sample and normalize to 8-bit
         let byte_idx = idx * 2;
