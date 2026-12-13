@@ -120,7 +120,18 @@ fn frames_lines(out: &mut String, clip: &str, result: Result<Vec<DecodedFrame>, 
 /// installs the distro's), only the pictures of the intact clips are compared when
 /// `intact_portable` (a conforming decoder gives the same bytes for a valid stream whatever its
 /// version; error messages and what a corrupt stream decodes to may change), else nothing.
-fn check(decoder: &str, library: &str, intact_portable: bool, got: &str) {
+///
+/// `corrupt_deterministic` is false for a decoder whose output on a corrupt stream changes
+/// between machines with the same library version (vvdec 3.3.0: a cut or bit-flipped clip gave
+/// `vvdec error -4` on one macOS runner and nothing on another), so only its intact clips are
+/// compared even with the same build.
+fn check(
+    decoder: &str,
+    library: &str,
+    intact_portable: bool,
+    corrupt_deterministic: bool,
+    got: &str,
+) {
     let path = golden_path(decoder);
     let header = format!("# {library}");
     if std::env::var_os("BITVUE_BLESS_GOLDEN").is_some() {
@@ -136,7 +147,7 @@ fn check(decoder: &str, library: &str, intact_portable: bool, got: &str) {
     }
     let keep = |l: &&str| {
         let clip = l.split(' ').next().unwrap_or("");
-        same_build || !(clip.contains('#') || l.contains(" FAIL "))
+        (same_build && corrupt_deterministic) || !(clip.contains('#') || l.contains(" FAIL "))
     };
     let want: Vec<&str> = want
         .lines()
@@ -201,7 +212,7 @@ fn av1_clips_decode_to_the_pinned_frames() {
         let result = Av1Decoder::new().unwrap().decode_all(&ivf_payloads(&data));
         frames_lines(&mut out, &raw, result);
     }
-    check("av1", &dav1d_build(), true, &out);
+    check("av1", &dav1d_build(), true, true, &out);
 }
 
 #[cfg(feature = "ffmpeg")]
@@ -278,7 +289,7 @@ mod ffmpeg {
         // SAFETY: plain version getters of the linked libraries.
         let (codec, scale) = unsafe { (avcodec_version(), swscale_version()) };
         let build = format!("libavcodec {} libswscale {}", dotted(codec), dotted(scale));
-        check("ffmpeg", &build, false, &out);
+        check("ffmpeg", &build, false, true, &out);
     }
 }
 
@@ -311,7 +322,7 @@ mod vvdec {
             }
         }
         let build = format!("vvdec {}", bitvue_decode::vvdec::vvdec_version());
-        check("vvdec", &build, true, &out);
+        check("vvdec", &build, true, false, &out);
     }
 }
 
