@@ -368,7 +368,8 @@ fn validate_frame_answers_are_pinned() {
 }
 
 /// `yuv_to_rgb`'s fallbacks, pinned by length and MD5: a missing or short chroma plane or an
-/// unsupported bit depth gives grey from luma, a frame too large gives a zeroed buffer.
+/// unsupported bit depth gives grey from luma, a frame too large gives a zeroed buffer (8K
+/// itself still converts).
 #[test]
 fn yuv_to_rgb_fallbacks_are_pinned() {
     use bitvue_decode::decoder::ChromaFormat;
@@ -474,6 +475,16 @@ fn yuv_to_rgb_fallbacks_are_pinned() {
             None,
         ),
         frame(7681, 4320, 8, ChromaFormat::Monochrome, vec![], None, None),
+        // exactly the largest size converted (8K): luma 1 everywhere, not the zeroed buffer
+        frame(
+            7680,
+            4320,
+            8,
+            ChromaFormat::Monochrome,
+            vec![1; 7680 * 4320],
+            None,
+            None,
+        ),
     ];
     let grey = "12 83df16bfc03859c7eada6d8be848a18e";
     let want = [
@@ -487,6 +498,7 @@ fn yuv_to_rgb_fallbacks_are_pinned() {
         "12 8bc373899b19fb7a96ae9b758986f07d",
         "6220800 311265f5f5d99e2476a28ef28431a8ce",
         "99532800 a32578d35c74037f7a010f15d99f182b",
+        "99532800 d80958edb7d1a0724059318695c7a5b1",
     ];
     for (i, (f, want)) in cases.iter().zip(want).enumerate() {
         let rgb = yuv_to_rgb(f);
