@@ -17,18 +17,11 @@
 import type { OverlayRendererProps } from "../types";
 import {
   drawCellGrid,
+  drawFooterNote,
   drawGridLines,
+  drawListLegend,
   drawNoDataNotice,
 } from "../utils/drawing";
-import { getFrameExtra } from "../utils/helpers";
-
-interface EsaoMapData {
-  grid_w: number;
-  grid_h: number;
-  ctu_size: number;
-  esao_type: number[];
-  esao_class: number[];
-}
 
 const ESAO_COLORS: Record<number, string> = {
   0: "rgba(0,0,0,0)", // OFF — transparent
@@ -61,7 +54,7 @@ export function Avs3EsaoRenderer({
   height,
   frame,
 }: OverlayRendererProps): void {
-  const esaoMap = getFrameExtra<EsaoMapData>(frame, "esao_map");
+  const esaoMap = frame.esao_map;
   if (!esaoMap?.esao_type?.length) {
     // No ESAO data — show "disabled" notice
     const msg = "ESAO: disabled or unavailable";
@@ -81,31 +74,8 @@ export function Avs3EsaoRenderer({
   drawGridLines(ctx, width, height, grid_w, grid_h, "rgba(255,255,255,0.18)");
 
   // ── Legend ────────────────────────────────────────────────────────────────
-  const swatchSize = 10;
-  const itemH = 16;
-  const padX = 8;
-  const padY = 8;
-  const boxW = 100;
-  const boxH = padY * 2 + LEGEND_ITEMS.length * itemH;
-  const boxX = 10;
-  const boxY = 10;
-
-  ctx.fillStyle = "rgba(0,0,0,0.68)";
-  ctx.fillRect(boxX, boxY, boxW, boxH);
-  ctx.font = "10px sans-serif";
-
-  LEGEND_ITEMS.forEach((item, i) => {
-    const y = boxY + padY + i * itemH;
-    ctx.fillStyle = item.color;
-    ctx.fillRect(boxX + padX, y, swatchSize, swatchSize);
-    ctx.fillStyle = "#ffffff";
-    ctx.fillText(item.label, boxX + padX + swatchSize + 5, y + 9);
-  });
+  drawListLegend(ctx, LEGEND_ITEMS, { boxW: 100 });
 
   // ── CTU size note ─────────────────────────────────────────────────────────
-  ctx.fillStyle = "rgba(0,0,0,0.60)";
-  ctx.fillRect(10, height - 22, 130, 16);
-  ctx.fillStyle = "#aaddff";
-  ctx.font = "9px sans-serif";
-  ctx.fillText(`⚠ ESAO proxy — CTU=${ctu_size}px`, 14, height - 9);
+  drawFooterNote(ctx, height, `⚠ ESAO proxy — CTU=${ctu_size}px`, 130);
 }

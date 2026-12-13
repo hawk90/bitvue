@@ -13,13 +13,6 @@
 
 import type { OverlayRendererProps } from "../types";
 import { drawNoDataNotice } from "../utils/drawing";
-import { getFrameExtra } from "../utils/helpers";
-
-interface NltInfo {
-  present: boolean;
-  num_comps: number;
-  comp_types: string[];
-}
 
 const NLT_BG_COLOR = "rgba(50,30,70,0.60)";
 
@@ -73,7 +66,7 @@ export function JpegXsNltRenderer({
   height,
   frame,
 }: OverlayRendererProps): void {
-  const nlt = getFrameExtra<NltInfo>(frame, "nlt_info");
+  const nlt = frame.nlt_info;
 
   if (!nlt?.present) {
     const msg = "NLT: not present";

@@ -17,6 +17,7 @@
  */
 
 import type { OverlayRendererProps } from "../types";
+import { drawListLegend } from "../utils/drawing";
 
 const REF_COLORS: string[] = [
   "rgba( 52,168, 83,0.60)", // 0 – green
@@ -87,24 +88,9 @@ export function AvcRefIdxOverlay({
 
   if (legendItems.length === 0) return;
 
-  const swatchSize = 10;
-  const itemH = 16;
-  const padX = 8;
-  const padY = 6;
-  const boxW = 100;
-  const boxH = padY * 2 + legendItems.length * itemH;
-  const boxX = 10;
-  const boxY = 10;
-
-  ctx.fillStyle = "rgba(0,0,0,0.70)";
-  ctx.fillRect(boxX, boxY, boxW, boxH);
-  ctx.font = "10px sans-serif";
-
-  legendItems.forEach((item, i) => {
-    const y = boxY + padY + i * itemH;
-    ctx.fillStyle = item.color;
-    ctx.fillRect(boxX + padX, y, swatchSize, swatchSize);
-    ctx.fillStyle = "#ffffff";
-    ctx.fillText(item.label, boxX + padX + swatchSize + 5, y + 9);
+  drawListLegend(ctx, legendItems, {
+    boxW: 100,
+    padY: 6,
+    bg: "rgba(0,0,0,0.70)",
   });
 }

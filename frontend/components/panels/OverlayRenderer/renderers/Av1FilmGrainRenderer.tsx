@@ -18,7 +18,7 @@
  */
 
 import type { FrameInfo } from "../../../../types/video";
-import { drawNoDataNotice } from "../utils/drawing";
+import { drawNoDataNotice, drawTextBox } from "../utils/drawing";
 import type { Av1FilmGrainData } from "../types";
 
 interface Av1FilmGrainRendererProps {
@@ -88,11 +88,18 @@ export function Av1FilmGrainRenderer({
   drawGrainTexture(ctx, width, height, filmGrain.seed, intensity);
 
   // ── POST-GRAIN label (top-left) ───────────────────────────────────────────
-  ctx.fillStyle = "rgba(0,0,0,0.65)";
-  ctx.fillRect(10, 10, 110, 22);
-  ctx.fillStyle = "rgba(251,188,5,1)";
-  ctx.font = "bold 11px monospace";
-  ctx.fillText("POST-GRAIN", 18, 25);
+  drawTextBox(
+    ctx,
+    "POST-GRAIN",
+    { x: 10, y: 10, width: 110, height: 22 },
+    18,
+    25,
+    {
+      bg: "rgba(0,0,0,0.65)",
+      color: "rgba(251,188,5,1)",
+      font: "bold 11px monospace",
+    },
+  );
 
   // ── Parameters info box (top-right) ──────────────────────────────────────
   const chromaStr = filmGrain.chromaScalingFromLuma ? "yes" : "no";

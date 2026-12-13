@@ -479,6 +479,167 @@ export function drawGridLines(
   }
 }
 
+/**
+ * A filled box with one line of text: box fill, box, text colour, font (skipped when `font` is
+ * omitted: the context's current font is used), text.
+ */
+export function drawTextBox(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  box: Rect,
+  textX: number,
+  textY: number,
+  style: { bg: string; color: string; font?: string },
+): void {
+  ctx.fillStyle = style.bg;
+  ctx.fillRect(box.x, box.y, box.width, box.height);
+  ctx.fillStyle = style.color;
+  if (style.font !== undefined) ctx.font = style.font;
+  ctx.fillText(text, textX, textY);
+}
+
+/**
+ * Top-left "data not available" box: 30px high at (10, 10), 12px sans-serif text at (20, 30).
+ * The box width is the caller's (each renderer sized it for its own message).
+ */
+export function drawCornerNotice(
+  ctx: CanvasRenderingContext2D,
+  msg: string,
+  boxW: number,
+  {
+    bg = "rgba(0,0,0,0.7)",
+    color = "#fff",
+  }: { bg?: string; color?: string } = {},
+): void {
+  drawTextBox(ctx, msg, { x: 10, y: 10, width: boxW, height: 30 }, 20, 30, {
+    bg,
+    color,
+    font: "12px sans-serif",
+  });
+}
+
+export interface FooterNoteStyle {
+  /** Box top, measured up from the canvas bottom. */
+  bottom?: number;
+  boxH?: number;
+  /** Text baseline, measured up from the canvas bottom. */
+  textBottom?: number;
+  bg?: string;
+  color?: string;
+  /** `null`: leave the context's font as it is. */
+  font?: string | null;
+}
+
+/**
+ * Bottom-left one-line note ("proxy" caveats): box at x 10, text at x 14. Defaults are the
+ * AVS3 / JPEG XS / VC-3 footer (16px box 22px up, 9px light-blue text).
+ */
+export function drawFooterNote(
+  ctx: CanvasRenderingContext2D,
+  height: number,
+  msg: string,
+  boxW: number,
+  {
+    bottom = 22,
+    boxH = 16,
+    textBottom = 9,
+    bg = "rgba(0,0,0,0.60)",
+    color = "#aaddff",
+    font = "9px sans-serif",
+  }: FooterNoteStyle = {},
+): void {
+  drawTextBox(
+    ctx,
+    msg,
+    { x: 10, y: height - bottom, width: boxW, height: boxH },
+    14,
+    height - textBottom,
+    { bg, color, font: font ?? undefined },
+  );
+}
+
+export interface ListLegendItem extends LegendItem {
+  /** Label colour for this row (default: the legend's `textColor`). */
+  textColor?: string;
+}
+
+export interface ListLegendStyle {
+  /** Box width; fixed per renderer, not measured. */
+  boxW: number;
+  x?: number;
+  y?: number;
+  padX?: number;
+  padY?: number;
+  swatch?: number;
+  /** Row pitch. */
+  itemH?: number;
+  /** Gap between the swatch and the label. */
+  textGap?: number;
+  /** Label baseline below the row top. */
+  textDy?: number;
+  bg?: string;
+  font?: string;
+  textColor?: string;
+}
+
+/**
+ * Top-left legend box with one swatch + label per row, box height = 2 * padY + rows * itemH.
+ * Unlike `drawLegend` (bottom-right, measured, wrapping) the layout is fixed: this is the legend
+ * the codec renderers draw. Defaults are the 10px-sans-serif / 10px-swatch / 16px-row variant.
+ */
+export function drawListLegend(
+  ctx: CanvasRenderingContext2D,
+  items: ListLegendItem[],
+  {
+    boxW,
+    x = 10,
+    y = 10,
+    padX = 8,
+    padY = 8,
+    swatch = 10,
+    itemH = 16,
+    textGap = 5,
+    textDy = 9,
+    bg = "rgba(0,0,0,0.68)",
+    font = "10px sans-serif",
+    textColor = "#ffffff",
+  }: ListLegendStyle,
+): void {
+  ctx.fillStyle = bg;
+  ctx.fillRect(x, y, boxW, padY * 2 + items.length * itemH);
+  ctx.font = font;
+  items.forEach((item, i) => {
+    const rowY = y + padY + i * itemH;
+    ctx.fillStyle = item.color;
+    ctx.fillRect(x + padX, rowY, swatch, swatch);
+    ctx.fillStyle = item.textColor ?? textColor;
+    ctx.fillText(item.label, x + padX + swatch + textGap, rowY + textDy);
+  });
+}
+
+/**
+ * Legend as one row of unboxed 10px swatches (each on a dark backing square) with white labels,
+ * starting at (x, y), one item every `step` px.
+ */
+export function drawSwatchRow(
+  ctx: CanvasRenderingContext2D,
+  items: LegendItem[],
+  step: number,
+  { x = 10, y = 12 }: { x?: number; y?: number } = {},
+): void {
+  ctx.font = "11px sans-serif";
+  let lx = x;
+  for (const item of items) {
+    ctx.fillStyle = "rgba(0,0,0,0.6)";
+    ctx.fillRect(lx, y, 10, 10);
+    ctx.fillStyle = item.color;
+    ctx.fillRect(lx, y, 10, 10);
+    ctx.fillStyle = "#fff";
+    ctx.fillText(item.label, lx + 14, y + 9);
+    lx += step;
+  }
+}
+
 // Re-export getFrameTypeColor from colors for convenience
 import { getFrameTypeColor as getFrameTypeColorFromColors } from "./colors";
 export { getFrameTypeColorFromColors as getFrameTypeColor };

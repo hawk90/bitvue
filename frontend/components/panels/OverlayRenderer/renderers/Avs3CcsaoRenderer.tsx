@@ -15,18 +15,11 @@
 import type { OverlayRendererProps } from "../types";
 import {
   drawCellGrid,
+  drawFooterNote,
   drawGridLines,
+  drawListLegend,
   drawNoDataNotice,
 } from "../utils/drawing";
-import { getFrameExtra } from "../utils/helpers";
-
-interface CcsaoMapData {
-  grid_w: number;
-  grid_h: number;
-  ctu_size: number;
-  ccsao_applied: boolean[];
-  luma_code: number[];
-}
 
 /** Map luma_code (0–4) to a cyan-to-blue gradient. */
 function ccsaoColor(lumaCode: number): string {
@@ -44,7 +37,7 @@ export function Avs3CcsaoRenderer({
   height,
   frame,
 }: OverlayRendererProps): void {
-  const ccsaoMap = getFrameExtra<CcsaoMapData>(frame, "ccsao_map");
+  const ccsaoMap = frame.ccsao_map;
   if (!ccsaoMap?.ccsao_applied?.length) {
     const msg = "CCSAO: disabled or unavailable";
     drawNoDataNotice(ctx, width, height, msg);
@@ -63,34 +56,19 @@ export function Avs3CcsaoRenderer({
   drawGridLines(ctx, width, height, grid_w, grid_h, "rgba(255,255,255,0.15)");
 
   // ── Legend ────────────────────────────────────────────────────────────────
-  const padX = 8;
-  const padY = 8;
-  const swatchSize = 10;
-  const boxX = 10;
-  const boxY = 10;
-  const boxW = 130;
-  const boxH = padY * 2 + 2 * 16;
-
-  ctx.fillStyle = "rgba(0,0,0,0.68)";
-  ctx.fillRect(boxX, boxY, boxW, boxH);
-  ctx.font = "10px sans-serif";
-
-  // Applied swatch
-  ctx.fillStyle = ccsaoColor(2);
-  ctx.fillRect(boxX + padX, boxY + padY, swatchSize, swatchSize);
-  ctx.fillStyle = "#ffffff";
-  ctx.fillText("CCSAO applied", boxX + padX + swatchSize + 5, boxY + padY + 9);
-
-  // Not applied swatch
-  ctx.fillStyle = "rgba(100,100,100,0.60)";
-  ctx.fillRect(boxX + padX, boxY + padY + 16, swatchSize, swatchSize);
-  ctx.fillStyle = "#aaaaaa";
-  ctx.fillText("not applied", boxX + padX + swatchSize + 5, boxY + padY + 25);
+  drawListLegend(
+    ctx,
+    [
+      { color: ccsaoColor(2), label: "CCSAO applied" },
+      {
+        color: "rgba(100,100,100,0.60)",
+        label: "not applied",
+        textColor: "#aaaaaa",
+      },
+    ],
+    { boxW: 130 },
+  );
 
   // ── Proxy warning ─────────────────────────────────────────────────────────
-  ctx.fillStyle = "rgba(0,0,0,0.60)";
-  ctx.fillRect(10, height - 22, 140, 16);
-  ctx.fillStyle = "#aaddff";
-  ctx.font = "9px sans-serif";
-  ctx.fillText(`⚠ CCSAO proxy — CTU=${ctu_size}px`, 14, height - 9);
+  drawFooterNote(ctx, height, `⚠ CCSAO proxy — CTU=${ctu_size}px`, 140);
 }

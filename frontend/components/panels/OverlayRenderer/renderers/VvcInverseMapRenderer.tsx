@@ -20,6 +20,7 @@
  */
 
 import type { OverlayRendererProps } from "../types";
+import { drawCornerNotice, drawFooterNote } from "../utils/drawing";
 
 /** Interpolate between two RGB colors by t ∈ [0, 1] */
 function lerp3(
@@ -59,11 +60,7 @@ export function VvcInverseMapRenderer({
 }: OverlayRendererProps) {
   const qpGrid = frame.qp_grid;
   if (!qpGrid) {
-    ctx.fillStyle = "rgba(0,0,0,0.7)";
-    ctx.fillRect(10, 10, 295, 30);
-    ctx.fillStyle = "#fff";
-    ctx.font = "12px sans-serif";
-    ctx.fillText("LMCS data requires QP grid — not available", 20, 30);
+    drawCornerNotice(ctx, "LMCS data requires QP grid — not available", 295);
     return;
   }
 
@@ -114,8 +111,19 @@ export function VvcInverseMapRenderer({
   ctx.fillText("+Δ luma (light)", barX + barW - 80, barY - 2);
 
   // Note
-  ctx.fillStyle = "rgba(0,0,0,0.55)";
-  ctx.fillRect(10, height - 42, 290, 15);
-  ctx.fillStyle = "#ffdd88";
-  ctx.fillText("⚠ LMCS inverse map approximation (QP proxy)", 14, height - 31);
+  // (no font set: keeps the legend bar's 10px sans-serif)
+  drawFooterNote(
+    ctx,
+    height,
+    "⚠ LMCS inverse map approximation (QP proxy)",
+    290,
+    {
+      bottom: 42,
+      boxH: 15,
+      textBottom: 31,
+      bg: "rgba(0,0,0,0.55)",
+      color: "#ffdd88",
+      font: null,
+    },
+  );
 }

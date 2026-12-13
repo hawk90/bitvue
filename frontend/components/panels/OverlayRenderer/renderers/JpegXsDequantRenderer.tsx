@@ -10,15 +10,11 @@
  */
 
 import type { OverlayRendererProps } from "../types";
-import { drawGridLines, drawNoDataNotice } from "../utils/drawing";
-import { getFrameExtra } from "../utils/helpers";
-
-interface DequantMap {
-  grid_w: number;
-  grid_h: number;
-  energy: number[];
-  labels: string[];
-}
+import {
+  drawFooterNote,
+  drawGridLines,
+  drawNoDataNotice,
+} from "../utils/drawing";
 
 /** Energy colour: low=blue, mid=green, high=red. */
 function energyColor(e: number): string {
@@ -36,7 +32,7 @@ export function JpegXsDequantRenderer({
   height,
   frame,
 }: OverlayRendererProps): void {
-  const map = getFrameExtra<DequantMap>(frame, "dequant_map");
+  const map = frame.dequant_map;
 
   if (!map?.energy?.length) {
     const msg = "Dequant: no sub-band data";
@@ -69,9 +65,5 @@ export function JpegXsDequantRenderer({
   drawGridLines(ctx, width, height, gw, gh, "rgba(255,255,255,0.18)");
 
   // ── Footer ─────────────────────────────────────────────────────────────────
-  ctx.fillStyle = "rgba(0,0,0,0.60)";
-  ctx.fillRect(10, height - 22, 200, 16);
-  ctx.fillStyle = "#aaddff";
-  ctx.font = "9px sans-serif";
-  ctx.fillText("⚠ sub-band energy proxy", 14, height - 9);
+  drawFooterNote(ctx, height, "⚠ sub-band energy proxy", 200);
 }

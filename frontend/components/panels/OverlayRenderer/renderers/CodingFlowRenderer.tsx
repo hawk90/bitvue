@@ -6,7 +6,7 @@
 
 import type { OverlayRendererProps } from "../types";
 import { getCssVar } from "../../../../utils/css";
-import { drawFrameTypeIndicator } from "../utils/drawing";
+import { drawCornerNotice, drawFrameTypeIndicator } from "../utils/drawing";
 
 export function CodingFlowOverlay({
   ctx,
@@ -16,11 +16,10 @@ export function CodingFlowOverlay({
 }: OverlayRendererProps) {
   if (!frame.partition_grid) {
     // No partition data available - show message
-    ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
-    ctx.fillRect(10, 10, 240, 30);
-    ctx.fillStyle = getCssVar("--text-tooltip", "#fff");
-    ctx.font = "12px sans-serif";
-    ctx.fillText("Partition data not available", 20, 30);
+    drawCornerNotice(ctx, "Partition data not available", 240, {
+      bg: "rgba(0, 0, 0, 0.7)",
+      color: getCssVar("--text-tooltip", "#fff"),
+    });
     return;
   }
 

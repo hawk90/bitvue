@@ -7,7 +7,11 @@
 import type { OverlayRendererProps, LegendItem } from "../types";
 import { getCssVar } from "../../../../utils/css";
 import { PREDICTION_MODE_COLORS, getPredictionModeName } from "../utils/colors";
-import { drawModeStatsBadge, drawLegend } from "../utils/drawing";
+import {
+  drawCornerNotice,
+  drawModeStatsBadge,
+  drawLegend,
+} from "../utils/drawing";
 
 export function PredictionOverlay({
   ctx,
@@ -17,11 +21,10 @@ export function PredictionOverlay({
 }: OverlayRendererProps) {
   if (!frame.prediction_mode_grid) {
     // No prediction mode data available - show message
-    ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
-    ctx.fillRect(10, 10, 260, 30);
-    ctx.fillStyle = getCssVar("--text-tooltip", "#fff");
-    ctx.font = "12px sans-serif";
-    ctx.fillText("Prediction mode data not available", 20, 30);
+    drawCornerNotice(ctx, "Prediction mode data not available", 260, {
+      bg: "rgba(0, 0, 0, 0.7)",
+      color: getCssVar("--text-tooltip", "#fff"),
+    });
     return;
   }
 

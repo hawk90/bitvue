@@ -11,7 +11,11 @@ import {
   getTxSizeName,
   getTxSizePixels,
 } from "../utils/colors";
-import { drawModeStatsBadge, drawLegend } from "../utils/drawing";
+import {
+  drawCornerNotice,
+  drawModeStatsBadge,
+  drawLegend,
+} from "../utils/drawing";
 
 export function TransformOverlay({
   ctx,
@@ -21,11 +25,10 @@ export function TransformOverlay({
 }: OverlayRendererProps) {
   if (!frame.transform_grid) {
     // No transform data available - show message
-    ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
-    ctx.fillRect(10, 10, 260, 30);
-    ctx.fillStyle = getCssVar("--text-tooltip", "#fff");
-    ctx.font = "12px sans-serif";
-    ctx.fillText("Transform data not available for this frame", 20, 30);
+    drawCornerNotice(ctx, "Transform data not available for this frame", 260, {
+      bg: "rgba(0, 0, 0, 0.7)",
+      color: getCssVar("--text-tooltip", "#fff"),
+    });
     return;
   }
 

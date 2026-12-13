@@ -14,23 +14,10 @@
 import type { OverlayRendererProps } from "../types";
 import {
   drawCellGrid,
+  drawFooterNote,
   drawGridLines,
   drawNoDataNotice,
 } from "../utils/drawing";
-
-interface MbGrid {
-  cols: number;
-  rows: number;
-  bits: number[];
-}
-
-interface Vc3FrameData {
-  mb_grid?: MbGrid;
-  comp_id?: string;
-  chroma_sampling?: number;
-  bits_per_component?: number;
-  is_dnxhr?: boolean;
-}
 
 /** Uniform orange tint for VC-3 macroblocks. */
 function mbColor(normalised: number): string {
@@ -46,8 +33,7 @@ export function Vc3SegmentRenderer({
   height,
   frame,
 }: OverlayRendererProps): void {
-  const vc3 = frame as unknown as Vc3FrameData;
-  const grid = vc3.mb_grid as MbGrid | undefined;
+  const grid = frame.mb_grid;
 
   if (!grid?.bits?.length || grid.cols === 0 || grid.rows === 0) {
     const msg = "VC-3: no MB grid data";
@@ -66,10 +52,10 @@ export function Vc3SegmentRenderer({
   drawGridLines(ctx, width, height, cols, rows, "rgba(255,255,255,0.15)");
 
   // ── Info box ───────────────────────────────────────────────────────────────
-  const compId = vc3.comp_id ?? "DNxHD";
-  const chroma = vc3.chroma_sampling ?? 422;
-  const bpc = vc3.bits_per_component ?? 8;
-  const variant = vc3.is_dnxhr ? "DNxHR" : "DNxHD";
+  const compId = frame.comp_id ?? "DNxHD";
+  const chroma = frame.chroma_sampling ?? 422;
+  const bpc = frame.bits_per_component ?? 8;
+  const variant = frame.is_dnxhr ? "DNxHR" : "DNxHD";
 
   const lines = [
     variant,
@@ -92,9 +78,5 @@ export function Vc3SegmentRenderer({
   });
 
   // ── Footer ─────────────────────────────────────────────────────────────────
-  ctx.fillStyle = "rgba(0,0,0,0.60)";
-  ctx.fillRect(10, height - 22, 190, 16);
-  ctx.fillStyle = "#aaddff";
-  ctx.font = "9px sans-serif";
-  ctx.fillText("⚠ MB grid — uniform bit estimate", 14, height - 9);
+  drawFooterNote(ctx, height, "⚠ MB grid — uniform bit estimate", 190);
 }
