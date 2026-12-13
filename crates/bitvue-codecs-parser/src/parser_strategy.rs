@@ -295,6 +295,21 @@ impl BaseParser {
             capabilities,
         }
     }
+
+    /// An empty input: the end of the stream.
+    fn end_of_stream(&mut self) -> ParseResult {
+        self.state.flags.eos = true;
+        ParseResult::new(0)
+    }
+
+    /// The placeholder frame step of the strategies that do not parse their codec yet (#1048):
+    /// up to 100 bytes, counted as one frame.
+    fn placeholder_frame(&mut self, data: &[u8]) -> ParseResult {
+        let bytes_consumed = data.len().min(100);
+        self.state.frame_index += 1;
+        self.state.offset += bytes_consumed as u64;
+        ParseResult::new(bytes_consumed).with_frame_index(self.state.frame_index - 1)
+    }
 }
 
 impl ParserStrategy for BaseParser {
@@ -398,13 +413,7 @@ impl ParserStrategy for Av1ParserStrategy {
 
         // IVF signature
         if &data[0..4] == b"DKIF" {
-            // Parse IVF header
-            let _width = u16::from_le_bytes([data[12], data[13]]) as u32;
-            let _height = u16::from_le_bytes([data[14], data[15]]) as u32;
-            let _timebase_den = u32::from_le_bytes([data[16], data[17], data[18], data[19]]);
-            let _timebase_num = u32::from_le_bytes([data[20], data[21], data[22], data[23]]);
-            let _num_frames = u32::from_le_bytes([data[24], data[25], data[26], data[27]]);
-
+            // The IVF header's fields are not read: nothing here reports them
             Ok(ParseResult::new(32).with_metadata(ParseMetadata {
                 display_order: Some(0),
                 decode_order: Some(0),
@@ -418,8 +427,7 @@ impl ParserStrategy for Av1ParserStrategy {
 
     fn parse_frame(&mut self, data: &[u8]) -> ParseResultType<ParseResult> {
         if data.is_empty() {
-            self.base.state.flags.eos = true;
-            return Ok(ParseResult::new(0));
+            return Ok(self.base.end_of_stream());
         }
 
         // Parse OBU header
@@ -441,13 +449,8 @@ impl ParserStrategy for Av1ParserStrategy {
             self.base.state.flags.header_parsed = true;
         }
 
-        // For now, return a simple result
         // Full AV1 parsing would be implemented here
-        let bytes_consumed = std::cmp::min(data.len(), 100); // Placeholder
-        self.base.state.frame_index += 1;
-        self.base.state.offset += bytes_consumed as u64;
-
-        Ok(ParseResult::new(bytes_consumed).with_frame_index(self.base.state.frame_index - 1))
+        Ok(self.base.placeholder_frame(data))
     }
 
     fn seek(&mut self, offset: u64) -> ParseResultType<()> {
@@ -525,8 +528,7 @@ impl ParserStrategy for AvcParserStrategy {
 
     fn parse_frame(&mut self, data: &[u8]) -> ParseResultType<ParseResult> {
         if data.is_empty() {
-            self.base.state.flags.eos = true;
-            return Ok(ParseResult::new(0));
+            return Ok(self.base.end_of_stream());
         }
 
         // Find NAL unit start code
@@ -619,17 +621,10 @@ impl ParserStrategy for HevcParserStrategy {
 
     fn parse_frame(&mut self, data: &[u8]) -> ParseResultType<ParseResult> {
         if data.is_empty() {
-            self.base.state.flags.eos = true;
-            return Ok(ParseResult::new(0));
+            return Ok(self.base.end_of_stream());
         }
-
-        // HEVC NAL unit parsing
-        // Similar structure to AVC but with different NAL types
-        let bytes_consumed = data.len().min(100); // Placeholder
-        self.base.state.frame_index += 1;
-        self.base.state.offset += bytes_consumed as u64;
-
-        Ok(ParseResult::new(bytes_consumed).with_frame_index(self.base.state.frame_index - 1))
+        // HEVC NAL unit parsing would go here (similar structure to AVC, other NAL types)
+        Ok(self.base.placeholder_frame(data))
     }
 
     fn seek(&mut self, offset: u64) -> ParseResultType<()> {
@@ -687,15 +682,9 @@ impl ParserStrategy for VvcParserStrategy {
 
     fn parse_frame(&mut self, data: &[u8]) -> ParseResultType<ParseResult> {
         if data.is_empty() {
-            self.base.state.flags.eos = true;
-            return Ok(ParseResult::new(0));
+            return Ok(self.base.end_of_stream());
         }
-
-        let bytes_consumed = data.len().min(100); // Placeholder
-        self.base.state.frame_index += 1;
-        self.base.state.offset += bytes_consumed as u64;
-
-        Ok(ParseResult::new(bytes_consumed).with_frame_index(self.base.state.frame_index - 1))
+        Ok(self.base.placeholder_frame(data))
     }
 
     fn seek(&mut self, offset: u64) -> ParseResultType<()> {
@@ -753,15 +742,9 @@ impl ParserStrategy for Vp9ParserStrategy {
 
     fn parse_frame(&mut self, data: &[u8]) -> ParseResultType<ParseResult> {
         if data.is_empty() {
-            self.base.state.flags.eos = true;
-            return Ok(ParseResult::new(0));
+            return Ok(self.base.end_of_stream());
         }
-
-        let bytes_consumed = data.len().min(100); // Placeholder
-        self.base.state.frame_index += 1;
-        self.base.state.offset += bytes_consumed as u64;
-
-        Ok(ParseResult::new(bytes_consumed).with_frame_index(self.base.state.frame_index - 1))
+        Ok(self.base.placeholder_frame(data))
     }
 
     fn seek(&mut self, offset: u64) -> ParseResultType<()> {
