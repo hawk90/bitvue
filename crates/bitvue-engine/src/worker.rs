@@ -162,14 +162,10 @@ impl StreamQueue {
         }
     }
 
-    /// Enqueue job without a work function (tracking-only, latest-wins).
-    fn enqueue(&mut self, job: Job) {
-        self.latest_work = Some((job, None));
-    }
-
-    /// Enqueue job with a work function (spawn path, latest-wins).
-    fn enqueue_with_fn(&mut self, job: Job, f: WorkFn) {
-        self.latest_work = Some((job, Some(f)));
+    /// Queue a job, with its work function on the spawn path (latest-wins: replaces the
+    /// queued item).
+    fn enqueue(&mut self, job: Job, work: Option<WorkFn>) {
+        self.latest_work = Some((job, work));
     }
 
     /// Try to dequeue the queued item if in-flight limit not reached.
@@ -271,6 +267,25 @@ impl AsyncJobManager {
         }
     }
 
+    /// Run `f` on the stream's queue under the lock; `None` if the lock is poisoned.
+    fn with_queue<R>(
+        &self,
+        stream_id: StreamId,
+        f: impl FnOnce(&mut StreamQueue) -> R,
+    ) -> Option<R> {
+        let mut queues = self.stream_queues.lock().ok()?;
+        Some(f(&mut queues[Self::stream_idx(stream_id)]))
+    }
+
+    /// Run `work` on a new thread, then retire `job` (which starts the queued job, if any).
+    fn start_on_thread(&self, job: Job, work: WorkFn) {
+        let this = self.clone();
+        std::thread::spawn(move || {
+            work();
+            this.complete_job(&job);
+        });
+    }
+
     /// Increment request_id for stream (cancels all pending jobs)
     ///
     /// Per ASYNC_PIPELINE_BACKPRESSURE.md:
@@ -319,28 +334,7 @@ impl AsyncJobManager {
     /// - If in-flight < 2, mark in-flight immediately
     /// - Otherwise, replace queued job
     pub fn submit(&self, job: Job) {
-        let stream_id = job.stream_id();
-        let idx = Self::stream_idx(stream_id);
-
-        match self.stream_queues.lock() {
-            Ok(mut queues) => {
-                let queue = &mut queues[idx];
-                if queue.in_flight_count() < 2 {
-                    queue.mark_in_flight(job.clone());
-                    tracing::debug!(
-                        "AsyncJobManager: Tracking job in-flight: {:?} (in-flight: {})",
-                        job,
-                        queue.in_flight_count()
-                    );
-                } else {
-                    queue.enqueue(job.clone());
-                    tracing::debug!("AsyncJobManager: Queued job (latest-wins): {:?}", job);
-                }
-            }
-            Err(e) => {
-                tracing::error!("AsyncJobManager: Mutex poisoned during submit: {}", e);
-            }
-        }
+        self.admit(job, None, "submit");
     }
 
     /// Spawn a job on a background thread (latest-wins queue, actual execution).
@@ -353,36 +347,39 @@ impl AsyncJobManager {
     where
         F: FnOnce() + Send + 'static,
     {
-        let stream_id = job.stream_id();
-        let idx = Self::stream_idx(stream_id);
+        self.admit(job, Some(Box::new(f)), "spawn");
+    }
 
-        match self.stream_queues.lock() {
-            Ok(mut queues) => {
-                let queue = &mut queues[idx];
-                if queue.in_flight_count() < 2 {
-                    queue.mark_in_flight(job.clone());
-                    tracing::debug!(
-                        "AsyncJobManager: Spawning job immediately: {:?} (in-flight: {})",
-                        job,
-                        queue.in_flight_count()
-                    );
-                    let this = self.clone();
-                    let job_clone = job.clone();
-                    std::thread::spawn(move || {
-                        f();
-                        this.complete_job(&job_clone);
-                    });
-                } else {
-                    queue.enqueue_with_fn(job.clone(), Box::new(f));
-                    tracing::debug!(
-                        "AsyncJobManager: Queued job for spawn (latest-wins): {:?}",
-                        job
-                    );
-                }
-            }
+    /// Shared admission for `submit` (no work) and `spawn` (work): take an in-flight slot if
+    /// one of the two is free (and start the work), otherwise replace the queued item.
+    fn admit(&self, job: Job, work: Option<WorkFn>, caller: &str) {
+        let idx = Self::stream_idx(job.stream_id());
+        let mut queues = match self.stream_queues.lock() {
+            Ok(queues) => queues,
             Err(e) => {
-                tracing::error!("AsyncJobManager: Mutex poisoned during spawn: {}", e);
+                tracing::error!("AsyncJobManager: Mutex poisoned during {}: {}", caller, e);
+                return;
             }
+        };
+        let queue = &mut queues[idx];
+        if queue.in_flight_count() < 2 {
+            queue.mark_in_flight(job.clone());
+            tracing::debug!(
+                "AsyncJobManager: {} job in flight: {:?} (in-flight: {})",
+                caller,
+                job,
+                queue.in_flight_count()
+            );
+            if let Some(work) = work {
+                self.start_on_thread(job, work);
+            }
+        } else {
+            tracing::debug!(
+                "AsyncJobManager: {} queued job (latest-wins): {:?}",
+                caller,
+                job
+            );
+            queue.enqueue(job, work);
         }
     }
 
@@ -428,12 +425,7 @@ impl AsyncJobManager {
 
         // Spawn the next job outside the lock to avoid holding it across thread spawn
         if let Some((next_job, Some(work_fn))) = next_work {
-            let this = self.clone();
-            let job_clone = next_job.clone();
-            std::thread::spawn(move || {
-                work_fn();
-                this.complete_job(&job_clone);
-            });
+            self.start_on_thread(next_job, work_fn);
         }
 
         true
@@ -446,10 +438,10 @@ impl AsyncJobManager {
     ///
     /// Called during timeline scrubbing (rapid frame changes).
     pub fn scrub(&self, stream_id: StreamId) {
-        let idx = Self::stream_idx(stream_id);
-
-        if let Ok(mut queues) = self.stream_queues.lock() {
-            queues[idx].cancel_decode_convert();
+        if self
+            .with_queue(stream_id, StreamQueue::cancel_decode_convert)
+            .is_some()
+        {
             tracing::debug!(
                 "AsyncJobManager: Scrubbed decode/convert jobs for stream {:?}",
                 stream_id
@@ -459,10 +451,10 @@ impl AsyncJobManager {
 
     /// Cancel all jobs for stream
     pub fn cancel_all(&self, stream_id: StreamId) {
-        let idx = Self::stream_idx(stream_id);
-
-        if let Ok(mut queues) = self.stream_queues.lock() {
-            queues[idx].cancel_all();
+        if self
+            .with_queue(stream_id, StreamQueue::cancel_all)
+            .is_some()
+        {
             tracing::debug!(
                 "AsyncJobManager: Cancelled all jobs for stream {:?}",
                 stream_id
@@ -472,22 +464,14 @@ impl AsyncJobManager {
 
     /// Get in-flight job count for stream (lock-free)
     pub fn in_flight_count(&self, stream_id: StreamId) -> usize {
-        let idx = Self::stream_idx(stream_id);
-        if let Ok(queues) = self.stream_queues.lock() {
-            queues[idx].in_flight_count()
-        } else {
-            0
-        }
+        self.with_queue(stream_id, |q| q.in_flight_count())
+            .unwrap_or(0)
     }
 
     /// Check if queue has pending work (for diagnostics/telemetry)
     pub fn has_pending_work(&self, stream_id: StreamId) -> bool {
-        let idx = Self::stream_idx(stream_id);
-        if let Ok(queues) = self.stream_queues.lock() {
-            queues[idx].has_pending_work()
-        } else {
-            false
-        }
+        self.with_queue(stream_id, |q| q.has_pending_work())
+            .unwrap_or(false)
     }
 }
 

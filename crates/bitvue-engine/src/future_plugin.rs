@@ -234,39 +234,34 @@ impl PluginRegistry {
             .collect()
     }
 
+    /// The entry for `plugin_id`, or the "not found" error every `mark_*` reports.
+    fn entry_mut(&mut self, plugin_id: &str) -> crate::Result<&mut PluginEntry> {
+        self.plugins
+            .get_mut(plugin_id)
+            .ok_or_else(|| crate::BitvueError::Decode(format!("Plugin '{}' not found", plugin_id)))
+    }
+
     /// Mark plugin as loaded
     pub fn mark_loaded(&mut self, plugin_id: &str) -> crate::Result<()> {
-        let entry = self.plugins.get_mut(plugin_id).ok_or_else(|| {
-            crate::BitvueError::Decode(format!("Plugin '{}' not found", plugin_id))
-        })?;
-        entry.mark_loaded();
+        self.entry_mut(plugin_id)?.mark_loaded();
         Ok(())
     }
 
     /// Mark plugin as active
     pub fn mark_active(&mut self, plugin_id: &str) -> crate::Result<()> {
-        let entry = self.plugins.get_mut(plugin_id).ok_or_else(|| {
-            crate::BitvueError::Decode(format!("Plugin '{}' not found", plugin_id))
-        })?;
-        entry.mark_active();
+        self.entry_mut(plugin_id)?.mark_active();
         Ok(())
     }
 
     /// Mark plugin as failed
     pub fn mark_failed(&mut self, plugin_id: &str, error: String) -> crate::Result<()> {
-        let entry = self.plugins.get_mut(plugin_id).ok_or_else(|| {
-            crate::BitvueError::Decode(format!("Plugin '{}' not found", plugin_id))
-        })?;
-        entry.mark_failed(error);
+        self.entry_mut(plugin_id)?.mark_failed(error);
         Ok(())
     }
 
     /// Mark plugin as disabled
     pub fn mark_disabled(&mut self, plugin_id: &str) -> crate::Result<()> {
-        let entry = self.plugins.get_mut(plugin_id).ok_or_else(|| {
-            crate::BitvueError::Decode(format!("Plugin '{}' not found", plugin_id))
-        })?;
-        entry.mark_disabled();
+        self.entry_mut(plugin_id)?.mark_disabled();
         Ok(())
     }
 

@@ -55,14 +55,17 @@ mod stream_id_tests {
 
     #[test]
     fn test_stream_id_a_exists() {
-        // Arrange & Act & Assert
-        let _ = StreamId::A;
+        // A is its own value and serializes under its own name
+        assert_ne!(StreamId::A, StreamId::B);
+        assert_eq!(serde_json::to_string(&StreamId::A).unwrap(), "\"A\"");
     }
 
     #[test]
     fn test_stream_id_b_exists() {
-        // Arrange & Act & Assert
-        let _ = StreamId::B;
+        assert_ne!(StreamId::B, StreamId::A);
+        assert_eq!(serde_json::to_string(&StreamId::B).unwrap(), "\"B\"");
+        let back: StreamId = serde_json::from_str("\"B\"").unwrap();
+        assert_eq!(back, StreamId::B);
     }
 }
 
@@ -1232,6 +1235,286 @@ mod edge_case_tests {
                 assert_eq!(frame_index, 15);
             }
             _ => panic!("Expected Point selection"),
+        }
+    }
+}
+
+// ============================================================================
+// Audit U02 (#776): resize handles, reducer equivalence, invariants
+// ============================================================================
+
+#[cfg(test)]
+mod audit_resize_tests {
+    use super::*;
+
+    const START: SpatialBlock = SpatialBlock { x: 10, y: 20, w: 30, h: 40 };
+
+    /// Every resize handle with the block it must produce from `START` (distinct argument
+    /// values, so a field taken from the wrong argument shows).
+    #[allow(clippy::type_complexity)]
+    fn handles() -> Vec<(&'static str, fn(&mut SelectionState), SpatialBlock)> {
+        vec![
+            ("bottom", |s| s.resize_block_bottom(4), SpatialBlock { h: 4, ..START }),
+            ("top", |s| s.resize_block_top(1, 4), SpatialBlock { y: 1, h: 4, ..START }),
+            ("left", |s| s.resize_block_left(1, 3), SpatialBlock { x: 1, w: 3, ..START }),
+            ("right", |s| s.resize_block_right(3), SpatialBlock { w: 3, ..START }),
+            (
+                "top_left",
+                |s| s.resize_block_top_left(1, 2, 3, 4),
+                SpatialBlock { x: 1, y: 2, w: 3, h: 4 },
+            ),
+            (
+                "top_right",
+                |s| s.resize_block_top_right(2, 3, 4),
+                SpatialBlock { y: 2, w: 3, h: 4, ..START },
+            ),
+            (
+                "bottom_left",
+                |s| s.resize_block_bottom_left(1, 3, 4),
+                SpatialBlock { x: 1, w: 3, h: 4, ..START },
+            ),
+            (
+                "bottom_right",
+                |s| s.resize_block_bottom_right(3, 4),
+                SpatialBlock { w: 3, h: 4, ..START },
+            ),
+        ]
+    }
+
+    #[test]
+    fn every_handle_moves_only_its_edges_and_refreshes_the_cursor() {
+        for (name, resize, expected) in handles() {
+            let mut state = create_test_selection(StreamId::B);
+            state.select_block(7, START);
+            resize(&mut state);
+            assert_eq!(
+                state.temporal,
+                Some(TemporalSelection::Block { frame_index: 7, block: expected }),
+                "{name}"
+            );
+            assert_eq!(
+                state.cursor,
+                Some(DerivedCursor { frame_index: 7, spatial_pos: Some((expected.x, expected.y)) }),
+                "{name}: cursor follows the moved corner"
+            );
+        }
+    }
+
+    #[test]
+    fn every_handle_is_a_no_op_without_a_block_selection() {
+        let non_block: [fn(&mut SelectionState); 4] = [
+            |_| {},
+            |s| s.select_point(3),
+            |s| s.select_range(2, 9),
+            |s| {
+                s.select_point(1);
+                s.select_marker(5);
+            },
+        ];
+        for (name, resize, _) in handles() {
+            for setup in non_block {
+                let mut state = create_test_selection(StreamId::A);
+                setup(&mut state);
+                let before = (state.temporal.clone(), state.cursor);
+                resize(&mut state);
+                assert_eq!((state.temporal.clone(), state.cursor), before, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn zero_and_max_sizes_are_stored_as_given() {
+        let mut state = create_test_selection(StreamId::A);
+        state.select_block(0, START);
+        state.resize_block_bottom_right(0, u32::MAX);
+        assert_eq!(
+            state.temporal.as_ref().and_then(TemporalSelection::spatial_block),
+            Some(SpatialBlock { w: 0, h: u32::MAX, ..START })
+        );
+    }
+}
+
+#[cfg(test)]
+mod audit_selection_edge_tests {
+    use super::*;
+
+    #[test]
+    fn a_reversed_range_is_stored_unvalidated() {
+        let mut state = create_test_selection(StreamId::A);
+        state.select_range(9, 2);
+        assert_eq!(state.temporal.as_ref().and_then(TemporalSelection::range_bounds), Some((9, 2)));
+        assert_eq!(state.current_frame(), Some(9));
+    }
+
+    #[test]
+    fn usize_max_frame_indices_round_trip() {
+        let mut state = create_test_selection(StreamId::A);
+        state.select_point(usize::MAX);
+        assert_eq!(state.current_frame(), Some(usize::MAX));
+        state.select_marker(usize::MAX - 1);
+        assert_eq!(state.temporal, Some(TemporalSelection::Marker { frame_index: usize::MAX - 1 }));
+    }
+
+    #[test]
+    fn a_marker_over_a_block_or_marker_stays_a_marker() {
+        for setup in [
+            (|s: &mut SelectionState| s.select_block(1, create_test_block())) as fn(&mut SelectionState),
+            |s| {
+                s.select_point(1);
+                s.select_marker(2);
+            },
+        ] {
+            let mut state = create_test_selection(StreamId::A);
+            setup(&mut state);
+            state.select_marker(8);
+            assert_eq!(state.temporal, Some(TemporalSelection::Marker { frame_index: 8 }));
+            assert_eq!(state.cursor, Some(DerivedCursor { frame_index: 8, spatial_pos: None }));
+        }
+    }
+
+    #[test]
+    fn select_bit_range_leaves_syntax_node_and_unit_alone() {
+        // The hex->syntax lookup lives in Core (see core_test's #1051 case).
+        let mut state = create_test_selection(StreamId::A);
+        state.select_unit(create_test_unit_key());
+        state.select_syntax(create_test_syntax_node_id(), BitRange::new(0, 4));
+        state.select_bit_range(BitRange::new(8, 16));
+        assert_eq!(state.bit_range, Some(BitRange::new(8, 16)));
+        assert_eq!(state.syntax_node, Some(create_test_syntax_node_id()));
+        assert!(state.unit.is_some());
+    }
+
+    #[test]
+    fn select_syntax_keeps_the_unit_and_select_unit_clears_syntax_and_bits() {
+        let mut state = create_test_selection(StreamId::A);
+        state.select_unit(create_test_unit_key());
+        state.select_syntax(create_test_syntax_node_id(), BitRange::new(0, 4));
+        assert!(state.unit.is_some());
+        state.select_unit(create_test_unit_key());
+        assert!(state.syntax_node.is_none() && state.bit_range.is_none());
+    }
+
+    #[test]
+    fn clear_all_keeps_the_stream_and_drops_everything_else() {
+        let mut state = create_test_selection(StreamId::B);
+        state.select_block(3, create_test_block());
+        state.select_unit(create_test_unit_key());
+        state.select_syntax(create_test_syntax_node_id(), create_test_bit_range());
+        state.source_view = Some("Hex".to_string());
+        let cleared = SelectionReducer::reduce(state, SelectionAction::ClearAll);
+        assert_eq!(cleared.stream_id, StreamId::B);
+        assert!(cleared.temporal.is_none() && cleared.cursor.is_none());
+        assert!(cleared.unit.is_none() && cleared.syntax_node.is_none());
+        assert!(cleared.bit_range.is_none() && cleared.source_view.is_none());
+    }
+}
+
+#[cfg(test)]
+mod audit_reducer_property_tests {
+    //! The reducer against the direct `SelectionState` methods (differential), plus the
+    //! "cursor is derived from temporal" invariant over random action sequences.
+    use super::*;
+    use proptest::prelude::*;
+
+    fn block() -> impl Strategy<Value = SpatialBlock> {
+        (any::<u32>(), any::<u32>(), any::<u32>(), any::<u32>())
+            .prop_map(|(x, y, w, h)| SpatialBlock { x, y, w, h })
+    }
+
+    fn action() -> impl Strategy<Value = SelectionAction> {
+        prop_oneof![
+            (0usize..50, block()).prop_map(|(frame_index, block)| SelectionAction::SelectBlock { frame_index, block }),
+            (0usize..50).prop_map(|frame_index| SelectionAction::SelectPoint { frame_index }),
+            (0usize..50, 0usize..50).prop_map(|(start, end)| SelectionAction::SelectRange { start, end }),
+            (0usize..50).prop_map(|frame_index| SelectionAction::SelectMarker { frame_index }),
+            Just(SelectionAction::ClearTemporal),
+            (0u64..1000, 0usize..64).prop_map(|(offset, size)| SelectionAction::SelectUnit {
+                unit: UnitKey { stream: StreamId::A, unit_type: "OBU".into(), offset, size }
+            }),
+            (0u64..1000, 1u64..64).prop_map(|(s, n)| SelectionAction::SelectSyntax {
+                node_id: format!("n{s}"),
+                bit_range: BitRange::new(s, s + n),
+            }),
+            (0u64..1000, 1u64..64).prop_map(|(s, n)| SelectionAction::SelectBitRange { bit_range: BitRange::new(s, s + n) }),
+            Just(SelectionAction::ClearAll),
+        ]
+    }
+
+    /// The same action applied through the `SelectionState` methods.
+    fn apply_direct(state: &mut SelectionState, action: SelectionAction) {
+        match action {
+            SelectionAction::SelectBlock { frame_index, block } => state.select_block(frame_index, block),
+            SelectionAction::SelectPoint { frame_index } => state.select_point(frame_index),
+            SelectionAction::SelectRange { start, end } => state.select_range(start, end),
+            SelectionAction::SelectMarker { frame_index } => state.select_marker(frame_index),
+            SelectionAction::ClearTemporal => state.clear_temporal(),
+            SelectionAction::SelectUnit { unit } => state.select_unit(unit),
+            SelectionAction::SelectSyntax { node_id, bit_range } => state.select_syntax(node_id, bit_range),
+            SelectionAction::SelectBitRange { bit_range } => state.select_bit_range(bit_range),
+            SelectionAction::ClearAll => *state = SelectionState::new(state.stream_id),
+        }
+    }
+
+    fn snapshot(s: &SelectionState) -> String {
+        serde_json::to_string(s).unwrap()
+    }
+
+    proptest! {
+        #[test]
+        fn reduce_reduce_mut_and_direct_calls_agree(
+            stream in prop_oneof![Just(StreamId::A), Just(StreamId::B)],
+            actions in prop::collection::vec(action(), 0..40),
+        ) {
+            let mut pure = SelectionState::new(stream);
+            let mut in_place = SelectionState::new(stream);
+            let mut direct = SelectionState::new(stream);
+            for a in actions {
+                pure = SelectionReducer::reduce(pure, a.clone());
+                SelectionReducer::reduce_mut(&mut in_place, a.clone());
+                apply_direct(&mut direct, a);
+                prop_assert_eq!(snapshot(&pure), snapshot(&direct));
+                prop_assert_eq!(snapshot(&in_place), snapshot(&direct));
+                // Invariant: the cursor is always derived from the temporal selection.
+                prop_assert_eq!(pure.cursor, pure.temporal.as_ref().map(DerivedCursor::from_selection));
+                prop_assert_eq!(pure.current_frame(), pure.temporal.as_ref().map(TemporalSelection::frame_index));
+                prop_assert_eq!(pure.stream_id, stream);
+            }
+        }
+
+        #[test]
+        fn temporal_actions_never_touch_structural_fields(
+            actions in prop::collection::vec(action(), 0..30),
+        ) {
+            let mut state = SelectionState::new(StreamId::A);
+            state.select_unit(create_test_unit_key());
+            state.select_syntax(create_test_syntax_node_id(), create_test_bit_range());
+            let structural = (state.unit.clone(), state.syntax_node.clone(), state.bit_range);
+            for a in actions.into_iter().filter(|a| matches!(
+                a,
+                SelectionAction::SelectBlock { .. } | SelectionAction::SelectPoint { .. }
+                    | SelectionAction::SelectRange { .. } | SelectionAction::SelectMarker { .. }
+                    | SelectionAction::ClearTemporal
+            )) {
+                state = SelectionReducer::reduce(state, a);
+            }
+            prop_assert_eq!((state.unit.clone(), state.syntax_node.clone(), state.bit_range), structural);
+        }
+
+        #[test]
+        fn precedence_orders_the_four_kinds(frame in any::<usize>(), b in block()) {
+            let kinds = [
+                TemporalSelection::Block { frame_index: frame, block: b },
+                TemporalSelection::Point { frame_index: frame },
+                TemporalSelection::Range { start: frame, end: frame },
+                TemporalSelection::Marker { frame_index: frame },
+            ];
+            let prec: Vec<u8> = kinds.iter().map(TemporalSelection::precedence).collect();
+            prop_assert_eq!(prec, vec![4, 3, 2, 1]);
+            for k in &kinds {
+                prop_assert_eq!(k.frame_index(), frame);
+                prop_assert_eq!(k.spatial_block().is_some(), matches!(k, TemporalSelection::Block { .. }));
+                prop_assert_eq!(k.is_range(), k.range_bounds().is_some());
+            }
         }
     }
 }

@@ -2,7 +2,10 @@
 //!
 //! Monster Pack v3: ARCHITECTURE.md §3
 
-use crate::{ByteCache, Command, Event, JobManager, SelectionState, StreamId, StreamState};
+use crate::{
+    BitRange, ByteCache, Command, Event, JobManager, SelectionState, StreamId, StreamState,
+    SyntaxNodeId,
+};
 use parking_lot::RwLock;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -76,23 +79,13 @@ impl Core {
             Command::CloseFile { stream } => self.handle_close_file(stream),
 
             Command::SelectFrame { stream, frame_key } => {
-                let mut selection = self.selection.write();
-                selection.select_point(frame_key.frame_index);
-                vec![Event::SelectionUpdated {
-                    stream,
-                    syntax_node: None,
-                    bit_range: None,
-                }]
+                self.selection.write().select_point(frame_key.frame_index);
+                selection_updated(stream, None, None)
             }
 
             Command::SelectUnit { stream, unit_key } => {
-                let mut selection = self.selection.write();
-                selection.select_unit(unit_key);
-                vec![Event::SelectionUpdated {
-                    stream,
-                    syntax_node: None,
-                    bit_range: None,
-                }]
+                self.selection.write().select_unit(unit_key);
+                selection_updated(stream, None, None)
             }
 
             Command::SelectSyntax {
@@ -100,43 +93,14 @@ impl Core {
                 node_id,
                 bit_range,
             } => {
-                let mut selection = self.selection.write();
-                selection.select_syntax(node_id.clone(), bit_range);
-                vec![Event::SelectionUpdated {
-                    stream,
-                    syntax_node: Some(node_id),
-                    bit_range: Some(bit_range),
-                }]
+                self.selection
+                    .write()
+                    .select_syntax(node_id.clone(), bit_range);
+                selection_updated(stream, Some(node_id), Some(bit_range))
             }
 
             Command::SelectBitRange { stream, bit_range } => {
-                // Tri-sync: Find nearest syntax node for this bit range
-                let stream_state = match stream {
-                    StreamId::A => &self.stream_a,
-                    StreamId::B => &self.stream_b,
-                };
-
-                let state = stream_state.read();
-                let nearest_node = state.syntax.as_ref().and_then(|syntax| {
-                    syntax
-                        .find_nearest_node(&bit_range)
-                        .map(|node| node.node_id.clone())
-                });
-                drop(state);
-
-                let mut selection = self.selection.write();
-                selection.select_bit_range(bit_range);
-
-                // If we found a matching syntax node, update it
-                if let Some(ref node_id) = nearest_node {
-                    selection.syntax_node = Some(node_id.clone());
-                }
-
-                vec![Event::SelectionUpdated {
-                    stream,
-                    syntax_node: nearest_node,
-                    bit_range: Some(bit_range),
-                }]
+                self.handle_select_bit_range(stream, bit_range)
             }
 
             Command::SelectSpatialBlock { stream, block } => {
@@ -144,11 +108,7 @@ impl Core {
                 // Get current frame index from cursor, or default to 0
                 let frame_index = selection.current_frame().unwrap_or(0);
                 selection.select_spatial_block(frame_index, block);
-                vec![Event::SelectionUpdated {
-                    stream,
-                    syntax_node: None,
-                    bit_range: None,
-                }]
+                selection_updated(stream, None, None)
             }
 
             _ => {
@@ -159,14 +119,46 @@ impl Core {
         }
     }
 
+    /// Handle SelectBitRange (tri-sync hex click): find the nearest syntax node for the range
+    /// in this stream's syntax model, then record the range (and the node, if one was found).
+    ///
+    /// The stream lock is released before the selection lock is taken.
+    fn handle_select_bit_range(&self, stream: StreamId, bit_range: BitRange) -> Vec<Event> {
+        let nearest_node = self
+            .stream_state(stream)
+            .read()
+            .syntax
+            .as_ref()
+            .and_then(|syntax| {
+                syntax
+                    .find_nearest_node(&bit_range)
+                    .map(|node| node.node_id.clone())
+            });
+
+        let mut selection = self.selection.write();
+        selection.select_bit_range(bit_range);
+
+        // If we found a matching syntax node, update it
+        if let Some(ref node_id) = nearest_node {
+            selection.syntax_node = Some(node_id.clone());
+        }
+
+        selection_updated(stream, nearest_node, Some(bit_range))
+    }
+
+    /// The state lock of `stream`.
+    fn stream_state(&self, stream: StreamId) -> &Arc<RwLock<StreamState>> {
+        match stream {
+            StreamId::A => &self.stream_a,
+            StreamId::B => &self.stream_b,
+        }
+    }
+
     /// Handle OpenFile command
     fn handle_open_file(&self, stream: StreamId, path: &Path) -> Vec<Event> {
         tracing::info!("Opening file: {:?} for stream {:?}", path, stream);
 
-        let stream_state = match stream {
-            StreamId::A => &self.stream_a,
-            StreamId::B => &self.stream_b,
-        };
+        let stream_state = self.stream_state(stream);
 
         // Increment request ID to cancel any pending jobs
         let request_id = self.job_manager.increment_request_id(stream);
@@ -223,10 +215,7 @@ impl Core {
     fn handle_close_file(&self, stream: StreamId) -> Vec<Event> {
         tracing::info!("Closing file for stream {:?}", stream);
 
-        let stream_state = match stream {
-            StreamId::A => &self.stream_a,
-            StreamId::B => &self.stream_b,
-        };
+        let stream_state = self.stream_state(stream);
 
         // Increment request ID to cancel pending jobs
         self.job_manager.increment_request_id(stream);
@@ -243,10 +232,7 @@ impl Core {
 
     /// Get read access to stream state
     pub fn get_stream(&self, stream: StreamId) -> Arc<RwLock<StreamState>> {
-        match stream {
-            StreamId::A => self.stream_a.clone(),
-            StreamId::B => self.stream_b.clone(),
-        }
+        self.stream_state(stream).clone()
     }
 
     /// Get read access to selection state
@@ -258,6 +244,19 @@ impl Core {
     pub fn get_job_manager(&self) -> Arc<JobManager> {
         self.job_manager.clone()
     }
+}
+
+/// The one-event answer to every `Select*` command.
+fn selection_updated(
+    stream: StreamId,
+    syntax_node: Option<SyntaxNodeId>,
+    bit_range: Option<BitRange>,
+) -> Vec<Event> {
+    vec![Event::SelectionUpdated {
+        stream,
+        syntax_node,
+        bit_range,
+    }]
 }
 
 impl Default for Core {

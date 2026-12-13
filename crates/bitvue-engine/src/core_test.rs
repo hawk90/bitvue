@@ -62,6 +62,59 @@ fn create_test_spatial_block() -> crate::SpatialBlock {
     }
 }
 
+/// Fresh-core state: both streams empty under their own id, empty selection, request id 0.
+fn assert_initial_state(core: &Core) {
+    for stream in [crate::StreamId::A, crate::StreamId::B] {
+        let state = core.get_stream(stream);
+        let state = state.read();
+        assert_eq!(state.stream_id, stream);
+        assert!(state.file_path.is_none() && state.byte_cache.is_none());
+        assert!(state.diagnostics.is_empty());
+        assert_eq!(core.get_job_manager().current_request_id(stream), 0);
+    }
+    let selection = core.get_selection();
+    let selection = selection.read();
+    assert_eq!(selection.stream_id, crate::StreamId::A);
+    assert!(selection.temporal.is_none() && selection.cursor.is_none());
+    assert!(selection.unit.is_none() && selection.syntax_node.is_none());
+    assert!(selection.bit_range.is_none());
+}
+
+/// Every `Command` variant that `Core::handle_command` routes to its placeholder arm.
+fn unhandled_commands() -> Vec<Command> {
+    use crate::command::*;
+    let s = crate::StreamId::B;
+    vec![
+        Command::RunFullAnalysis { stream: s },
+        Command::JumpToOffset { stream: s, offset: 9 },
+        Command::JumpToFrame { stream: s, frame_index: 9 },
+        Command::ToggleOverlay { stream: s, layer: OverlayLayer::QpHeatmap },
+        Command::SetOverlayOpacity { stream: s, opacity: 0.5 },
+        Command::SetPlayerMode { stream: s, mode: PlayerMode::Diff },
+        Command::PlayPause { stream: s },
+        Command::StepForward { stream: s },
+        Command::StepBackward { stream: s },
+        Command::SetWorkspaceMode { mode: WorkspaceMode::Dual },
+        Command::SetSyncMode { mode: SyncMode::Full },
+        Command::ExportCsv { stream: s, kind: ExportKind::Json },
+        Command::ExportBitstream { stream: s, range: Some(0..4) },
+        Command::Export {
+            stream: s,
+            content: ExportContent::Summary,
+            format: ExportFormat::Csv,
+            path: PathBuf::from("/nonexistent/out.csv"),
+            frame_range: None,
+        },
+        Command::AddBookmark { stream: s, frame_key: create_test_frame_key() },
+        Command::RemoveBookmark { stream: s, frame_key: create_test_frame_key() },
+        Command::ExportEvidenceBundle { stream: s, path: PathBuf::from("/nonexistent") },
+        Command::SetOrderType { order_type: OrderType::Decode },
+        Command::ToggleDetailMode,
+        Command::CopySelection,
+        Command::CopyBytes { byte_range: 0..8 },
+    ]
+}
+
 // ============================================================================
 // Core::new Tests
 // ============================================================================
@@ -75,11 +128,9 @@ mod core_new_tests {
         // Arrange & Act
         let core = create_test_core();
 
-        // Assert - Core should be created
-        let _ = core.get_stream(crate::StreamId::A);
-        let _ = core.get_stream(crate::StreamId::B);
-        let _ = core.get_selection();
-        let _ = core.get_job_manager();
+        // Assert - both streams empty and tagged with their own id, nothing selected,
+        // no request issued yet
+        assert_initial_state(&core);
     }
 
     #[test]
@@ -87,8 +138,8 @@ mod core_new_tests {
         // Arrange & Act
         let core = Core::default();
 
-        // Assert
-        let _ = core.get_stream(crate::StreamId::A);
+        // Assert - Default is the same as new()
+        assert_initial_state(&core);
     }
 }
 
@@ -187,8 +238,13 @@ mod core_get_job_manager_tests {
         // Act
         let job_manager = core.get_job_manager();
 
-        // Assert
-        let _ = job_manager.current_request_id(crate::StreamId::A);
+        // Assert - the manager is shared, not copied: a close bumps the id it reports
+        assert!(std::sync::Arc::ptr_eq(&job_manager, &core.get_job_manager()));
+        assert_eq!(job_manager.current_request_id(crate::StreamId::A), 0);
+        core.handle_command(Command::CloseFile {
+            stream: crate::StreamId::A,
+        });
+        assert_eq!(job_manager.current_request_id(crate::StreamId::A), 1);
     }
 }
 
@@ -202,12 +258,11 @@ mod handle_open_file_tests {
 
     #[test]
     fn test_handle_open_file_with_valid_path() {
-        // Arrange
+        // Arrange - a real file, so ByteCache can map it
         let core = create_test_core();
-        let path = create_test_path();
-
-        // Note: This test assumes the file doesn't exist, so it will fail
-        // In a real test, you'd create a temp file or mock the ByteCache
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip.ivf");
+        std::fs::write(&path, [0u8; 64]).unwrap();
 
         // Act
         let events = core.handle_command(Command::OpenFile {
@@ -215,15 +270,22 @@ mod handle_open_file_tests {
             path: path.clone(),
         });
 
-        // Assert - Should return events (either ModelUpdated or DiagnosticAdded)
-        assert!(!events.is_empty());
-
-        // If file doesn't exist, we should get a DiagnosticAdded event
-        if let Some(Event::DiagnosticAdded { .. }) = events.first() {
-            // Expected for non-existent file
-        } else {
-            // File existed and was opened
-        }
+        // Assert - one ModelUpdated(Container) for A, and the stream holds the file
+        assert!(
+            matches!(
+                events.as_slice(),
+                [Event::ModelUpdated {
+                    kind: crate::event::ModelKind::Container,
+                    stream: crate::StreamId::A,
+                }]
+            ),
+            "{events:?}"
+        );
+        let stream = core.get_stream(crate::StreamId::A);
+        let state = stream.read();
+        assert_eq!(state.file_path.as_deref(), Some(path.as_path()));
+        assert!(state.byte_cache.is_some());
+        assert!(state.diagnostics.is_empty());
     }
 
     #[test]
@@ -232,14 +294,15 @@ mod handle_open_file_tests {
         let core = create_test_core();
         let path = create_test_path();
 
-        // Act
+        // Act - the path does not exist, so the open fails
         let _events = core.handle_command(Command::OpenFile {
             stream: crate::StreamId::A,
             path,
         });
 
-        // Assert - Stream A should be modified
-        // (even if file open failed, state was touched)
+        // Assert - the failure is recorded on A only
+        assert_eq!(core.get_stream(crate::StreamId::A).read().diagnostics.len(), 1);
+        assert!(core.get_stream(crate::StreamId::B).read().diagnostics.is_empty());
     }
 
     #[test]
@@ -248,13 +311,15 @@ mod handle_open_file_tests {
         let core = create_test_core();
         let path = create_test_path();
 
-        // Act
+        // Act - the path does not exist, so the open fails
         let _events = core.handle_command(Command::OpenFile {
             stream: crate::StreamId::B,
             path,
         });
 
-        // Assert - Stream B should be modified
+        // Assert - the failure is recorded on B only
+        assert_eq!(core.get_stream(crate::StreamId::B).read().diagnostics.len(), 1);
+        assert!(core.get_stream(crate::StreamId::A).read().diagnostics.is_empty());
     }
 }
 
@@ -666,23 +731,13 @@ mod handle_unknown_command_tests {
         // Arrange
         let core = create_test_core();
 
-        // Act - Create a command that doesn't exist in match
-        // (This test documents current behavior for unhandled commands)
-        // Note: Since we can't directly create an "unknown" command,
-        // this test documents that _ => vec![] is the fallback
-
-        // The actual test would require adding a test variant to Command
-        // For now, we just verify the core doesn't panic
-        let selection = core.get_selection();
-        // Bind (rather than `let _ = ...`) so the guard is held for the
-        // statement instead of being dropped immediately - this test only
-        // asserts that acquiring the read lock doesn't panic/deadlock, so
-        // an immediately-dropped guard would be fine too, but a named
-        // binding makes that intent explicit and satisfies
-        // `clippy::let_underscore_lock`.
-        let _guard = selection.read();
-
-        // Assert - No panic occurred
+        // Act & Assert - every command Core does not handle yet falls through to the
+        // placeholder arm: no events, no selection change, no request issued
+        for command in unhandled_commands() {
+            let events = core.handle_command(command.clone());
+            assert!(events.is_empty(), "{command:?} -> {events:?}");
+        }
+        assert_initial_state(&core);
     }
 }
 
@@ -860,5 +915,316 @@ mod edge_case_tests {
         // Last selection wins
         let selection = core.get_selection();
         assert_eq!(selection.read().current_frame(), Some(9));
+    }
+}
+
+// ============================================================================
+// Audit U02 (#776): tri-sync resolution, open/close bookkeeping, concurrency
+// ============================================================================
+
+/// A two-node syntax model: `root` covers bits 0..800, `root.field` covers 64..72.
+fn create_test_syntax_model() -> crate::SyntaxModel {
+    let mut model = crate::SyntaxModel::new("root".to_string(), "obu@0".to_string());
+    model.add_node(crate::SyntaxNode::new(
+        "root".to_string(),
+        BitRange::new(0, 800),
+        "obu".to_string(),
+        None,
+        None,
+        0,
+    ));
+    model.add_node(crate::SyntaxNode::new(
+        "root.field".to_string(),
+        BitRange::new(64, 72),
+        "obu_type".to_string(),
+        Some("6".to_string()),
+        Some("root".to_string()),
+        1,
+    ));
+    model
+}
+
+#[cfg(test)]
+mod audit_select_bit_range_tests {
+    use super::*;
+
+    #[test]
+    fn resolves_the_tightest_syntax_node_and_reports_it() {
+        let core = create_test_core();
+        core.get_stream(crate::StreamId::A).write().syntax = Some(create_test_syntax_model());
+
+        let events = core.handle_command(Command::SelectBitRange {
+            stream: crate::StreamId::A,
+            bit_range: BitRange::new(66, 68),
+        });
+
+        assert!(
+            matches!(
+                events.as_slice(),
+                [Event::SelectionUpdated { stream: crate::StreamId::A, syntax_node: Some(n), bit_range: Some(r) }]
+                    if n == "root.field" && *r == BitRange::new(66, 68)
+            ),
+            "{events:?}"
+        );
+        let sel = core.get_selection();
+        let sel = sel.read();
+        assert_eq!(sel.syntax_node.as_deref(), Some("root.field"));
+        assert_eq!(sel.bit_range, Some(BitRange::new(66, 68)));
+    }
+
+    #[test]
+    fn reads_the_syntax_of_the_commanded_stream_only() {
+        let core = create_test_core();
+        core.get_stream(crate::StreamId::A).write().syntax = Some(create_test_syntax_model());
+
+        let events = core.handle_command(Command::SelectBitRange {
+            stream: crate::StreamId::B,
+            bit_range: BitRange::new(66, 68),
+        });
+
+        assert!(
+            matches!(events.as_slice(), [Event::SelectionUpdated { stream: crate::StreamId::B, syntax_node: None, .. }]),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn without_a_match_the_previous_syntax_node_survives_while_the_event_says_none() {
+        // #1051: a hex click that resolves no node reports `syntax_node: None` but leaves
+        // the old `selection.syntax_node` in place (`select_bit_range` never clears it), so
+        // state and event disagree. Current behaviour asserted so a fix flips it.
+        let core = create_test_core();
+        core.handle_command(Command::SelectSyntax {
+            stream: crate::StreamId::A,
+            node_id: "old.node".to_string(),
+            bit_range: BitRange::new(0, 8),
+        });
+
+        let events = core.handle_command(Command::SelectBitRange {
+            stream: crate::StreamId::A,
+            bit_range: BitRange::new(100, 108),
+        });
+
+        assert!(matches!(
+            events.as_slice(),
+            [Event::SelectionUpdated { syntax_node: None, .. }]
+        ));
+        let sel = core.get_selection();
+        let sel = sel.read();
+        assert_eq!(sel.bit_range, Some(BitRange::new(100, 108)));
+        assert_eq!(sel.syntax_node.as_deref(), Some("old.node"), "stale (#1051)");
+    }
+}
+
+#[cfg(test)]
+mod audit_spatial_block_tests {
+    use super::*;
+
+    #[test]
+    fn a_block_lands_on_the_frame_under_the_cursor() {
+        let core = create_test_core();
+        core.handle_command(Command::SelectFrame {
+            stream: crate::StreamId::A,
+            frame_key: crate::FrameKey {
+                stream: crate::StreamId::A,
+                frame_index: 37,
+                pts: None,
+            },
+        });
+        core.handle_command(Command::SelectSpatialBlock {
+            stream: crate::StreamId::A,
+            block: create_test_spatial_block(),
+        });
+        let sel = core.get_selection();
+        let sel = sel.read();
+        assert_eq!(
+            sel.temporal,
+            Some(crate::TemporalSelection::Block {
+                frame_index: 37,
+                block: create_test_spatial_block()
+            })
+        );
+        assert_eq!(sel.cursor.map(|c| c.spatial_pos), Some(Some((10, 20))));
+    }
+
+    #[test]
+    fn without_a_cursor_the_block_lands_on_frame_zero() {
+        let core = create_test_core();
+        core.handle_command(Command::SelectSpatialBlock {
+            stream: crate::StreamId::B,
+            block: create_test_spatial_block(),
+        });
+        assert_eq!(core.get_selection().read().current_frame(), Some(0));
+    }
+}
+
+#[cfg(test)]
+mod audit_open_close_tests {
+    use super::*;
+
+    fn failing_open(core: &Core, stream: crate::StreamId) -> crate::event::Diagnostic {
+        let events = core.handle_command(Command::OpenFile {
+            stream,
+            path: PathBuf::from("/nonexistent/bitvue/audit.ivf"),
+        });
+        match events.as_slice() {
+            [Event::DiagnosticAdded { diagnostic }] => diagnostic.clone(),
+            other => panic!("expected one DiagnosticAdded, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_failed_open_records_an_io_error_diagnostic_matching_the_event() {
+        let core = create_test_core();
+        let diagnostic = failing_open(&core, crate::StreamId::B);
+        assert_eq!(diagnostic.severity, crate::event::Severity::Error);
+        assert_eq!(diagnostic.category, crate::event::Category::IO);
+        assert_eq!(diagnostic.stream_id, crate::StreamId::B);
+        assert!(diagnostic.message.starts_with("Failed to open file: "), "{}", diagnostic.message);
+        assert_eq!((diagnostic.count, diagnostic.impact_score), (1, 100));
+        assert_eq!((diagnostic.offset_bytes, diagnostic.frame_index), (0, None));
+        assert!(diagnostic.timestamp_ms > 0);
+        let stored = core.get_stream(crate::StreamId::B);
+        let stored = stored.read();
+        assert_eq!(stored.diagnostics.len(), 1);
+        assert_eq!(stored.diagnostics[0].id, diagnostic.id);
+        assert!(stored.file_path.is_none(), "a failed open does not set the path");
+    }
+
+    #[test]
+    fn diagnostic_ids_increase_across_failures_and_streams() {
+        let core = create_test_core();
+        let ids: Vec<u64> = [crate::StreamId::A, crate::StreamId::B, crate::StreamId::A]
+            .into_iter()
+            .map(|s| failing_open(&core, s).id)
+            .collect();
+        // The counter is process-wide and other tests open files too: only order matters.
+        assert!(ids.windows(2).all(|w| w[0] < w[1]), "{ids:?}");
+        assert_eq!(core.get_stream(crate::StreamId::A).read().diagnostics.len(), 2);
+    }
+
+    #[test]
+    fn a_good_open_after_a_failure_clears_diagnostics_and_the_invalidated_flag() {
+        let core = create_test_core();
+        failing_open(&core, crate::StreamId::A);
+        core.get_stream(crate::StreamId::A).write().file_invalidated = true;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ok.ivf");
+        std::fs::write(&path, [1u8; 32]).unwrap();
+
+        core.handle_command(Command::OpenFile {
+            stream: crate::StreamId::A,
+            path,
+        });
+
+        let state = core.get_stream(crate::StreamId::A);
+        let state = state.read();
+        assert!(state.diagnostics.is_empty());
+        assert!(!state.file_invalidated);
+    }
+
+    #[test]
+    fn every_open_and_close_bumps_only_that_streams_request_id() {
+        let core = create_test_core();
+        let jobs = core.get_job_manager();
+        failing_open(&core, crate::StreamId::A);
+        core.handle_command(Command::CloseFile {
+            stream: crate::StreamId::A,
+        });
+        failing_open(&core, crate::StreamId::A);
+        assert_eq!(jobs.current_request_id(crate::StreamId::A), 3);
+        assert_eq!(jobs.current_request_id(crate::StreamId::B), 0);
+    }
+
+    #[test]
+    fn close_resets_the_stream_but_keeps_the_selection() {
+        let core = create_test_core();
+        failing_open(&core, crate::StreamId::B);
+        core.get_stream(crate::StreamId::B).write().syntax = Some(create_test_syntax_model());
+        core.handle_command(Command::SelectFrame {
+            stream: crate::StreamId::B,
+            frame_key: create_test_frame_key(),
+        });
+
+        let events = core.handle_command(Command::CloseFile {
+            stream: crate::StreamId::B,
+        });
+
+        assert!(matches!(
+            events.as_slice(),
+            [Event::ModelUpdated { kind: crate::event::ModelKind::Container, stream: crate::StreamId::B }]
+        ));
+        let state = core.get_stream(crate::StreamId::B);
+        let state = state.read();
+        assert_eq!(state.stream_id, crate::StreamId::B);
+        assert!(state.diagnostics.is_empty() && state.syntax.is_none());
+        assert_eq!(core.get_selection().read().current_frame(), Some(10));
+    }
+}
+
+#[cfg(test)]
+mod audit_concurrency_tests {
+    use super::*;
+    use std::sync::{Arc, Barrier};
+
+    #[test]
+    fn concurrent_commands_on_one_stream_do_not_deadlock_and_count_every_request() {
+        // SelectBitRange reads the stream then writes the selection; OpenFile/CloseFile write
+        // the stream; SelectFrame writes the selection. Run them together from a barrier: a
+        // lock-order inversion would hang here instead of finishing.
+        let core = Arc::new(create_test_core());
+        core.get_stream(crate::StreamId::A).write().syntax = Some(create_test_syntax_model());
+        let rounds = 50;
+        let barrier = Arc::new(Barrier::new(3));
+        type Step = Box<dyn Fn(&Core, usize) + Send>;
+        let spawn = |f: Step| {
+            let core = core.clone();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                for i in 0..rounds {
+                    f(&core, i);
+                }
+            })
+        };
+        let handles = vec![
+            spawn(Box::new(|core, i| {
+                core.handle_command(Command::SelectBitRange {
+                    stream: crate::StreamId::A,
+                    bit_range: BitRange::new(i as u64, i as u64 + 1),
+                });
+            })),
+            spawn(Box::new(|core, i| {
+                let command = if i % 2 == 0 {
+                    Command::CloseFile { stream: crate::StreamId::A }
+                } else {
+                    Command::OpenFile {
+                        stream: crate::StreamId::A,
+                        path: PathBuf::from("/nonexistent/bitvue/concurrent.ivf"),
+                    }
+                };
+                core.handle_command(command);
+            })),
+            spawn(Box::new(|core, i| {
+                core.handle_command(Command::SelectFrame {
+                    stream: crate::StreamId::A,
+                    frame_key: crate::FrameKey {
+                        stream: crate::StreamId::A,
+                        frame_index: i,
+                        pts: None,
+                    },
+                });
+            })),
+        ];
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert_eq!(
+            core.get_job_manager().current_request_id(crate::StreamId::A),
+            rounds as u64
+        );
+        let sel = core.get_selection();
+        let sel = sel.read();
+        assert_eq!(sel.cursor, sel.temporal.as_ref().map(crate::DerivedCursor::from_selection));
     }
 }

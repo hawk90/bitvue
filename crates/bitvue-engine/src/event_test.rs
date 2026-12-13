@@ -623,10 +623,12 @@ mod integration_tests {
             },
         ];
 
-        // Act & Assert - All events should be cloneable
+        // Act & Assert - every variant clones to an identical value (Event has no PartialEq,
+        // so compare the Debug rendering, which prints every field)
+        assert_eq!(events.len(), 10, "one event per variant");
         for event in events {
-            let _cloned = event.clone();
-            // If we got here without panic, clone succeeded
+            let cloned = event.clone();
+            assert_eq!(format!("{cloned:?}"), format!("{event:?}"));
         }
     }
 

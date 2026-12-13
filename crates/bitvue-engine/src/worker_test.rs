@@ -741,3 +741,603 @@ mod spawn_tests {
         );
     }
 }
+
+// ============================================================================
+// Audit U02 (#776): accessors, queue edges, poisoned lock, concurrency, model
+// ============================================================================
+
+/// One job of every variant, with distinct stream/request ids so a wrong match arm shows.
+fn every_job_variant() -> Vec<(Job, StreamId, u64, bool)> {
+    vec![
+        (create_test_parse_job(StreamId::B, 11), StreamId::B, 11, false),
+        (
+            Job::ParseUnits {
+                stream_id: StreamId::A,
+                request_id: 12,
+            },
+            StreamId::A,
+            12,
+            false,
+        ),
+        (
+            Job::BuildSyntaxTree {
+                stream_id: StreamId::B,
+                unit_offset: 7,
+                request_id: 13,
+            },
+            StreamId::B,
+            13,
+            false,
+        ),
+        (
+            Job::BuildTimelineIndex {
+                stream_id: StreamId::A,
+                request_id: 14,
+            },
+            StreamId::A,
+            14,
+            false,
+        ),
+        (
+            Job::BuildPlotLOD {
+                stream_id: StreamId::B,
+                zoom_level: 3,
+                request_id: 15,
+            },
+            StreamId::B,
+            15,
+            false,
+        ),
+        (
+            Job::DecodeThumbnails {
+                stream_id: StreamId::A,
+                request_id: 16,
+            },
+            StreamId::A,
+            16,
+            false,
+        ),
+        (create_test_decode_job(StreamId::B, 5, 17), StreamId::B, 17, true),
+        (
+            Job::RenderOverlay {
+                stream_id: StreamId::A,
+                frame_index: 5,
+                request_id: 18,
+            },
+            StreamId::A,
+            18,
+            true,
+        ),
+        (
+            Job::ComputeMetrics {
+                stream_id: StreamId::B,
+                request_id: 19,
+            },
+            StreamId::B,
+            19,
+            false,
+        ),
+    ]
+}
+
+/// Waits for `cond` with a deadline. Not a sleep-as-sync: it re-checks a condition and fails
+/// loudly instead of assuming a fixed delay was long enough.
+fn wait_until(what: &str, cond: impl Fn() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !cond() {
+        assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::yield_now();
+    }
+}
+
+/// Poisons the manager's queue mutex the way a panicking holder would.
+fn poison(manager: &AsyncJobManager) {
+    let queues = manager.stream_queues.clone();
+    let _ = std::thread::spawn(move || {
+        let _guard = queues.lock().unwrap();
+        panic!("poison the queue mutex");
+    })
+    .join();
+    assert!(manager.stream_queues.is_poisoned());
+}
+
+#[cfg(test)]
+mod audit_job_accessor_tests {
+    use super::*;
+
+    #[test]
+    fn stream_id_request_id_and_decode_convert_match_every_variant() {
+        for (job, stream, request, decode_convert) in every_job_variant() {
+            assert_eq!(job.stream_id(), stream, "{job:?}");
+            assert_eq!(job.request_id(), request, "{job:?}");
+            assert_eq!(job.is_decode_convert(), decode_convert, "{job:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod audit_stream_queue_tests {
+    use super::*;
+
+    #[test]
+    fn try_dequeue_holds_queued_work_while_two_jobs_are_in_flight() {
+        let mut queue = StreamQueue::new();
+        queue.mark_in_flight(create_test_decode_job(StreamId::A, 1, 0));
+        queue.mark_in_flight(create_test_decode_job(StreamId::A, 2, 0));
+        queue.enqueue(create_test_decode_job(StreamId::A, 3, 0), None);
+
+        assert!(queue.try_dequeue().is_none(), "third job must wait for a free slot");
+        assert!(queue.latest_work.is_some(), "the queued job is kept, not dropped");
+
+        queue.complete_job(&create_test_decode_job(StreamId::A, 1, 0));
+        let (job, work) = queue.try_dequeue().expect("slot free now");
+        assert_eq!(job, create_test_decode_job(StreamId::A, 3, 0));
+        assert!(work.is_none(), "tracking-only enqueue carries no work fn");
+    }
+
+    #[test]
+    fn cancel_decode_convert_drops_a_queued_decode_job() {
+        let mut queue = StreamQueue::new();
+        queue.enqueue(create_test_decode_job(StreamId::A, 3, 0), None);
+        queue.cancel_decode_convert();
+        assert!(queue.latest_work.is_none());
+        assert!(!queue.has_pending_work());
+    }
+
+    #[test]
+    fn cancel_decode_convert_keeps_a_queued_non_decode_job() {
+        let mut queue = StreamQueue::new();
+        queue.enqueue(create_test_parse_job(StreamId::A, 0), None);
+        queue.cancel_decode_convert();
+        assert_eq!(
+            queue.latest_work.as_ref().map(|(job, _)| job.clone()),
+            Some(create_test_parse_job(StreamId::A, 0))
+        );
+    }
+
+    #[test]
+    fn cancel_decode_convert_keeps_in_flight_non_decode_jobs_and_count() {
+        let mut queue = StreamQueue::new();
+        queue.mark_in_flight(create_test_parse_job(StreamId::A, 0));
+        queue.mark_in_flight(create_test_decode_job(StreamId::A, 1, 0));
+        queue.cancel_decode_convert();
+        assert_eq!(queue.in_flight, vec![create_test_parse_job(StreamId::A, 0)]);
+        assert_eq!(queue.in_flight_count(), 1, "atomic count follows the vector");
+    }
+}
+
+#[cfg(test)]
+mod audit_manager_edge_tests {
+    use super::*;
+
+    #[test]
+    fn complete_job_of_an_unknown_current_job_reports_current() {
+        // `complete_job` answers "is this result current", not "was it tracked".
+        let manager = AsyncJobManager::new();
+        assert!(manager.complete_job(&create_test_parse_job(StreamId::A, 0)));
+        assert_eq!(manager.in_flight_count(StreamId::A), 0);
+    }
+
+    #[test]
+    fn scrub_keeps_in_flight_non_decode_jobs() {
+        let manager = AsyncJobManager::new();
+        manager.submit(create_test_parse_job(StreamId::A, 0));
+        manager.submit(create_test_decode_job(StreamId::A, 1, 0));
+        manager.scrub(StreamId::A);
+        assert_eq!(manager.in_flight_count(StreamId::A), 1);
+        assert!(manager.has_pending_work(StreamId::A));
+    }
+
+    #[test]
+    fn scrub_and_cancel_all_leave_the_other_stream_alone() {
+        let manager = AsyncJobManager::new();
+        manager.submit(create_test_decode_job(StreamId::A, 1, 0));
+        manager.submit(create_test_decode_job(StreamId::B, 1, 0));
+        manager.scrub(StreamId::A);
+        assert_eq!(manager.in_flight_count(StreamId::B), 1);
+        manager.cancel_all(StreamId::A);
+        assert_eq!(manager.in_flight_count(StreamId::B), 1);
+    }
+
+    #[test]
+    fn increment_request_id_returns_the_new_id_and_makes_old_results_stale() {
+        let manager = AsyncJobManager::new();
+        let old = create_test_parse_job(StreamId::B, 0);
+        assert!(manager.is_result_current(&old));
+        assert_eq!(manager.increment_request_id(StreamId::B), 1);
+        assert_eq!(manager.increment_request_id(StreamId::B), 2);
+        assert!(!manager.is_result_current(&old));
+        assert!(manager.is_result_current(&create_test_parse_job(StreamId::B, 2)));
+        assert_eq!(manager.current_request_id(StreamId::A), 0);
+    }
+
+    #[test]
+    fn complete_job_promotes_the_queued_job_into_the_freed_slot() {
+        let manager = AsyncJobManager::new();
+        let first = create_test_decode_job(StreamId::A, 1, 0);
+        manager.submit(first.clone());
+        manager.submit(create_test_decode_job(StreamId::A, 2, 0));
+        manager.submit(create_test_decode_job(StreamId::A, 3, 0));
+
+        assert!(manager.complete_job(&first));
+        let queues = manager.stream_queues.lock().unwrap();
+        assert!(queues[0].latest_work.is_none(), "queued job left the queue");
+        assert_eq!(
+            queues[0].in_flight,
+            vec![
+                create_test_decode_job(StreamId::A, 2, 0),
+                create_test_decode_job(StreamId::A, 3, 0)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_stale_job_submitted_after_increment_keeps_its_slot_forever() {
+        // #1050: `complete_job` returns early for a stale job without removing it, so a
+        // job whose request id went stale between reading it and `submit` holds an in-flight
+        // slot until the next `increment_request_id`. Current behaviour, asserted so a fix
+        // flips this test.
+        let manager = AsyncJobManager::new();
+        manager.increment_request_id(StreamId::A); // current = 1
+        let stale = create_test_decode_job(StreamId::A, 1, 0);
+        manager.submit(stale.clone());
+        assert!(!manager.complete_job(&stale));
+        assert_eq!(manager.in_flight_count(StreamId::A), 1, "slot leaked (#1050)");
+    }
+
+    #[test]
+    fn completing_one_of_two_identical_jobs_frees_both_slots() {
+        // #1050: `StreamQueue::complete_job` uses `retain(|j| j != job)`, so one
+        // completion removes every equal descriptor. Current behaviour asserted.
+        let manager = AsyncJobManager::new();
+        let job = create_test_decode_job(StreamId::A, 4, 0);
+        manager.submit(job.clone());
+        manager.submit(job.clone());
+        assert_eq!(manager.in_flight_count(StreamId::A), 2);
+        assert!(manager.complete_job(&job));
+        assert_eq!(manager.in_flight_count(StreamId::A), 0, "expected 1 (#1050)");
+    }
+
+    #[test]
+    fn a_scrubbed_job_still_completes_as_current() {
+        // #1050: scrub drops the tracking entry but not the request id, so the
+        // cancelled job's late result is still accepted. Current behaviour asserted.
+        let manager = AsyncJobManager::new();
+        let job = create_test_decode_job(StreamId::A, 4, 0);
+        manager.submit(job.clone());
+        manager.scrub(StreamId::A);
+        assert!(manager.complete_job(&job), "expected false (#1050)");
+    }
+}
+
+#[cfg(test)]
+mod audit_poisoned_lock_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    #[test]
+    fn increment_request_id_still_counts_with_a_poisoned_lock() {
+        let manager = AsyncJobManager::new();
+        poison(&manager);
+        assert_eq!(manager.increment_request_id(StreamId::A), 1);
+        assert_eq!(manager.current_request_id(StreamId::A), 1);
+    }
+
+    #[test]
+    fn queries_report_nothing_with_a_poisoned_lock() {
+        let manager = AsyncJobManager::new();
+        manager.submit(create_test_decode_job(StreamId::A, 1, 0));
+        poison(&manager);
+        assert_eq!(manager.in_flight_count(StreamId::A), 0);
+        assert!(!manager.has_pending_work(StreamId::A));
+    }
+
+    #[test]
+    fn submit_scrub_and_cancel_all_are_no_ops_with_a_poisoned_lock() {
+        let manager = AsyncJobManager::new();
+        manager.submit(create_test_decode_job(StreamId::A, 1, 0));
+        poison(&manager);
+        manager.submit(create_test_decode_job(StreamId::A, 2, 0));
+        manager.scrub(StreamId::A);
+        manager.cancel_all(StreamId::A);
+        // The state behind the poison is untouched by all three calls.
+        let queues = manager.stream_queues.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(queues[0].in_flight, vec![create_test_decode_job(StreamId::A, 1, 0)]);
+    }
+
+    #[test]
+    fn spawn_drops_the_work_with_a_poisoned_lock() {
+        let manager = AsyncJobManager::new();
+        poison(&manager);
+        let ran = Arc::new(AtomicBool::new(false));
+        let ran_in_job = ran.clone();
+        // The closure is dropped inside `spawn` (no thread is started), so `ran` can be
+        // checked right away.
+        manager.spawn(create_test_parse_job(StreamId::A, 0), move || {
+            ran_in_job.store(true, Ordering::SeqCst)
+        });
+        assert_eq!(Arc::strong_count(&ran), 1, "closure dropped, not kept or run");
+        assert!(!ran.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn complete_job_reports_a_stale_job_current_with_a_poisoned_lock() {
+        // #1050: the request-id check sits inside the lock, so a poisoned lock skips
+        // it and returns true for a stale job. Current behaviour asserted.
+        let manager = AsyncJobManager::new();
+        manager.increment_request_id(StreamId::A);
+        poison(&manager);
+        assert!(manager.complete_job(&create_test_parse_job(StreamId::A, 0)));
+    }
+}
+
+#[cfg(test)]
+mod audit_spawn_concurrency_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+    use std::sync::{Arc, Barrier, Mutex as StdMutex};
+    use std::time::Duration;
+
+    const RECV: Duration = Duration::from_secs(10);
+
+    /// Sends on drop: tells the test when a queued closure was thrown away.
+    struct DropSignal(mpsc::Sender<&'static str>, &'static str);
+    impl Drop for DropSignal {
+        fn drop(&mut self) {
+            let _ = self.0.send(self.1);
+        }
+    }
+
+    #[test]
+    fn at_most_two_spawned_jobs_run_and_the_third_starts_when_one_finishes() {
+        let manager = AsyncJobManager::new();
+        let (started_tx, started_rx) = mpsc::channel::<usize>();
+        let mut gates = Vec::new();
+        for i in 0..3 {
+            let (gate_tx, gate_rx) = mpsc::channel::<()>();
+            gates.push(gate_tx);
+            let started = started_tx.clone();
+            manager.spawn(create_test_decode_job(StreamId::A, i, 0), move || {
+                started.send(i).unwrap();
+                gate_rx.recv().unwrap();
+            });
+        }
+
+        let mut first_two = vec![started_rx.recv_timeout(RECV).unwrap()];
+        first_two.push(started_rx.recv_timeout(RECV).unwrap());
+        first_two.sort_unstable();
+        assert_eq!(first_two, vec![0, 1]);
+        // Job 2 is queued: it can only start after a slot is freed below.
+        assert!(started_rx.try_recv().is_err());
+        assert_eq!(manager.in_flight_count(StreamId::A), 2);
+
+        gates[0].send(()).unwrap();
+        assert_eq!(started_rx.recv_timeout(RECV).unwrap(), 2);
+
+        gates[1].send(()).unwrap();
+        gates[2].send(()).unwrap();
+        wait_until("all spawned jobs retired", || {
+            !manager.has_pending_work(StreamId::A)
+        });
+    }
+
+    #[test]
+    fn a_newer_queued_spawn_replaces_and_drops_the_older_one() {
+        let manager = AsyncJobManager::new();
+        manager.submit(create_test_decode_job(StreamId::A, 1, 0));
+        let blocker = create_test_decode_job(StreamId::A, 2, 0);
+        manager.submit(blocker.clone());
+
+        let (tx, rx) = mpsc::channel::<&'static str>();
+        let older = DropSignal(tx.clone(), "older dropped");
+        let ran_tx = tx.clone();
+        manager.spawn(create_test_decode_job(StreamId::A, 3, 0), move || {
+            let _keep = older;
+            ran_tx.send("older ran").unwrap();
+        });
+        let newer_tx = tx.clone();
+        manager.spawn(create_test_decode_job(StreamId::A, 4, 0), move || {
+            newer_tx.send("newer ran").unwrap();
+        });
+        assert_eq!(rx.recv_timeout(RECV).unwrap(), "older dropped");
+
+        assert!(manager.complete_job(&blocker));
+        assert_eq!(rx.recv_timeout(RECV).unwrap(), "newer ran");
+        wait_until("newer job retired", || manager.in_flight_count(StreamId::A) == 1);
+    }
+
+    #[test]
+    fn increment_request_id_while_a_job_runs_discards_its_completion() {
+        let manager = AsyncJobManager::new();
+        let (started_tx, started_rx) = mpsc::channel::<()>();
+        let (gate_tx, gate_rx) = mpsc::channel::<()>();
+        let (done_tx, done_rx) = mpsc::channel::<()>();
+        manager.spawn(create_test_decode_job(StreamId::A, 1, 0), move || {
+            started_tx.send(()).unwrap();
+            gate_rx.recv().unwrap();
+            done_tx.send(()).unwrap();
+        });
+        started_rx.recv_timeout(RECV).unwrap();
+
+        manager.increment_request_id(StreamId::A);
+        assert_eq!(manager.in_flight_count(StreamId::A), 0, "cancel_all cleared tracking");
+        // A job for the new request takes a slot while the stale one still runs.
+        let fresh = create_test_decode_job(StreamId::A, 9, 1);
+        manager.submit(fresh.clone());
+
+        gate_tx.send(()).unwrap();
+        done_rx.recv_timeout(RECV).unwrap();
+        // The stale completion must not remove the fresh job.
+        wait_until("stale thread finished", || Arc::strong_count(&manager.stream_queues) == 1);
+        assert_eq!(manager.in_flight_count(StreamId::A), 1);
+        assert!(manager.complete_job(&fresh));
+    }
+
+    #[test]
+    fn concurrent_submitters_never_exceed_two_in_flight() {
+        let manager = AsyncJobManager::new();
+        let threads = 8;
+        let barrier = Arc::new(Barrier::new(threads));
+        let max_seen = Arc::new(AtomicUsize::new(0));
+        let handles: Vec<_> = (0..threads)
+            .map(|t| {
+                let manager = manager.clone();
+                let barrier = barrier.clone();
+                let max_seen = max_seen.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    for i in 0..200 {
+                        let job = create_test_decode_job(StreamId::B, t * 1000 + i, 0);
+                        manager.submit(job.clone());
+                        max_seen.fetch_max(manager.in_flight_count(StreamId::B), Ordering::SeqCst);
+                        manager.complete_job(&job);
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert!(max_seen.load(Ordering::SeqCst) <= 2);
+        assert_eq!(manager.in_flight_count(StreamId::A), 0, "stream A untouched");
+    }
+
+    #[test]
+    fn concurrent_spawns_run_every_admitted_job_and_retire_them() {
+        let manager = AsyncJobManager::new();
+        let running = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let ran = Arc::new(StdMutex::new(Vec::new()));
+        // Spawn in order and wait for each job's start before the next spawn, so no job is
+        // ever replaced in the latest-wins queue and every one of them must run.
+        for i in 0..20 {
+            let (started_tx, started_rx) = mpsc::channel::<()>();
+            let running = running.clone();
+            let peak = peak.clone();
+            let ran = ran.clone();
+            manager.spawn(create_test_decode_job(StreamId::A, i, 0), move || {
+                let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(now, Ordering::SeqCst);
+                started_tx.send(()).unwrap();
+                ran.lock().unwrap().push(i);
+                running.fetch_sub(1, Ordering::SeqCst);
+            });
+            started_rx.recv_timeout(RECV).unwrap();
+        }
+        wait_until("all jobs retired", || !manager.has_pending_work(StreamId::A));
+        let mut ran = ran.lock().unwrap().clone();
+        ran.sort_unstable();
+        assert_eq!(ran, (0..20).collect::<Vec<_>>());
+        assert!(peak.load(Ordering::SeqCst) <= 2);
+    }
+}
+
+#[cfg(test)]
+mod audit_model_tests {
+    //! Differential test: the tracking-only API (`submit`/`complete_job`/`scrub`/
+    //! `cancel_all`/`increment_request_id`) against a plain reference model. Jobs are unique
+    //! and always carry the current request id, which keeps the model clear of the defects
+    //! pinned above (#1050).
+    use super::*;
+    use proptest::prelude::*;
+
+    #[derive(Debug, Clone)]
+    enum Op {
+        Submit { decode: bool },
+        Complete(usize),
+        Scrub,
+        CancelAll,
+        Increment,
+    }
+
+    fn op() -> impl Strategy<Value = Op> {
+        prop_oneof![
+            4 => any::<bool>().prop_map(|decode| Op::Submit { decode }),
+            3 => (0usize..4).prop_map(Op::Complete),
+            1 => Just(Op::Scrub),
+            1 => Just(Op::CancelAll),
+            1 => Just(Op::Increment),
+        ]
+    }
+
+    #[derive(Default)]
+    struct Model {
+        request_id: u64,
+        in_flight: Vec<Job>,
+        queued: Option<Job>,
+    }
+
+    proptest! {
+        #[test]
+        fn tracking_api_matches_reference_model(ops in prop::collection::vec(op(), 0..60)) {
+            let manager = AsyncJobManager::new();
+            let mut model = Model::default();
+            let mut next = 0usize;
+            for op in ops {
+                match op {
+                    Op::Submit { decode } => {
+                        next += 1;
+                        let job = if decode {
+                            create_test_decode_job(StreamId::A, next, model.request_id)
+                        } else {
+                            Job::BuildPlotLOD {
+                                stream_id: StreamId::A,
+                                zoom_level: next as u32,
+                                request_id: model.request_id,
+                            }
+                        };
+                        manager.submit(job.clone());
+                        if model.in_flight.len() < 2 {
+                            model.in_flight.push(job);
+                        } else {
+                            model.queued = Some(job);
+                        }
+                    }
+                    Op::Complete(i) => {
+                        let Some(job) = model.in_flight.get(i).cloned() else { continue };
+                        prop_assert!(manager.complete_job(&job));
+                        model.in_flight.retain(|j| j != &job);
+                        if model.in_flight.len() < 2 {
+                            if let Some(q) = model.queued.take() {
+                                model.in_flight.push(q);
+                            }
+                        }
+                    }
+                    Op::Scrub => {
+                        manager.scrub(StreamId::A);
+                        model.in_flight.retain(|j| !j.is_decode_convert());
+                        if model.queued.as_ref().is_some_and(Job::is_decode_convert) {
+                            model.queued = None;
+                        }
+                    }
+                    Op::CancelAll => {
+                        manager.cancel_all(StreamId::A);
+                        model.in_flight.clear();
+                        model.queued = None;
+                    }
+                    Op::Increment => {
+                        model.request_id += 1;
+                        prop_assert_eq!(manager.increment_request_id(StreamId::A), model.request_id);
+                        model.in_flight.clear();
+                        model.queued = None;
+                    }
+                }
+                prop_assert_eq!(manager.in_flight_count(StreamId::A), model.in_flight.len());
+                prop_assert_eq!(
+                    manager.has_pending_work(StreamId::A),
+                    !model.in_flight.is_empty() || model.queued.is_some()
+                );
+                prop_assert!(model.in_flight.len() <= 2);
+                let queues = manager.stream_queues.lock().unwrap();
+                prop_assert_eq!(&queues[0].in_flight, &model.in_flight);
+                prop_assert_eq!(
+                    queues[0].latest_work.as_ref().map(|(j, _)| j.clone()),
+                    model.queued.clone()
+                );
+                prop_assert!(!queues[1].has_pending_work(), "stream B untouched");
+            }
+        }
+    }
+}
