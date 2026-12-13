@@ -1,0 +1,3023 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`codec mode registry snapshot (#650) > AV1: derived views (main, overlays, F-key map) 1`] = `
+{
+  "default": "coding-flow",
+  "fkeyOfEach": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    null,
+    null,
+    null,
+    null,
+    null,
+  ],
+  "fkeys": [
+    [
+      1,
+      "coding-flow",
+    ],
+    [
+      2,
+      "prediction",
+    ],
+    [
+      3,
+      "transform",
+    ],
+    [
+      4,
+      "reconstruction",
+    ],
+    [
+      5,
+      "loop-filter",
+    ],
+    [
+      6,
+      "cdef-filter",
+    ],
+    [
+      7,
+      "super-res",
+    ],
+    [
+      8,
+      "loop-restoration",
+    ],
+    [
+      9,
+      "film-grain",
+    ],
+    [
+      10,
+      "yuv",
+    ],
+    [
+      11,
+      null,
+    ],
+    [
+      12,
+      null,
+    ],
+  ],
+  "main": [
+    "coding-flow",
+    "prediction",
+    "transform",
+    "reconstruction",
+    "loop-filter",
+    "cdef-filter",
+    "super-res",
+    "loop-restoration",
+    "film-grain",
+    "yuv",
+  ],
+  "overlays": [
+    "qp-map",
+    "heat-map",
+    "block-type",
+    "efficiency-map",
+    "psnr-overlay",
+  ],
+}
+`;
+
+exports[`codec mode registry snapshot (#650) > AV1: full entry list 1`] = `
+[
+  {
+    "description": "Superblock → block partition (quad / rectangular splits)",
+    "fKey": 1,
+    "label": "Coding Flow",
+    "mode": "coding-flow",
+  },
+  {
+    "description": "63 intra direction modes, inter MV with compound prediction overlay",
+    "fKey": 2,
+    "label": "Predictions",
+    "mode": "prediction",
+  },
+  {
+    "description": "Transform type per TU: DCT/ADST/FLIPADST/Identity (colour)",
+    "fKey": 3,
+    "label": "Transform",
+    "mode": "transform",
+  },
+  {
+    "description": "Reconstruction stages visualization",
+    "fKey": 4,
+    "label": "Reconstruction",
+    "mode": "reconstruction",
+  },
+  {
+    "description": "Deblocking + CDEF + Loop Restoration combined view",
+    "fKey": 5,
+    "label": "Loop Filter",
+    "mode": "loop-filter",
+  },
+  {
+    "description": "CDEF direction arrows and primary/secondary strength per SB",
+    "fKey": 6,
+    "label": "CDEF Filter",
+    "mode": "cdef-filter",
+  },
+  {
+    "description": "Downscaled region vs upscaled region boundary",
+    "fKey": 7,
+    "label": "SuperRes Filter",
+    "mode": "super-res",
+  },
+  {
+    "description": "Restoration unit type: Wiener (blue), Self-guided (green), None (grey)",
+    "fKey": 8,
+    "label": "Loop Restoration",
+    "mode": "loop-restoration",
+  },
+  {
+    "description": "Film grain synthesis: pre-grain vs post-grain comparison",
+    "fKey": 9,
+    "label": "Film Grain Pixels",
+    "mode": "film-grain",
+  },
+  {
+    "description": "Decoded picture without any overlay",
+    "fKey": 10,
+    "label": "YUV",
+    "mode": "yuv",
+  },
+  {
+    "description": "Per-block QP heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "QP Map",
+    "mode": "qp-map",
+  },
+  {
+    "description": "Measured entropy-coded bits per pixel per block",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Heat Map",
+    "mode": "heat-map",
+  },
+  {
+    "description": "Block/inter prediction type color map",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Block Type",
+    "mode": "block-type",
+  },
+  {
+    "description": "Symbols per coded bit per block (higher = more efficient)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Efficiency",
+    "mode": "efficiency-map",
+  },
+  {
+    "description": "Per-block PSNR heatmap (requires debug YUV reference)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "PSNR",
+    "mode": "psnr-overlay",
+  },
+]
+`;
+
+exports[`codec mode registry snapshot (#650) > AVC: derived views (main, overlays, F-key map) 1`] = `
+{
+  "default": "coding-flow",
+  "fkeyOfEach": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    null,
+    null,
+    null,
+    null,
+    null,
+  ],
+  "fkeys": [
+    [
+      1,
+      "coding-flow",
+    ],
+    [
+      2,
+      "prediction",
+    ],
+    [
+      3,
+      "transform",
+    ],
+    [
+      4,
+      "reconstruction",
+    ],
+    [
+      5,
+      "loop-filter",
+    ],
+    [
+      6,
+      "yuv",
+    ],
+    [
+      7,
+      null,
+    ],
+    [
+      8,
+      null,
+    ],
+    [
+      9,
+      null,
+    ],
+    [
+      10,
+      null,
+    ],
+    [
+      11,
+      null,
+    ],
+    [
+      12,
+      null,
+    ],
+  ],
+  "main": [
+    "coding-flow",
+    "prediction",
+    "transform",
+    "reconstruction",
+    "loop-filter",
+    "yuv",
+  ],
+  "overlays": [
+    "qp-map",
+    "heat-map",
+    "mb-type",
+    "reference-indices",
+    "psnr-overlay",
+  ],
+}
+`;
+
+exports[`codec mode registry snapshot (#650) > AVC: full entry list 1`] = `
+[
+  {
+    "description": "Macroblock and sub-MB partition boundaries",
+    "fKey": 1,
+    "label": "Coding Flow",
+    "mode": "coding-flow",
+  },
+  {
+    "description": "Intra / inter prediction with MV arrows per partition",
+    "fKey": 2,
+    "label": "Predictions",
+    "mode": "prediction",
+  },
+  {
+    "description": "4×4 / 8×8 transform block boundaries",
+    "fKey": 3,
+    "label": "Transform",
+    "mode": "transform",
+  },
+  {
+    "description": "Reconstruction stages",
+    "fKey": 4,
+    "label": "Reconstruction",
+    "mode": "reconstruction",
+  },
+  {
+    "description": "Deblocking boundary strength (BS 0–4)",
+    "fKey": 5,
+    "label": "Loop Filter",
+    "mode": "loop-filter",
+  },
+  {
+    "description": "Decoded picture without any overlay",
+    "fKey": 6,
+    "label": "YUV",
+    "mode": "yuv",
+  },
+  {
+    "description": "Per-MB QP heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "QP Map",
+    "mode": "qp-map",
+  },
+  {
+    "description": "Per-MB bit-cost heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Heat Map",
+    "mode": "heat-map",
+  },
+  {
+    "description": "Macroblock prediction type color map (I/P/B/Skip)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "MB Type",
+    "mode": "mb-type",
+  },
+  {
+    "description": "Reference list index color map (L0/L1/BI per partition)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Ref Indices",
+    "mode": "reference-indices",
+  },
+  {
+    "description": "Per-MB PSNR heatmap (requires debug YUV reference)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "PSNR",
+    "mode": "psnr-overlay",
+  },
+]
+`;
+
+exports[`codec mode registry snapshot (#650) > AVS3: derived views (main, overlays, F-key map) 1`] = `
+{
+  "default": "coding-flow",
+  "fkeyOfEach": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    null,
+  ],
+  "fkeys": [
+    [
+      1,
+      "coding-flow",
+    ],
+    [
+      2,
+      "prediction",
+    ],
+    [
+      3,
+      "transform",
+    ],
+    [
+      4,
+      "reconstruction",
+    ],
+    [
+      5,
+      "loop-filter",
+    ],
+    [
+      6,
+      "sao",
+    ],
+    [
+      7,
+      "esao",
+    ],
+    [
+      8,
+      "ccsao",
+    ],
+    [
+      9,
+      "yuv",
+    ],
+    [
+      10,
+      null,
+    ],
+    [
+      11,
+      null,
+    ],
+    [
+      12,
+      null,
+    ],
+  ],
+  "main": [
+    "coding-flow",
+    "prediction",
+    "transform",
+    "reconstruction",
+    "loop-filter",
+    "sao",
+    "esao",
+    "ccsao",
+    "yuv",
+  ],
+  "overlays": [
+    "qp-map",
+  ],
+}
+`;
+
+exports[`codec mode registry snapshot (#650) > AVS3: full entry list 1`] = `
+[
+  {
+    "description": "CTU / CU partition tree (similar to HEVC)",
+    "fKey": 1,
+    "label": "Coding Flow",
+    "mode": "coding-flow",
+  },
+  {
+    "description": "Intra / inter prediction modes",
+    "fKey": 2,
+    "label": "Predictions",
+    "mode": "prediction",
+  },
+  {
+    "description": "Transform block boundaries",
+    "fKey": 3,
+    "label": "Transform",
+    "mode": "transform",
+  },
+  {
+    "description": "Reconstruction stages",
+    "fKey": 4,
+    "label": "Reconstruction",
+    "mode": "reconstruction",
+  },
+  {
+    "description": "Deblocking filter boundaries",
+    "fKey": 5,
+    "label": "Loop Filter",
+    "mode": "loop-filter",
+  },
+  {
+    "description": "SAO type per CTU",
+    "fKey": 6,
+    "label": "SAO",
+    "mode": "sao",
+  },
+  {
+    "description": "Enhanced SAO — AVS3-specific adaptive offset",
+    "fKey": 7,
+    "label": "ESAO",
+    "mode": "esao",
+  },
+  {
+    "description": "Cross-Component SAO — chroma adaptive offset from luma",
+    "fKey": 8,
+    "label": "CCSAO",
+    "mode": "ccsao",
+  },
+  {
+    "description": "Decoded picture without any overlay",
+    "fKey": 9,
+    "label": "YUV",
+    "mode": "yuv",
+  },
+  {
+    "description": "Per-block QP heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "QP Map",
+    "mode": "qp-map",
+  },
+]
+`;
+
+exports[`codec mode registry snapshot (#650) > DNXHD: derived views (main, overlays, F-key map) 1`] = `
+{
+  "default": "segment",
+  "fkeyOfEach": [
+    1,
+    null,
+  ],
+  "fkeys": [
+    [
+      1,
+      "segment",
+    ],
+    [
+      2,
+      null,
+    ],
+    [
+      3,
+      null,
+    ],
+    [
+      4,
+      null,
+    ],
+    [
+      5,
+      null,
+    ],
+    [
+      6,
+      null,
+    ],
+    [
+      7,
+      null,
+    ],
+    [
+      8,
+      null,
+    ],
+    [
+      9,
+      null,
+    ],
+    [
+      10,
+      null,
+    ],
+    [
+      11,
+      null,
+    ],
+    [
+      12,
+      null,
+    ],
+  ],
+  "main": [
+    "segment",
+  ],
+  "overlays": [
+    "qp-map",
+  ],
+}
+`;
+
+exports[`codec mode registry snapshot (#650) > DNXHD: full entry list 1`] = `
+[
+  {
+    "description": "DNxHD macroblock grid with bit-cost heatmap",
+    "fKey": 1,
+    "label": "Segment",
+    "mode": "segment",
+  },
+  {
+    "description": "Per-macroblock QP heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "QP Map",
+    "mode": "qp-map",
+  },
+]
+`;
+
+exports[`codec mode registry snapshot (#650) > DNXHR: derived views (main, overlays, F-key map) 1`] = `
+{
+  "default": "segment",
+  "fkeyOfEach": [
+    1,
+    null,
+  ],
+  "fkeys": [
+    [
+      1,
+      "segment",
+    ],
+    [
+      2,
+      null,
+    ],
+    [
+      3,
+      null,
+    ],
+    [
+      4,
+      null,
+    ],
+    [
+      5,
+      null,
+    ],
+    [
+      6,
+      null,
+    ],
+    [
+      7,
+      null,
+    ],
+    [
+      8,
+      null,
+    ],
+    [
+      9,
+      null,
+    ],
+    [
+      10,
+      null,
+    ],
+    [
+      11,
+      null,
+    ],
+    [
+      12,
+      null,
+    ],
+  ],
+  "main": [
+    "segment",
+  ],
+  "overlays": [
+    "qp-map",
+  ],
+}
+`;
+
+exports[`codec mode registry snapshot (#650) > DNXHR: full entry list 1`] = `
+[
+  {
+    "description": "DNxHD macroblock grid with bit-cost heatmap",
+    "fKey": 1,
+    "label": "Segment",
+    "mode": "segment",
+  },
+  {
+    "description": "Per-macroblock QP heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "QP Map",
+    "mode": "qp-map",
+  },
+]
+`;
+
+exports[`codec mode registry snapshot (#650) > H.264: derived views (main, overlays, F-key map) 1`] = `
+{
+  "default": "coding-flow",
+  "fkeyOfEach": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    null,
+    null,
+    null,
+    null,
+    null,
+  ],
+  "fkeys": [
+    [
+      1,
+      "coding-flow",
+    ],
+    [
+      2,
+      "prediction",
+    ],
+    [
+      3,
+      "transform",
+    ],
+    [
+      4,
+      "reconstruction",
+    ],
+    [
+      5,
+      "loop-filter",
+    ],
+    [
+      6,
+      "yuv",
+    ],
+    [
+      7,
+      null,
+    ],
+    [
+      8,
+      null,
+    ],
+    [
+      9,
+      null,
+    ],
+    [
+      10,
+      null,
+    ],
+    [
+      11,
+      null,
+    ],
+    [
+      12,
+      null,
+    ],
+  ],
+  "main": [
+    "coding-flow",
+    "prediction",
+    "transform",
+    "reconstruction",
+    "loop-filter",
+    "yuv",
+  ],
+  "overlays": [
+    "qp-map",
+    "heat-map",
+    "mb-type",
+    "reference-indices",
+    "psnr-overlay",
+  ],
+}
+`;
+
+exports[`codec mode registry snapshot (#650) > H.264: full entry list 1`] = `
+[
+  {
+    "description": "Macroblock and sub-MB partition boundaries",
+    "fKey": 1,
+    "label": "Coding Flow",
+    "mode": "coding-flow",
+  },
+  {
+    "description": "Intra / inter prediction with MV arrows per partition",
+    "fKey": 2,
+    "label": "Predictions",
+    "mode": "prediction",
+  },
+  {
+    "description": "4×4 / 8×8 transform block boundaries",
+    "fKey": 3,
+    "label": "Transform",
+    "mode": "transform",
+  },
+  {
+    "description": "Reconstruction stages",
+    "fKey": 4,
+    "label": "Reconstruction",
+    "mode": "reconstruction",
+  },
+  {
+    "description": "Deblocking boundary strength (BS 0–4)",
+    "fKey": 5,
+    "label": "Loop Filter",
+    "mode": "loop-filter",
+  },
+  {
+    "description": "Decoded picture without any overlay",
+    "fKey": 6,
+    "label": "YUV",
+    "mode": "yuv",
+  },
+  {
+    "description": "Per-MB QP heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "QP Map",
+    "mode": "qp-map",
+  },
+  {
+    "description": "Per-MB bit-cost heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Heat Map",
+    "mode": "heat-map",
+  },
+  {
+    "description": "Macroblock prediction type color map (I/P/B/Skip)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "MB Type",
+    "mode": "mb-type",
+  },
+  {
+    "description": "Reference list index color map (L0/L1/BI per partition)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Ref Indices",
+    "mode": "reference-indices",
+  },
+  {
+    "description": "Per-MB PSNR heatmap (requires debug YUV reference)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "PSNR",
+    "mode": "psnr-overlay",
+  },
+]
+`;
+
+exports[`codec mode registry snapshot (#650) > H.265: derived views (main, overlays, F-key map) 1`] = `
+{
+  "default": "coding-flow",
+  "fkeyOfEach": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+  ],
+  "fkeys": [
+    [
+      1,
+      "coding-flow",
+    ],
+    [
+      2,
+      "prediction",
+    ],
+    [
+      3,
+      "transform",
+    ],
+    [
+      4,
+      "reconstruction",
+    ],
+    [
+      5,
+      "loop-filter",
+    ],
+    [
+      6,
+      "sao",
+    ],
+    [
+      7,
+      "yuv",
+    ],
+    [
+      8,
+      null,
+    ],
+    [
+      9,
+      null,
+    ],
+    [
+      10,
+      null,
+    ],
+    [
+      11,
+      null,
+    ],
+    [
+      12,
+      null,
+    ],
+  ],
+  "main": [
+    "coding-flow",
+    "prediction",
+    "transform",
+    "reconstruction",
+    "loop-filter",
+    "sao",
+    "yuv",
+  ],
+  "overlays": [
+    "qp-map",
+    "heat-map",
+    "mv-field",
+    "pu-type",
+    "reference-indices",
+    "psnr-overlay",
+    "ssim-overlay",
+  ],
+}
+`;
+
+exports[`codec mode registry snapshot (#650) > H.265: full entry list 1`] = `
+[
+  {
+    "description": "CTU / CU partition tree with TU overlay",
+    "fKey": 1,
+    "label": "Coding Flow",
+    "mode": "coding-flow",
+  },
+  {
+    "description": "Intra direction arrows and inter MV arrows with ref indices",
+    "fKey": 2,
+    "label": "Predictions",
+    "mode": "prediction",
+  },
+  {
+    "description": "TU boundaries and non-zero coefficient indicator",
+    "fKey": 3,
+    "label": "Transform",
+    "mode": "transform",
+  },
+  {
+    "description": "Prediction + residual reconstruction stages",
+    "fKey": 4,
+    "label": "Reconstruction",
+    "mode": "reconstruction",
+  },
+  {
+    "description": "Deblocking boundary strength (BS 0/1/2 colour-coded)",
+    "fKey": 5,
+    "label": "Loop Filter",
+    "mode": "loop-filter",
+  },
+  {
+    "description": "SAO type per CTU: Edge (blue), Band (red), None (grey)",
+    "fKey": 6,
+    "label": "SAO",
+    "mode": "sao",
+  },
+  {
+    "description": "Decoded picture without any overlay",
+    "fKey": 7,
+    "label": "YUV",
+    "mode": "yuv",
+  },
+  {
+    "description": "Per-block QP heatmap (jet colormap)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "QP Map",
+    "mode": "qp-map",
+  },
+  {
+    "description": "Per-block bit-cost heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Heat Map",
+    "mode": "heat-map",
+  },
+  {
+    "description": "Motion-vector magnitude heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "MV Heat",
+    "mode": "mv-field",
+  },
+  {
+    "description": "PU prediction type color map (INTRA/INTER/SKIP/MERGE)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "PU Type",
+    "mode": "pu-type",
+  },
+  {
+    "description": "Reference list index color map (L0/L1/BI per partition)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Ref Indices",
+    "mode": "reference-indices",
+  },
+  {
+    "description": "Per-block PSNR heatmap (requires debug YUV reference)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "PSNR",
+    "mode": "psnr-overlay",
+  },
+  {
+    "description": "Per-block SSIM map",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "SSIM",
+    "mode": "ssim-overlay",
+  },
+]
+`;
+
+exports[`codec mode registry snapshot (#650) > H.266: derived views (main, overlays, F-key map) 1`] = `
+{
+  "default": "dual-tree",
+  "fkeyOfEach": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    null,
+    null,
+    null,
+  ],
+  "fkeys": [
+    [
+      1,
+      "dual-tree",
+    ],
+    [
+      2,
+      "coding-flow",
+    ],
+    [
+      3,
+      "prediction",
+    ],
+    [
+      4,
+      "transform",
+    ],
+    [
+      5,
+      "reconstruction",
+    ],
+    [
+      6,
+      "inverse-map",
+    ],
+    [
+      7,
+      "loop-filter",
+    ],
+    [
+      8,
+      "sao",
+    ],
+    [
+      9,
+      "adaptive-filter",
+    ],
+    [
+      10,
+      "yuv",
+    ],
+    [
+      11,
+      null,
+    ],
+    [
+      12,
+      null,
+    ],
+  ],
+  "main": [
+    "dual-tree",
+    "coding-flow",
+    "prediction",
+    "transform",
+    "reconstruction",
+    "inverse-map",
+    "loop-filter",
+    "sao",
+    "adaptive-filter",
+    "yuv",
+  ],
+  "overlays": [
+    "qp-map",
+    "heat-map",
+    "inter-memory",
+  ],
+}
+`;
+
+exports[`codec mode registry snapshot (#650) > H.266: full entry list 1`] = `
+[
+  {
+    "description": "Luma (blue) and chroma (red) partition trees side-by-side",
+    "fKey": 1,
+    "label": "Dual Tree",
+    "mode": "dual-tree",
+  },
+  {
+    "description": "CTU / CU partition tree",
+    "fKey": 2,
+    "label": "Coding Flow",
+    "mode": "coding-flow",
+  },
+  {
+    "description": "Includes CCLM, MRLP, IBC, geometric partition mode (GPM) arrows",
+    "fKey": 3,
+    "label": "Predictions",
+    "mode": "prediction",
+  },
+  {
+    "description": "MTS / LFNST transform type per TU",
+    "fKey": 4,
+    "label": "Transform",
+    "mode": "transform",
+  },
+  {
+    "description": "Reconstruction stages including LMCS remapping",
+    "fKey": 5,
+    "label": "Reconstruction",
+    "mode": "reconstruction",
+  },
+  {
+    "description": "LMCS inverse-mapping function visualized per luma CTU",
+    "fKey": 6,
+    "label": "Inverse Map",
+    "mode": "inverse-map",
+  },
+  {
+    "description": "Deblocking boundary strength",
+    "fKey": 7,
+    "label": "Loop Filter",
+    "mode": "loop-filter",
+  },
+  {
+    "description": "SAO type per CTU",
+    "fKey": 8,
+    "label": "SAO",
+    "mode": "sao",
+  },
+  {
+    "description": "ALF — filtered blocks (blue) vs unfiltered (grey)",
+    "fKey": 9,
+    "label": "Adaptive Filter",
+    "mode": "adaptive-filter",
+  },
+  {
+    "description": "Decoded picture without any overlay",
+    "fKey": 10,
+    "label": "YUV",
+    "mode": "yuv",
+  },
+  {
+    "description": "Per-block QP heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "QP Map",
+    "mode": "qp-map",
+  },
+  {
+    "description": "Per-block bit-cost heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Heat Map",
+    "mode": "heat-map",
+  },
+  {
+    "description": "Inter prediction memory access frequency heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Inter Mem",
+    "mode": "inter-memory",
+  },
+]
+`;
+
+exports[`codec mode registry snapshot (#650) > H264: derived views (main, overlays, F-key map) 1`] = `
+{
+  "default": "coding-flow",
+  "fkeyOfEach": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    null,
+    null,
+    null,
+    null,
+    null,
+  ],
+  "fkeys": [
+    [
+      1,
+      "coding-flow",
+    ],
+    [
+      2,
+      "prediction",
+    ],
+    [
+      3,
+      "transform",
+    ],
+    [
+      4,
+      "reconstruction",
+    ],
+    [
+      5,
+      "loop-filter",
+    ],
+    [
+      6,
+      "yuv",
+    ],
+    [
+      7,
+      null,
+    ],
+    [
+      8,
+      null,
+    ],
+    [
+      9,
+      null,
+    ],
+    [
+      10,
+      null,
+    ],
+    [
+      11,
+      null,
+    ],
+    [
+      12,
+      null,
+    ],
+  ],
+  "main": [
+    "coding-flow",
+    "prediction",
+    "transform",
+    "reconstruction",
+    "loop-filter",
+    "yuv",
+  ],
+  "overlays": [
+    "qp-map",
+    "heat-map",
+    "mb-type",
+    "reference-indices",
+    "psnr-overlay",
+  ],
+}
+`;
+
+exports[`codec mode registry snapshot (#650) > H264: full entry list 1`] = `
+[
+  {
+    "description": "Macroblock and sub-MB partition boundaries",
+    "fKey": 1,
+    "label": "Coding Flow",
+    "mode": "coding-flow",
+  },
+  {
+    "description": "Intra / inter prediction with MV arrows per partition",
+    "fKey": 2,
+    "label": "Predictions",
+    "mode": "prediction",
+  },
+  {
+    "description": "4×4 / 8×8 transform block boundaries",
+    "fKey": 3,
+    "label": "Transform",
+    "mode": "transform",
+  },
+  {
+    "description": "Reconstruction stages",
+    "fKey": 4,
+    "label": "Reconstruction",
+    "mode": "reconstruction",
+  },
+  {
+    "description": "Deblocking boundary strength (BS 0–4)",
+    "fKey": 5,
+    "label": "Loop Filter",
+    "mode": "loop-filter",
+  },
+  {
+    "description": "Decoded picture without any overlay",
+    "fKey": 6,
+    "label": "YUV",
+    "mode": "yuv",
+  },
+  {
+    "description": "Per-MB QP heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "QP Map",
+    "mode": "qp-map",
+  },
+  {
+    "description": "Per-MB bit-cost heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Heat Map",
+    "mode": "heat-map",
+  },
+  {
+    "description": "Macroblock prediction type color map (I/P/B/Skip)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "MB Type",
+    "mode": "mb-type",
+  },
+  {
+    "description": "Reference list index color map (L0/L1/BI per partition)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Ref Indices",
+    "mode": "reference-indices",
+  },
+  {
+    "description": "Per-MB PSNR heatmap (requires debug YUV reference)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "PSNR",
+    "mode": "psnr-overlay",
+  },
+]
+`;
+
+exports[`codec mode registry snapshot (#650) > H265: derived views (main, overlays, F-key map) 1`] = `
+{
+  "default": "coding-flow",
+  "fkeyOfEach": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+  ],
+  "fkeys": [
+    [
+      1,
+      "coding-flow",
+    ],
+    [
+      2,
+      "prediction",
+    ],
+    [
+      3,
+      "transform",
+    ],
+    [
+      4,
+      "reconstruction",
+    ],
+    [
+      5,
+      "loop-filter",
+    ],
+    [
+      6,
+      "sao",
+    ],
+    [
+      7,
+      "yuv",
+    ],
+    [
+      8,
+      null,
+    ],
+    [
+      9,
+      null,
+    ],
+    [
+      10,
+      null,
+    ],
+    [
+      11,
+      null,
+    ],
+    [
+      12,
+      null,
+    ],
+  ],
+  "main": [
+    "coding-flow",
+    "prediction",
+    "transform",
+    "reconstruction",
+    "loop-filter",
+    "sao",
+    "yuv",
+  ],
+  "overlays": [
+    "qp-map",
+    "heat-map",
+    "mv-field",
+    "pu-type",
+    "reference-indices",
+    "psnr-overlay",
+    "ssim-overlay",
+  ],
+}
+`;
+
+exports[`codec mode registry snapshot (#650) > H265: full entry list 1`] = `
+[
+  {
+    "description": "CTU / CU partition tree with TU overlay",
+    "fKey": 1,
+    "label": "Coding Flow",
+    "mode": "coding-flow",
+  },
+  {
+    "description": "Intra direction arrows and inter MV arrows with ref indices",
+    "fKey": 2,
+    "label": "Predictions",
+    "mode": "prediction",
+  },
+  {
+    "description": "TU boundaries and non-zero coefficient indicator",
+    "fKey": 3,
+    "label": "Transform",
+    "mode": "transform",
+  },
+  {
+    "description": "Prediction + residual reconstruction stages",
+    "fKey": 4,
+    "label": "Reconstruction",
+    "mode": "reconstruction",
+  },
+  {
+    "description": "Deblocking boundary strength (BS 0/1/2 colour-coded)",
+    "fKey": 5,
+    "label": "Loop Filter",
+    "mode": "loop-filter",
+  },
+  {
+    "description": "SAO type per CTU: Edge (blue), Band (red), None (grey)",
+    "fKey": 6,
+    "label": "SAO",
+    "mode": "sao",
+  },
+  {
+    "description": "Decoded picture without any overlay",
+    "fKey": 7,
+    "label": "YUV",
+    "mode": "yuv",
+  },
+  {
+    "description": "Per-block QP heatmap (jet colormap)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "QP Map",
+    "mode": "qp-map",
+  },
+  {
+    "description": "Per-block bit-cost heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Heat Map",
+    "mode": "heat-map",
+  },
+  {
+    "description": "Motion-vector magnitude heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "MV Heat",
+    "mode": "mv-field",
+  },
+  {
+    "description": "PU prediction type color map (INTRA/INTER/SKIP/MERGE)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "PU Type",
+    "mode": "pu-type",
+  },
+  {
+    "description": "Reference list index color map (L0/L1/BI per partition)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Ref Indices",
+    "mode": "reference-indices",
+  },
+  {
+    "description": "Per-block PSNR heatmap (requires debug YUV reference)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "PSNR",
+    "mode": "psnr-overlay",
+  },
+  {
+    "description": "Per-block SSIM map",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "SSIM",
+    "mode": "ssim-overlay",
+  },
+]
+`;
+
+exports[`codec mode registry snapshot (#650) > H266: derived views (main, overlays, F-key map) 1`] = `
+{
+  "default": "dual-tree",
+  "fkeyOfEach": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    null,
+    null,
+    null,
+  ],
+  "fkeys": [
+    [
+      1,
+      "dual-tree",
+    ],
+    [
+      2,
+      "coding-flow",
+    ],
+    [
+      3,
+      "prediction",
+    ],
+    [
+      4,
+      "transform",
+    ],
+    [
+      5,
+      "reconstruction",
+    ],
+    [
+      6,
+      "inverse-map",
+    ],
+    [
+      7,
+      "loop-filter",
+    ],
+    [
+      8,
+      "sao",
+    ],
+    [
+      9,
+      "adaptive-filter",
+    ],
+    [
+      10,
+      "yuv",
+    ],
+    [
+      11,
+      null,
+    ],
+    [
+      12,
+      null,
+    ],
+  ],
+  "main": [
+    "dual-tree",
+    "coding-flow",
+    "prediction",
+    "transform",
+    "reconstruction",
+    "inverse-map",
+    "loop-filter",
+    "sao",
+    "adaptive-filter",
+    "yuv",
+  ],
+  "overlays": [
+    "qp-map",
+    "heat-map",
+    "inter-memory",
+  ],
+}
+`;
+
+exports[`codec mode registry snapshot (#650) > H266: full entry list 1`] = `
+[
+  {
+    "description": "Luma (blue) and chroma (red) partition trees side-by-side",
+    "fKey": 1,
+    "label": "Dual Tree",
+    "mode": "dual-tree",
+  },
+  {
+    "description": "CTU / CU partition tree",
+    "fKey": 2,
+    "label": "Coding Flow",
+    "mode": "coding-flow",
+  },
+  {
+    "description": "Includes CCLM, MRLP, IBC, geometric partition mode (GPM) arrows",
+    "fKey": 3,
+    "label": "Predictions",
+    "mode": "prediction",
+  },
+  {
+    "description": "MTS / LFNST transform type per TU",
+    "fKey": 4,
+    "label": "Transform",
+    "mode": "transform",
+  },
+  {
+    "description": "Reconstruction stages including LMCS remapping",
+    "fKey": 5,
+    "label": "Reconstruction",
+    "mode": "reconstruction",
+  },
+  {
+    "description": "LMCS inverse-mapping function visualized per luma CTU",
+    "fKey": 6,
+    "label": "Inverse Map",
+    "mode": "inverse-map",
+  },
+  {
+    "description": "Deblocking boundary strength",
+    "fKey": 7,
+    "label": "Loop Filter",
+    "mode": "loop-filter",
+  },
+  {
+    "description": "SAO type per CTU",
+    "fKey": 8,
+    "label": "SAO",
+    "mode": "sao",
+  },
+  {
+    "description": "ALF — filtered blocks (blue) vs unfiltered (grey)",
+    "fKey": 9,
+    "label": "Adaptive Filter",
+    "mode": "adaptive-filter",
+  },
+  {
+    "description": "Decoded picture without any overlay",
+    "fKey": 10,
+    "label": "YUV",
+    "mode": "yuv",
+  },
+  {
+    "description": "Per-block QP heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "QP Map",
+    "mode": "qp-map",
+  },
+  {
+    "description": "Per-block bit-cost heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Heat Map",
+    "mode": "heat-map",
+  },
+  {
+    "description": "Inter prediction memory access frequency heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Inter Mem",
+    "mode": "inter-memory",
+  },
+]
+`;
+
+exports[`codec mode registry snapshot (#650) > HEVC: derived views (main, overlays, F-key map) 1`] = `
+{
+  "default": "coding-flow",
+  "fkeyOfEach": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+  ],
+  "fkeys": [
+    [
+      1,
+      "coding-flow",
+    ],
+    [
+      2,
+      "prediction",
+    ],
+    [
+      3,
+      "transform",
+    ],
+    [
+      4,
+      "reconstruction",
+    ],
+    [
+      5,
+      "loop-filter",
+    ],
+    [
+      6,
+      "sao",
+    ],
+    [
+      7,
+      "yuv",
+    ],
+    [
+      8,
+      null,
+    ],
+    [
+      9,
+      null,
+    ],
+    [
+      10,
+      null,
+    ],
+    [
+      11,
+      null,
+    ],
+    [
+      12,
+      null,
+    ],
+  ],
+  "main": [
+    "coding-flow",
+    "prediction",
+    "transform",
+    "reconstruction",
+    "loop-filter",
+    "sao",
+    "yuv",
+  ],
+  "overlays": [
+    "qp-map",
+    "heat-map",
+    "mv-field",
+    "pu-type",
+    "reference-indices",
+    "psnr-overlay",
+    "ssim-overlay",
+  ],
+}
+`;
+
+exports[`codec mode registry snapshot (#650) > HEVC: full entry list 1`] = `
+[
+  {
+    "description": "CTU / CU partition tree with TU overlay",
+    "fKey": 1,
+    "label": "Coding Flow",
+    "mode": "coding-flow",
+  },
+  {
+    "description": "Intra direction arrows and inter MV arrows with ref indices",
+    "fKey": 2,
+    "label": "Predictions",
+    "mode": "prediction",
+  },
+  {
+    "description": "TU boundaries and non-zero coefficient indicator",
+    "fKey": 3,
+    "label": "Transform",
+    "mode": "transform",
+  },
+  {
+    "description": "Prediction + residual reconstruction stages",
+    "fKey": 4,
+    "label": "Reconstruction",
+    "mode": "reconstruction",
+  },
+  {
+    "description": "Deblocking boundary strength (BS 0/1/2 colour-coded)",
+    "fKey": 5,
+    "label": "Loop Filter",
+    "mode": "loop-filter",
+  },
+  {
+    "description": "SAO type per CTU: Edge (blue), Band (red), None (grey)",
+    "fKey": 6,
+    "label": "SAO",
+    "mode": "sao",
+  },
+  {
+    "description": "Decoded picture without any overlay",
+    "fKey": 7,
+    "label": "YUV",
+    "mode": "yuv",
+  },
+  {
+    "description": "Per-block QP heatmap (jet colormap)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "QP Map",
+    "mode": "qp-map",
+  },
+  {
+    "description": "Per-block bit-cost heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Heat Map",
+    "mode": "heat-map",
+  },
+  {
+    "description": "Motion-vector magnitude heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "MV Heat",
+    "mode": "mv-field",
+  },
+  {
+    "description": "PU prediction type color map (INTRA/INTER/SKIP/MERGE)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "PU Type",
+    "mode": "pu-type",
+  },
+  {
+    "description": "Reference list index color map (L0/L1/BI per partition)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Ref Indices",
+    "mode": "reference-indices",
+  },
+  {
+    "description": "Per-block PSNR heatmap (requires debug YUV reference)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "PSNR",
+    "mode": "psnr-overlay",
+  },
+  {
+    "description": "Per-block SSIM map",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "SSIM",
+    "mode": "ssim-overlay",
+  },
+]
+`;
+
+exports[`codec mode registry snapshot (#650) > JPEG XS: derived views (main, overlays, F-key map) 1`] = `
+{
+  "default": "precinct",
+  "fkeyOfEach": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+  ],
+  "fkeys": [
+    [
+      1,
+      "precinct",
+    ],
+    [
+      2,
+      "dequant",
+    ],
+    [
+      3,
+      "transform",
+    ],
+    [
+      4,
+      "mct",
+    ],
+    [
+      5,
+      "nlt",
+    ],
+    [
+      6,
+      "yuv",
+    ],
+    [
+      7,
+      null,
+    ],
+    [
+      8,
+      null,
+    ],
+    [
+      9,
+      null,
+    ],
+    [
+      10,
+      null,
+    ],
+    [
+      11,
+      null,
+    ],
+    [
+      12,
+      null,
+    ],
+  ],
+  "main": [
+    "precinct",
+    "dequant",
+    "transform",
+    "mct",
+    "nlt",
+    "yuv",
+  ],
+  "overlays": [],
+}
+`;
+
+exports[`codec mode registry snapshot (#650) > JPEG XS: full entry list 1`] = `
+[
+  {
+    "description": "Precinct boundary visualization",
+    "fKey": 1,
+    "label": "Precinct",
+    "mode": "precinct",
+  },
+  {
+    "description": "De-quantized wavelet coefficients",
+    "fKey": 2,
+    "label": "Dequant",
+    "mode": "dequant",
+  },
+  {
+    "description": "Wavelet transform sub-band structure",
+    "fKey": 3,
+    "label": "Transform",
+    "mode": "transform",
+  },
+  {
+    "description": "Multiple Component Transform visualization",
+    "fKey": 4,
+    "label": "MCT",
+    "mode": "mct",
+  },
+  {
+    "description": "Non-Linear Transform — tone-mapping stages",
+    "fKey": 5,
+    "label": "NLT",
+    "mode": "nlt",
+  },
+  {
+    "description": "Decoded picture without any overlay",
+    "fKey": 6,
+    "label": "YUV",
+    "mode": "yuv",
+  },
+]
+`;
+
+exports[`codec mode registry snapshot (#650) > JPEG-XS: derived views (main, overlays, F-key map) 1`] = `
+{
+  "default": "precinct",
+  "fkeyOfEach": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+  ],
+  "fkeys": [
+    [
+      1,
+      "precinct",
+    ],
+    [
+      2,
+      "dequant",
+    ],
+    [
+      3,
+      "transform",
+    ],
+    [
+      4,
+      "mct",
+    ],
+    [
+      5,
+      "nlt",
+    ],
+    [
+      6,
+      "yuv",
+    ],
+    [
+      7,
+      null,
+    ],
+    [
+      8,
+      null,
+    ],
+    [
+      9,
+      null,
+    ],
+    [
+      10,
+      null,
+    ],
+    [
+      11,
+      null,
+    ],
+    [
+      12,
+      null,
+    ],
+  ],
+  "main": [
+    "precinct",
+    "dequant",
+    "transform",
+    "mct",
+    "nlt",
+    "yuv",
+  ],
+  "overlays": [],
+}
+`;
+
+exports[`codec mode registry snapshot (#650) > JPEG-XS: full entry list 1`] = `
+[
+  {
+    "description": "Precinct boundary visualization",
+    "fKey": 1,
+    "label": "Precinct",
+    "mode": "precinct",
+  },
+  {
+    "description": "De-quantized wavelet coefficients",
+    "fKey": 2,
+    "label": "Dequant",
+    "mode": "dequant",
+  },
+  {
+    "description": "Wavelet transform sub-band structure",
+    "fKey": 3,
+    "label": "Transform",
+    "mode": "transform",
+  },
+  {
+    "description": "Multiple Component Transform visualization",
+    "fKey": 4,
+    "label": "MCT",
+    "mode": "mct",
+  },
+  {
+    "description": "Non-Linear Transform — tone-mapping stages",
+    "fKey": 5,
+    "label": "NLT",
+    "mode": "nlt",
+  },
+  {
+    "description": "Decoded picture without any overlay",
+    "fKey": 6,
+    "label": "YUV",
+    "mode": "yuv",
+  },
+]
+`;
+
+exports[`codec mode registry snapshot (#650) > JPEGXS: derived views (main, overlays, F-key map) 1`] = `
+{
+  "default": "precinct",
+  "fkeyOfEach": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+  ],
+  "fkeys": [
+    [
+      1,
+      "precinct",
+    ],
+    [
+      2,
+      "dequant",
+    ],
+    [
+      3,
+      "transform",
+    ],
+    [
+      4,
+      "mct",
+    ],
+    [
+      5,
+      "nlt",
+    ],
+    [
+      6,
+      "yuv",
+    ],
+    [
+      7,
+      null,
+    ],
+    [
+      8,
+      null,
+    ],
+    [
+      9,
+      null,
+    ],
+    [
+      10,
+      null,
+    ],
+    [
+      11,
+      null,
+    ],
+    [
+      12,
+      null,
+    ],
+  ],
+  "main": [
+    "precinct",
+    "dequant",
+    "transform",
+    "mct",
+    "nlt",
+    "yuv",
+  ],
+  "overlays": [],
+}
+`;
+
+exports[`codec mode registry snapshot (#650) > JPEGXS: full entry list 1`] = `
+[
+  {
+    "description": "Precinct boundary visualization",
+    "fKey": 1,
+    "label": "Precinct",
+    "mode": "precinct",
+  },
+  {
+    "description": "De-quantized wavelet coefficients",
+    "fKey": 2,
+    "label": "Dequant",
+    "mode": "dequant",
+  },
+  {
+    "description": "Wavelet transform sub-band structure",
+    "fKey": 3,
+    "label": "Transform",
+    "mode": "transform",
+  },
+  {
+    "description": "Multiple Component Transform visualization",
+    "fKey": 4,
+    "label": "MCT",
+    "mode": "mct",
+  },
+  {
+    "description": "Non-Linear Transform — tone-mapping stages",
+    "fKey": 5,
+    "label": "NLT",
+    "mode": "nlt",
+  },
+  {
+    "description": "Decoded picture without any overlay",
+    "fKey": 6,
+    "label": "YUV",
+    "mode": "yuv",
+  },
+]
+`;
+
+exports[`codec mode registry snapshot (#650) > MPEG-2: derived views (main, overlays, F-key map) 1`] = `
+{
+  "default": "prediction",
+  "fkeyOfEach": [
+    1,
+    2,
+    3,
+    null,
+    null,
+  ],
+  "fkeys": [
+    [
+      1,
+      "prediction",
+    ],
+    [
+      2,
+      "transform",
+    ],
+    [
+      3,
+      "yuv",
+    ],
+    [
+      4,
+      null,
+    ],
+    [
+      5,
+      null,
+    ],
+    [
+      6,
+      null,
+    ],
+    [
+      7,
+      null,
+    ],
+    [
+      8,
+      null,
+    ],
+    [
+      9,
+      null,
+    ],
+    [
+      10,
+      null,
+    ],
+    [
+      11,
+      null,
+    ],
+    [
+      12,
+      null,
+    ],
+  ],
+  "main": [
+    "prediction",
+    "transform",
+    "yuv",
+  ],
+  "overlays": [
+    "qp-map",
+    "simple-motion",
+  ],
+}
+`;
+
+exports[`codec mode registry snapshot (#650) > MPEG-2: full entry list 1`] = `
+[
+  {
+    "description": "Macroblock I/P/B prediction modes with MV arrows",
+    "fKey": 1,
+    "label": "Predictions",
+    "mode": "prediction",
+  },
+  {
+    "description": "8×8 DCT block boundaries",
+    "fKey": 2,
+    "label": "Transform",
+    "mode": "transform",
+  },
+  {
+    "description": "Decoded picture without any overlay",
+    "fKey": 3,
+    "label": "YUV",
+    "mode": "yuv",
+  },
+  {
+    "description": "Per-MB quantizer scale heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "QP Map",
+    "mode": "qp-map",
+  },
+  {
+    "description": "Simplified motion vector arrows",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Simple MV",
+    "mode": "simple-motion",
+  },
+]
+`;
+
+exports[`codec mode registry snapshot (#650) > MPEG2: derived views (main, overlays, F-key map) 1`] = `
+{
+  "default": "prediction",
+  "fkeyOfEach": [
+    1,
+    2,
+    3,
+    null,
+    null,
+  ],
+  "fkeys": [
+    [
+      1,
+      "prediction",
+    ],
+    [
+      2,
+      "transform",
+    ],
+    [
+      3,
+      "yuv",
+    ],
+    [
+      4,
+      null,
+    ],
+    [
+      5,
+      null,
+    ],
+    [
+      6,
+      null,
+    ],
+    [
+      7,
+      null,
+    ],
+    [
+      8,
+      null,
+    ],
+    [
+      9,
+      null,
+    ],
+    [
+      10,
+      null,
+    ],
+    [
+      11,
+      null,
+    ],
+    [
+      12,
+      null,
+    ],
+  ],
+  "main": [
+    "prediction",
+    "transform",
+    "yuv",
+  ],
+  "overlays": [
+    "qp-map",
+    "simple-motion",
+  ],
+}
+`;
+
+exports[`codec mode registry snapshot (#650) > MPEG2: full entry list 1`] = `
+[
+  {
+    "description": "Macroblock I/P/B prediction modes with MV arrows",
+    "fKey": 1,
+    "label": "Predictions",
+    "mode": "prediction",
+  },
+  {
+    "description": "8×8 DCT block boundaries",
+    "fKey": 2,
+    "label": "Transform",
+    "mode": "transform",
+  },
+  {
+    "description": "Decoded picture without any overlay",
+    "fKey": 3,
+    "label": "YUV",
+    "mode": "yuv",
+  },
+  {
+    "description": "Per-MB quantizer scale heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "QP Map",
+    "mode": "qp-map",
+  },
+  {
+    "description": "Simplified motion vector arrows",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Simple MV",
+    "mode": "simple-motion",
+  },
+]
+`;
+
+exports[`codec mode registry snapshot (#650) > VC-3: derived views (main, overlays, F-key map) 1`] = `
+{
+  "default": "segment",
+  "fkeyOfEach": [
+    1,
+    null,
+  ],
+  "fkeys": [
+    [
+      1,
+      "segment",
+    ],
+    [
+      2,
+      null,
+    ],
+    [
+      3,
+      null,
+    ],
+    [
+      4,
+      null,
+    ],
+    [
+      5,
+      null,
+    ],
+    [
+      6,
+      null,
+    ],
+    [
+      7,
+      null,
+    ],
+    [
+      8,
+      null,
+    ],
+    [
+      9,
+      null,
+    ],
+    [
+      10,
+      null,
+    ],
+    [
+      11,
+      null,
+    ],
+    [
+      12,
+      null,
+    ],
+  ],
+  "main": [
+    "segment",
+  ],
+  "overlays": [
+    "qp-map",
+  ],
+}
+`;
+
+exports[`codec mode registry snapshot (#650) > VC-3: full entry list 1`] = `
+[
+  {
+    "description": "DNxHD macroblock grid with bit-cost heatmap",
+    "fKey": 1,
+    "label": "Segment",
+    "mode": "segment",
+  },
+  {
+    "description": "Per-macroblock QP heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "QP Map",
+    "mode": "qp-map",
+  },
+]
+`;
+
+exports[`codec mode registry snapshot (#650) > VC3: derived views (main, overlays, F-key map) 1`] = `
+{
+  "default": "segment",
+  "fkeyOfEach": [
+    1,
+    null,
+  ],
+  "fkeys": [
+    [
+      1,
+      "segment",
+    ],
+    [
+      2,
+      null,
+    ],
+    [
+      3,
+      null,
+    ],
+    [
+      4,
+      null,
+    ],
+    [
+      5,
+      null,
+    ],
+    [
+      6,
+      null,
+    ],
+    [
+      7,
+      null,
+    ],
+    [
+      8,
+      null,
+    ],
+    [
+      9,
+      null,
+    ],
+    [
+      10,
+      null,
+    ],
+    [
+      11,
+      null,
+    ],
+    [
+      12,
+      null,
+    ],
+  ],
+  "main": [
+    "segment",
+  ],
+  "overlays": [
+    "qp-map",
+  ],
+}
+`;
+
+exports[`codec mode registry snapshot (#650) > VC3: full entry list 1`] = `
+[
+  {
+    "description": "DNxHD macroblock grid with bit-cost heatmap",
+    "fKey": 1,
+    "label": "Segment",
+    "mode": "segment",
+  },
+  {
+    "description": "Per-macroblock QP heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "QP Map",
+    "mode": "qp-map",
+  },
+]
+`;
+
+exports[`codec mode registry snapshot (#650) > VP9: derived views (main, overlays, F-key map) 1`] = `
+{
+  "default": "coding-flow",
+  "fkeyOfEach": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    null,
+    null,
+    null,
+    null,
+    null,
+  ],
+  "fkeys": [
+    [
+      1,
+      "coding-flow",
+    ],
+    [
+      2,
+      "prediction",
+    ],
+    [
+      3,
+      "transform",
+    ],
+    [
+      4,
+      "reconstruction",
+    ],
+    [
+      5,
+      "loop-filter",
+    ],
+    [
+      6,
+      "yuv",
+    ],
+    [
+      7,
+      null,
+    ],
+    [
+      8,
+      null,
+    ],
+    [
+      9,
+      null,
+    ],
+    [
+      10,
+      null,
+    ],
+    [
+      11,
+      null,
+    ],
+    [
+      12,
+      null,
+    ],
+  ],
+  "main": [
+    "coding-flow",
+    "prediction",
+    "transform",
+    "reconstruction",
+    "loop-filter",
+    "yuv",
+  ],
+  "overlays": [
+    "heat-map",
+    "qp-map",
+    "block-type",
+    "efficiency-map",
+    "psnr-overlay",
+  ],
+}
+`;
+
+exports[`codec mode registry snapshot (#650) > VP9: full entry list 1`] = `
+[
+  {
+    "description": "Superblock 64×64 → sub-block partition tree",
+    "fKey": 1,
+    "label": "Coding Flow",
+    "mode": "coding-flow",
+  },
+  {
+    "description": "Intra / inter prediction modes with MV arrows",
+    "fKey": 2,
+    "label": "Predictions",
+    "mode": "prediction",
+  },
+  {
+    "description": "Transform block sizes (4×4 to 32×32)",
+    "fKey": 3,
+    "label": "Transform",
+    "mode": "transform",
+  },
+  {
+    "description": "Reconstruction stages",
+    "fKey": 4,
+    "label": "Reconstruction",
+    "mode": "reconstruction",
+  },
+  {
+    "description": "Deblocking filter level per block",
+    "fKey": 5,
+    "label": "Loop Filter",
+    "mode": "loop-filter",
+  },
+  {
+    "description": "Decoded picture without any overlay",
+    "fKey": 6,
+    "label": "YUV",
+    "mode": "yuv",
+  },
+  {
+    "description": "Per-block bit-cost heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Heat Map",
+    "mode": "heat-map",
+  },
+  {
+    "description": "Segment QP heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "QP Map",
+    "mode": "qp-map",
+  },
+  {
+    "description": "Block prediction type color map",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Block Type",
+    "mode": "block-type",
+  },
+  {
+    "description": "Bits-per-pixel efficiency heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Efficiency",
+    "mode": "efficiency-map",
+  },
+  {
+    "description": "Per-block PSNR heatmap (requires debug YUV reference)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "PSNR",
+    "mode": "psnr-overlay",
+  },
+]
+`;
+
+exports[`codec mode registry snapshot (#650) > VVC: derived views (main, overlays, F-key map) 1`] = `
+{
+  "default": "dual-tree",
+  "fkeyOfEach": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    null,
+    null,
+    null,
+  ],
+  "fkeys": [
+    [
+      1,
+      "dual-tree",
+    ],
+    [
+      2,
+      "coding-flow",
+    ],
+    [
+      3,
+      "prediction",
+    ],
+    [
+      4,
+      "transform",
+    ],
+    [
+      5,
+      "reconstruction",
+    ],
+    [
+      6,
+      "inverse-map",
+    ],
+    [
+      7,
+      "loop-filter",
+    ],
+    [
+      8,
+      "sao",
+    ],
+    [
+      9,
+      "adaptive-filter",
+    ],
+    [
+      10,
+      "yuv",
+    ],
+    [
+      11,
+      null,
+    ],
+    [
+      12,
+      null,
+    ],
+  ],
+  "main": [
+    "dual-tree",
+    "coding-flow",
+    "prediction",
+    "transform",
+    "reconstruction",
+    "inverse-map",
+    "loop-filter",
+    "sao",
+    "adaptive-filter",
+    "yuv",
+  ],
+  "overlays": [
+    "qp-map",
+    "heat-map",
+    "inter-memory",
+  ],
+}
+`;
+
+exports[`codec mode registry snapshot (#650) > VVC: full entry list 1`] = `
+[
+  {
+    "description": "Luma (blue) and chroma (red) partition trees side-by-side",
+    "fKey": 1,
+    "label": "Dual Tree",
+    "mode": "dual-tree",
+  },
+  {
+    "description": "CTU / CU partition tree",
+    "fKey": 2,
+    "label": "Coding Flow",
+    "mode": "coding-flow",
+  },
+  {
+    "description": "Includes CCLM, MRLP, IBC, geometric partition mode (GPM) arrows",
+    "fKey": 3,
+    "label": "Predictions",
+    "mode": "prediction",
+  },
+  {
+    "description": "MTS / LFNST transform type per TU",
+    "fKey": 4,
+    "label": "Transform",
+    "mode": "transform",
+  },
+  {
+    "description": "Reconstruction stages including LMCS remapping",
+    "fKey": 5,
+    "label": "Reconstruction",
+    "mode": "reconstruction",
+  },
+  {
+    "description": "LMCS inverse-mapping function visualized per luma CTU",
+    "fKey": 6,
+    "label": "Inverse Map",
+    "mode": "inverse-map",
+  },
+  {
+    "description": "Deblocking boundary strength",
+    "fKey": 7,
+    "label": "Loop Filter",
+    "mode": "loop-filter",
+  },
+  {
+    "description": "SAO type per CTU",
+    "fKey": 8,
+    "label": "SAO",
+    "mode": "sao",
+  },
+  {
+    "description": "ALF — filtered blocks (blue) vs unfiltered (grey)",
+    "fKey": 9,
+    "label": "Adaptive Filter",
+    "mode": "adaptive-filter",
+  },
+  {
+    "description": "Decoded picture without any overlay",
+    "fKey": 10,
+    "label": "YUV",
+    "mode": "yuv",
+  },
+  {
+    "description": "Per-block QP heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "QP Map",
+    "mode": "qp-map",
+  },
+  {
+    "description": "Per-block bit-cost heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Heat Map",
+    "mode": "heat-map",
+  },
+  {
+    "description": "Inter prediction memory access frequency heatmap",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Inter Mem",
+    "mode": "inter-memory",
+  },
+]
+`;
+
+exports[`codec mode registry snapshot (#650) > default list (no codec / unknown codec) 1`] = `
+[
+  {
+    "description": "No file loaded",
+    "fKey": 1,
+    "label": "Overview",
+    "mode": "overview",
+  },
+]
+`;
+
+exports[`codec mode registry snapshot (#650) > has the same codec keys in the same order 1`] = `
+[
+  "HEVC",
+  "H265",
+  "H.265",
+  "VVC",
+  "H266",
+  "H.266",
+  "AV1",
+  "VP9",
+  "AVC",
+  "H264",
+  "H.264",
+  "MPEG2",
+  "MPEG-2",
+  "AVS3",
+  "JPEGXS",
+  "JPEG XS",
+  "JPEG-XS",
+  "VC3",
+  "VC-3",
+  "DNXHD",
+  "DNXHR",
+]
+`;
+
+exports[`codec mode registry snapshot (#650) > legacy entries 1`] = `
+[
+  {
+    "description": "Decoded picture, no file loaded",
+    "fKey": null,
+    "label": "Overview",
+    "mode": "overview",
+  },
+  {
+    "description": "Deblocking filter boundary strength",
+    "fKey": null,
+    "label": "Deblocking",
+    "mode": "deblocking",
+  },
+  {
+    "description": "Residual energy heatmap (QP-based)",
+    "fKey": null,
+    "label": "Residuals",
+    "mode": "residuals",
+  },
+  {
+    "description": "CDEF, Loop Restoration, Film Grain, Super Resolution",
+    "fKey": null,
+    "label": "AV1 Features",
+    "mode": "av1-features",
+  },
+]
+`;
