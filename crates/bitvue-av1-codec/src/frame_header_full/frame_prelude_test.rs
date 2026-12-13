@@ -1,5 +1,6 @@
 //! `read_frame_prelude` pinned over seeded sweeps of random sequence-header settings and random
-//! bits (result, every prelude field, bits consumed), plus the decoder-model fields.
+//! bits (result, every prelude field but the decoder-model ones, bits consumed), plus the
+//! decoder-model fields in their own tests.
 
 use super::super::tests::base_seq;
 use super::*;
@@ -255,8 +256,9 @@ fn a_reduced_still_picture_header_reads_only_the_flags_it_has() {
     seq.order_hint_bits_minus_1 = None;
     seq.seq_force_screen_content_tools = 0;
     seq.seq_force_integer_mv = 0;
-    // Only disable_cdf_update remains to read (a Key frame is shown with error resilience and
-    // refresh 0xFF implied).
+    // Only disable_cdf_update remains to read (a shown Key frame, refresh 0xFF implied).
+    // `error_resilient_mode` stays 0: spec 5.9.2 does not assign it in this branch (dav1d sets
+    // 1), and nothing later in an intra frame's header depends on it.
     let run = run(&seq, &[0xFF]);
     let p = run.out.unwrap();
     assert_eq!(p.frame_type, FrameType::Key);
@@ -269,9 +271,24 @@ fn a_reduced_still_picture_header_reads_only_the_flags_it_has() {
     assert_eq!(run.position, 1);
 }
 
+/// Without order hints the prelude reads no `order_hint` bits: reading zero bits is free, so the
+/// `order_hint_bits > 0` guard is only an early out, and an empty-tail prelude still parses.
 #[test]
 fn reading_zero_bits_is_free_so_the_order_hint_guard_is_only_an_early_out() {
     let mut r = BitReader::new(&[]);
     assert_eq!(r.read_bits(0).unwrap(), 0);
     assert_eq!(r.position(), 0);
+
+    let mut seq = seq_from(0);
+    seq.enable_order_hint = false;
+    seq.order_hint_bits_minus_1 = None;
+    let with = run(&seq, &[0xA5, 0x5A, 0xA5, 0x5A]);
+    seq.order_hint_bits_minus_1 = Some(0);
+    seq.enable_order_hint = true;
+    let one_bit = run(&seq, &[0xA5, 0x5A, 0xA5, 0x5A]);
+    let (a, b) = (with.out.unwrap(), one_bit.out.unwrap());
+    assert_eq!(a.order_hint, 0);
+    // One order-hint bit more, read right after frame_size_override_flag.
+    assert_ne!(with.position, one_bit.position);
+    assert_eq!(a.frame_type, b.frame_type);
 }

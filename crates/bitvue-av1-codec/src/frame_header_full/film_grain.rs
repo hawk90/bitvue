@@ -287,8 +287,8 @@ mod tests {
         for v in [129u32, 127, 131, 125, 133] {
             b.put(v, 8); // ar_coeffs_cb_plus_128 (4 + 1)
         }
-        for _ in 0..5 {
-            b.put(128, 8); // ar_coeffs_cr_plus_128
+        for v in [110u32, 111, 112, 113, 114] {
+            b.put(v, 8); // ar_coeffs_cr_plus_128
         }
         b.put(2, 2); // ar_coeff_shift_minus_6
         b.put(3, 2); // grain_scale_shift
@@ -307,6 +307,13 @@ mod tests {
         assert_eq!(info.ar_coeff_lag, 1);
         assert_eq!(info.ar_coeffs_y, vec![2, -8, 12, -28]);
         assert_eq!(info.ar_coeffs_uv, vec![1, -1, 3, -3, 5]);
+        assert_eq!(info.ar_coeffs_cr, vec![-18, -17, -16, -15, -14]);
+        assert_eq!(info.y_points, vec![(10, 20), (200, 90)]);
+        assert_eq!(info.cb_points, vec![(50, 60)]);
+        assert_eq!(info.cr_points, vec![(70, 80), (90, 100)]);
+        assert_eq!(info.uv_mult, [1 - 128, 4 - 128]);
+        assert_eq!(info.uv_luma_mult, [2 - 128, 5 - 128]);
+        assert_eq!(info.uv_offset, [3 - 256, 6 - 256]);
         assert_eq!(info.ar_coeff_shift, 8);
         assert_eq!(info.grain_scale_shift, 3);
         assert!(!info.chroma_scaling_from_luma);
@@ -447,7 +454,12 @@ mod tests {
         assert_eq!(pos, used);
         assert!(!info.chroma_scaling_from_luma);
         assert_eq!(info.ar_coeffs_y.len(), 4);
-        assert!(info.ar_coeffs_uv.is_empty());
+        assert!(info.ar_coeffs_uv.is_empty() && info.ar_coeffs_cr.is_empty());
+        assert!(info.cb_points.is_empty() && info.cr_points.is_empty());
+        assert_eq!(
+            (info.uv_mult, info.uv_luma_mult, info.uv_offset),
+            ([0; 2], [0; 2], [0; 2])
+        );
     }
 
     #[test]
@@ -495,8 +507,13 @@ mod tests {
         let used = b.len();
         b.put(0xFF, 8);
 
-        let (_, pos) = parse(&seq(false, (false, false)), &b, true, true, FrameType::Key);
+        let (info, pos) = parse(&seq(false, (false, false)), &b, true, true, FrameType::Key);
         assert_eq!(pos, used);
+        assert_eq!(info.cb_points, vec![(1, 2)]);
+        assert!(info.cr_points.is_empty());
+        assert_eq!(info.uv_mult, [9 - 128, 0]);
+        assert_eq!(info.uv_luma_mult, [8 - 128, 0]);
+        assert_eq!(info.uv_offset, [7 - 256, 0]);
     }
 
     #[test]
@@ -510,11 +527,11 @@ mod tests {
         for _ in 0..4 {
             b.put(128, 8); // ar_coeffs_y
         }
-        for _ in 0..5 {
-            b.put(128, 8); // ar_coeffs_cb
+        for v in [120u32, 121, 122, 123, 124] {
+            b.put(v, 8); // ar_coeffs_cb
         }
-        for _ in 0..5 {
-            b.put(128, 8); // ar_coeffs_cr
+        for v in [130u32, 131, 132, 133, 134] {
+            b.put(v, 8); // ar_coeffs_cr
         }
         b.put(0, 2).put(0, 2);
         // no offsets: both point counts are 0
@@ -526,7 +543,13 @@ mod tests {
         assert_eq!(pos, used);
         assert!(info.overlap);
         assert!(info.clip_to_restricted_range);
-        assert_eq!(info.ar_coeffs_uv.len(), 5);
+        assert_eq!(info.ar_coeffs_uv, vec![-8, -7, -6, -5, -4]);
+        assert_eq!(info.ar_coeffs_cr, vec![2, 3, 4, 5, 6]);
+        assert!(info.cb_points.is_empty() && info.cr_points.is_empty());
+        assert_eq!(
+            (info.uv_mult, info.uv_luma_mult, info.uv_offset),
+            ([0; 2], [0; 2], [0; 2])
+        );
     }
 
     #[test]
@@ -552,6 +575,7 @@ mod tests {
             assert_eq!(pos, used, "lag {lag}");
             assert_eq!(info.ar_coeffs_y.len() as u32, num_pos, "lag {lag}");
             assert_eq!(info.ar_coeffs_uv.len() as u32, num_pos + 1, "lag {lag}");
+            assert_eq!(info.ar_coeffs_cr.len() as u32, num_pos + 1, "lag {lag}");
         }
     }
 
@@ -582,6 +606,11 @@ mod tests {
         let (info, pos) = parse(&yuv420(), &b, true, true, FrameType::Key);
         assert_eq!(pos, used);
         assert!(info.ar_coeffs_uv.is_empty(), "Cb list is absent");
+        assert_eq!(info.ar_coeffs_cr, vec![12, 13, 14, 15, 16]);
+        assert_eq!(info.cr_points, vec![(3, 4)]);
+        assert_eq!(info.uv_mult, [0, 1 - 128]);
+        assert_eq!(info.uv_luma_mult, [0, 2 - 128]);
+        assert_eq!(info.uv_offset, [0, 3 - 256]);
     }
 
     /// Chroma points are skipped for 4:2:0 without luma points only; every other subsampling

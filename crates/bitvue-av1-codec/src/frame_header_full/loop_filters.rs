@@ -304,12 +304,23 @@ mod tests {
 
     #[test]
     fn delta_lf_truncated_after_the_present_bit_is_an_error() {
-        let data = [0x80u8];
-        let mut r = BitReader::new(&data[..1]);
-        // present = 1 leaves 7 bits: res + multi fit; a one-byte buffer cut to 0 bits does not.
-        assert!(parse_delta_lf_params(&mut r, true, false).is_ok());
-        let mut r = BitReader::new(&[]);
+        // present = 1 as the second-to-last bit of the buffer: one bit left for the 2-bit
+        // `delta_lf_res`.
+        let data = [0xFFu8];
+        let mut r = BitReader::new(&data);
+        r.read_bits(6).unwrap();
         assert!(parse_delta_lf_params(&mut r, true, false).is_err());
+        // With two bits left the res fits and only `delta_lf_multi` is missing.
+        let mut r = BitReader::new(&data);
+        r.read_bits(5).unwrap();
+        assert!(parse_delta_lf_params(&mut r, true, false).is_err());
+        // Three bits left: all of it fits.
+        let mut r = BitReader::new(&data);
+        r.read_bits(4).unwrap();
+        assert_eq!(
+            parse_delta_lf_params(&mut r, true, false).unwrap(),
+            (true, true, 3)
+        );
     }
 
     // --- loop_filter_params --------------------------------------------------
@@ -441,8 +452,8 @@ mod tests {
         let full = b.bytes();
         let needed = b.len() as usize;
         assert!(parse_loop_filter_params(&mut BitReader::new(&full), 3, false, false).is_ok());
-        // `bytes()` pads one spare byte, so cut by whole bytes below what is needed
-        for cut in 0..needed / 8 {
+        // Every whole-byte cut that drops at least one coded bit.
+        for cut in 0..needed.div_ceil(8) {
             let r = parse_loop_filter_params(&mut BitReader::new(&full[..cut]), 3, false, false);
             assert!(r.is_err(), "{cut} bytes");
         }
@@ -617,7 +628,7 @@ mod tests {
             b.put(0, 12);
         }
         let full = b.bytes();
-        for cut in 0..b.len() as usize / 8 {
+        for cut in 0..(b.len() as usize).div_ceil(8) {
             let r = parse_cdef_params(&mut BitReader::new(&full[..cut]), &seq, false, false);
             assert!(r.is_err(), "{cut} bytes");
         }
@@ -745,7 +756,7 @@ mod tests {
             .put(1, 1)
             .put(1, 1);
         let full = b.bytes();
-        for cut in 0..b.len() as usize / 8 {
+        for cut in 0..(b.len() as usize).div_ceil(8) {
             let r = parse_lr_params(&mut BitReader::new(&full[..cut]), &seq, false, false);
             assert!(r.is_err(), "{cut} bytes");
         }

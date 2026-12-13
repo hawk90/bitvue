@@ -674,16 +674,23 @@ fn a_delta_q_term_overrides_segments_at_index_zero() {
 fn a_superres_frame_is_coded_lossless_but_not_all_lossless() {
     let mut seq = base_seq();
     seq.enable_superres = true;
-    for (key, superres) in [
-        (Key::lossless(0, OFF), Some(7)),
-        (Key::lossless(9, [Some(-9); 8]), Some(0)),
-        (Key::lossless(9, [Some(-9); 8]), None),
-        (Key::lossless(0, [Some(1); 8]), Some(7)),
+    // (frame, superres coded_denom, CodedLossless, AllLossless)
+    for (key, superres, coded, all) in [
+        (Key::lossless(0, OFF), Some(7), true, false),
+        (Key::lossless(9, [Some(-9); 8]), Some(0), true, false),
+        (Key::lossless(9, [Some(-9); 8]), None, true, true),
+        (Key::lossless(0, [Some(1); 8]), Some(7), false, false),
     ] {
         let key = Key { superres, ..key };
-        let (_, _, coded, all) = key_frame(&seq, &key);
-        assert_eq!(all, coded && superres.is_none());
+        let (_, _, writer_coded, writer_all) = key_frame(&seq, &key);
+        assert_eq!((writer_coded, writer_all), (coded, all));
+        // The parser: loop filter / CDEF / tx mode against CodedLossless, loop restoration
+        // against AllLossless (inside `check_key_frame`).
         check_key_frame(&seq, &key, &mut RefFrameState::new());
+        let (payload, ..) = key_frame(&seq, &key);
+        let h = parse_frame_header_full(&payload, &seq, &mut RefFrameState::new()).unwrap();
+        assert_eq!(h.txfm_mode == TxfmMode::Only4x4, coded);
+        assert_eq!(h.loop_restoration.enabled, !all);
     }
 }
 

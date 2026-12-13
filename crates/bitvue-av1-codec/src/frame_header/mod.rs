@@ -517,17 +517,25 @@ mod tests {
         assert_eq!(header.frame_to_show_map_idx, Some(5));
     }
 
+    /// A shown key frame codes `delta_q_present` (and then `delta_q_res`) only when
+    /// `base_q_idx > 0`.
     #[test]
     fn test_delta_q_present_when_base_q_nonzero() {
-        // Build a minimal payload that has enough bits to reach quantization_params.
-        // show_existing=0, frame_type=KEY(0b00), show_frame=1 → error_resilient=true(KEY shown)
-        // disable_cdf_update=0, frame_size_override=false(KEY), …
-        // We pad with zeros so reads don't fail; if parsing succeeds delta_q_present
-        // should be parseable.
-        let payload = vec![0u8; 32];
-        // We just verify it doesn't panic; the exact value depends on the zero-filled content.
-        let result = parse_frame_header_basic(&payload);
-        assert!(result.is_ok());
+        // show_existing_frame, frame_type KEY, show_frame, disable_cdf_update.
+        let prefix = [(0, 1), (0, 2), (1, 1), (0, 1)];
+        let (payload, n) =
+            basic_bits(&[&prefix[..], &quant_fields(40)[..5], &[(1, 1), (2, 2)]].concat());
+        let header = parse_frame_header_basic(&payload).unwrap();
+        assert_eq!(header.base_q_idx, Some(40));
+        assert!(header.delta_q_present);
+        assert_eq!(header.header_size_bits, n);
+
+        // base_q_idx = 0: no delta_q_present bit, so a 1 after `using_qmatrix` is not read.
+        let (payload, n) = basic_bits(&[&prefix[..], &quant_fields(0)[..5], &[(1, 1)]].concat());
+        let header = parse_frame_header_basic(&payload).unwrap();
+        assert_eq!(header.base_q_idx, Some(0));
+        assert!(!header.delta_q_present);
+        assert_eq!(header.header_size_bits, n - 1);
     }
 
     // ---- parse_frame_header_basic: the branches the key/inter fixtures do not reach ----

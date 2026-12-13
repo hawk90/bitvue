@@ -314,10 +314,13 @@ fn ref_frame_state_updates_after_a_key_frame() {
     let seq_payload = minimal_seq_header_bytes();
     let seq = parse_sequence_header(&seq_payload).unwrap();
     let frame_payload = minimal_key_frame_bytes(40);
+    // Start from a state the key frame must overwrite: other hints, no frame types.
     let mut ref_state = RefFrameState::new();
+    ref_state.apply_refresh(0xFF, 5);
     parse_frame_header_full(&frame_payload, &seq, &mut ref_state).unwrap();
     // KEY_FRAME + show_frame refreshes all 8 slots to this frame's order_hint (0 here).
     assert_eq!(ref_state.ref_order_hint, [0u32; 8]);
+    assert_eq!(ref_state.ref_frame_type(), &[Some(FrameType::Key); 8]);
 }
 
 #[test]
@@ -377,14 +380,10 @@ fn real_fixture_parses_every_frame_without_error() {
             cdef_enabled_count += 1;
         }
     }
-    // Not a strong assertion (could legitimately be 0 if the fixture disables CDEF), but
-    // catches the specific regression this module exists to fix: silently getting 0 for
-    // *every* frame because cdef_params() was never actually reached (e.g. an earlier bit
-    // miscount always landing coded_lossless=true or enable_cdef=false).
-    eprintln!(
-        "real_fixture_parses_every_frame_without_error: {cdef_enabled_count}/{} frames had CDEF enabled",
-        frames.len()
-    );
+    // Catches the regression this module exists to fix: CDEF off on *every* frame because
+    // cdef_params() was never reached (e.g. an earlier bit miscount always landing
+    // coded_lossless=true or enable_cdef=false). 250 of the fixture's 274 frames code it.
+    assert_eq!(cdef_enabled_count, 250, "frames with CDEF enabled");
 }
 
 #[test]
@@ -534,20 +533,17 @@ fn real_fixture_gm_type_is_real_and_frames_still_parse_cleanly() {
     let mut ref_state = RefFrameState::new();
     let mut non_identity_count = 0;
     for (i, frame) in frames.iter().enumerate() {
-        let Some(payload) = find_frame_header_payload(&frame.data) else {
-            continue;
-        };
+        let payload = find_frame_header_payload(&frame.data)
+            .unwrap_or_else(|| panic!("frame {i} has no Frame/FrameHeader OBU"));
         let header = parse_frame_header_full(&payload, &seq, &mut ref_state)
             .unwrap_or_else(|e| panic!("frame {i} failed to parse: {e}"));
         if header.gm_type.iter().any(|&t| t != GM_TYPE_IDENTITY) {
             non_identity_count += 1;
         }
     }
-    eprintln!(
-        "real_fixture_gm_type_is_real_and_frames_still_parse_cleanly: {non_identity_count}/{} \
-         frames had at least one non-IDENTITY GmType",
-        frames.len()
-    );
+    // Ordinary content: no frame codes global motion (`av1_aomenc_globalmotion.ivf` and the
+    // FFmpeg oracle test cover the non-identity types).
+    assert_eq!(non_identity_count, 0, "frames with a non-IDENTITY GmType");
 }
 
 /// Test-only helper (not `find_sequence_header_bytes` from `bitvue-sidecar`, which this crate
@@ -779,11 +775,16 @@ fn the_decoder_model_clip_keeps_its_frame_timing_values() {
     let (_hdr, frames) = crate::ivf::parse_ivf_frames(plain).unwrap();
     let seq = parse_sequence_header(&find_seq_header_in(&frames).unwrap()).unwrap();
     let mut ref_state = RefFrameState::new();
-    for payload in find_frame_header_payloads(&frames[0].data) {
-        let h = parse_frame_header_full(&payload, &seq, &mut ref_state).unwrap();
-        assert_eq!(h.frame_presentation_time, None);
-        assert!(h.buffer_removal_time.is_empty());
+    let mut checked = 0;
+    for frame in &frames {
+        for payload in find_frame_header_payloads(&frame.data) {
+            let h = parse_frame_header_full(&payload, &seq, &mut ref_state).unwrap();
+            assert_eq!(h.frame_presentation_time, None);
+            assert!(h.buffer_removal_time.is_empty());
+            checked += 1;
+        }
     }
+    assert_eq!(checked, 16);
 }
 
 // ---- Hand-built headers for the branches no committed clip reaches ----------------------------
@@ -1249,10 +1250,11 @@ fn streams_it_cannot_parse_are_refused_with_a_reason() {
     assert!(message.contains("found_ref"), "{message}");
 }
 
-/// A header cut short anywhere is an error, never a panic and never a "successful" parse of
-/// fewer bits than the header needs.
+/// A header cut short by whole bytes is an error, never a panic and never a "successful" parse of
+/// fewer bits than the header needs. (Cuts at every byte up to the header's last one, on every
+/// header of the committed clips: `tests/frame_header_edge_test.rs`.)
 #[test]
-fn every_truncation_of_a_valid_header_is_an_error() {
+fn every_whole_byte_truncation_of_a_valid_header_is_an_error() {
     let seq = base_seq();
     let mut inter = HeaderBits::default();
     put_inter_header_through_ref_idx(
@@ -1718,6 +1720,11 @@ fn segmentation_without_a_map_update_reads_no_temporal_update_bit() {
     bits.extend([0u8; 9]);
     let mut reader = BitReader::new(&bits);
     let info = parse_segmentation_params(&mut reader, PRIMARY_REF_NONE, &previous).unwrap();
+    assert_eq!(
+        reader.position(),
+        1 + 64,
+        "enabled, then one feature_enabled bit per cell"
+    );
     assert!(info.update_map && !info.temporal_update);
     assert!(info.feature_enabled.iter().flatten().all(|&on| !on));
 }

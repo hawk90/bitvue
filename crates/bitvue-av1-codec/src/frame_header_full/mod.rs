@@ -61,20 +61,12 @@ mod segmentation;
 mod show_existing;
 mod size_and_refs;
 mod skip_mode;
-#[cfg(test)]
-mod tests;
 mod tile_info;
 
-#[cfg(test)]
-use self::global_motion::{classify_gm_type, GM_TYPE_AFFINE};
 pub use self::global_motion::{GmParams, GM_IDENTITY_PARAMS};
 pub(crate) use self::global_motion::{GM_TYPE_IDENTITY, GM_TYPE_ROTZOOM, GM_TYPE_TRANSLATION};
-#[cfg(test)]
-use self::loop_filters::parse_lr_params;
 pub(crate) use self::quantizer::{get_qindex, QIndexInputs, SegmentLossless};
 pub use self::segmentation::SegmentationInfo;
-#[cfg(test)]
-use self::segmentation::{parse_segmentation_params, MAX_SEGMENTS, SEG_LVL_MAX};
 pub(crate) use self::segmentation::{SEG_LVL_GLOBALMV, SEG_LVL_REF_FRAME, SEG_LVL_SKIP};
 pub use self::skip_mode::relative_dist;
 use self::{
@@ -447,3 +439,14 @@ pub fn parse_frame_header_full_for_layer(
             .saturating_add(usize::from(!reader.position().is_multiple_of(8))),
     }))
 }
+
+// Test-only items last: the coverage scripts count everything after a file's first
+// `#[cfg(test)]` as test code.
+#[cfg(test)]
+use self::global_motion::{classify_gm_type, GM_TYPE_AFFINE};
+#[cfg(test)]
+use self::loop_filters::parse_lr_params;
+#[cfg(test)]
+use self::segmentation::{parse_segmentation_params, MAX_SEGMENTS, SEG_LVL_MAX};
+#[cfg(test)]
+mod tests;
