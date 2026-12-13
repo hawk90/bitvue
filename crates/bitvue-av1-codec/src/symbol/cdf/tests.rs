@@ -1,6 +1,6 @@
 //! Unit tests for the CDF tables and accessors.
 
-use super::defaults::to_descending;
+use super::defaults::{binary_ctx_cdf, multi_ctx_cdf, to_descending};
 use super::*;
 
 #[test]
@@ -15,17 +15,23 @@ fn test_partition_cdf_uniform() {
     assert_eq!(cdf.cdf[1], 8192); // 1/4
     assert_eq!(cdf.cdf[2], 16384); // 2/4
     assert_eq!(cdf.cdf[3], 24576); // 3/4
+
+    // A remainder goes one sample each to the symbols after the first.
+    assert_eq!(PartitionCdf::uniform(3).cdf, [0, 10922, 21845, CDF_SCALE]);
+    assert_eq!(
+        PartitionCdf::uniform(7).cdf,
+        [0, 4681, 9363, 14044, 18725, 23406, 28087, CDF_SCALE]
+    );
+    assert_eq!(PartitionCdf::uniform(1).cdf, [0, CDF_SCALE]);
 }
 
 #[test]
 fn test_partition_cdf_biased() {
     let cdf = PartitionCdf::biased_none(4);
     assert_eq!(cdf.num_symbols, 4);
-    assert_eq!(cdf.cdf[0], 0);
-    assert_eq!(cdf.cdf[4], CDF_SCALE);
-
-    // NONE should have highest probability
-    assert!(cdf.cdf[1] > cdf.cdf[2] - cdf.cdf[1]);
+    assert_eq!(cdf.as_slice(), &[0, 19660, 22937, 26214, CDF_SCALE]);
+    // The 4x4 alphabet is NONE alone.
+    assert_eq!(PartitionCdf::biased_none(1).as_slice(), &[0, CDF_SCALE]);
 }
 
 #[test]
@@ -133,44 +139,28 @@ fn test_mv_joint_cdf_spec_compliant() {
 
 #[test]
 fn test_to_descending_round_trips_ascending_shape() {
-    // A well-formed ascending CDF (cdf[0]=0..cdf[n]=CDF_SCALE) should convert into a
-    // well-formed descending one (monotonically non-increasing, last real entry 0, trailing
-    // count-slot 0) with the same length.
-    let ascending = vec![0u16, 8192, 16384, 24576, CDF_SCALE];
-    let descending = to_descending(&ascending);
-
-    assert_eq!(descending.len(), ascending.len());
-    assert_eq!(descending, vec![24576, 16384, 8192, 0, 0]);
-    for i in 1..descending.len() - 1 {
-        assert!(descending[i] <= descending[i - 1]);
+    // A well-formed ascending CDF (cdf[0]=0..cdf[n]=CDF_SCALE) converts into a descending one
+    // of the same length (last real entry 0, trailing count slot 0), and back.
+    for ascending in [
+        vec![0u16, 8192, 16384, 24576, CDF_SCALE],
+        vec![0, CDF_SCALE],
+        vec![0, 0, 1, CDF_SCALE - 1, CDF_SCALE],
+    ] {
+        let descending = to_descending(&ascending);
+        assert_eq!(descending.len(), ascending.len());
+        assert_eq!(descending[descending.len() - 1], 0, "count slot");
+        let mut back = vec![0];
+        back.extend(
+            descending[..descending.len() - 1]
+                .iter()
+                .map(|d| CDF_SCALE - d),
+        );
+        assert_eq!(back, ascending);
     }
-}
-
-/// The real dav1d/spec qindex-bucket formula (mirrored at both real production call sites --
-/// `overlay_extraction::cu_parser::parse_coding_units_with_outcome` and
-/// `overlay_extraction::partition::parse_partition_trees_from_tile_data`) is
-/// `qcat = (base_q_idx>20) + (base_q_idx>60) + (base_q_idx>120)`. Confirms the boundary
-/// values land on the correct side (dav1d's `>`, not `>=`, so `base_q_idx == 20/60/120`
-/// itself stays in the *lower* bucket) -- an off-by-one here would silently apply the wrong
-/// bucket to every frame whose QP lands exactly on a boundary.
-#[test]
-fn qcat_formula_boundaries_match_real_dav1d_thresholds() {
-    fn qcat_of(base_q_idx: i16) -> u8 {
-        (base_q_idx > 20) as u8 + (base_q_idx > 60) as u8 + (base_q_idx > 120) as u8
-    }
-
-    assert_eq!(qcat_of(0), 0);
     assert_eq!(
-        qcat_of(20),
-        0,
-        "== 20 must stay in bucket 0 (dav1d uses > not >=)"
+        to_descending(&[0, 8192, 16384, 24576, CDF_SCALE]),
+        [24576, 16384, 8192, 0, 0]
     );
-    assert_eq!(qcat_of(21), 1, "21 is the first value in bucket 1");
-    assert_eq!(qcat_of(60), 1, "== 60 must stay in bucket 1");
-    assert_eq!(qcat_of(61), 2, "61 is the first value in bucket 2");
-    assert_eq!(qcat_of(120), 2, "== 120 must stay in bucket 2");
-    assert_eq!(qcat_of(121), 3, "121 is the first value in bucket 3");
-    assert_eq!(qcat_of(255), 3, "max real base_q_idx stays in bucket 3");
 }
 
 /// Non-degenerate check that `new_with_qcat`'s 4 match arms actually hold 4 *different* sets
@@ -360,5 +350,155 @@ fn biased_partition_cdfs_have_the_requested_alphabet_and_end_at_the_scale() {
             "{name} {percent:.2}% of {:?}",
             ten.cdf
         );
+    }
+}
+
+#[test]
+fn binary_and_multi_symbol_builders_store_32768_minus_each_probability() {
+    assert_eq!(binary_ctx_cdf(0), [CDF_SCALE, 0, 0]);
+    assert_eq!(binary_ctx_cdf(CDF_SCALE), [0, 0, 0]);
+    assert_eq!(binary_ctx_cdf(31671), [1097, 0, 0]);
+    assert_eq!(
+        multi_ctx_cdf(&[]),
+        [0, 0],
+        "one symbol: boundary and count only"
+    );
+    assert_eq!(multi_ctx_cdf(&[1, 2, CDF_SCALE]), [32767, 32766, 0, 0, 0]);
+}
+
+#[test]
+fn tx_size_class_steps_up_just_above_each_power_of_two() {
+    let classes: Vec<usize> = [0, 1, 4, 5, 8, 9, 16, 17, 32, 33, 64, 128, u32::MAX]
+        .into_iter()
+        .map(tx_size_class)
+        .collect();
+    assert_eq!(classes, [0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4, 4]);
+}
+
+/// The spec's `split_or_horz` / `split_or_vert` sums (9.3.1, `psum` over the ascending
+/// `partitionCdf`, read as the probability of the `1` outcome), written from the spec text: the
+/// symbols each binary choice folds into SPLIT, without the 4-way term at 128x128.
+fn spec_psum(descending: &[u16], vert: bool) -> u16 {
+    // Probability of symbol k from the descending form: d[k-1] - d[k], d[-1] = 32768.
+    let n_symbols = descending.len() - 1;
+    let p = |k: usize| -> u32 {
+        if k >= n_symbols {
+            return 0;
+        }
+        let above = if k == 0 {
+            32768
+        } else {
+            u32::from(descending[k - 1])
+        };
+        above - u32::from(descending[k])
+    };
+    const HORZ: usize = 1;
+    const VERT: usize = 2;
+    const SPLIT: usize = 3;
+    const HORZ_A: usize = 4;
+    const HORZ_B: usize = 5;
+    const VERT_A: usize = 6;
+    const VERT_B: usize = 7;
+    const HORZ_4: usize = 8;
+    const VERT_4: usize = 9;
+    let is_128 = n_symbols == 8;
+    let sum = if vert {
+        p(HORZ) + p(SPLIT) + p(HORZ_A) + p(HORZ_B) + p(VERT_A) + if is_128 { 0 } else { p(HORZ_4) }
+    } else {
+        p(VERT) + p(SPLIT) + p(HORZ_A) + p(VERT_A) + p(VERT_B) + if is_128 { 0 } else { p(VERT_4) }
+    };
+    sum as u16
+}
+
+/// A descending partition CDF of `n_symbols` symbols from arbitrary cut points, with a count.
+fn partition_cdf(n_symbols: usize, cuts: &[u16], count: u16) -> Vec<u16> {
+    let mut d: Vec<u16> = cuts[..n_symbols - 1].iter().map(|c| c % 32769).collect();
+    d.sort_unstable_by(|a, b| b.cmp(a));
+    d.push(0);
+    d.push(count);
+    d
+}
+
+#[test]
+fn split_or_horz_and_vert_match_the_spec_sums_on_every_default() {
+    for qcat in 0..4 {
+        let mut c = CdfContext::new_with_qcat(qcat);
+        for log2 in 4..=7 {
+            for ctx in 0..4 {
+                let cdf = c.get_partition_cdf_mut(log2, ctx).to_vec();
+                assert_eq!(
+                    split_or_horz_prob(&cdf),
+                    spec_psum(&cdf, false),
+                    "{log2} {ctx}"
+                );
+                assert_eq!(
+                    split_or_vert_prob(&cdf),
+                    spec_psum(&cdf, true),
+                    "{log2} {ctx}"
+                );
+            }
+        }
+    }
+}
+
+/// The adaptation counter past the last boundary is not a probability: however large, it does
+/// not reach the sums (the 8x8 alphabet has no symbol at that index).
+#[test]
+fn split_probabilities_ignore_the_adaptation_counter() {
+    for count in [0, 1, 32, u16::MAX] {
+        let eight = [13636, 7258, 2376, 0, count];
+        assert_eq!(split_or_horz_prob(&eight), 7258);
+        assert_eq!(split_or_vert_prob(&eight), 13636 - 7258 + 2376);
+        let mut x128 = vec![4869, 4549, 4239, 284, 229, 149, 129, 0, count];
+        assert_eq!(split_or_horz_prob(&x128), 4549 - 229 + 149);
+        assert_eq!(split_or_vert_prob(&x128), 4869 - 4549 + 4239 - 129);
+        x128.clear();
+        assert_eq!(split_or_horz_prob(&x128), 0, "an empty slice has no mass");
+        assert_eq!(split_or_vert_prob(&x128), 0);
+    }
+}
+
+/// A CDF that is not descending (never produced by the defaults or by adaptation) still gives a
+/// probability inside `0..=32768`.
+#[test]
+fn split_probabilities_are_clamped_to_the_cdf_scale() {
+    // horz: d1 - d4 + d5 + d8 - d7; vert: d0 - d1 + d2 - d6 + d7 - d8. Each sum lands on
+    // -32768 or 65536, which a plain cast would wrap to 32768 or 0.
+    let horz_below = [0, 0, 0, 0, 32768, 0, 0, 0, 0, 0, 0];
+    assert_eq!(split_or_horz_prob(&horz_below), 0);
+    let vert_below = [0, 32768, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    assert_eq!(split_or_vert_prob(&vert_below), 0);
+    let horz_above = [0, 32768, 0, 0, 0, 32768, 0, 0, 0, 0, 0];
+    assert_eq!(split_or_horz_prob(&horz_above), CDF_SCALE);
+    let vert_above = [32768, 0, 32768, 0, 0, 0, 0, 0, 0, 0, 0];
+    assert_eq!(split_or_vert_prob(&vert_above), CDF_SCALE);
+}
+
+proptest::proptest! {
+    /// Differential: any descending CDF of the 16x16..64x64 (10 symbols), 128x128 (8) or 8x8
+    /// (4) shape, with any counter, against the spec's sums.
+    #[test]
+    fn split_probabilities_match_the_spec_for_any_cdf(
+        cuts in proptest::collection::vec(proptest::prelude::any::<u16>(), 9),
+        n_symbols in proptest::sample::select(vec![4usize, 8, 10]),
+        count in proptest::prelude::any::<u16>(),
+    ) {
+        let cdf = partition_cdf(n_symbols, &cuts, count);
+        proptest::prop_assert_eq!(split_or_horz_prob(&cdf), spec_psum(&cdf, false), "{:?}", &cdf);
+        proptest::prop_assert_eq!(split_or_vert_prob(&cdf), spec_psum(&cdf, true), "{:?}", &cdf);
+    }
+
+    /// `uniform(n)` is a cumulative table from 0 to exactly 32768 with steps that differ by at
+    /// most one.
+    #[test]
+    fn uniform_partition_cdfs_split_the_scale_evenly(n in 1usize..=32768) {
+        let cdf = PartitionCdf::uniform(n);
+        proptest::prop_assert_eq!(cdf.num_symbols, n);
+        proptest::prop_assert_eq!(cdf.cdf.len(), n + 1);
+        proptest::prop_assert_eq!(cdf.cdf[0], 0);
+        proptest::prop_assert_eq!(cdf.cdf[n], CDF_SCALE);
+        let steps: Vec<u16> = cdf.cdf.windows(2).map(|w| w[1] - w[0]).collect();
+        let (lo, hi) = (*steps.iter().min().unwrap(), *steps.iter().max().unwrap());
+        proptest::prop_assert!(hi - lo <= 1, "{n}: steps {lo}..{hi}");
     }
 }

@@ -58,33 +58,21 @@ impl PartitionCdf {
         let mut cdf = Vec::with_capacity(num_symbols + 1);
         cdf.push(0);
 
-        // Assign probabilities:
-        // - NONE: 60%
-        // - SPLIT: 20%
-        // - Others: divide remaining 20%
-
-        if num_symbols == 1 {
+        let cumulative: &[f32] = match num_symbols {
             // 4x4 block - only NONE
-            cdf.push(CDF_SCALE);
-        } else if num_symbols == 4 {
-            // 8x8 block - NONE, HORZ, VERT, SPLIT
-            cdf.push((CDF_SCALE as f32 * 0.6) as u16); // NONE: 60%
-            cdf.push((CDF_SCALE as f32 * 0.7) as u16); // HORZ: 10%
-            cdf.push((CDF_SCALE as f32 * 0.8) as u16); // VERT: 10%
-            cdf.push(CDF_SCALE); // SPLIT: 20%
-        } else {
-            // 16x16+ block - all 10 partition types
-            cdf.push((CDF_SCALE as f32 * 0.5) as u16); // NONE: 50%
-            cdf.push((CDF_SCALE as f32 * 0.55) as u16); // HORZ: 5%
-            cdf.push((CDF_SCALE as f32 * 0.60) as u16); // VERT: 5%
-            cdf.push((CDF_SCALE as f32 * 0.75) as u16); // SPLIT: 15%
-            cdf.push((CDF_SCALE as f32 * 0.80) as u16); // HORZ_A: 5%
-            cdf.push((CDF_SCALE as f32 * 0.85) as u16); // HORZ_B: 5%
-            cdf.push((CDF_SCALE as f32 * 0.90) as u16); // VERT_A: 5%
-            cdf.push((CDF_SCALE as f32 * 0.93) as u16); // VERT_B: 3%
-            cdf.push((CDF_SCALE as f32 * 0.96) as u16); // HORZ_4: 3%
-            cdf.push(CDF_SCALE); // VERT_4: 3% (last entry must be exactly 32768)
-        }
+            1 => &[],
+            // 8x8 block - NONE 60%, HORZ 10%, VERT 10%, SPLIT 20%
+            4 => &[0.6, 0.7, 0.8],
+            // 16x16+ block - all 10 partition types: NONE 50%, HORZ 5%, VERT 5%, SPLIT 15%,
+            // HORZ_A 5%, HORZ_B 5%, VERT_A 5%, VERT_B 3%, HORZ_4 3%, VERT_4 3%
+            _ => &[0.5, 0.55, 0.60, 0.75, 0.80, 0.85, 0.90, 0.93, 0.96],
+        };
+        cdf.extend(
+            cumulative
+                .iter()
+                .map(|share| (CDF_SCALE as f32 * share) as u16),
+        );
+        cdf.push(CDF_SCALE); // last entry must be exactly 32768
 
         Self { cdf, num_symbols }
     }
@@ -103,8 +91,7 @@ impl PartitionCdf {
 /// alphabet are permanently `0` padding (`cdf0d`'s untouched tail) -- treating an out-of-range
 /// index as `0` here reproduces that padding without needing a fixed-size array of our own.
 ///
-/// Used only by `split_or_horz_prob`/`split_or_vert_prob`: unlike those, do NOT use this to
-/// bounds-check away the `bl != BLOCK_128X128` guard those two need explicitly -- see their docs.
+/// Used only by `signed_sum`, for `split_or_horz_prob`/`split_or_vert_prob`.
 fn partition_cdf_real_or_zero(cdf: &[u16], idx: usize) -> i32 {
     if idx + 1 < cdf.len() {
         cdf[idx] as i32
@@ -122,22 +109,17 @@ fn partition_cdf_real_or_zero(cdf: &[u16], idx: usize) -> i32 {
 /// Vert4=9`) match rav1d's `BlockPartition` enum exactly, so these are literal indices, not a
 /// reference to the enum (avoids a `tile` module dependency in this file).
 ///
-/// The 128x128 bucket (`cdf.len() == 9`) has real, nonzero `VertB` (index 7) mass -- unlike the
-/// 8x8/4x4 buckets, `partition_cdf_real_or_zero`'s padding-as-zero can't stand in for rav1d's
-/// explicit `if bl != BLOCK_128X128` guard there, hence the explicit `cdf.len() == 11` check
-/// (only 16x16/32x32/64x64 have `HORZ_4`/`VERT_4` at all).
+/// The 4-way term is added for the 10-symbol alphabet only (`cdf.len() == 11`), as rav1d guards
+/// it with `if bl != BLOCK_128X128`. For the 128x128 table (`cdf.len() == 9`) it would read index
+/// 7, that table's last boundary (always 0), and index 8, its counter (read as 0), so the guard
+/// changes the result only for a malformed table whose last boundary is not 0.
 ///
 /// The returned value feeds a **non-adaptive** binary read (`ArithmeticDecoder::read_symbol`, not
 /// `_adaptive`) -- rav1d's `gather_*_partition_prob` results go straight to
 /// `rav1d_msac_decode_bool` (no CDF write-back), never to the general adaptive symbol path, so
 /// the real `partition_cdfs` entry this was computed from is left untouched.
 pub(crate) fn split_or_horz_prob(cdf: &[u16]) -> u16 {
-    let mut out = partition_cdf_real_or_zero(cdf, 1) - partition_cdf_real_or_zero(cdf, 4)
-        + partition_cdf_real_or_zero(cdf, 5);
-    if cdf.len() >= 11 {
-        out += partition_cdf_real_or_zero(cdf, 8) - partition_cdf_real_or_zero(cdf, 7);
-    }
-    out.clamp(0, CDF_SCALE as i32) as u16
+    signed_sum(cdf, &[(1, 1), (4, -1), (5, 1)], &[(8, 1), (7, -1)])
 }
 
 /// Aggregated probability for the `split_or_vert` symbol (spec 5.11.4: read when `hasRows &&
@@ -147,11 +129,17 @@ pub(crate) fn split_or_horz_prob(cdf: &[u16]) -> u16 {
 /// see `split_or_horz_prob`'s doc for the shared indexing/adaptation/128x128 notes (all apply
 /// here identically, mirrored).
 pub(crate) fn split_or_vert_prob(cdf: &[u16]) -> u16 {
-    let mut out = partition_cdf_real_or_zero(cdf, 0) - partition_cdf_real_or_zero(cdf, 1)
-        + partition_cdf_real_or_zero(cdf, 2)
-        - partition_cdf_real_or_zero(cdf, 6);
-    if cdf.len() >= 11 {
-        out += partition_cdf_real_or_zero(cdf, 7) - partition_cdf_real_or_zero(cdf, 8);
-    }
+    signed_sum(cdf, &[(0, 1), (1, -1), (2, 1), (6, -1)], &[(7, 1), (8, -1)])
+}
+
+/// `sum(sign * cdf[index])` over `terms`, and over `four_way` too for the 10-symbol alphabet
+/// (`cdf.len() == 11`, the only one with `HORZ_4`/`VERT_4`), clamped to `0..=CDF_SCALE`.
+fn signed_sum(cdf: &[u16], terms: &[(usize, i32)], four_way: &[(usize, i32)]) -> u16 {
+    let four_way = if cdf.len() >= 11 { four_way } else { &[] };
+    let out: i32 = terms
+        .iter()
+        .chain(four_way)
+        .map(|&(index, sign)| sign * partition_cdf_real_or_zero(cdf, index))
+        .sum();
     out.clamp(0, CDF_SCALE as i32) as u16
 }
