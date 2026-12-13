@@ -497,67 +497,8 @@ impl Av1Decoder {
         let chroma_format = chroma_format_of(picture.pixel_layout());
 
         // Extract U and V planes (if not monochrome)
-        let (u_plane, u_stride, v_plane, v_stride): (
-            Option<Vec<u8>>,
-            usize,
-            Option<Vec<u8>>,
-            usize,
-        ) = if chroma_format != ChromaFormat::Monochrome {
-            let (chroma_width, chroma_height) =
-                chroma_format.plane_dims(width as usize, height as usize);
-
-            // Extract U plane references
-            let u_plane_ref = picture.plane(PlanarImageComponent::U);
-            let v_plane_ref = picture.plane(PlanarImageComponent::V);
-
-            // Validate U plane has data (catches malloc failures)
-            if u_plane_ref.is_empty() {
-                return Err(DecodeError::Decode(
-                    "U plane is empty - possible memory allocation failure".to_string(),
-                ));
-            }
-
-            // Validate V plane has data (catches malloc failures)
-            if v_plane_ref.is_empty() {
-                return Err(DecodeError::Decode(
-                    "V plane is empty - possible memory allocation failure".to_string(),
-                ));
-            }
-
-            // Extract chroma strides
-            let u_stride = picture.stride(PlanarImageComponent::U) as usize;
-            let v_stride = picture.stride(PlanarImageComponent::V) as usize;
-
-            // Parallel extraction of U and V planes using rayon
-            // This is safe because U and V planes are independent
-            let (u_result, v_result) = rayon::join(
-                || {
-                    let u_config = plane_utils::PlaneConfig::new(
-                        chroma_width,
-                        chroma_height,
-                        u_stride,
-                        bit_depth,
-                    )?;
-                    plane_utils::extract_plane(&u_plane_ref, u_config)
-                },
-                || {
-                    let v_config = plane_utils::PlaneConfig::new(
-                        chroma_width,
-                        chroma_height,
-                        v_stride,
-                        bit_depth,
-                    )?;
-                    plane_utils::extract_plane(&v_plane_ref, v_config)
-                },
-            );
-
-            let u_plane = u_result?;
-            let v_plane = v_result?;
-
-            (Some(u_plane), u_stride, Some(v_plane), v_stride)
-        } else {
-            (None, 0, None, 0)
-        };
+        let (u_plane, u_stride, v_plane, v_stride) =
+            extract_chroma_planes(picture, chroma_format, width, height, bit_depth)?;
 
         // dav1d's Rust binding does not expose the frame type of a picture; it comes from the
         // packet that was sent (see `av1_headers`), `None` when that does not say.
@@ -891,6 +832,59 @@ fn decode_ivf_packets<D: PacketDecoder, R: std::io::Read>(
     Ok(report)
 }
 
+/// The U and V planes of `picture` packed to their `plane_dims` size, with their strides; none
+/// (and strides 0) for a monochrome picture. An empty plane (a failed allocation in dav1d) is an
+/// error. The two planes are independent, so they are copied in parallel.
+fn extract_chroma_planes(
+    picture: &dav1d::Picture,
+    chroma_format: ChromaFormat,
+    width: u32,
+    height: u32,
+    bit_depth: u8,
+) -> Result<(Option<Vec<u8>>, usize, Option<Vec<u8>>, usize)> {
+    if chroma_format == ChromaFormat::Monochrome {
+        return Ok((None, 0, None, 0));
+    }
+    let (chroma_width, chroma_height) = chroma_format.plane_dims(width as usize, height as usize);
+
+    // Extract U plane references
+    let u_plane_ref = picture.plane(PlanarImageComponent::U);
+    let v_plane_ref = picture.plane(PlanarImageComponent::V);
+
+    // Validate U plane has data (catches malloc failures)
+    if u_plane_ref.is_empty() {
+        return Err(DecodeError::Decode(
+            "U plane is empty - possible memory allocation failure".to_string(),
+        ));
+    }
+
+    // Validate V plane has data (catches malloc failures)
+    if v_plane_ref.is_empty() {
+        return Err(DecodeError::Decode(
+            "V plane is empty - possible memory allocation failure".to_string(),
+        ));
+    }
+
+    // Extract chroma strides
+    let u_stride = picture.stride(PlanarImageComponent::U) as usize;
+    let v_stride = picture.stride(PlanarImageComponent::V) as usize;
+
+    let packed = |plane: &[u8], stride: usize| {
+        let config = plane_utils::PlaneConfig::new(chroma_width, chroma_height, stride, bit_depth)?;
+        plane_utils::extract_plane(plane, config)
+    };
+    // Parallel extraction of U and V planes using rayon
+    let (u_result, v_result) = rayon::join(
+        || packed(&u_plane_ref, u_stride),
+        || packed(&v_plane_ref, v_stride),
+    );
+
+    let u_plane = u_result?;
+    let v_plane = v_result?;
+
+    Ok((Some(u_plane), u_stride, Some(v_plane), v_stride))
+}
+
 /// Feeds `packets` to `decoder` in order and reads each packet's pictures up to `NoFrame`, then
 /// drains the end of the stream (#843). A refused packet and any picture error other than
 /// `NoFrame` are recorded against their packet and decoding goes on with the next one; a
@@ -980,70 +974,7 @@ pub fn validate_frame(frame: &DecodedFrame) -> Result<()> {
 
     // Validate U/V planes if present
     if let (Some(u_plane), Some(v_plane)) = (&frame.u_plane, &frame.v_plane) {
-        // Check common chroma subsampling formats with overflow protection
-        let chroma_size = |format: ChromaFormat, name: &str| {
-            let (w, h) = format.plane_dims(frame.width as usize, frame.height as usize);
-            w.checked_mul(h)
-                .and_then(|v| v.checked_mul(bytes_per_sample))
-                .ok_or_else(|| DecodeError::Decode(format!("YUV {name} size calculation overflow")))
-        };
-        let size_420 = chroma_size(ChromaFormat::Yuv420, "4:2:0")?;
-        let size_422 = chroma_size(ChromaFormat::Yuv422, "4:2:2")?;
-        let size_444 = (frame.width as usize)
-            .checked_mul(frame.height as usize)
-            .and_then(|v| v.checked_mul(bytes_per_sample))
-            .ok_or_else(|| {
-                DecodeError::Decode("YUV 4:4:4 size calculation overflow".to_string())
-            })?;
-
-        let valid_sizes = [size_420, size_422, size_444];
-
-        // U plane must match one of the valid chroma formats
-        if !valid_sizes.contains(&u_plane.len()) {
-            abseil::LOG!(
-                ERROR,
-                "U plane size invalid: got {}, expected {} (4:2:0), {} (4:2:2), or {} (4:4:4)",
-                u_plane.len(),
-                size_420,
-                size_422,
-                size_444
-            );
-            return Err(DecodeError::Decode(format!(
-                "Invalid U plane size: {} (expected 4:2:0, 4:2:2, or 4:4:4)",
-                u_plane.len()
-            )));
-        }
-
-        // V plane must match one of the valid chroma formats
-        if !valid_sizes.contains(&v_plane.len()) {
-            abseil::LOG!(
-                ERROR,
-                "V plane size invalid: got {}, expected {} (4:2:0), {} (4:2:2), or {} (4:4:4)",
-                v_plane.len(),
-                size_420,
-                size_422,
-                size_444
-            );
-            return Err(DecodeError::Decode(format!(
-                "Invalid V plane size: {} (expected 4:2:0, 4:2:2, or 4:4:4)",
-                v_plane.len()
-            )));
-        }
-
-        // U and V must have the same size
-        if u_plane.len() != v_plane.len() {
-            abseil::LOG!(
-                ERROR,
-                "U/V plane size mismatch: U={}, V={}",
-                u_plane.len(),
-                v_plane.len()
-            );
-            return Err(DecodeError::Decode(format!(
-                "U/V plane size mismatch: U={}, V={}",
-                u_plane.len(),
-                v_plane.len()
-            )));
-        }
+        validate_chroma_planes(frame, u_plane, v_plane, bytes_per_sample)?;
     }
 
     // Validate bit depth
@@ -1059,6 +990,72 @@ pub fn validate_frame(frame: &DecodedFrame) -> Result<()> {
         frame.bit_depth
     );
     Ok(())
+}
+
+/// The chroma half of [`validate_frame`]: each of U and V holds the samples of a 4:2:0, 4:2:2
+/// or 4:4:4 plane of the frame's size, and both the same number.
+fn validate_chroma_planes(
+    frame: &DecodedFrame,
+    u_plane: &[u8],
+    v_plane: &[u8],
+    bytes_per_sample: usize,
+) -> Result<()> {
+    // Check common chroma subsampling formats with overflow protection
+    let chroma_size = |format: ChromaFormat, name: &str| {
+        let (w, h) = format.plane_dims(frame.width as usize, frame.height as usize);
+        w.checked_mul(h)
+            .and_then(|v| v.checked_mul(bytes_per_sample))
+            .ok_or_else(|| DecodeError::Decode(format!("YUV {name} size calculation overflow")))
+    };
+    let size_420 = chroma_size(ChromaFormat::Yuv420, "4:2:0")?;
+    let size_422 = chroma_size(ChromaFormat::Yuv422, "4:2:2")?;
+    let size_444 = (frame.width as usize)
+        .checked_mul(frame.height as usize)
+        .and_then(|v| v.checked_mul(bytes_per_sample))
+        .ok_or_else(|| DecodeError::Decode("YUV 4:4:4 size calculation overflow".to_string()))?;
+
+    let valid_sizes = [size_420, size_422, size_444];
+
+    // Each plane must match one of the valid chroma formats
+    check_chroma_plane_size("U", u_plane.len(), valid_sizes)?;
+    check_chroma_plane_size("V", v_plane.len(), valid_sizes)?;
+
+    // U and V must have the same size
+    if u_plane.len() != v_plane.len() {
+        abseil::LOG!(
+            ERROR,
+            "U/V plane size mismatch: U={}, V={}",
+            u_plane.len(),
+            v_plane.len()
+        );
+        return Err(DecodeError::Decode(format!(
+            "U/V plane size mismatch: U={}, V={}",
+            u_plane.len(),
+            v_plane.len()
+        )));
+    }
+    Ok(())
+}
+
+/// Chroma plane `name` ("U" or "V") of `len` bytes is one of `valid_sizes` (the 4:2:0, 4:2:2
+/// and 4:4:4 sizes, in that order).
+fn check_chroma_plane_size(name: &str, len: usize, valid_sizes: [usize; 3]) -> Result<()> {
+    if valid_sizes.contains(&len) {
+        return Ok(());
+    }
+    let [size_420, size_422, size_444] = valid_sizes;
+    abseil::LOG!(
+        ERROR,
+        "{} plane size invalid: got {}, expected {} (4:2:0), {} (4:2:2), or {} (4:4:4)",
+        name,
+        len,
+        size_420,
+        size_422,
+        size_444
+    );
+    Err(DecodeError::Decode(format!(
+        "Invalid {name} plane size: {len} (expected 4:2:0, 4:2:2, or 4:4:4)"
+    )))
 }
 
 #[cfg(test)]
