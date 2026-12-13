@@ -777,6 +777,8 @@ fn frame_unit(
 }
 
 #[cfg(test)]
+mod edge_test;
+#[cfg(test)]
 mod ivf_av1_test;
 #[cfg(test)]
 mod tests;

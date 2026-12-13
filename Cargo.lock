@@ -469,6 +469,7 @@ dependencies = [
  "bitvue-av1-codec",
  "bitvue-engine",
  "bitvue-test-alloc",
+ "proptest",
  "tempfile",
 ]
 

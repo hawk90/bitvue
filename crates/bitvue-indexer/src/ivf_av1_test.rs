@@ -278,13 +278,27 @@ fn a_set_cancel_flag_stops_before_the_first_frame() {
     assert!(fold(&mut hash, CLIP, &AtomicBool::new(true)).is_none());
 }
 
+/// Was `a_cancel_flag_raised_later_is_noticed_per_frame`, whose body set the flag before the
+/// run (the same case as the test above). The flag is read before each frame, so a file with no
+/// frame finishes even with the flag set, and one with a frame does not.
 #[test]
-fn a_cancel_flag_raised_later_is_noticed_per_frame() {
-    // `fold` cannot raise the flag mid-run; a flag that is already set is read before frame 0, so
-    // the run never produces a unit.
+fn the_cancel_flag_is_read_before_each_frame_not_once_per_run() {
     let flag = AtomicBool::new(false);
     flag.store(true, Ordering::SeqCst);
-    assert!(index_ivf_av1(CLIP, StreamId::A, &flag).unwrap().is_none());
+    let header_only = &CLIP[..IVF_HEADER_SIZE];
+    assert!(index_ivf_av1(header_only, StreamId::A, &flag)
+        .unwrap()
+        .is_some());
+    let first_packet = IVF_HEADER_SIZE
+        + 12
+        + u32::from_le_bytes(
+            CLIP[IVF_HEADER_SIZE..IVF_HEADER_SIZE + 4]
+                .try_into()
+                .unwrap(),
+        ) as usize;
+    assert!(index_ivf_av1(&CLIP[..first_packet], StreamId::A, &flag)
+        .unwrap()
+        .is_none());
 }
 
 /// Without a sequence header the full parser never runs, every frame falls back to
