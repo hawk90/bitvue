@@ -6,6 +6,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
 import { YuvViewerPanel } from "@/components/panels/YuvViewerPanel";
 import { useMode } from "@/contexts/ModeContext";
 import { useFrameData } from "@/contexts/FrameDataContext";
@@ -448,6 +449,35 @@ describe("YuvViewerPanel loads (#650)", () => {
     });
   });
 
+  it("a new amplify factor loads the frame again with it", async () => {
+    yuvDiff(true, "amplified", 8);
+    const r = await renderPanel();
+    yuvDiff(true, "amplified", 16);
+    await act(async () => {
+      r.rerender(
+        <YuvViewerPanel
+          currentFrameIndex={1}
+          totalFrames={4} // a new prop, so the memo panel renders again
+          onFrameChange={r.onFrameChange}
+        />,
+      );
+    });
+    expect(getDebugYuvFrame).toHaveBeenLastCalledWith(1, "amplified", 16);
+  });
+
+  it("first paint, before any load starts: the no-frame placeholder", () => {
+    const html = renderToString(
+      <YuvViewerPanel
+        currentFrameIndex={1}
+        totalFrames={3}
+        onFrameChange={vi.fn()}
+      />,
+    );
+    expect(html).toContain("yuv-placeholder-overlay");
+    expect(html).toContain("No frame loaded");
+    expect(html).not.toContain("yuv-loading-overlay");
+  });
+
   it("debug YUV in another display mode passes no factor", async () => {
     yuvDiff(true, "diff", 8);
     await renderPanel();
@@ -502,6 +532,18 @@ describe("YuvViewerPanel context menu (#650)", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
+  it("a frame selection without a byte range: hasSelection only", async () => {
+    vi.mocked(useSelection).mockReturnValue({
+      selection: { frame: { frameIndex: 0 } },
+      setSpatialBlockSelection,
+    } as any);
+    await renderPanel();
+    await act(async () => {
+      fireEvent.contextMenu(screen.getByTestId("VideoCanvas"));
+    });
+    expect(getContextMenuItems).toHaveBeenCalledWith("Player", true, false);
+  });
+
   it("a failed item fetch shows no menu", async () => {
     vi.mocked(getContextMenuItems).mockRejectedValue(new Error("x"));
     await renderPanel();
@@ -532,6 +574,18 @@ describe("YuvViewerPanel playback (#650)", () => {
     expect(r.onFrameChange).not.toHaveBeenCalled();
     act(() => vi.advanceTimersByTime(1));
     expect(r.onFrameChange).toHaveBeenCalledWith(0);
+  });
+
+  it("turning loop on while playing at the last frame wraps instead of stopping", async () => {
+    const r = await renderPanel({ currentFrameIndex: 2 });
+    act(() => seen.props.PlaybackControls.onTogglePlay());
+    act(() => vi.advanceTimersByTime(500));
+    act(() => {
+      window.dispatchEvent(new CustomEvent("menu-loop-playback"));
+    });
+    act(() => vi.advanceTimersByTime(1000));
+    expect(r.onFrameChange).toHaveBeenCalledWith(0);
+    expect(seen.props.PlaybackControls.isPlaying).toBe(true);
   });
 
   it("without loop, playback stops at the last frame", async () => {

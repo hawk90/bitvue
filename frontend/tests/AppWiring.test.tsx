@@ -520,6 +520,21 @@ describe("App keyboard shortcuts (#650)", () => {
     expect(setCurrentFrameIndex).toHaveBeenLastCalledWith(0);
   });
 
+  it("after the frame changes, arrows step from the new frame", () => {
+    setup();
+    render(<App />);
+    current = 4;
+    vi.mocked(useCurrentFrame).mockReturnValue({
+      currentFrameIndex: 4,
+      setCurrentFrameIndex,
+    } as any);
+    key("?"); // re-render AppContent with the new frame
+    key("ArrowLeft");
+    expect(setCurrentFrameIndex).toHaveBeenLastCalledWith(3);
+    key("[");
+    expect(setCurrentFrameIndex).toHaveBeenLastCalledWith(3);
+  });
+
   it("Ctrl+G opens Go To Frame; it jumps to the typed frame", () => {
     setup();
     render(<App />);

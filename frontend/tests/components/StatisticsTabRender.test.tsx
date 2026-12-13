@@ -248,6 +248,30 @@ describe("StatisticsTab QP distribution (#650)", () => {
     ).toBeInTheDocument();
   });
 
+  it("Load uses the frame index of the latest render", async () => {
+    getCodecExtendedInfo.mockResolvedValue({});
+    const r = render(
+      <StatisticsTab
+        currentFrame={null}
+        frames={frames}
+        filePath="/x.ivf"
+        frameIndex={1}
+      />,
+    );
+    r.rerender(
+      <StatisticsTab
+        currentFrame={null}
+        frames={frames}
+        filePath="/x.ivf"
+        frameIndex={5}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    });
+    expect(getCodecExtendedInfo).toHaveBeenCalledWith(5);
+  });
+
   it("a failed load warns and re-enables the button", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     getCodecExtendedInfo.mockRejectedValue(new Error("boom"));
