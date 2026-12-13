@@ -11,8 +11,7 @@
 //! Reuses the exact `parse_all_coding_units`/`CuSpatialIndex` machinery `qp_extractor.rs` already
 //! uses for the same grid-cell-to-CU mapping problem.
 
-use super::cu_parser::parse_all_coding_units;
-use super::grid_spec::{map_cells, GridSpec};
+use super::grid_spec::{decode_units_or_zero, map_cells, GridSpec};
 use super::parser::ParsedFrame;
 use super::OVERLAY_BLOCK_SIZE;
 use bitvue_engine::BitvueError;
@@ -35,12 +34,7 @@ pub struct EnergyGrid {
 /// than erroring) when tile data is absent or CU parsing fails -- unlike the QP, MV, prediction
 /// mode and transform extractors, which return an error for those conditions.
 pub fn extract_energy_grid_from_parsed(parsed: &ParsedFrame) -> Result<EnergyGrid, BitvueError> {
-    let spec = GridSpec::new(
-        parsed.dimensions.width,
-        parsed.dimensions.height,
-        OVERLAY_BLOCK_SIZE,
-        OVERLAY_BLOCK_SIZE,
-    )?;
+    let spec = GridSpec::for_frame(parsed, OVERLAY_BLOCK_SIZE)?;
     let grid_of = |energy_bpp: Vec<f64>| EnergyGrid {
         grid_w: spec.grid_w,
         grid_h: spec.grid_h,
@@ -50,21 +44,9 @@ pub fn extract_energy_grid_from_parsed(parsed: &ParsedFrame) -> Result<EnergyGri
     };
 
     // Any tile that exists is decoded: a small one can still hold residual (a 10-byte guess here
-    // reported 0.0 for tiles of 4 and 9 bytes that decode to non-zero energy, #239). The other
-    // extractors use `provenance::has_decodable_tile` for the same reason.
-    if !parsed.has_tile_data() {
+    // reported 0.0 for tiles of 4 and 9 bytes that decode to non-zero energy, #239).
+    let Some(coding_units) = decode_units_or_zero(parsed, "energy grid") else {
         return Ok(grid_of(vec![0.0; spec.total]));
-    }
-
-    let coding_units = match parse_all_coding_units(parsed) {
-        Ok(cus) => cus,
-        Err(e) => {
-            tracing::warn!(
-                "Failed to parse coding units for energy grid: {}, using zeros",
-                e
-            );
-            return Ok(grid_of(vec![0.0; spec.total]));
-        }
     };
 
     let energy_bpp = map_cells(&spec, &coding_units, |cu| {
@@ -85,6 +67,7 @@ pub fn extract_energy_grid_from_parsed(parsed: &ParsedFrame) -> Result<EnergyGri
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::overlay_extraction::parse_all_coding_units;
 
     /// Minimal OBU stream (temporal delimiter + placeholder sequence/frame headers, no real
     /// tile data) -- mirrors `qp_extractor.rs`'s `create_test_obu_data` helper.

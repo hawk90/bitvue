@@ -1,8 +1,7 @@
 //! The prediction mode of each grid block of a frame.
 
-use super::super::grid_spec::{decode_units_strict, GridSpec};
 use super::super::parser::ParsedFrame;
-use super::grid_build::build_grid_from_coding_units_spatial;
+use super::grid_build::av1_block_grid;
 use crate::tile::PredictionMode;
 use bitvue_engine::{limits::AV1_BLOCK_SIZE, limits::MAX_GRID_DIMENSION, BitvueError};
 
@@ -103,28 +102,7 @@ pub fn extract_prediction_mode_grid_from_parsed(
 ) -> Result<PredictionModeGrid, BitvueError> {
     let block_w = AV1_BLOCK_SIZE;
     let block_h = AV1_BLOCK_SIZE;
-    let spec = GridSpec::new(
-        parsed.dimensions.width,
-        parsed.dimensions.height,
-        block_w,
-        block_h,
-    )?;
-    spec.ensure_within_max_blocks()?;
-
-    let coding_units = decode_units_strict(parsed)?;
-    tracing::debug!(
-        "Extracting prediction modes from {} coding units",
-        coding_units.len()
-    );
-    let mut modes = Vec::with_capacity(spec.total);
-    build_grid_from_coding_units_spatial(
-        &coding_units,
-        parsed,
-        block_w,
-        block_h,
-        &mut modes,
-        |cu| cu.mode,
-    )?;
+    let modes = av1_block_grid(parsed, "prediction modes", |cu| cu.mode)?;
     Ok(PredictionModeGrid::new(
         parsed.dimensions.width,
         parsed.dimensions.height,

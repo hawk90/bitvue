@@ -1,8 +1,7 @@
 //! The transform size of each grid block of a frame.
 
-use super::super::grid_spec::{decode_units_strict, GridSpec};
 use super::super::parser::ParsedFrame;
-use super::grid_build::build_grid_from_coding_units_spatial;
+use super::grid_build::av1_block_grid;
 use crate::tile::TxSize;
 use bitvue_engine::{limits::AV1_BLOCK_SIZE, BitvueError};
 
@@ -37,7 +36,9 @@ impl TransformGrid {
         let grid_w = coded_width.div_ceil(block_w);
         let grid_h = coded_height.div_ceil(block_h);
 
-        // Check for overflow in grid size calculation
+        // Check for overflow in grid size calculation. A cap *per axis* of 512*512 blocks, unlike
+        // `PredictionModeGrid::new`'s `MAX_GRID_DIMENSION` (512): unifying the two changes which
+        // lengths debug builds check, so it is left to a behaviour change (#557).
         const MAX_GRID_SIZE: u32 = 512 * 512;
         let expected_len = if grid_w > MAX_GRID_SIZE || grid_h > MAX_GRID_SIZE {
             tx_sizes.len()
@@ -103,28 +104,7 @@ pub fn extract_transform_grid_from_parsed(
 ) -> Result<TransformGrid, BitvueError> {
     let block_w = AV1_BLOCK_SIZE;
     let block_h = AV1_BLOCK_SIZE;
-    let spec = GridSpec::new(
-        parsed.dimensions.width,
-        parsed.dimensions.height,
-        block_w,
-        block_h,
-    )?;
-    spec.ensure_within_max_blocks()?;
-
-    let coding_units = decode_units_strict(parsed)?;
-    tracing::debug!(
-        "Extracting transform sizes from {} coding units",
-        coding_units.len()
-    );
-    let mut tx_sizes = Vec::with_capacity(spec.total);
-    build_grid_from_coding_units_spatial(
-        &coding_units,
-        parsed,
-        block_w,
-        block_h,
-        &mut tx_sizes,
-        |cu| cu.tx_size,
-    )?;
+    let tx_sizes = av1_block_grid(parsed, "transform sizes", |cu| cu.tx_size)?;
     Ok(TransformGrid::new(
         parsed.dimensions.width,
         parsed.dimensions.height,
