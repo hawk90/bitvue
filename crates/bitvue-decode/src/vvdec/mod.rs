@@ -250,3 +250,316 @@ impl Decoder for VvcDecoder {
         self.respawn()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! The recovery policy of [`VvcDecoder`] on scripted engines (the timeout and panic cases
+    //! cannot be produced with the real library). A respawn always starts the real vvdec engine
+    //! (`spawn_worker`), which answers junk with an input error: that tells a replaced worker
+    //! from the scripted one, which answers junk with a frame.
+
+    use super::*;
+    use crate::decoder::{ChromaFormat, FrameType};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    fn frame(timestamp: i64) -> DecodedFrame {
+        DecodedFrame {
+            width: 2,
+            height: 2,
+            bit_depth: 8,
+            y_plane: vec![0u8; 4].into(),
+            y_stride: 2,
+            u_plane: None,
+            u_stride: 0,
+            v_plane: None,
+            v_stride: 0,
+            timestamp,
+            frame_type: Some(FrameType::Inter),
+            qp_avg: None,
+            chroma_format: ChromaFormat::Monochrome,
+        }
+    }
+
+    /// What a scripted engine does on one call.
+    #[derive(Clone)]
+    enum Step {
+        Frame(i64),
+        Nothing,
+        Fail(ErrorKind),
+        Hang,
+        Panic,
+    }
+
+    /// Answers each call (decode or flush) with the next step; a frame once the script is out.
+    struct Scripted {
+        steps: VecDeque<Step>,
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl Scripted {
+        fn next(&mut self) -> std::result::Result<Option<DecodedFrame>, EngineError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            match self.steps.pop_front().unwrap_or(Step::Frame(99)) {
+                Step::Frame(ts) => Ok(Some(frame(ts))),
+                Step::Nothing => Ok(None),
+                Step::Fail(kind) => Err(EngineError {
+                    kind,
+                    message: format!("scripted {kind:?}"),
+                }),
+                Step::Hang => {
+                    std::thread::sleep(Duration::from_millis(400));
+                    Ok(None)
+                }
+                Step::Panic => panic!("scripted engine panic (expected in this test)"),
+            }
+        }
+    }
+
+    impl Engine for Scripted {
+        fn decode(
+            &mut self,
+            _: &[u8],
+            _: Option<i64>,
+        ) -> std::result::Result<Option<DecodedFrame>, EngineError> {
+            self.next()
+        }
+        fn flush(&mut self) -> std::result::Result<Option<DecodedFrame>, EngineError> {
+            self.next()
+        }
+    }
+
+    const TIMEOUT: Duration = Duration::from_millis(60);
+    const JUNK: &[u8] = &[0x5A; 64];
+
+    /// A decoder whose worker runs `steps`, with `queued` frames already waiting; the counter
+    /// counts the scripted engine's calls.
+    fn scripted(steps: &[Step], queued: &[i64]) -> (VvcDecoder, Arc<AtomicUsize>) {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (steps, counter) = (steps.to_vec(), Arc::clone(&calls));
+        let worker = Worker::spawn(
+            move || {
+                Ok(Scripted {
+                    steps: steps.into(),
+                    calls: counter,
+                })
+            },
+            TIMEOUT,
+        )
+        .unwrap();
+        let decoder = VvcDecoder {
+            worker,
+            queue: queued.iter().map(|&ts| frame(ts)).collect(),
+            consecutive_timeouts: 0,
+        };
+        (decoder, calls)
+    }
+
+    fn queued(decoder: &mut VvcDecoder) -> Vec<i64> {
+        std::iter::from_fn(|| decoder.get_frame().ok())
+            .map(|f| f.timestamp)
+            .collect()
+    }
+
+    /// True if the decoder now runs the real library: junk is vvdec's own input error there.
+    fn runs_real_vvdec(decoder: &mut VvcDecoder) -> bool {
+        match decoder.send_data(JUNK, None) {
+            Err(DecodeError::Decode(m)) => m.ends_with(&format!(
+                "(vvdec error {})",
+                ffi::vvdecErrorCodes::VVDEC_ERR_DEC_INPUT.0
+            )),
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn an_input_error_keeps_the_worker_and_the_queue() {
+        let (mut decoder, calls) = scripted(&[Step::Fail(ErrorKind::Input)], &[1, 2]);
+        decoder.consecutive_timeouts = 2;
+        let err = decoder.send_data(JUNK, None).unwrap_err();
+        assert_eq!(err.to_string(), "Decode failed: scripted Input");
+        assert_eq!(decoder.consecutive_timeouts, 0);
+        assert_eq!(queued(&mut decoder), [1, 2]);
+        // still the scripted worker: the next call answers from the script
+        decoder.send_data(JUNK, Some(5)).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(queued(&mut decoder), [99]);
+    }
+
+    #[test]
+    fn a_fatal_error_keeps_the_worker_and_the_queue() {
+        let (mut decoder, calls) = scripted(&[Step::Fail(ErrorKind::Fatal)], &[1]);
+        decoder.consecutive_timeouts = 1;
+        let err = decoder.send_data(JUNK, None).unwrap_err();
+        assert_eq!(err.to_string(), "Decode failed: scripted Fatal");
+        assert_eq!(decoder.consecutive_timeouts, 0);
+        decoder.send_data(JUNK, None).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(queued(&mut decoder), [1, 99]);
+    }
+
+    #[test]
+    fn restart_required_drops_the_queue_and_replaces_the_worker() {
+        let (mut decoder, calls) = scripted(&[Step::Fail(ErrorKind::RestartRequired)], &[1]);
+        decoder.consecutive_timeouts = 1;
+        let err = decoder.send_data(JUNK, None).unwrap_err();
+        assert_eq!(err.to_string(), "Decode failed: scripted RestartRequired");
+        assert_eq!(decoder.consecutive_timeouts, 0);
+        assert_eq!(queued(&mut decoder), Vec::<i64>::new());
+        assert!(runs_real_vvdec(&mut decoder));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_panicking_engine_drops_the_queue_and_is_replaced() {
+        let (mut decoder, _) = scripted(&[Step::Panic], &[1]);
+        decoder.consecutive_timeouts = 1;
+        let err = decoder.send_data(JUNK, None).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Decode failed: the decoder thread panicked"
+        );
+        assert_eq!(queued(&mut decoder), Vec::<i64>::new());
+        assert!(runs_real_vvdec(&mut decoder));
+    }
+
+    /// Each timeout drops the queue and replaces the worker, until `MAX_CONSECUTIVE_TIMEOUTS` in
+    /// a row: then the worker stays dead and `send_data` refuses until `reset`.
+    #[test]
+    fn timeouts_replace_the_worker_until_the_limit_disables_the_decoder() {
+        let (mut decoder, _) = scripted(&[Step::Hang], &[1]);
+        let message = "Decode failed: vvdec call exceeded 10 seconds";
+        assert_eq!(
+            decoder.send_data(JUNK, None).unwrap_err().to_string(),
+            message
+        );
+        assert_eq!(decoder.consecutive_timeouts, 1);
+        assert_eq!(queued(&mut decoder), Vec::<i64>::new());
+        assert!(
+            !decoder.worker.is_dead(),
+            "replaced after the first timeout"
+        );
+
+        // the count goes on over replaced workers (scripted again, to time out on demand)
+        for n in 2..=MAX_CONSECUTIVE_TIMEOUTS {
+            let (next, _) = scripted(&[Step::Hang], &[7]);
+            decoder.worker = next.worker;
+            decoder.queue.push_back(frame(7));
+            assert_eq!(
+                decoder.send_data(JUNK, None).unwrap_err().to_string(),
+                message
+            );
+            assert_eq!(decoder.consecutive_timeouts, n);
+            assert_eq!(queued(&mut decoder), Vec::<i64>::new());
+        }
+        assert!(decoder.worker.is_dead(), "not replaced at the limit");
+        let refused = decoder.send_data(JUNK, None).unwrap_err().to_string();
+        assert!(refused.contains("decoder disabled"), "{refused}");
+        // empty data never reaches the check
+        decoder.send_data(&[], None).unwrap();
+
+        decoder.reset().unwrap();
+        assert_eq!(decoder.consecutive_timeouts, 0);
+        assert!(runs_real_vvdec(&mut decoder));
+    }
+
+    /// A decoder disabled by `MAX_CONSECUTIVE_TIMEOUTS` timeouts stays disabled until `reset`,
+    /// whatever is called in between. `flush` finds the dead worker, takes it for a crashed one
+    /// and starts a new one, and `send_data` then goes through again (#1075).
+    #[test]
+    #[ignore = "#1075: flush re-enables a decoder disabled by timeouts"]
+    fn a_decoder_disabled_by_timeouts_stays_disabled_across_a_flush() {
+        let (mut decoder, _) = scripted(&[Step::Hang], &[]);
+        decoder.consecutive_timeouts = MAX_CONSECUTIVE_TIMEOUTS - 1;
+        assert!(decoder.send_data(JUNK, None).is_err());
+        assert!(decoder.worker.is_dead());
+        decoder.flush();
+        let refused = decoder.send_data(JUNK, None).unwrap_err().to_string();
+        assert!(refused.contains("decoder disabled"), "{refused}");
+    }
+
+    /// A call that answers resets the timeout count.
+    #[test]
+    fn a_call_that_answers_resets_the_timeout_count() {
+        let (mut decoder, _) = scripted(&[Step::Nothing], &[]);
+        decoder.consecutive_timeouts = MAX_CONSECUTIVE_TIMEOUTS - 1;
+        decoder.send_data(JUNK, None).unwrap();
+        assert_eq!(decoder.consecutive_timeouts, 0);
+        assert!(matches!(decoder.get_frame(), Err(DecodeError::NoFrame)));
+    }
+
+    /// A worker found dead with fewer than `MAX_CONSECUTIVE_TIMEOUTS` timeouts is no reason to
+    /// refuse: the call goes to it, finds it dead and replaces it.
+    #[test]
+    fn a_dead_worker_below_the_timeout_limit_is_replaced_on_the_next_call() {
+        let (mut decoder, _) = scripted(&[Step::Panic], &[]);
+        let _ = decoder.worker.decode(vec![1], None);
+        assert!(decoder.worker.is_dead());
+        decoder.consecutive_timeouts = MAX_CONSECUTIVE_TIMEOUTS - 1;
+        let err = decoder.send_data(JUNK, None).unwrap_err().to_string();
+        assert_eq!(
+            err,
+            "Decode failed: the decoder thread is no longer running"
+        );
+        assert!(runs_real_vvdec(&mut decoder));
+    }
+
+    /// `flush` queues every held-back picture up to the end; an error stops it there, keeping
+    /// the pictures before it.
+    #[test]
+    fn flush_queues_pictures_until_the_end_or_an_error() {
+        let (mut decoder, calls) = scripted(
+            &[
+                Step::Frame(1),
+                Step::Frame(2),
+                Step::Nothing,
+                Step::Frame(3),
+            ],
+            &[],
+        );
+        decoder.flush();
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert_eq!(queued(&mut decoder), [1, 2]);
+
+        let (mut decoder, calls) = scripted(
+            &[Step::Frame(1), Step::Fail(ErrorKind::Input), Step::Frame(2)],
+            &[],
+        );
+        decoder.flush();
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(queued(&mut decoder), [1]);
+    }
+
+    /// `decode_all` sends, flushes and hands out everything queued, in order.
+    #[test]
+    fn decode_all_is_send_then_flush_then_collect() {
+        let (mut decoder, _) = scripted(&[Step::Frame(1), Step::Frame(2), Step::Nothing], &[0]);
+        let got: Vec<i64> = decoder
+            .decode_all(JUNK)
+            .unwrap()
+            .iter()
+            .map(|f| f.timestamp)
+            .collect();
+        assert_eq!(got, [0, 1, 2]);
+
+        let (mut decoder, calls) = scripted(&[Step::Fail(ErrorKind::Input)], &[0]);
+        assert!(decoder.decode_all(JUNK).is_err());
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "no flush after a failed send"
+        );
+    }
+
+    #[test]
+    fn the_decoder_reports_vvc_and_vvdecs_limits() {
+        let decoder = VvcDecoder::new().unwrap();
+        assert_eq!(decoder.codec_type(), Codec::Vvc);
+        let caps = decoder.capabilities();
+        assert_eq!(caps.codec, Codec::Vvc);
+        assert_eq!((caps.max_width, caps.max_height), (8192, 8192));
+        assert_eq!(caps.supported_bit_depths, [8, 10, 12]);
+        assert!(!caps.hw_accel);
+        assert!(vvdec_version().starts_with("3."), "{}", vvdec_version());
+    }
+}

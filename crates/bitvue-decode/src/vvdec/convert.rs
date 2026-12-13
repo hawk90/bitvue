@@ -307,45 +307,61 @@ mod tests {
             Some(view(&c, 4, 2, cs, 1)),
             Some(view(&c, 4, 2, cs, 1)),
         ];
-        // oversized / zero dimensions
-        assert!(to_decoded_frame(&picture(
-            MAX_FRAME_DIMENSION + 1,
-            4,
-            8,
-            ChromaFormat::Yuv420,
-            good
-        ))
-        .is_err());
-        assert!(to_decoded_frame(&picture(0, 4, 8, ChromaFormat::Yuv420, good)).is_err());
-        // unsupported depth
-        assert!(to_decoded_frame(&picture(8, 4, 16, ChromaFormat::Yuv420, good)).is_err());
-        assert!(to_decoded_frame(&picture(8, 4, 9, ChromaFormat::Yuv420, good)).is_err());
+        let error = |w: u32, h: u32, depth: u32, planes: [Option<PlaneView<'_>>; 3]| {
+            to_decoded_frame(&picture(w, h, depth, ChromaFormat::Yuv420, planes))
+                .unwrap_err()
+                .to_string()
+        };
+        to_decoded_frame(&picture(8, 4, 8, ChromaFormat::Yuv420, good)).unwrap();
+        // oversized / zero dimensions, either axis
+        for (w, h) in [
+            (MAX_FRAME_DIMENSION + 1, 4),
+            (8, MAX_FRAME_DIMENSION + 1),
+            (0, 4),
+            (8, 0),
+        ] {
+            assert_eq!(
+                error(w, h, 8, good),
+                format!("Decode failed: frame dimensions {w}x{h} outside 1..=8192")
+            );
+        }
+        // unsupported depth (8, 10 and 12 only; 256 does not fit a u8)
+        for depth in [0, 7, 9, 11, 13, 16, 256 + 8] {
+            assert_eq!(
+                error(8, 4, depth, good),
+                format!("Decode failed: unsupported bit depth {depth}")
+            );
+        }
         // 8-bit picture whose planes claim 2 bytes/sample
         let (y2, ys2) = padded(8, 4, 2, 0);
         let two = [Some(view(&y2, 8, 4, ys2, 2)), good[1], good[2]];
-        assert!(to_decoded_frame(&picture(8, 4, 8, ChromaFormat::Yuv420, two)).is_err());
-        // luma plane size disagrees with the picture
-        assert!(to_decoded_frame(&picture(16, 4, 8, ChromaFormat::Yuv420, good)).is_err());
+        assert_eq!(
+            error(8, 4, 8, two),
+            "Decode failed: Y plane has 2 bytes/sample but the picture is 8-bit"
+        );
+        // luma plane size disagrees with the picture, on either axis
+        assert_eq!(
+            error(16, 4, 8, good),
+            "Decode failed: luma plane is 8x4 but the picture is 16x4"
+        );
+        assert_eq!(
+            error(8, 2, 8, good),
+            "Decode failed: luma plane is 8x4 but the picture is 8x2"
+        );
         // missing planes
-        assert!(to_decoded_frame(&picture(
-            8,
-            4,
-            8,
-            ChromaFormat::Yuv420,
-            [None, good[1], good[2]]
-        ))
-        .is_err());
-        assert!(to_decoded_frame(&picture(
-            8,
-            4,
-            8,
-            ChromaFormat::Yuv420,
-            [good[0], None, good[2]]
-        ))
-        .is_err());
+        for (planes, name) in [
+            ([None, good[1], good[2]], "luma"),
+            ([good[0], None, good[2]], "Cb"),
+            ([good[0], good[1], None], "Cr"),
+        ] {
+            assert_eq!(
+                error(8, 4, 8, planes),
+                format!("Decode failed: picture has no {name} plane")
+            );
+        }
         // data shorter than the geometry claims
         let short = &y[..y.len() - 1];
         let cut = [Some(view(short, 8, 4, ys, 1)), good[1], good[2]];
-        assert!(to_decoded_frame(&picture(8, 4, 8, ChromaFormat::Yuv420, cut)).is_err());
+        assert!(error(8, 4, 8, cut).starts_with("Decode failed: "));
     }
 }
