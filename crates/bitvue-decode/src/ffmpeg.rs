@@ -917,6 +917,137 @@ mod tests {
         assert!(got.iter().all(|r| r.is_err()));
     }
 
+    // ---- construction, dimension guard, timestamps (#780) ---------------------------------------
+
+    /// Only the three codecs libavcodec is used for here open; any other is refused by name.
+    #[test]
+    fn only_h264_hevc_and_vp9_open() {
+        for codec in [Codec::Av1, Codec::Vvc, Codec::Mpeg2] {
+            match FfmpegDecoder::new(codec) {
+                Err(DecodeError::Init(m)) => assert_eq!(
+                    m,
+                    format!("Unsupported codec type for FFmpeg decoder: {codec}")
+                ),
+                other => panic!("{codec}: {:?}", other.map(|d| d.codec_type)),
+            }
+        }
+        for codec in [Codec::Avc, Codec::Hevc, Codec::Vp9] {
+            assert_eq!(FfmpegDecoder::new(codec).unwrap().codec_type(), codec);
+        }
+    }
+
+    /// 1..=7680 on each axis passes; 0 or 7681 on either is refused, naming the size.
+    #[test]
+    fn frame_dimensions_are_one_to_7680_per_axis() {
+        for (w, h) in [(1, 1), (7680, 7680), (7680, 1), (1, 7680)] {
+            check_frame_dimensions(w, h).unwrap();
+        }
+        for (w, h) in [(7681, 1), (1, 7681), (u32::MAX, 1)] {
+            let m = check_frame_dimensions(w, h).unwrap_err().to_string();
+            assert_eq!(
+                m,
+                format!("Decode failed: Frame dimensions {w}x{h} exceed maximum 7680x7680")
+            );
+        }
+        for (w, h) in [(0, 1), (1, 0), (0, 0)] {
+            let m = check_frame_dimensions(w, h).unwrap_err().to_string();
+            assert_eq!(
+                m,
+                format!("Decode failed: Invalid frame dimensions: {w}x{h}")
+            );
+        }
+    }
+
+    /// Without a caller timestamp frames are numbered in output order from 0; once a caller
+    /// timestamp was sent, a frame keeps libavcodec's value, or the last sent one if it has none.
+    #[test]
+    fn output_timestamps_count_until_a_caller_stamps_and_then_follow_the_frame() {
+        let mut decoder = FfmpegDecoder::new(Codec::Avc).unwrap();
+        assert_eq!(decoder.output_timestamp(Some(500)), 0);
+        assert_eq!(decoder.output_timestamp(None), 1);
+        decoder.caller_stamped = true;
+        decoder.timestamp = 42;
+        assert_eq!(decoder.output_timestamp(Some(500)), 500);
+        assert_eq!(decoder.output_timestamp(None), 42);
+        assert_eq!(decoder.next_output_timestamp, 2, "no longer counted");
+    }
+
+    /// `send_data` without a timestamp takes the previous one plus one, and a caller timestamp
+    /// is kept from then on (`caller_stamped` never goes back).
+    #[test]
+    fn send_data_numbers_unstamped_packets_after_the_last_timestamp() {
+        let units: Vec<Vec<u8>> =
+            crate::annex_b::split_access_units(crate::annex_b::AnnexBCodec::H264, &x264_422())
+                .into_iter()
+                .map(<[u8]>::to_vec)
+                .collect();
+        let mut decoder = FfmpegDecoder::new(Codec::Avc).unwrap();
+        decoder.send_data(&units[0], None).unwrap();
+        assert_eq!((decoder.timestamp, decoder.caller_stamped), (1, false));
+        decoder.send_data(&units[1], Some(-7)).unwrap();
+        assert_eq!((decoder.timestamp, decoder.caller_stamped), (-7, true));
+        decoder.send_data(&units[2], None).unwrap();
+        assert_eq!((decoder.timestamp, decoder.caller_stamped), (-6, true));
+    }
+
+    /// A caller timestamp of `i64::MAX` on a packet of several access units: the units after the
+    /// first are numbered `i64::MAX + 1`, which overflows (a panic in a debug build) (#1076).
+    #[test]
+    #[ignore = "#1076: the running timestamp overflows past i64::MAX"]
+    fn a_timestamp_of_i64_max_does_not_overflow_on_the_next_access_unit() {
+        let mut decoder = H264Decoder::new().unwrap();
+        decoder.send_data(&x264_422(), Some(i64::MAX)).unwrap();
+        decoder.flush();
+        assert_eq!(outcomes(&mut decoder.inner).len(), 3);
+    }
+
+    /// The H.264 and HEVC wrappers split what they are sent into access units and pass the
+    /// timestamp to the first; `reset` gives a decoder that starts over.
+    #[test]
+    fn the_wrappers_split_access_units_and_reset_to_a_fresh_decoder() {
+        let read = |name: &str| {
+            std::fs::read(format!(
+                "{}/../../test_data/{name}",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .unwrap()
+        };
+        let cases: [(Box<dyn Decoder>, Vec<u8>, usize); 2] = [
+            (Box::new(H264Decoder::new().unwrap()), x264_422(), 3),
+            (
+                Box::new(HevcDecoder::new().unwrap()),
+                read("hevc_x265_scaling_list_64x64.hevc"),
+                3,
+            ),
+        ];
+        for (mut decoder, data, pictures) in cases {
+            let codec = decoder.codec_type();
+            // a first access unit left in the decoder: the reset must drop it
+            let first = crate::annex_b::split_access_units(
+                if codec == Codec::Avc {
+                    crate::annex_b::AnnexBCodec::H264
+                } else {
+                    crate::annex_b::AnnexBCodec::Hevc
+                },
+                &data,
+            )[0]
+            .to_vec();
+            decoder.send_data(&first, Some(7)).unwrap();
+            decoder.reset().unwrap();
+            for _ in 0..2 {
+                decoder.send_data(&data, Some(100)).unwrap();
+                decoder.flush();
+                let mut stamps: Vec<i64> = std::iter::from_fn(|| decoder.get_frame().ok())
+                    .map(|f| f.timestamp)
+                    .collect();
+                stamps.sort_unstable();
+                let expected: Vec<i64> = (100..100 + pictures as i64).collect();
+                assert_eq!(stamps, expected, "{codec}");
+                decoder.reset().unwrap();
+            }
+        }
+    }
+
     /// A receive error is the error of a whole-stream decode (all or nothing, #843).
     #[test]
     fn a_receive_error_is_the_error_of_a_whole_stream_decode() {
