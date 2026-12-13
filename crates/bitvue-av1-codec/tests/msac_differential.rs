@@ -944,4 +944,21 @@ fn edge_partition_reads_match_dav1d_gather() {
     assert_eq!(outcomes.len(), 3, "{outcomes:?}");
 }
 
+/// #1083: `read_symbol` documents that a malformed CDF still decodes *something*, but a CDF with
+/// entries above 32767 or out of order can make the chosen interval wider than 65535; the next
+/// read's `r * (cdf >> 6)` then overflows (a panic in debug builds). The decoder never sees such a
+/// CDF from a bitstream: defaults and `update_cdf` keep every entry in `0..32768` and in order.
+#[test]
+#[ignore = "#1083"]
+fn read_symbol_survives_a_malformed_cdf() {
+    let data = [235u8, 250, 194, 104, 82, 153, 149];
+    let cdf = [61398u16, 22554, 42241, 0, 0];
+    let mut d = ArithmeticDecoder::new(&data).unwrap();
+    for _ in 0..100 {
+        if d.read_symbol(&cdf).is_err() {
+            break;
+        }
+    }
+}
+
 bitvue_test_alloc::install!();

@@ -580,44 +580,83 @@ mod tests {
         assert_eq!(symbol.unwrap(), 2);
     }
 
-    #[test]
-    fn test_read_bool() {
-        let data = vec![0x80, 0x00, 0x00, 0x00];
-        let mut decoder = ArithmeticDecoder::new(&data).unwrap();
-
-        // 50/50 probability
-        let result = decoder.read_bool(16384);
-        assert!(result.is_ok());
+    /// Pseudo-random bytes whose first bit is 0, like every encoder's output.
+    fn noise(seed: u32, len: usize) -> Vec<u8> {
+        let mut v: Vec<u8> = (0..len as u32)
+            .map(|i| {
+                (i.wrapping_mul(2_654_435_761) ^ seed.wrapping_mul(40_503)).rotate_left(i % 29)
+                    as u8
+            })
+            .collect();
+        v[0] &= 0x7f;
+        v
     }
 
+    /// `read_bool(prob)` is the binary `read_symbol` over `[32768 - prob, 0, 0]`, returning
+    /// whether symbol 1 came up: the same value and the same decoder state afterwards.
     #[test]
-    fn test_read_bool_prob_converted_to_descending_cdf() {
-        // read_bool(prob) builds [CDF_SCALE-prob, 0, 0] internally -- confirm a few concrete
-        // values decode without error and stay within the boolean's valid range (this is a
-        // structural smoke test since read_bool's own return value is just a bool, not something
-        // to hand-verify bit-for-bit here).
-        for prob in [0u16, 1, 16384, 32767, 32768] {
-            let data = vec![0x80, 0x00, 0x00, 0x00];
-            let mut decoder = ArithmeticDecoder::new(&data).unwrap();
-            assert!(
-                decoder.read_bool(prob).is_ok(),
-                "read_bool({prob}) should decode without error"
-            );
+    fn read_bool_is_a_binary_symbol_read_over_the_inverted_probability() {
+        for seed in 0..50 {
+            let data = noise(seed, 64);
+            let mut a = ArithmeticDecoder::new(&data).unwrap();
+            let mut b = ArithmeticDecoder::new(&data).unwrap();
+            for (i, prob) in [1u16, 100, 4096, 16384, 30000, 32767]
+                .iter()
+                .cycle()
+                .take(120)
+                .enumerate()
+            {
+                let got = a.read_bool(*prob).unwrap();
+                let want = b.read_symbol(&[32768 - prob, 0, 0]).unwrap() == 1;
+                assert_eq!(got, want, "seed {seed} read {i} prob {prob}");
+                assert_eq!((a.range, a.value, a.cnt), (b.range, b.value, b.cnt));
+            }
         }
     }
 
+    /// `prob` is the probability of `false`: a bool read with `prob` comes up `true` about
+    /// `1 - prob / 32768` of the time.
     #[test]
-    fn test_cdf_validation_well_formed_descending() {
-        // Well-formed descending CDF: last real entry (index n_symbols-1) is 0.
-        let cdf = vec![24576u16, 16384, 8192, 0, 0];
-        let data = vec![0x80, 0x00, 0x00, 0x00];
-        let mut decoder = ArithmeticDecoder::new(&data).unwrap();
+    fn read_bool_prob_is_the_probability_of_false() {
+        for (prob, want_true) in [(4096u16, 0.875), (16384, 0.5), (28672, 0.125)] {
+            let (mut trues, mut total) = (0u32, 0u32);
+            for seed in 0..40 {
+                let data = noise(seed, 256);
+                let mut d = ArithmeticDecoder::new(&data).unwrap();
+                for _ in 0..1000 {
+                    trues += u32::from(d.read_bool(prob).unwrap());
+                    total += 1;
+                }
+            }
+            let got = f64::from(trues) / f64::from(total);
+            assert!((got - want_true).abs() < 0.03, "prob {prob}: true {got}");
+        }
+    }
 
-        let result = decoder.read_symbol(&cdf);
-        assert!(
-            result.is_ok(),
-            "Should accept a well-formed descending CDF (last real entry 0)"
-        );
+    /// A well-formed CDF (descending, last real entry 0) never errors, whatever the data, and
+    /// every symbol of it can come up -- the last one included.
+    #[test]
+    fn a_well_formed_cdf_never_errors_and_reaches_every_symbol() {
+        let cdf = [24576u16, 16384, 8192, 0, 0];
+        let mut seen = [false; 4];
+        for seed in 0..40 {
+            let data = noise(seed, 32);
+            let mut d = ArithmeticDecoder::new(&data).unwrap();
+            for _ in 0..100 {
+                seen[usize::from(d.read_symbol(&cdf).unwrap())] = true;
+            }
+        }
+        assert_eq!(seen, [true; 4]);
+    }
+
+    /// A CDF slice without symbols (one entry or none) is left alone rather than indexed.
+    #[test]
+    fn update_cdf_leaves_a_cdf_without_symbols_alone() {
+        let mut one = [7u16];
+        update_cdf(&mut one, 0);
+        assert_eq!(one, [7]);
+        let mut none: [u16; 0] = [];
+        update_cdf(&mut none, 0);
     }
 
     #[test]

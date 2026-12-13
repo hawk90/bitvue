@@ -169,16 +169,23 @@ mod tests {
         assert!(result.is_ok());
     }
 
+    /// A 64x64 partition read inside the frame is one adaptive read of that block size's CDF for
+    /// the context, on data the window fills past its end (4 bytes).
     #[test]
     fn test_symbol_decoder_read_partition() {
-        // Create decoder with some data
         let data = vec![0x80, 0x00, 0x00, 0x00];
         let mut decoder = SymbolDecoder::new(&data).unwrap();
-
-        // Read partition symbol
-        // Note: This will likely fail without real entropy-coded data
-        // This is just a structural test
-        let _result = decoder.read_partition(6, 0, true, true); // 64x64 block (2^6)
+        let mut reference = SymbolDecoder::new(&data).unwrap();
+        for _ in 0..4 {
+            let got = decoder.read_partition(6, 0, true, true).unwrap();
+            let cdf = reference.cdf_context.get_partition_cdf_mut(6, 0);
+            assert_eq!(got, reference.decoder.read_symbol_adaptive(cdf).unwrap());
+            assert_eq!(decoder_state(&decoder), decoder_state(&reference));
+        }
+        assert_eq!(
+            decoder.cdf_context.get_partition_cdf_mut(6, 0),
+            reference.cdf_context.get_partition_cdf_mut(6, 0)
+        );
     }
 
     // `read_transform_type_is_1d` tests. Each early-return branch (`lossless`/
