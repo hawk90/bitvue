@@ -390,4 +390,21 @@ mod tests {
         .expect("spawn must fail");
         assert_eq!(err.message, "no library");
     }
+
+    /// An engine constructor that panics ends the thread before it answers: `spawn` reports
+    /// that, joining the thread, instead of waiting for ever.
+    #[test]
+    fn spawn_reports_a_constructor_that_panics() {
+        let err =
+            Worker::spawn::<Probe, _>(|| panic!("constructor panic (expected in this test)"), LONG)
+                .err()
+                .expect("spawn must fail");
+        assert_eq!(
+            err,
+            EngineError {
+                kind: ErrorKind::Fatal,
+                message: "the decoder thread died while starting".into(),
+            }
+        );
+    }
 }

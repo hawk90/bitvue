@@ -230,41 +230,48 @@ impl FfmpegDecoder {
         // Validate dimensions first
         plane_utils::validate_dimensions(width as usize, height as usize)?;
 
-        let (y_plane, y_stride, u_plane, u_stride, v_plane, v_stride) =
-            copy_yuv420p_planes(frame, width as usize, height as usize)?;
+        let planes = copy_yuv420p_planes(frame, width as usize, height as usize)?;
+        Ok(self.yuv420_frame(frame, width, height, planes, ""))
+    }
 
-        // Detect frame type
-        let frame_type = if frame.is_key() {
+    /// The `DecodedFrame` of 8-bit 4:2:0 `planes` (packed, with their source strides) of a
+    /// `width` x `height` picture, typed and timed from `source`, the picture libavcodec handed
+    /// out (a converter's output carries neither, #873). `how` ends the debug line.
+    fn yuv420_frame(
+        &mut self,
+        source: &Video,
+        width: u32,
+        height: u32,
+        (y_plane, y_stride, u_plane, u_stride, v_plane, v_stride): Yuv420Planes,
+        how: &str,
+    ) -> DecodedFrame {
+        let frame_type = if source.is_key() {
             Some(FrameType::Key)
         } else {
             Some(FrameType::Inter)
         };
-
-        // Get timestamp
-        let timestamp = self.output_timestamp(frame.timestamp());
+        let timestamp = self.output_timestamp(source.timestamp());
 
         debug!(
-            "Decoded {} frame: {}x{} {:?}",
+            "Decoded {} frame{how}: {}x{} {:?}",
             self.codec_type, width, height, frame_type
         );
 
-        // For YUV420P frames, chroma format is known (no calculation needed)
-        // This avoids recalculating for every frame in the video
-        Ok(DecodedFrame {
+        DecodedFrame {
             width,
             height,
-            bit_depth: 8, // FFmpeg typically outputs 8-bit
+            bit_depth: 8, // both paths hand out YUV420P
             y_plane: y_plane.into(),
-            y_stride: y_stride as usize,
+            y_stride,
             u_plane: Some(u_plane.into()),
-            u_stride: u_stride as usize,
+            u_stride,
             v_plane: Some(v_plane.into()),
-            v_stride: v_stride as usize,
+            v_stride,
             timestamp,
             frame_type,
             qp_avg: None, // FFmpeg doesn't provide QP info easily
             chroma_format: crate::decoder::ChromaFormat::Yuv420,
-        })
+        }
     }
 
     /// Keeps a scaler from `pixel_format` at `width` x `height` to YUV420P, created or
@@ -321,44 +328,15 @@ impl FfmpegDecoder {
             let config = plane_utils::PlaneConfig::new(w, h, yuv.stride(plane), 8)?;
             plane_utils::extract_plane(yuv.data(plane), config)
         };
-        let y_plane = packed(0, luma)?;
-        let y_stride = yuv.stride(0);
-        let u_plane = packed(1, chroma)?;
-        let u_stride = yuv.stride(1);
-        let v_plane = packed(2, chroma)?;
-        let v_stride = yuv.stride(2);
-
-        // Type and time from the source picture: the converter's output carries neither, so
-        // every converted picture was `Inter` and lost its time (#873).
-        let frame_type = if frame.is_key() {
-            Some(FrameType::Key)
-        } else {
-            Some(FrameType::Inter)
-        };
-
-        // Get timestamp
-        let timestamp = self.output_timestamp(frame.timestamp());
-
-        debug!(
-            "Decoded {} frame (converted): {}x{} {:?}",
-            self.codec_type, width, height, frame_type
+        let planes = (
+            packed(0, luma)?,
+            yuv.stride(0),
+            packed(1, chroma)?,
+            yuv.stride(1),
+            packed(2, chroma)?,
+            yuv.stride(2),
         );
-
-        Ok(DecodedFrame {
-            width,
-            height,
-            bit_depth: 8,
-            y_plane: y_plane.into(),
-            y_stride: y_stride as usize,
-            u_plane: Some(u_plane.into()),
-            u_stride: u_stride as usize,
-            v_plane: Some(v_plane.into()),
-            v_stride: v_stride as usize,
-            timestamp,
-            frame_type,
-            qp_avg: None,
-            chroma_format: crate::decoder::ChromaFormat::Yuv420,
-        })
+        Ok(self.yuv420_frame(frame, width, height, planes, " (converted)"))
     }
 }
 
@@ -384,14 +362,15 @@ fn check_frame_dimensions(width: u32, height: u32) -> Result<()> {
     Ok(())
 }
 
-/// The Y, U and V planes of an 8-bit YUV420P picture, each packed to its size, with
-/// libavcodec's strides: (Y, Y stride, U, U stride, V, V stride).
+/// The planes of an 8-bit 4:2:0 picture, each packed to its size, with the source strides:
+/// (Y, Y stride, U, U stride, V, V stride).
 #[cfg(feature = "ffmpeg")]
-fn copy_yuv420p_planes(
-    frame: &Video,
-    width: usize,
-    height: usize,
-) -> Result<(Vec<u8>, usize, Vec<u8>, usize, Vec<u8>, usize)> {
+type Yuv420Planes = (Vec<u8>, usize, Vec<u8>, usize, Vec<u8>, usize);
+
+/// The Y, U and V planes of an 8-bit YUV420P picture, each packed to its size, with
+/// libavcodec's strides.
+#[cfg(feature = "ffmpeg")]
+fn copy_yuv420p_planes(frame: &Video, width: usize, height: usize) -> Result<Yuv420Planes> {
     // Extract Y plane using shared utility
     let y_stride = frame.stride(0) as usize;
     let y_plane = plane_utils::extract_y_plane(
@@ -915,6 +894,194 @@ mod tests {
         // the buffer keeps the last MAX_FRAME_BUFFER_SIZE: all errors after the picture
         assert_eq!(got.len(), MAX_FRAME_BUFFER_SIZE);
         assert!(got.iter().all(|r| r.is_err()));
+    }
+
+    // ---- construction, dimension guard, timestamps (#780) ---------------------------------------
+
+    /// Only the three codecs libavcodec is used for here open; any other is refused by name.
+    #[test]
+    fn only_h264_hevc_and_vp9_open() {
+        for codec in [Codec::Av1, Codec::Vvc, Codec::Mpeg2] {
+            match FfmpegDecoder::new(codec) {
+                Err(DecodeError::Init(m)) => assert_eq!(
+                    m,
+                    format!("Unsupported codec type for FFmpeg decoder: {codec}")
+                ),
+                other => panic!("{codec}: {:?}", other.map(|d| d.codec_type)),
+            }
+        }
+        for codec in [Codec::Avc, Codec::Hevc, Codec::Vp9] {
+            assert_eq!(FfmpegDecoder::new(codec).unwrap().codec_type(), codec);
+        }
+    }
+
+    /// The scaler is rebuilt when the source format, the width or the height changes, each on
+    /// its own, and kept while all three stay: a mid-stream size change in a non-4:2:0 stream
+    /// must not be converted at the old size.
+    #[test]
+    fn the_scaler_follows_the_format_and_each_dimension() {
+        let mut decoder = FfmpegDecoder::new(Codec::Avc).unwrap();
+        let built = |d: &FfmpegDecoder| {
+            let s = d.scaler.as_ref().unwrap();
+            (s.src_format, s.width, s.height)
+        };
+        let steps = [
+            (Pixel::YUV422P, 32, 16),
+            (Pixel::YUV422P, 32, 16),
+            (Pixel::YUV422P, 64, 16),
+            (Pixel::YUV422P, 64, 8),
+            (Pixel::YUV444P, 64, 8),
+        ];
+        for (format, w, h) in steps {
+            decoder.ensure_scaler(format, w, h).unwrap();
+            assert_eq!(built(&decoder), (format, w, h));
+        }
+    }
+
+    /// 1..=7680 on each axis passes; 0 or 7681 on either is refused, naming the size.
+    #[test]
+    fn frame_dimensions_are_one_to_7680_per_axis() {
+        for (w, h) in [(1, 1), (7680, 7680), (7680, 1), (1, 7680)] {
+            check_frame_dimensions(w, h).unwrap();
+        }
+        for (w, h) in [(7681, 1), (1, 7681), (u32::MAX, 1)] {
+            let m = check_frame_dimensions(w, h).unwrap_err().to_string();
+            assert_eq!(
+                m,
+                format!("Decode failed: Frame dimensions {w}x{h} exceed maximum 7680x7680")
+            );
+        }
+        for (w, h) in [(0, 1), (1, 0), (0, 0)] {
+            let m = check_frame_dimensions(w, h).unwrap_err().to_string();
+            assert_eq!(
+                m,
+                format!("Decode failed: Invalid frame dimensions: {w}x{h}")
+            );
+        }
+    }
+
+    /// Without a caller timestamp frames are numbered in output order from 0; once a caller
+    /// timestamp was sent, a frame keeps libavcodec's value, or the last sent one if it has none.
+    #[test]
+    fn output_timestamps_count_until_a_caller_stamps_and_then_follow_the_frame() {
+        let mut decoder = FfmpegDecoder::new(Codec::Avc).unwrap();
+        assert_eq!(decoder.output_timestamp(Some(500)), 0);
+        assert_eq!(decoder.output_timestamp(None), 1);
+        decoder.caller_stamped = true;
+        decoder.timestamp = 42;
+        assert_eq!(decoder.output_timestamp(Some(500)), 500);
+        assert_eq!(decoder.output_timestamp(None), 42);
+        assert_eq!(decoder.next_output_timestamp, 2, "no longer counted");
+    }
+
+    /// `send_data` without a timestamp takes the previous one plus one, and a caller timestamp
+    /// is kept from then on (`caller_stamped` never goes back).
+    #[test]
+    fn send_data_numbers_unstamped_packets_after_the_last_timestamp() {
+        let units: Vec<Vec<u8>> =
+            crate::annex_b::split_access_units(crate::annex_b::AnnexBCodec::H264, &x264_422())
+                .into_iter()
+                .map(<[u8]>::to_vec)
+                .collect();
+        let mut decoder = FfmpegDecoder::new(Codec::Avc).unwrap();
+        decoder.send_data(&units[0], None).unwrap();
+        assert_eq!((decoder.timestamp, decoder.caller_stamped), (1, false));
+        decoder.send_data(&units[1], Some(-7)).unwrap();
+        assert_eq!((decoder.timestamp, decoder.caller_stamped), (-7, true));
+        decoder.send_data(&units[2], None).unwrap();
+        assert_eq!((decoder.timestamp, decoder.caller_stamped), (-6, true));
+    }
+
+    /// A caller timestamp of `i64::MAX` on a packet of several access units: the units after the
+    /// first are numbered `i64::MAX + 1`, which overflows (a panic in a debug build) (#1076).
+    #[test]
+    #[ignore = "#1076: the running timestamp overflows past i64::MAX"]
+    fn a_timestamp_of_i64_max_does_not_overflow_on_the_next_access_unit() {
+        let mut decoder = H264Decoder::new().unwrap();
+        decoder.send_data(&x264_422(), Some(i64::MAX)).unwrap();
+        decoder.flush();
+        assert_eq!(outcomes(&mut decoder.inner).len(), 3);
+    }
+
+    /// The H.264 and HEVC wrappers split what they are sent into access units and pass the
+    /// timestamp to the first; `reset` gives a decoder that starts over.
+    #[test]
+    fn the_wrappers_split_access_units_and_reset_to_a_fresh_decoder() {
+        let read = |name: &str| {
+            std::fs::read(format!(
+                "{}/../../test_data/{name}",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .unwrap()
+        };
+        let cases: [(Box<dyn Decoder>, Vec<u8>, usize); 2] = [
+            (Box::new(H264Decoder::new().unwrap()), x264_422(), 3),
+            (
+                Box::new(HevcDecoder::new().unwrap()),
+                read("hevc_x265_scaling_list_64x64.hevc"),
+                3,
+            ),
+        ];
+        for (mut decoder, data, pictures) in cases {
+            let codec = decoder.codec_type();
+            // a first access unit left in the decoder: the reset must drop it
+            let first = crate::annex_b::split_access_units(
+                if codec == Codec::Avc {
+                    crate::annex_b::AnnexBCodec::H264
+                } else {
+                    crate::annex_b::AnnexBCodec::Hevc
+                },
+                &data,
+            )[0]
+            .to_vec();
+            decoder.send_data(&first, Some(7)).unwrap();
+            decoder.reset().unwrap();
+            for _ in 0..2 {
+                decoder.send_data(&data, Some(100)).unwrap();
+                decoder.flush();
+                let mut stamps: Vec<i64> = std::iter::from_fn(|| decoder.get_frame().ok())
+                    .map(|f| f.timestamp)
+                    .collect();
+                stamps.sort_unstable();
+                let expected: Vec<i64> = (100..100 + pictures as i64).collect();
+                assert_eq!(stamps, expected, "{codec}");
+                decoder.reset().unwrap();
+            }
+        }
+    }
+
+    /// The VP9 wrapper passes flush and reset through: a flush ends the stream (libavcodec takes
+    /// no packet after it) and a reset drops what was sent and starts a fresh decoder.
+    #[test]
+    fn the_vp9_wrapper_ends_the_stream_on_flush_and_starts_over_on_reset() {
+        let data = std::fs::read(format!(
+            "{}/../../test_data/vp9_test.ivf",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let (_, mut packets) = bitvue_av1_codec::parse_ivf_frames(&data).unwrap();
+        // fewer pictures than the output queue holds, so none is dropped
+        packets.truncate(MAX_FRAME_BUFFER_SIZE / 2);
+        assert_eq!(packets.len(), MAX_FRAME_BUFFER_SIZE / 2);
+        let mut decoder = Vp9Decoder::new().unwrap();
+        // a key frame and its picture left in the decoder: the reset must drop them
+        decoder.send_data(&packets[0].data, Some(7)).unwrap();
+        decoder.reset().unwrap();
+        for _ in 0..2 {
+            for (i, packet) in packets.iter().enumerate() {
+                decoder
+                    .send_data(&packet.data, Some(100 + i as i64))
+                    .unwrap();
+            }
+            decoder.flush();
+            let stamps: Vec<i64> = std::iter::from_fn(|| decoder.get_frame().ok())
+                .map(|f| f.timestamp)
+                .collect();
+            let expected: Vec<i64> = (100..100 + packets.len() as i64).collect();
+            assert_eq!(stamps, expected);
+            assert!(decoder.send_data(&packets[0].data, Some(0)).is_err());
+            decoder.reset().unwrap();
+        }
     }
 
     /// A receive error is the error of a whole-stream decode (all or nothing, #843).

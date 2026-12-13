@@ -191,7 +191,7 @@ fn access_unit_by_access_unit_matches_the_reference() {
 }
 
 #[test]
-fn the_first_output_frame_is_the_idr_and_frame_types_are_sane() {
+fn the_idr_is_the_eighth_picture_in_output_order_and_the_rest_are_inter() {
     let mut decoder = VvcDecoder::new().unwrap();
     let frames = decoder.decode_all(STREAM).unwrap();
     // Output order: POC 0..8. The IDR picture is POC 7 (coded first, displayed 8th); the others
@@ -207,12 +207,12 @@ fn the_first_output_frame_is_the_idr_and_frame_types_are_sane() {
         vec![7],
         "the IDR is the 8th frame in output order: {keys:?}"
     );
-    assert!(
+    assert_eq!(
         frames
             .iter()
             .filter(|f| f.frame_type == Some(FrameType::Inter))
-            .count()
-            >= 6
+            .count(),
+        8
     );
 }
 
@@ -286,7 +286,8 @@ fn a_truncated_access_unit_does_not_poison_the_next_stream() {
     decoder.flush();
     while decoder.get_frame().is_ok() {}
 
-    decoder.reset().unwrap();
+    // No `reset()`: the restart-required answer itself replaces the C decoder. (The test used
+    // to reset here, so it passed whether or not the decoder recovered on its own.)
     assert_matches_reference(&decoder.decode_all(STREAM).unwrap());
 }
 

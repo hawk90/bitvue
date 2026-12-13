@@ -338,3 +338,108 @@ impl Drop for Frame<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STREAM: &[u8] = include_bytes!("../../tests/fixtures/vvc/sample_176x144_9f_10bit.266");
+
+    /// vvdec's codes sort into the three reactions: bad input, restart, anything else; the
+    /// message is vvdec's own text and the display names the code.
+    #[test]
+    fn error_codes_sort_into_input_restart_and_fatal() {
+        use ffi::vvdecErrorCodes as C;
+        for (code, kind) in [
+            (C::VVDEC_ERR_DEC_INPUT, ErrorKind::Input),
+            (C::VVDEC_ERR_RESTART_REQUIRED, ErrorKind::RestartRequired),
+            (C::VVDEC_ERR_UNSPECIFIED, ErrorKind::Fatal),
+            (C::VVDEC_ERR_INITIALIZE, ErrorKind::Fatal),
+            (C::VVDEC_ERR_ALLOCATE, ErrorKind::Fatal),
+            (C::VVDEC_NOT_ENOUGH_MEM, ErrorKind::Fatal),
+            (C::VVDEC_ERR_PARAMETER, ErrorKind::Fatal),
+            (C::VVDEC_ERR_NOT_SUPPORTED, ErrorKind::Fatal),
+            (C::VVDEC_ERR_CPU, ErrorKind::Fatal),
+            (C(-999), ErrorKind::Fatal),
+        ] {
+            let e = VvdecError::from_code(code.0);
+            assert_eq!((e.code, e.kind), (code.0, kind), "{}", code.0);
+            assert!(!e.message.is_empty(), "{}", code.0);
+            assert_eq!(e.message, error_message(code.0));
+            assert_eq!(
+                e.to_string(),
+                format!("{} (vvdec error {})", e.message, code.0)
+            );
+        }
+        // the message is the library's text for the code: each code has its own
+        let input = error_message(C::VVDEC_ERR_DEC_INPUT.0);
+        assert_ne!(input, error_message(C::VVDEC_ERR_RESTART_REQUIRED.0));
+        assert_ne!(input, error_message(C::VVDEC_ERR_UNSPECIFIED.0));
+        let init = VvdecError::init("no handle");
+        assert_eq!(
+            (init.code, init.kind, init.message.as_str()),
+            (C::VVDEC_ERR_INITIALIZE.0, ErrorKind::Fatal, "no handle")
+        );
+    }
+
+    #[test]
+    fn the_library_version_is_3_x() {
+        assert!(version().starts_with("3."), "{}", version());
+    }
+
+    /// An empty payload never reaches vvdec (it would answer an input error); junk does, and
+    /// is an input error the decoder survives.
+    #[test]
+    fn an_empty_payload_is_not_sent_and_junk_is_an_input_error() {
+        let mut decoder = Decoder::open(None).unwrap();
+        assert!(decoder.decode(&[], Some(1)).unwrap().is_none());
+        let junk = [0x5Au8; 64];
+        let e = decoder.decode(&junk, None).err().unwrap();
+        assert_eq!(e.kind, ErrorKind::Input);
+        // still usable: the stream decodes to its 9 pictures
+        let mut pictures = usize::from(decoder.decode(STREAM, None).unwrap().is_some());
+        while decoder.flush().unwrap().is_some() {
+            pictures += 1;
+        }
+        assert_eq!(pictures, 9);
+    }
+
+    /// A fixed thread count is taken; the pictures carry their plane geometry and the
+    /// timestamp sent with the data.
+    #[test]
+    fn a_decoder_with_one_thread_hands_out_10_bit_4_2_0_pictures() {
+        let mut decoder = Decoder::open(Some(1)).unwrap();
+        assert!(decoder.decode(STREAM, Some(77)).unwrap().is_none());
+        let frame = decoder.flush().unwrap().unwrap();
+        let picture = frame.picture().unwrap();
+        assert_eq!(
+            (
+                picture.width,
+                picture.height,
+                picture.bit_depth,
+                picture.chroma
+            ),
+            (176, 144, 10, ChromaFormat::Yuv420)
+        );
+        assert_eq!(picture.cts, Some(77));
+        // output order: the IDR (coded first) is the eighth picture, the others are B
+        assert_eq!(picture.kind, PictureKind::Inter);
+        let luma = picture.planes[0].unwrap();
+        assert_eq!(
+            (luma.width, luma.height, luma.bytes_per_sample),
+            (176, 144, 2)
+        );
+        assert_eq!(luma.data.len(), 143 * luma.stride + 176 * 2);
+        let cb = picture.planes[1].unwrap();
+        assert_eq!((cb.width, cb.height), (88, 72));
+        assert!(frame.plane(3).is_none(), "three planes at most");
+        drop(frame);
+        let mut kinds = vec![PictureKind::Inter];
+        while let Some(frame) = decoder.flush().unwrap() {
+            kinds.push(frame.kind());
+        }
+        assert_eq!(kinds.len(), 9);
+        let idr = kinds.iter().position(|&k| k == PictureKind::RandomAccess);
+        assert_eq!(idr, Some(7), "{kinds:?}");
+    }
+}

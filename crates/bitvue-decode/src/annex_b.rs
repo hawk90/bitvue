@@ -288,4 +288,112 @@ mod tests {
             );
         }
     }
+
+    /// An empty NAL unit has no header to read: it opens nothing.
+    #[test]
+    fn an_empty_nal_unit_is_other() {
+        assert_eq!(classify(AnnexBCodec::H264, &[]), NalRole::Other);
+        assert_eq!(classify(AnnexBCodec::Hevc, &[]), NalRole::Other);
+    }
+
+    /// A slice header byte without the "first slice" bit is a later slice; with it, one byte
+    /// short of the marker (the header alone) is a later slice too.
+    #[test]
+    fn the_first_slice_marker_needs_its_byte() {
+        assert_eq!(classify(AnnexBCodec::H264, &[0x65]), NalRole::LaterSlice);
+        assert_eq!(
+            classify(AnnexBCodec::H264, &[0x65, 0x80]),
+            NalRole::FirstSlice
+        );
+        assert_eq!(
+            classify(AnnexBCodec::H264, &[0x65, 0x7F]),
+            NalRole::LaterSlice
+        );
+        assert_eq!(
+            classify(AnnexBCodec::Hevc, &[0x26, 0x01]),
+            NalRole::LaterSlice
+        );
+        assert_eq!(
+            classify(AnnexBCodec::Hevc, &[0x26, 0x01, 0x80]),
+            NalRole::FirstSlice
+        );
+        // HEVC VCL ends at type 31, H.264 at 5
+        assert_eq!(
+            classify(AnnexBCodec::Hevc, &[31 << 1, 1, 0x80]),
+            NalRole::FirstSlice
+        );
+        assert_eq!(
+            classify(AnnexBCodec::Hevc, &[32 << 1, 1, 0x80]),
+            NalRole::LeadingNonVcl
+        );
+        assert_eq!(
+            classify(AnnexBCodec::Hevc, &[40 << 1, 1, 0x80]),
+            NalRole::Other
+        );
+        assert_eq!(
+            classify(AnnexBCodec::H264, &[0x06, 0x80]),
+            NalRole::LeadingNonVcl
+        );
+        assert_eq!(classify(AnnexBCodec::H264, &[0x0A, 0x80]), NalRole::Other);
+    }
+
+    mod properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        /// A stream of NAL units (start code length, header bytes) from a small alphabet that
+        /// reaches every role of both codecs.
+        fn stream() -> impl Strategy<Value = Vec<u8>> {
+            let nal = (
+                prop::bool::ANY,
+                prop::sample::select(vec![
+                    vec![0x65, 0x88],
+                    vec![0x41, 0x9A],
+                    vec![0x41, 0x1A],
+                    vec![0x67, 0x42],
+                    vec![0x68, 0xCE],
+                    vec![0x09, 0xF0],
+                    vec![0x0C, 0xFF],
+                    vec![0x26, 0x01, 0xAF],
+                    vec![0x02, 0x01, 0x2F],
+                    vec![0x40, 0x01, 0x0C],
+                    vec![0x4E, 0x01, 0x05],
+                    vec![0x50, 0x01, 0x80],
+                ]),
+            );
+            (
+                prop::collection::vec(any::<u8>(), 0..3),
+                prop::collection::vec(nal, 0..12),
+            )
+                .prop_map(|(lead, nals)| {
+                    let mut data = lead;
+                    for (long, header) in nals {
+                        data.extend_from_slice(if long { &SC4 } else { &SC3 });
+                        data.extend(header);
+                    }
+                    data
+                })
+        }
+
+        proptest! {
+            /// The pieces cover the data exactly, every piece after the first starts at a start
+            /// code, and a piece split again is itself (each holds one access unit).
+            #[test]
+            fn pieces_cover_the_data_and_do_not_split_again(
+                data in stream(),
+                hevc in prop::bool::ANY,
+            ) {
+                let codec = if hevc { AnnexBCodec::Hevc } else { AnnexBCodec::H264 };
+                let units = split_access_units(codec, &data);
+                prop_assert!(!units.is_empty());
+                prop_assert_eq!(units.concat(), data.clone());
+                for unit in &units[1..] {
+                    prop_assert!(unit.starts_with(&SC3) || unit.starts_with(&SC4));
+                }
+                for unit in &units {
+                    prop_assert_eq!(split_access_units(codec, unit), vec![*unit]);
+                }
+            }
+        }
+    }
 }
