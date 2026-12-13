@@ -13,7 +13,7 @@ use bitvue_decode::decoder::{
     detect_format, validate_frame, Av1Decoder, ChromaFormat, DecodeError, DecodedFrame, FrameType,
     VideoFormat,
 };
-use bitvue_engine::limits::{MAX_BUFFER_SIZE, MAX_FILE_SIZE};
+use bitvue_engine::limits::MAX_BUFFER_SIZE;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -213,6 +213,8 @@ fn a_picture_above_the_level_limit_is_refused() {
 #[cfg(unix)]
 #[test]
 fn a_file_above_max_file_size_is_refused_before_it_is_read() {
+    use bitvue_engine::limits::MAX_FILE_SIZE;
+
     let dir = local_dir();
     let path = dir.path().join("big.ivf");
     let file = fs::File::create(&path).unwrap();
