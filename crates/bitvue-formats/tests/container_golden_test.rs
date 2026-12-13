@@ -236,6 +236,37 @@ fn fragmented_mp4() -> Vec<u8> {
     [before, moof2, mdat2].concat()
 }
 
+/// A non-fragmented MP4 whose six samples sit in three chunks with gaps between them: `stsc` with
+/// three runs (2, 1, 3 samples per chunk), `co64`, two `stts` entries, a version-1 `ctts` with a
+/// negative offset, and `stss`.
+fn multichunk_mp4(frames: &[&[u8]]) -> Vec<u8> {
+    let ftyp = bx(b"ftyp", b"isom\0\0\0\0isomav01");
+    let mut payload = Vec::new();
+    let mut chunk_offsets = Vec::new();
+    let mdat_data_at = (ftyp.len() + 8) as u64;
+    for (gap, chunk) in [(3, &frames[0..2]), (5, &frames[2..3]), (2, &frames[3..6])] {
+        payload.extend(std::iter::repeat_n(0xEE, gap));
+        chunk_offsets.push(mdat_data_at + payload.len() as u64);
+        payload.extend_from_slice(&chunk.concat());
+    }
+    let mdat = bx(b"mdat", &payload);
+    let sizes: Vec<u32> = frames[..6].iter().map(|f| f.len() as u32).collect();
+    let mut co64 = be32(&[chunk_offsets.len() as u32]);
+    for o in &chunk_offsets {
+        co64.extend_from_slice(&o.to_be_bytes());
+    }
+    let moov = movie_with_stbl(&[
+        stsd(b"av01"),
+        stsz(&sizes),
+        full(b"co64", 0, &co64),
+        stsc(&[(1, 2), (2, 1), (3, 3)]),
+        full(b"stts", 0, &be32(&[2, 2, 1000, 4, 2000])),
+        full(b"ctts", 1, &be32(&[2, 3, 500, 3, (-100i32) as u32])),
+        full(b"stss", 0, &be32(&[2, 1, 4])),
+    ]);
+    [ftyp, mdat, moov].concat()
+}
+
 fn inputs() -> Vec<(String, Vec<u8>)> {
     let mut out: Vec<(String, Vec<u8>)> =
         CLIPS.iter().map(|&c| (c.to_string(), fixture(c))).collect();
@@ -243,6 +274,7 @@ fn inputs() -> Vec<(String, Vec<u8>)> {
     let frames = ivf_frames(&fixture("av1_test.ivf"));
     let frames: Vec<&[u8]> = frames.iter().map(|(_, f)| f.as_slice()).collect();
     out.push(("synthetic_av1_test.mp4".into(), av1_mp4(&frames)));
+    out.push(("synthetic_multichunk.mp4".into(), multichunk_mp4(&frames)));
     out
 }
 
@@ -319,6 +351,25 @@ fn the_synthetic_fragmented_mp4_reads_both_fragments() {
     assert_eq!(samples.len(), 6);
     assert!(samples[..3].iter().all(|s| s.iter().all(|&b| b == 1)));
     assert!(samples[3..].iter().all(|s| s.iter().all(|&b| b == 2)));
+}
+
+#[test]
+fn the_synthetic_multichunk_mp4_reads_every_chunk() {
+    let frames = ivf_frames(&fixture("av1_test.ivf"));
+    let frames: Vec<&[u8]> = frames.iter().map(|(_, f)| f.as_slice()).collect();
+    let file = multichunk_mp4(&frames);
+    let info = mp4::parse_mp4(&file).unwrap();
+    assert_eq!(info.timestamps, [0, 1000, 2000, 4000, 6000, 8000]);
+    assert_eq!(
+        info.presentation_timestamps,
+        [500, 1500, 2500, 3900, 5900, 7900]
+    );
+    assert_eq!(info.key_frames, [1, 4]);
+    let samples = mp4::extract_av1_samples(&file).unwrap();
+    assert_eq!(samples.len(), 6);
+    for (sample, frame) in samples.iter().zip(&frames) {
+        assert_eq!(&sample[..], *frame);
+    }
 }
 
 bitvue_test_alloc::install!();
