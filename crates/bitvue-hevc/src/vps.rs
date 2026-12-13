@@ -256,66 +256,77 @@ pub fn parse_vps(data: &[u8]) -> Result<Vps> {
     vps.vps_timing_info_present_flag = reader.read_bit()?;
 
     if vps.vps_timing_info_present_flag {
-        // vps_num_units_in_tick (32 bits)
-        let num_units_in_tick = reader.read_bits(32)?;
-        // vps_time_scale (32 bits)
-        let time_scale = reader.read_bits(32)?;
-        // vps_poc_proportional_to_timing_flag (1 bit)
-        let poc_proportional_to_timing_flag = reader.read_bit()?;
-
-        let mut timing = TimingInfo {
-            num_units_in_tick,
-            time_scale,
-            poc_proportional_to_timing_flag,
-            ..Default::default()
-        };
-
-        if timing.poc_proportional_to_timing_flag {
-            timing.num_ticks_poc_diff_one_minus1 = reader.read_ue()?;
-        }
-        vps.timing_info = Some(timing);
-
-        // vps_num_hrd_parameters (ue(v)), 0..=vps_num_layer_sets_minus1 + 1 (7.4.3.1)
-        let num_hrd = reader.read_ue()?;
-        if num_hrd > num_layer_sets_minus1 + 1 {
-            return Err(HevcError::InvalidData(format!(
-                "vps_num_hrd_parameters {} exceeds vps_num_layer_sets_minus1 + 1 = {}",
-                num_hrd,
-                num_layer_sets_minus1 + 1
-            )));
-        }
-        vps.vps_num_hrd_parameters = num_hrd as u16;
-
-        // hrd_layer_set_idx[ i ]: ( vps_base_layer_internal_flag ? 0 : 1 )..=
-        // vps_num_layer_sets_minus1 (7.4.3.1)
-        let min_idx = u32::from(!vps.vps_base_layer_internal_flag);
-        for i in 0..num_hrd as usize {
-            let idx = reader.read_ue()?;
-            if idx < min_idx || idx > num_layer_sets_minus1 {
-                return Err(HevcError::InvalidData(format!(
-                    "hrd_layer_set_idx[{}] {} outside {}..={}",
-                    i, idx, min_idx, num_layer_sets_minus1
-                )));
-            }
-            let cprms_present_flag = if i > 0 { reader.read_bit()? } else { true };
-            let hrd_parameters = parse_vps_hrd_parameters(
-                &mut reader,
-                cprms_present_flag,
-                vps.hrd.last().map(|h| &h.hrd_parameters),
-                vps.vps_max_sub_layers_minus1,
-            )?;
-            vps.hrd.push(VpsHrd {
-                hrd_layer_set_idx: idx as u16,
-                cprms_present_flag,
-                hrd_parameters,
-            });
-        }
+        parse_vps_timing_and_hrd(&mut reader, &mut vps, num_layer_sets_minus1)?;
     }
 
     // vps_extension_flag (1 bit)
     vps.vps_extension_flag = reader.read_bit()?;
 
     Ok(vps)
+}
+
+/// The VPS timing and HRD fields (7.3.2.1, the `if( vps_timing_info_present_flag )` block):
+/// vps_num_units_in_tick through the hrd_parameters() of every vps_num_hrd_parameters entry.
+fn parse_vps_timing_and_hrd(
+    reader: &mut BitReader,
+    vps: &mut Vps,
+    num_layer_sets_minus1: u32,
+) -> Result<()> {
+    // vps_num_units_in_tick (32 bits)
+    let num_units_in_tick = reader.read_bits(32)?;
+    // vps_time_scale (32 bits)
+    let time_scale = reader.read_bits(32)?;
+    // vps_poc_proportional_to_timing_flag (1 bit)
+    let poc_proportional_to_timing_flag = reader.read_bit()?;
+
+    let mut timing = TimingInfo {
+        num_units_in_tick,
+        time_scale,
+        poc_proportional_to_timing_flag,
+        ..Default::default()
+    };
+
+    if timing.poc_proportional_to_timing_flag {
+        timing.num_ticks_poc_diff_one_minus1 = reader.read_ue()?;
+    }
+    vps.timing_info = Some(timing);
+
+    // vps_num_hrd_parameters (ue(v)), 0..=vps_num_layer_sets_minus1 + 1 (7.4.3.1)
+    let num_hrd = reader.read_ue()?;
+    if num_hrd > num_layer_sets_minus1 + 1 {
+        return Err(HevcError::InvalidData(format!(
+            "vps_num_hrd_parameters {} exceeds vps_num_layer_sets_minus1 + 1 = {}",
+            num_hrd,
+            num_layer_sets_minus1 + 1
+        )));
+    }
+    vps.vps_num_hrd_parameters = num_hrd as u16;
+
+    // hrd_layer_set_idx[ i ]: ( vps_base_layer_internal_flag ? 0 : 1 )..=
+    // vps_num_layer_sets_minus1 (7.4.3.1)
+    let min_idx = u32::from(!vps.vps_base_layer_internal_flag);
+    for i in 0..num_hrd as usize {
+        let idx = reader.read_ue()?;
+        if idx < min_idx || idx > num_layer_sets_minus1 {
+            return Err(HevcError::InvalidData(format!(
+                "hrd_layer_set_idx[{}] {} outside {}..={}",
+                i, idx, min_idx, num_layer_sets_minus1
+            )));
+        }
+        let cprms_present_flag = if i > 0 { reader.read_bit()? } else { true };
+        let hrd_parameters = parse_vps_hrd_parameters(
+            reader,
+            cprms_present_flag,
+            vps.hrd.last().map(|h| &h.hrd_parameters),
+            vps.vps_max_sub_layers_minus1,
+        )?;
+        vps.hrd.push(VpsHrd {
+            hrd_layer_set_idx: idx as u16,
+            cprms_present_flag,
+            hrd_parameters,
+        });
+    }
+    Ok(())
 }
 
 /// Parse profile_tier_level structure.

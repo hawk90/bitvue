@@ -421,39 +421,7 @@ pub fn parse_pps(data: &[u8]) -> Result<Pps> {
     pps.entropy_coding_sync_enabled_flag = reader.read_bit()?;
 
     if pps.tiles_enabled_flag {
-        // num_tile_columns_minus1 (ue(v))
-        let num_tile_columns_minus1 = reader.read_ue()? as u16;
-
-        // num_tile_rows_minus1 (ue(v))
-        let num_tile_rows_minus1 = reader.read_ue()? as u16;
-
-        // uniform_spacing_flag (1 bit)
-        let uniform_spacing_flag = reader.read_bit()?;
-
-        let mut tile_config = TileConfig {
-            num_tile_columns_minus1,
-            num_tile_rows_minus1,
-            uniform_spacing_flag,
-            ..Default::default()
-        };
-
-        if !tile_config.uniform_spacing_flag {
-            // column_width_minus1
-            for _ in 0..tile_config.num_tile_columns_minus1 {
-                tile_config
-                    .column_width_minus1
-                    .push(reader.read_ue()? as u16);
-            }
-            // row_height_minus1
-            for _ in 0..tile_config.num_tile_rows_minus1 {
-                tile_config.row_height_minus1.push(reader.read_ue()? as u16);
-            }
-        }
-
-        // loop_filter_across_tiles_enabled_flag (1 bit)
-        pps.loop_filter_across_tiles_enabled_flag = reader.read_bit()?;
-
-        pps.tile_config = Some(tile_config);
+        parse_tiles(&mut reader, &mut pps)?;
     }
 
     // pps_loop_filter_across_slices_enabled_flag (1 bit)
@@ -498,36 +466,83 @@ pub fn parse_pps(data: &[u8]) -> Result<Pps> {
     pps.pps_extension_present_flag = reader.read_bit()?;
 
     if pps.pps_extension_present_flag {
-        // pps_range_extension_flag (1 bit)
-        pps.pps_range_extension_flag = reader.read_bit()?;
-
-        // pps_multilayer_extension_flag (1 bit)
-        pps.pps_multilayer_extension_flag = reader.read_bit()?;
-
-        // pps_3d_extension_flag (1 bit)
-        pps.pps_3d_extension_flag = reader.read_bit()?;
-
-        // pps_scc_extension_flag (1 bit)
-        pps.pps_scc_extension_flag = reader.read_bit()?;
-
-        // Skip extension bits (4 bits)
-        let _ = reader.read_bits(4)?;
-
-        if pps.pps_range_extension_flag {
-            parse_pps_range_extension(&mut reader, &mut pps)?;
-        }
-        if pps.pps_multilayer_extension_flag {
-            pps.multilayer = Some(parse_pps_multilayer_extension(&mut reader)?);
-        }
-        if pps.pps_3d_extension_flag {
-            pps.three_d = Some(parse_pps_3d_extension(&mut reader)?);
-        }
-        if pps.pps_scc_extension_flag {
-            pps.scc = Some(parse_pps_scc_extension(&mut reader)?);
-        }
+        parse_pps_extensions(&mut reader, &mut pps)?;
     }
 
     Ok(pps)
+}
+
+/// The tile fields of the PPS (7.3.2.3.1, the `if( tiles_enabled_flag )` block):
+/// num_tile_columns_minus1 through loop_filter_across_tiles_enabled_flag.
+fn parse_tiles(reader: &mut BitReader, pps: &mut Pps) -> Result<()> {
+    // num_tile_columns_minus1 (ue(v))
+    let num_tile_columns_minus1 = reader.read_ue()? as u16;
+
+    // num_tile_rows_minus1 (ue(v))
+    let num_tile_rows_minus1 = reader.read_ue()? as u16;
+
+    // uniform_spacing_flag (1 bit)
+    let uniform_spacing_flag = reader.read_bit()?;
+
+    let mut tile_config = TileConfig {
+        num_tile_columns_minus1,
+        num_tile_rows_minus1,
+        uniform_spacing_flag,
+        ..Default::default()
+    };
+
+    if !tile_config.uniform_spacing_flag {
+        // column_width_minus1
+        for _ in 0..tile_config.num_tile_columns_minus1 {
+            tile_config
+                .column_width_minus1
+                .push(reader.read_ue()? as u16);
+        }
+        // row_height_minus1
+        for _ in 0..tile_config.num_tile_rows_minus1 {
+            tile_config.row_height_minus1.push(reader.read_ue()? as u16);
+        }
+    }
+
+    // loop_filter_across_tiles_enabled_flag (1 bit)
+    pps.loop_filter_across_tiles_enabled_flag = reader.read_bit()?;
+
+    pps.tile_config = Some(tile_config);
+    Ok(())
+}
+
+/// The PPS extension flags and the extensions they announce (7.3.2.3.1, the
+/// `if( pps_extension_present_flag )` block): pps_range_extension(), pps_multilayer_extension(),
+/// pps_3d_extension() and pps_scc_extension().
+fn parse_pps_extensions(reader: &mut BitReader, pps: &mut Pps) -> Result<()> {
+    // pps_range_extension_flag (1 bit)
+    pps.pps_range_extension_flag = reader.read_bit()?;
+
+    // pps_multilayer_extension_flag (1 bit)
+    pps.pps_multilayer_extension_flag = reader.read_bit()?;
+
+    // pps_3d_extension_flag (1 bit)
+    pps.pps_3d_extension_flag = reader.read_bit()?;
+
+    // pps_scc_extension_flag (1 bit)
+    pps.pps_scc_extension_flag = reader.read_bit()?;
+
+    // Skip extension bits (4 bits)
+    let _ = reader.read_bits(4)?;
+
+    if pps.pps_range_extension_flag {
+        parse_pps_range_extension(reader, pps)?;
+    }
+    if pps.pps_multilayer_extension_flag {
+        pps.multilayer = Some(parse_pps_multilayer_extension(reader)?);
+    }
+    if pps.pps_3d_extension_flag {
+        pps.three_d = Some(parse_pps_3d_extension(reader)?);
+    }
+    if pps.pps_scc_extension_flag {
+        pps.scc = Some(parse_pps_scc_extension(reader)?);
+    }
+    Ok(())
 }
 
 /// PaletteMaxPredictorSize is at most 128 (7.4.3.2.3), so pps_num_palette_predictor_initializers
