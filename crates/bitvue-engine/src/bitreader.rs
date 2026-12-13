@@ -145,9 +145,6 @@ impl<'a> BitReader<'a> {
 
     /// Reads n bits and returns them as a u32 (MSB first).
     ///
-    /// Optimized to minimize function calls by reading bits in batches
-    /// rather than bit-by-bit.
-    ///
     /// # Arguments
     ///
     /// * `n` - Number of bits to read (1-32)
@@ -158,67 +155,11 @@ impl<'a> BitReader<'a> {
     /// - [`BitvueError::Parse`] - n > 32
     #[inline]
     pub fn read_bits(&mut self, n: u8) -> Result<u32> {
-        if n == 0 {
-            return Ok(0);
-        }
-        if n > 32 {
-            return Err(BitvueError::Parse {
-                offset: self.position(),
-                message: format!("Cannot read more than 32 bits at once, requested {}", n),
-            });
-        }
-
-        // Check if we have enough data
-        let bits_needed = n as u64;
-        if self.remaining_bits() < bits_needed {
-            return Err(BitvueError::UnexpectedEof(self.position()));
-        }
-
-        let mut result: u32 = 0;
-        let mut bits_remaining = n;
-
-        while bits_remaining > 0 {
-            if self.byte_offset >= self.data.len() {
-                return Err(BitvueError::UnexpectedEof(self.position()));
-            }
-
-            // How many bits are available in the current byte
-            let available_in_byte = 8 - self.bit_offset;
-
-            // How many bits to read this iteration (min of remaining and available)
-            let bits_to_read = bits_remaining.min(available_in_byte);
-
-            // Read bits from current byte
-            // Shift to get the bits we want at the LSB positions
-            let shift = available_in_byte - bits_to_read;
-            // Use u32 for mask to avoid overflow when bits_to_read is 8
-            let mask = if bits_to_read == 8 {
-                0xFFu32
-            } else {
-                (1u32 << bits_to_read) - 1
-            };
-            let bits = ((self.data[self.byte_offset] as u32) >> shift) & mask;
-
-            // Add to result
-            result = (result << bits_to_read) | bits;
-
-            // Update state
-            self.bit_offset += bits_to_read;
-            if self.bit_offset == 8 {
-                self.bit_offset = 0;
-                self.byte_offset += 1;
-            }
-
-            bits_remaining -= bits_to_read;
-        }
-
-        Ok(result)
+        // n <= 32 is checked, so the value fits a u32.
+        self.read_msb_bits(n, 32).map(|v| v as u32)
     }
 
     /// Reads n bits and returns them as a u64 (MSB first).
-    ///
-    /// Optimized to minimize function calls by reading bits in batches
-    /// rather than bit-by-bit.
     ///
     /// # Arguments
     ///
@@ -230,59 +171,50 @@ impl<'a> BitReader<'a> {
     /// - [`BitvueError::Parse`] - n > 64
     #[inline]
     pub fn read_bits_u64(&mut self, n: u8) -> Result<u64> {
+        self.read_msb_bits(n, 64)
+    }
+
+    /// The body of [`Self::read_bits`] and [`Self::read_bits_u64`]: reads `n <= max` bits
+    /// (`max <= 64`), a whole byte's worth per step rather than bit by bit. Nothing is consumed
+    /// on an error.
+    #[inline]
+    fn read_msb_bits(&mut self, n: u8, max: u8) -> Result<u64> {
         if n == 0 {
             return Ok(0);
         }
-        if n > 64 {
+        if n > max {
             return Err(BitvueError::Parse {
                 offset: self.position(),
-                message: format!("Cannot read more than 64 bits at once, requested {}", n),
+                message: format!(
+                    "Cannot read more than {} bits at once, requested {}",
+                    max, n
+                ),
             });
         }
-
-        // Check if we have enough data
-        let bits_needed = n as u64;
-        if self.remaining_bits() < bits_needed {
+        if self.remaining_bits() < u64::from(n) {
             return Err(BitvueError::UnexpectedEof(self.position()));
         }
 
         let mut result: u64 = 0;
         let mut bits_remaining = n;
-
         while bits_remaining > 0 {
-            if self.byte_offset >= self.data.len() {
-                return Err(BitvueError::UnexpectedEof(self.position()));
-            }
-
-            // How many bits are available in the current byte
+            // How many bits are available in the current byte, and how many to take from it
             let available_in_byte = 8 - self.bit_offset;
-
-            // How many bits to read this iteration (min of remaining and available)
             let bits_to_read = bits_remaining.min(available_in_byte);
-
-            // Read bits from current byte
+            // Shift the wanted bits down to the LSB positions (bits_to_read <= 8, no overflow)
             let shift = available_in_byte - bits_to_read;
-            // Use u64 for mask to avoid overflow when bits_to_read is 8
-            let mask = if bits_to_read == 8 {
-                0xFFu64
-            } else {
-                (1u64 << bits_to_read) - 1
-            };
-            let bits = ((self.data[self.byte_offset] as u64) >> shift) & mask;
-
-            // Add to result
+            let mask = (1u64 << bits_to_read) - 1;
+            // In bounds: remaining_bits() >= n was checked above.
+            let bits = (u64::from(self.data[self.byte_offset]) >> shift) & mask;
             result = (result << bits_to_read) | bits;
 
-            // Update state
             self.bit_offset += bits_to_read;
             if self.bit_offset == 8 {
                 self.bit_offset = 0;
                 self.byte_offset += 1;
             }
-
             bits_remaining -= bits_to_read;
         }
-
         Ok(result)
     }
 
@@ -547,68 +479,73 @@ pub trait ExpGolombReader {
     fn read_se(&mut self) -> Result<i32>;
 }
 
+/// Largest number of leading zeros of an ue(v) / uvlc() code whose value fits a u32 (2^32 - 2).
+const MAX_PREFIX_ZEROS: u32 = 31;
+
+/// The value of a code with `leading_zeros` zeros and `suffix` as the bits after the stop bit.
+#[inline]
+fn prefix_code_value(leading_zeros: u32, suffix: u32) -> u32 {
+    (1 << leading_zeros) - 1 + suffix
+}
+
+impl BitReader<'_> {
+    /// Reads `[M zeros][1][M bits]` bit by bit, the shared form of ue(v) and AV1's uvlc().
+    /// More than [`MAX_PREFIX_ZEROS`] zeros is a parse error named after `code`, reported after
+    /// the 32nd zero without reading further.
+    fn read_prefix_code(&mut self, code: &str) -> Result<u32> {
+        let mut leading_zeros = 0u32;
+        // Bounded loop: stops at the stop bit or one zero past the maximum.
+        while leading_zeros <= MAX_PREFIX_ZEROS {
+            if self.read_bit()? {
+                break;
+            }
+            leading_zeros += 1;
+        }
+        if leading_zeros > MAX_PREFIX_ZEROS {
+            return Err(BitvueError::Parse {
+                offset: self.position(),
+                message: format!("{} exceeded maximum zeros ({})", code, MAX_PREFIX_ZEROS),
+            });
+        }
+        if leading_zeros == 0 {
+            return Ok(0);
+        }
+        let suffix = self.read_bits(leading_zeros as u8)?;
+        Ok(prefix_code_value(leading_zeros, suffix))
+    }
+}
+
 impl ExpGolombReader for BitReader<'_> {
     fn read_ue(&mut self) -> Result<u32> {
-        // Per H.264 spec, maximum leading zeros is 31 (for value 2^32-1)
-        const MAX_EXP_GOLOMB_ZEROS: u32 = 31;
-
-        // Fast path: Use leading_zeros() intrinsic when we have 32+ bits available
-        if self.remaining_bits() >= 32 {
-            let bits = self.peek_bits(32)?;
-            let leading_zeros = bits.leading_zeros();
-
-            // Check BEFORE any processing to prevent bypass
-            if leading_zeros > MAX_EXP_GOLOMB_ZEROS {
-                return Err(BitvueError::Parse {
-                    offset: self.position(),
-                    message: format!(
-                        "Exp-Golomb leading zeros exceeded maximum ({})",
-                        MAX_EXP_GOLOMB_ZEROS
-                    ),
-                });
-            }
-
-            // Skip the leading zeros and the stop bit
-            self.skip_bits(leading_zeros as u64 + 1)?;
-
-            if leading_zeros == 0 {
-                return Ok(0);
-            }
-
-            // Read the remaining bits
-            let value = self.read_bits(leading_zeros as u8)?;
-            return Ok((1 << leading_zeros) - 1 + value);
+        // Per H.264 spec, maximum leading zeros is 31 (for value 2^32-2).
+        // With fewer than 32 bits left a code cannot have 32 zeros, so only the fast path can
+        // see too many; the bit-by-bit path below ends in EOF first.
+        if self.remaining_bits() < 32 {
+            return self.read_prefix_code("Exp-Golomb");
         }
 
-        // Fallback: Original bit-by-bit implementation for short reads
-        let mut leading_zeros = 0u32;
+        // Fast path: leading_zeros() of the next 32 bits.
+        let bits = self.peek_bits(32)?;
+        let leading_zeros = bits.leading_zeros();
 
-        // Use a bounded loop to prevent unbounded iteration
-        // Allow up to and including MAX_EXP_GOLOMB_ZEROS
-        while leading_zeros <= MAX_EXP_GOLOMB_ZEROS {
-            match self.read_bit() {
-                Ok(true) => break, // Found stop bit
-                Ok(false) => leading_zeros += 1,
-                Err(e) => return Err(e),
-            }
-        }
-
-        if leading_zeros > MAX_EXP_GOLOMB_ZEROS {
+        // Check BEFORE any processing to prevent bypass
+        if leading_zeros > MAX_PREFIX_ZEROS {
             return Err(BitvueError::Parse {
                 offset: self.position(),
                 message: format!(
-                    "Exp-Golomb exceeded maximum zeros ({})",
-                    MAX_EXP_GOLOMB_ZEROS
+                    "Exp-Golomb leading zeros exceeded maximum ({})",
+                    MAX_PREFIX_ZEROS
                 ),
             });
         }
 
+        // Skip the leading zeros and the stop bit
+        self.skip_bits(leading_zeros as u64 + 1)?;
         if leading_zeros == 0 {
             return Ok(0);
         }
-
-        let value = self.read_bits(leading_zeros as u8)?;
-        Ok((1 << leading_zeros) - 1 + value)
+        let suffix = self.read_bits(leading_zeros as u8)?;
+        Ok(prefix_code_value(leading_zeros, suffix))
     }
 
     fn read_se(&mut self) -> Result<i32> {
@@ -631,38 +568,15 @@ pub trait UvlcReader {
 impl UvlcReader for BitReader<'_> {
     fn read_uvlc(&mut self) -> Result<u32> {
         // AV1 spec: maximum leading zeros is 31 (same as Exp-Golomb)
-        const MAX_UVLC_ZEROS: u32 = 31;
-        let mut leading_zeros = 0u32;
-
-        // Use a bounded loop to prevent unbounded iteration
-        // Allow up to and including MAX_UVLC_ZEROS
-        while leading_zeros <= MAX_UVLC_ZEROS {
-            match self.read_bit() {
-                Ok(true) => break, // Found stop bit
-                Ok(false) => leading_zeros += 1,
-                Err(e) => return Err(e),
-            }
-        }
-
-        if leading_zeros > MAX_UVLC_ZEROS {
-            return Err(BitvueError::Parse {
-                offset: self.position(),
-                message: format!("UVLC exceeded maximum zeros ({})", MAX_UVLC_ZEROS),
-            });
-        }
-
-        if leading_zeros == 0 {
-            return Ok(0);
-        }
-
-        let value = self.read_bits(leading_zeros as u8)?;
-        Ok((1 << leading_zeros) - 1 + value)
+        self.read_prefix_code("UVLC")
     }
 }
 
 /// LEB128 (Little Endian Base 128) extension for BitReader.
 ///
-/// Used by AV3 for variable-length integer coding.
+/// No caller in the workspace (it was written for the removed AV3 crate). AV1 OBU sizes are read
+/// by `bitvue_av1_codec::leb128` instead, which stops at AV1's 8 bytes; this reader accepts 9
+/// (#1044).
 pub trait Leb128Reader {
     /// Reads an unsigned LEB128 encoded integer.
     fn read_leb128(&mut self) -> Result<u64>;
@@ -671,36 +585,26 @@ pub trait Leb128Reader {
     fn read_leb128_i64(&mut self) -> Result<i64>;
 }
 
-impl Leb128Reader for BitReader<'_> {
-    fn read_leb128(&mut self) -> Result<u64> {
-        // Per AV1 spec, LEB128 is limited to 56 bits (not 64)
-        const MAX_LEB128_SHIFT: u32 = 56; // 56 bits max per AV1 spec
-        const MAX_LEB128_BYTES: u8 = 10; // LEB128 should not exceed 10 bytes per spec
+impl BitReader<'_> {
+    /// Reads the 7-bit groups of a LEB128 value (from any bit position, 8 bits per byte).
+    /// Returns the groups as a u64 and the number of payload bits (7 per byte).
+    ///
+    /// The limit is a shift of 56: a ninth continuation byte is a parse error, so the longest
+    /// encoding is 9 bytes and 63 bits, which always fit a u64 and an i64. (The decoder once also
+    /// declared a 10-byte limit, which this shift check made unreachable; see #1044.)
+    fn read_leb128_groups(&mut self) -> Result<(u64, u32)> {
+        const MAX_LEB128_SHIFT: u32 = 56;
 
         let mut value: u64 = 0;
         let mut shift = 0;
-        let mut bytes_read = 0u8;
-
         loop {
-            // Check for CPU exhaustion attack - limit total bytes read
-            if bytes_read >= MAX_LEB128_BYTES {
-                return Err(BitvueError::Parse {
-                    offset: self.position(),
-                    message: format!("LEB128 exceeds {} bytes", MAX_LEB128_BYTES),
-                });
-            }
-
             let byte = self.read_bits(8)?;
-            value |= ((byte & 0x7F) as u64) << shift;
-
+            value |= u64::from(byte & 0x7F) << shift;
             if (byte & 0x80) == 0 {
-                break;
+                return Ok((value, shift + 7));
             }
-
             shift += 7;
-            bytes_read += 1;
-
-            // Check for overflow AFTER shifting to allow exactly MAX_LEB128_SHIFT bits
+            // Checked after the shift so that exactly MAX_LEB128_SHIFT is still allowed
             if shift > MAX_LEB128_SHIFT {
                 return Err(BitvueError::Parse {
                     offset: self.position(),
@@ -708,55 +612,22 @@ impl Leb128Reader for BitReader<'_> {
                 });
             }
         }
+    }
+}
 
-        Ok(value)
+impl Leb128Reader for BitReader<'_> {
+    fn read_leb128(&mut self) -> Result<u64> {
+        self.read_leb128_groups().map(|(value, _)| value)
     }
 
     fn read_leb128_i64(&mut self) -> Result<i64> {
-        // Per AV1 spec, LEB128 is limited to 56 bits (not 64)
-        const MAX_LEB128_SHIFT: u32 = 56; // 56 bits max per AV1 spec
-        const MAX_LEB128_BYTES: u8 = 10; // LEB128 should not exceed 10 bytes per spec
-
-        let mut value: i64 = 0;
-        let mut shift = 0;
-        let mut byte: u64;
-        let mut bytes_read = 0u8;
-
-        loop {
-            // Check for CPU exhaustion attack - limit total bytes read
-            if bytes_read >= MAX_LEB128_BYTES {
-                return Err(BitvueError::Parse {
-                    offset: self.position(),
-                    message: format!("LEB128 exceeds {} bytes", MAX_LEB128_BYTES),
-                });
-            }
-
-            byte = self.read_bits(8)? as u64;
-            value |= ((byte & 0x7F) as i64) << shift;
-
-            if (byte & 0x80) == 0 {
-                break;
-            }
-
-            shift += 7;
-            bytes_read += 1;
-
-            // Check for overflow AFTER shifting to allow exactly MAX_LEB128_SHIFT bits
-            if shift > MAX_LEB128_SHIFT {
-                return Err(BitvueError::Parse {
-                    offset: self.position(),
-                    message: format!("LEB128 exceeded {} bits", MAX_LEB128_SHIFT),
-                });
-            }
-        }
-
-        // Sign extend from bit 6 of the last byte: the payload ends 7 bits after the last
-        // byte's shift. `shift` is at most 56 here, so `bits` is at most 63.
-        let bits = shift + 7;
-        if (byte & 0x40) != 0 {
+        let (value, bits) = self.read_leb128_groups()?;
+        // At most 63 payload bits: the cast keeps the value and bit 63 is still clear.
+        let mut value = value as i64;
+        // Sign extend from the top payload bit (bit 6 of the last byte); `bits` <= 63.
+        if (value >> (bits - 1)) & 1 != 0 {
             value |= -1i64 << bits;
         }
-
         Ok(value)
     }
 }
