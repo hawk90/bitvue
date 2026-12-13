@@ -44,8 +44,29 @@ const FRAME_RATES: [(f64, &str); 9] = [
     (60.0, "60"),
 ];
 
-/// Aspect ratio code to string mapping.
+/// Table 6-3 aspect_ratio_information (MPEG-2: sample/display aspect ratio); 5..=15 reserved.
 const ASPECT_RATIOS: [&str; 5] = ["forbidden", "1:1 (Square)", "4:3", "16:9", "2.21:1"];
+
+/// ISO/IEC 11172-2 §2.4.3.2 pel_aspect_ratio (MPEG-1: height/width of a pel); 15 reserved.
+const PEL_ASPECT_RATIOS: [&str; 15] = [
+    "forbidden",
+    "1.0000",
+    "0.6735",
+    "0.7031 (16:9, 625 lines)",
+    "0.7615",
+    "0.8055",
+    "0.8437 (16:9, 525 lines)",
+    "0.8935",
+    "0.9157 (CCIR 601, 625 lines)",
+    "0.9815",
+    "1.0255",
+    "1.0695",
+    "1.0950 (CCIR 601, 525 lines)",
+    "1.1575",
+    "1.2015",
+];
+
+const RESERVED: &str = "reserved";
 
 /// Sequence header.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,22 +96,37 @@ pub struct SequenceHeader {
 }
 
 impl SequenceHeader {
-    /// Get frame rate from frame_rate_code.
+    /// Frame rate of frame_rate_code (table 6-4); 0.0 for the forbidden code 0 and the reserved
+    /// codes 9..=15, which have no frame rate.
     pub fn frame_rate(&self) -> f64 {
-        let idx = (self.frame_rate_code as usize).min(FRAME_RATES.len() - 1);
-        FRAME_RATES[idx].0
+        FRAME_RATES
+            .get(self.frame_rate_code as usize)
+            .map_or(0.0, |r| r.0)
     }
 
-    /// Get frame rate string.
+    /// Frame rate of frame_rate_code as text: "forbidden" for 0, "reserved" for 9..=15.
     pub fn frame_rate_string(&self) -> &'static str {
-        let idx = (self.frame_rate_code as usize).min(FRAME_RATES.len() - 1);
-        FRAME_RATES[idx].1
+        FRAME_RATES
+            .get(self.frame_rate_code as usize)
+            .map_or(RESERVED, |r| r.1)
     }
 
-    /// Get aspect ratio string.
+    /// aspect_ratio_information as an MPEG-2 aspect ratio (table 6-3): "forbidden" for 0,
+    /// "reserved" for 5..=15.
     pub fn aspect_ratio_string(&self) -> &'static str {
-        let idx = (self.aspect_ratio_information as usize).min(ASPECT_RATIOS.len() - 1);
-        ASPECT_RATIOS[idx]
+        ASPECT_RATIOS
+            .get(self.aspect_ratio_information as usize)
+            .copied()
+            .unwrap_or(RESERVED)
+    }
+
+    /// aspect_ratio_information as an MPEG-1 pel_aspect_ratio (ISO/IEC 11172-2 §2.4.3.2):
+    /// "forbidden" for 0, "reserved" for 15. An MPEG-1 stream has no sequence extension.
+    pub fn pel_aspect_ratio_string(&self) -> &'static str {
+        PEL_ASPECT_RATIOS
+            .get(self.aspect_ratio_information as usize)
+            .copied()
+            .unwrap_or(RESERVED)
     }
 }
 
@@ -120,9 +156,32 @@ pub struct SequenceExtension {
 }
 
 impl SequenceExtension {
-    /// Get profile name.
+    /// The escape bit (bit 7) of profile_and_level_indication (§8, table 8-1). When set the
+    /// profile and level are the escaped combinations of table 8-3, not tables 8-2/8-4.
+    pub fn escape_bit(&self) -> bool {
+        self.profile_and_level_indication & 0x80 != 0
+    }
+
+    /// Profile identification, bits 6..4 of profile_and_level_indication (table 8-1).
+    pub fn profile_identification(&self) -> u8 {
+        (self.profile_and_level_indication >> 4) & 0x07
+    }
+
+    /// Level identification, bits 3..0 of profile_and_level_indication (table 8-1).
+    pub fn level_identification(&self) -> u8 {
+        self.profile_and_level_indication & 0x0F
+    }
+
+    /// Profile name: table 8-2 when the escape bit is 0, table 8-3 when it is 1.
     pub fn profile_name(&self) -> &'static str {
-        match self.profile_and_level_indication >> 4 {
+        if self.escape_bit() {
+            return match self.profile_and_level_indication {
+                0x82 | 0x85 => "4:2:2",
+                0x8A | 0x8B | 0x8D | 0x8E => "Multi-view",
+                _ => "Unknown",
+            };
+        }
+        match self.profile_identification() {
             1 => "High",
             2 => "Spatially Scalable",
             3 => "SNR Scalable",
@@ -132,9 +191,18 @@ impl SequenceExtension {
         }
     }
 
-    /// Get level name.
+    /// Level name: table 8-4 when the escape bit is 0, table 8-3 when it is 1.
     pub fn level_name(&self) -> &'static str {
-        match self.profile_and_level_indication & 0x0F {
+        if self.escape_bit() {
+            return match self.profile_and_level_indication {
+                0x82 | 0x8A => "High",
+                0x8B => "High 1440",
+                0x85 | 0x8D => "Main",
+                0x8E => "Low",
+                _ => "Unknown",
+            };
+        }
+        match self.level_identification() {
             4 => "High",
             6 => "High 1440",
             8 => "Main",

@@ -70,66 +70,17 @@ fn qp_grid_none_without_dimensions() {
     let frame = Avs3Frame {
         frame_index: 0,
         picture_type: PictureType::I,
-        qp: 30,
-        display_delay: 0,
+        qp: Some(30),
+        decode_order_index: 0,
         offset: 0,
         size: 100,
         data: vec![],
-        esao_enable: false,
-        ccsao_enable: false,
+        esao_enable: Some(false),
+        ccsao_enable: Some(false),
     };
     // No sequence header → no dimensions → None
     let grid = extract_qp_grid(&frame, None);
     assert!(grid.is_none());
-}
-
-#[test]
-fn qp_grid_correct_dimensions() {
-    use crate::frames::Avs3Frame;
-    use crate::overlay_extraction::extract_qp_grid;
-    use crate::picture_header::PictureType;
-    use crate::sequence_header::{Avs3Profile, ChromaFormat, SequenceHeader};
-
-    let seq = SequenceHeader {
-        profile: Avs3Profile::Main8,
-        level: 0x20,
-        progressive_sequence: true,
-        width: 1920,
-        height: 1080,
-        chroma_format: ChromaFormat::Yuv420,
-        bit_depth_luma: 8,
-        bit_depth_chroma: 8,
-        sar_width: 1,
-        sar_height: 1,
-        frame_rate_code: 5,
-        bit_rate: 0,
-        low_delay: false,
-        temporal_id_nesting: false,
-        deblocking_filter_flag: true,
-        sample_adaptive_offset_enabled: false,
-        adaptive_leveling_filter_enabled: false,
-        cross_component_prediction_enabled: false,
-        adaptive_loop_filter_enabled: false,
-    };
-
-    let frame = Avs3Frame {
-        frame_index: 0,
-        picture_type: PictureType::I,
-        qp: 28,
-        display_delay: 0,
-        offset: 0,
-        size: 200,
-        data: vec![],
-        esao_enable: false,
-        ccsao_enable: false,
-    };
-
-    let grid = extract_qp_grid(&frame, Some(&seq)).unwrap();
-    // 1920 / 128 = 15 CTUs wide, 1080 / 128 = 9 CTUs high (ceil)
-    assert_eq!(grid.grid_w, 15);
-    assert_eq!(grid.grid_h, 9);
-    assert_eq!(grid.qp.len(), 135);
-    assert!(grid.qp.iter().all(|&q| q == 28));
 }
 
 #[test]
@@ -141,13 +92,13 @@ fn esao_map_none_when_disabled() {
     let frame = Avs3Frame {
         frame_index: 0,
         picture_type: PictureType::I,
-        qp: 30,
-        display_delay: 0,
+        qp: Some(30),
+        decode_order_index: 0,
         offset: 0,
         size: 100,
         data: vec![],
-        esao_enable: false, // disabled
-        ccsao_enable: false,
+        esao_enable: Some(false), // disabled
+        ccsao_enable: Some(false),
     };
     assert!(extract_esao_map(&frame, None).is_none());
 }

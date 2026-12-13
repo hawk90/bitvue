@@ -1,8 +1,7 @@
 //! AVS3 bit reader, start-code scan, frame extraction, overlays and syntax entries: boundary
 //! values, truncation and arbitrary input (#907).
 //!
-//! The field layout of the headers is #1005 (see `spec_header_test.rs`); everything here holds
-//! whatever the header fields decode to.
+//! The header fields themselves are checked in `spec_header_test.rs` (#1005).
 
 bitvue_test_alloc::install!();
 
@@ -119,8 +118,8 @@ fn profile_chroma_and_frame_rate_tables() {
             ChromaFormat::Yuv420
         ]
     );
-    // FFmpeg ff_avs3_frame_rate_tab 1..=8; 0 and 9.. are not listed here.
-    let rates: Vec<Option<f64>> = (0..=9).map(frame_rate_from_code).collect();
+    // FFmpeg ff_avs3_frame_rate_tab: 0 forbidden, 1..=13, 14 and 15 reserved.
+    let rates: Vec<Option<f64>> = (0..=15).map(frame_rate_from_code).collect();
     assert_eq!(
         rates,
         [
@@ -133,10 +132,16 @@ fn profile_chroma_and_frame_rate_tables() {
             Some(50.0),
             Some(60000.0 / 1001.0),
             Some(60.0),
+            Some(100.0),
+            Some(120.0),
+            Some(200.0),
+            Some(240.0),
+            Some(300.0),
+            None,
             None
         ]
     );
-    assert_eq!(frame_rate_from_code(15), None);
+    assert_eq!(frame_rate_from_code(255), None);
 }
 
 // ── header length checks ─────────────────────────────────────────────────────
@@ -163,57 +168,67 @@ fn header_minimum_lengths() {
             assert_eq!(format!("{s:?}"), format!("{full:?}"), "prefix {n}");
         }
     }
-    // Picture headers: SCI + 3 bytes.
+    // Picture headers: SCI + 3 bytes, then the bits of every field.
     let i = scan_nal_units(FIXTURE)[2].data;
     let p = scan_nal_units(FIXTURE)[4].data;
     for n in 0..4 {
         assert!(matches!(
-            parse_i_picture_header(&i[..n]),
+            parse_i_picture_header(&i[..n], &full),
             Err(Avs3Error::TooShort { need: 4, .. })
         ));
         assert!(matches!(
-            parse_pb_picture_header(&p[..n]),
+            parse_pb_picture_header(&p[..n], &full),
             Err(Avs3Error::TooShort { need: 4, .. })
         ));
     }
-    // Four bytes are enough for the fields read so far, so no TooShort at the minimum.
-    assert!(!matches!(
-        parse_i_picture_header(&i[..4]),
-        Err(Avs3Error::TooShort { .. })
+    // The minimum passes the length check and runs out of bits instead.
+    assert!(matches!(
+        parse_i_picture_header(&i[..4], &full),
+        Err(Avs3Error::UnexpectedEof)
     ));
-    let fi = parse_i_picture_header(i).unwrap();
-    let fp = parse_pb_picture_header(p).unwrap();
-    for n in 4..=i.len() {
-        if let Ok(h) = parse_i_picture_header(&i[..n]) {
-            assert_eq!(format!("{h:?}"), format!("{fi:?}"));
-        }
+    let fi = parse_i_picture_header(i, &full).unwrap();
+    let fp = parse_pb_picture_header(p, &full).unwrap();
+    assert_eq!(fp.picture_type, PictureType::P);
+    // Every cut before the marker bit is an error.
+    for n in 4..i.len() {
+        assert!(parse_i_picture_header(&i[..n], &full).is_err(), "I cut {n}");
     }
-    for n in 4..=p.len() {
-        if let Ok(h) = parse_pb_picture_header(&p[..n]) {
-            assert_eq!(format!("{h:?}"), format!("{fp:?}"));
-        }
+    for n in 4..p.len() {
+        assert!(
+            parse_pb_picture_header(&p[..n], &full).is_err(),
+            "P cut {n}"
+        );
     }
     assert_eq!(fi.picture_type, PictureType::I);
     assert!(!fi.random_access_decodable || fi.picture_type != PictureType::B);
 }
 
 #[test]
-fn pb_type_bits_and_b_has_no_random_access_flag() {
-    // The parser takes the first two bits after the SCI as the type: 0 → P, anything else → B;
-    // B pictures skip the random-access bit (#1005 for where the real fields are).
-    let mut d = vec![0xB6, 0b0011_1111, 0xFF, 0xFF, 0xFF, 0xFF];
-    let p = parse_pb_picture_header(&d).unwrap();
-    assert_eq!(p.picture_type, PictureType::P);
-    assert!(p.random_access_decodable);
-    for top in [0b01, 0b10, 0b11] {
-        d[1] = (top << 6) | 0x3F;
-        let b = parse_pb_picture_header(&d).unwrap();
-        assert_eq!(b.picture_type, PictureType::B);
-        assert!(!b.random_access_decodable);
+fn pb_type_bits_and_random_access_flag() {
+    // inter_picture_header(): random_access_decodable_flag, bbv_delay(32), then
+    // picture_coding_type(2): 1 = P, 2 = B, 0 / 3 rejected. The fixture's P header with the
+    // flag and type bits changed.
+    let seq = parse_sequence_header(scan_nal_units(FIXTURE)[0].data).unwrap();
+    let p = scan_nal_units(FIXTURE)[4].data.to_vec();
+    for (ra, ty, want) in [
+        (true, 1u8, Some(PictureType::P)),
+        (false, 1, Some(PictureType::P)),
+        (true, 0, None),
+        (true, 3, None),
+    ] {
+        let mut d = p.clone();
+        d[1] = (d[1] & 0x7F) | (u8::from(ra) << 7);
+        // picture_coding_type is header bits 33..35: byte 5 (after the SCI) bits 6..5.
+        d[5] = (d[5] & 0x9F) | (ty << 5);
+        let r = parse_pb_picture_header(&d, &seq);
+        assert_eq!(r.as_ref().ok().map(|h| h.picture_type), want, "{ra} {ty}");
+        if let Ok(h) = r {
+            assert_eq!(h.random_access_decodable, ra);
+        }
     }
     // Four bytes are enough for the length check but not for the fields.
     assert!(matches!(
-        parse_pb_picture_header(&[0xB6, 0, 0, 0]),
+        parse_pb_picture_header(&[0xB6, 0, 0, 0], &seq),
         Err(Avs3Error::UnexpectedEof)
     ));
 }
@@ -249,8 +264,8 @@ fn fixture_frames() {
 #[test]
 fn bad_units_count_as_parse_errors_and_the_last_sequence_wins() {
     let mut d = vec![0, 0, 1, 0xB0, 1, 2]; // sequence header too short
-    d.extend([0, 0, 1, 0xB3, 9]); // I picture too short
-    d.extend([0, 0, 1, 0xB6, 9]); // P/B picture too short
+    d.extend([0, 0, 1, 0xB3, 9]); // I picture before any sequence header
+    d.extend([0, 0, 1, 0xB6, 9]); // P/B picture before any sequence header
     d.extend([0, 0, 1, 0xB5, 0x10, 0x20]); // extension: skipped
     d.extend([0, 0, 1, 0xB7, 0x10]); // video edit / unknown: skipped
     let r = extract_avs3_frames(&d, 0).unwrap();
@@ -292,23 +307,29 @@ fn every_prefix_of_the_fixture_is_a_prefix_of_the_full_parse() {
 
 // ── overlays ─────────────────────────────────────────────────────────────────
 
-fn seq(w: u32, h: u32) -> SequenceHeader {
+/// The fixture's sequence header (CTU 64) at another size and, if given, another CTU size.
+fn seq_ctu(w: u32, h: u32, log2_ctu: u8) -> SequenceHeader {
     let mut s = parse_sequence_header(scan_nal_units(FIXTURE)[0].data).unwrap();
     (s.width, s.height) = (w, h);
+    s.tools.as_mut().unwrap().log2_max_cu_size = log2_ctu;
     s
+}
+
+fn seq(w: u32, h: u32) -> SequenceHeader {
+    seq_ctu(w, h, 7)
 }
 
 fn frame(qp: u8, esao: bool, ccsao: bool) -> Avs3Frame {
     Avs3Frame {
         frame_index: 0,
         picture_type: PictureType::I,
-        qp,
-        display_delay: 0,
+        qp: Some(qp),
+        decode_order_index: 0,
         offset: 0,
         size: 0,
         data: Vec::new(),
-        esao_enable: esao,
-        ccsao_enable: ccsao,
+        esao_enable: Some(esao),
+        ccsao_enable: Some(ccsao),
     }
 }
 
@@ -356,11 +377,40 @@ fn ctu_grid_dimensions_at_128_boundaries() {
         assert!(extract_esao_map(&f, s.as_ref()).is_none());
         assert!(extract_ccsao_map(&f, s.as_ref()).is_none());
     }
-    // Disabled at picture level.
+    // Disabled or unknown at picture level, unknown QP, unknown CTU size.
     let s = seq(64, 64);
     assert!(extract_esao_map(&frame(30, false, true), Some(&s)).is_none());
     assert!(extract_ccsao_map(&frame(30, true, false), Some(&s)).is_none());
     assert!(extract_qp_grid(&frame(30, false, false), Some(&s)).is_some());
+    let mut unknown = frame(30, true, true);
+    unknown.esao_enable = None;
+    unknown.ccsao_enable = None;
+    assert!(extract_esao_map(&unknown, Some(&s)).is_none());
+    assert!(extract_ccsao_map(&unknown, Some(&s)).is_none());
+    let mut no_qp = frame(30, true, true);
+    no_qp.qp = None;
+    assert!(extract_qp_grid(&no_qp, Some(&s)).is_none());
+    assert!(extract_esao_map(&no_qp, Some(&s)).is_none());
+    assert!(extract_ccsao_map(&no_qp, Some(&s)).is_none());
+    let mut no_tools = seq(64, 64);
+    no_tools.tools = None;
+    assert!(extract_qp_grid(&frame(30, true, true), Some(&no_tools)).is_none());
+}
+
+#[test]
+fn ctu_grid_follows_the_sequence_ctu_size() {
+    // log2_max_cu_width_height + 2 = 5, 6, 7: CTU 32, 64, 128. The fixture codes 64.
+    let f = frame(30, true, true);
+    let fixture = parse_sequence_header(scan_nal_units(FIXTURE)[0].data).unwrap();
+    let q = extract_qp_grid(&f, Some(&fixture)).unwrap();
+    assert_eq!((q.grid_w, q.grid_h, q.ctu_size), (6, 5, 64)); // 352x288
+    for (log2, gw, gh) in [(5u8, 11, 9), (6, 6, 5), (7, 3, 3)] {
+        let s = seq_ctu(352, 288, log2);
+        let q = extract_qp_grid(&f, Some(&s)).unwrap();
+        assert_eq!((q.grid_w, q.grid_h, q.ctu_size), (gw, gh, 1 << log2));
+        assert_eq!(extract_esao_map(&f, Some(&s)).unwrap().ctu_size, 1 << log2);
+        assert_eq!(extract_ccsao_map(&f, Some(&s)).unwrap().ctu_size, 1 << log2);
+    }
 }
 
 #[test]
@@ -407,34 +457,96 @@ fn esao_and_ccsao_heuristics_stay_in_range() {
 
 #[test]
 fn syntax_entries_follow_the_parsed_values() {
+    // Offsets count from the unit's start code: the header's first bit is 4 bytes in.
     let s = parse_sequence_header(scan_nal_units(FIXTURE)[0].data).unwrap();
     let e = sequence_header_syntax(&s, 100);
-    let keys: Vec<&str> = e.iter().map(|x| x.key.as_str()).collect();
-    assert_eq!(
-        keys[..3],
-        ["profile_id", "level_id", "progressive_sequence"]
-    );
-    assert_eq!(e.len(), 13);
-    assert_eq!((e[0].value.as_str(), e[0].byte_offset), ("Main10", 101));
-    assert_eq!((e[1].value.as_str(), e[1].byte_offset), ("32", 102));
-    assert_eq!(e[2].value, "1");
-    assert_eq!(e[3].value, s.width.to_string());
-    assert!(e.windows(2).all(|w| w[0].byte_offset <= w[1].byte_offset));
-    let f = &extract_avs3_frames(FIXTURE, 0).unwrap().frames[1];
-    let p = picture_header_syntax(f);
-    let kv: Vec<(&str, String)> = p
+    let kv: Vec<(&str, &str, usize)> = e
         .iter()
-        .map(|x| (x.key.as_str(), x.value.clone()))
+        .map(|x| (x.key.as_str(), x.value.as_str(), x.byte_offset))
         .collect();
-    assert_eq!(kv[0], ("picture_type", format!("{:?}", f.picture_type)));
-    assert_eq!(kv[1], ("picture_qp", f.qp.to_string()));
-    assert_eq!(kv[2], ("display_delay", f.display_delay.to_string()));
-    assert_eq!(kv[3], ("esao_enable", u8::from(f.esao_enable).to_string()));
+    let t = s.tools.as_ref().unwrap();
+    let f = 104 + t.filter_flags_bit / 8;
     assert_eq!(
-        kv[4],
-        ("ccsao_enable", u8::from(f.ccsao_enable).to_string())
+        kv,
+        [
+            ("profile_id", "Main10", 104),
+            ("level_id", "32", 105),
+            ("progressive_sequence", "1", 106),
+            ("field_coded_sequence", "0", 106),
+            ("horizontal_size", "352", 106), // bit 21
+            ("vertical_size", "288", 108),   // bit 36
+            ("chroma_format", "Yuv420", 110),
+            ("sample_precision", "2 (10-bit)", 110),
+            ("encoding_precision", "2", 110),
+            ("aspect_ratio", "1", 111),    // bit 59
+            ("frame_rate_code", "3", 111), // bit 63
+            ("bit_rate", "5000", 112),     // bit 68
+            ("low_delay", "1", 116),       // bit 99
+            ("temporal_id_enable_flag", "0", 116),
+            ("bbv_buffer_size", "1000", 116), // bit 102
+            ("max_dpb_minus1", "3", 119),     // bit 121
+            ("secondary_transform_enable_flag", "0", f),
+            (
+                "sample_adaptive_offset_enable_flag",
+                "1",
+                104 + (t.filter_flags_bit + 1) / 8
+            ),
+            (
+                "adaptive_leveling_filter_enable_flag (ALF)",
+                "1",
+                104 + (t.filter_flags_bit + 2) / 8
+            ),
+        ]
     );
-    assert_eq!(p[0].byte_offset, f.offset + 1);
+    // Main (no encoding_precision) shifts what follows by 3 bits; no tools, no tool entries.
+    let mut m = s.clone();
+    m.profile = Avs3Profile::Main8;
+    m.tools = None;
+    let e = sequence_header_syntax(&m, 0);
+    assert!(e.iter().all(|x| x.key != "encoding_precision"));
+    assert_eq!(e.len(), 15);
+    let mdpb = e.iter().find(|x| x.key == "max_dpb_minus1").unwrap();
+    assert_eq!(mdpb.byte_offset, 4 + (55 + 63) / 8);
+
+    let r = extract_avs3_frames(FIXTURE, 0).unwrap();
+    let seq = r.sequence_header.as_ref();
+    for f in &r.frames {
+        let p = picture_header_syntax(f, seq);
+        let kv: Vec<(&str, String, usize)> = p
+            .iter()
+            .map(|x| (x.key.as_str(), x.value.clone(), x.byte_offset))
+            .collect();
+        let o = f.offset;
+        let first = if f.is_key_frame() {
+            ("picture_type", "I".to_string(), o + 3)
+        } else {
+            (
+                "picture_coding_type",
+                format!("{:?}", f.picture_type),
+                o + 8,
+            )
+        };
+        assert_eq!(kv[0], first);
+        assert_eq!(kv[1].0, "bbv_delay");
+        assert_eq!(
+            kv[2],
+            (
+                "decode_order_index",
+                f.decode_order_index.to_string(),
+                o + 8
+            )
+        );
+        assert_eq!(kv[3].0, "picture_qp");
+        assert_eq!(kv[3].1, f.qp.unwrap().to_string());
+        assert_eq!(kv.len(), 4);
+        // Without the sequence header only the type is known.
+        assert_eq!(picture_header_syntax(f, None).len(), 1);
+    }
+    let i = &r.frames[0];
+    assert_eq!(
+        picture_header_syntax(i, seq)[1].value,
+        0x1234_5678.to_string()
+    );
 }
 
 #[test]
@@ -457,15 +569,17 @@ proptest! {
     #[test]
     fn arbitrary_bytes_never_panic(data in proptest::collection::vec(any::<u8>(), 0..256)) {
         let _ = parse_sequence_header(&data);
-        let _ = parse_i_picture_header(&data);
-        let _ = parse_pb_picture_header(&data);
+        let fixture_seq = parse_sequence_header(scan_nal_units(FIXTURE)[0].data).unwrap();
+        let _ = parse_i_picture_header(&data, &fixture_seq);
+        let _ = parse_pb_picture_header(&data, &fixture_seq);
         let r = extract_avs3_frames(&data, 0).unwrap();
         for f in &r.frames {
             prop_assert!(f.offset + f.size <= data.len());
             let _ = extract_qp_grid(f, r.sequence_header.as_ref());
             let _ = extract_esao_map(f, r.sequence_header.as_ref());
             let _ = extract_ccsao_map(f, r.sequence_header.as_ref());
-            let _ = picture_header_syntax(f);
+            let _ = picture_header_syntax(f, r.sequence_header.as_ref());
+            let _ = picture_header_syntax(f, None);
         }
         if let Some(s) = &r.sequence_header {
             prop_assert!(s.width < 1 << 14 && s.height < 1 << 14);

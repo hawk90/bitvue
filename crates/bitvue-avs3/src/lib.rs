@@ -6,8 +6,9 @@
 //! # Supported capabilities
 //!
 //! - Start-code (NAL-unit) scanning (0x000001xx prefix)
-//! - Sequence Header parsing (profile, level, dimensions, filter flags)
-//! - I-picture and P/B-picture header parsing (QP, ESAO/CCSAO flags)
+//! - Sequence Header parsing (uavs3d `dec_parse_sqh` syntax; the High profiles' tools are not
+//!   read)
+//! - I-picture and P/B-picture header parsing against the sequence header in force
 //! - Frame extraction with accurate offsets and sizes
 //! - ESAO map heuristic (picture-level proxy; real AEC decoding pending)
 //! - CCSAO map heuristic (picture-level proxy)
@@ -49,10 +50,12 @@ pub use frames::{extract_avs3_frames, Avs3Frame, ExtractResult};
 pub use nal::{scan_nal_units, NalUnit, Sci};
 pub use overlay_extraction::{extract_ccsao_map, extract_esao_map, extract_qp_grid};
 pub use picture_header::{
-    parse_i_picture_header, parse_pb_picture_header, PictureHeader, PictureType,
+    parse_i_picture_header, parse_pb_picture_header, AlfPictureParams, PictureCoding,
+    PictureHeader, PictureType,
 };
 pub use sequence_header::{
-    frame_rate_from_code, parse_sequence_header, Avs3Profile, ChromaFormat, SequenceHeader,
+    frame_rate_from_code, parse_sequence_header, Avs3Profile, ChromaFormat, RefPicList,
+    SequenceHeader, SequenceTools,
 };
 pub use syntax::{picture_header_syntax, sequence_header_syntax};
 

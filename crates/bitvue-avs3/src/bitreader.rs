@@ -23,6 +23,11 @@ impl<'a> BitReader<'a> {
         self.byte_pos
     }
 
+    /// Bits read so far.
+    pub fn bit_position(&self) -> usize {
+        self.byte_pos * 8 + self.bit_pos as usize
+    }
+
     /// Remaining bits.
     pub fn bits_remaining(&self) -> usize {
         if self.byte_pos >= self.data.len() {
@@ -72,6 +77,12 @@ impl<'a> BitReader<'a> {
         }
         let suffix = self.read_bits(leading_zeros as u8)?;
         Ok((1 << leading_zeros) - 1 + suffix)
+    }
+
+    /// Read signed exp-Golomb coded syntax element (se(v)): codes 1, 2, 3, 4 are 1, -1, 2, -2.
+    pub fn read_se(&mut self) -> Result<i64> {
+        let k = i64::from(self.read_ue()?);
+        Ok(if k % 2 == 1 { (k + 1) / 2 } else { -(k / 2) })
     }
 
     /// Byte-align the reader (skip remaining bits in current byte).
