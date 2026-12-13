@@ -954,6 +954,23 @@ mod tests {
 
         let simd_result = psnr_simd(&reference, &distorted, 640, 480).unwrap();
         let scalar_result = crate::psnr(&reference, &distorted, 640, 480).unwrap();
+        // `crate::psnr` dispatches back to `psnr_simd`, so the comparison below cannot fail on
+        // its own; the independent reference is the real check. Note that `i % 10` is 0 for
+        // every multiple of 100, so this "noise" leaves the frames identical (+inf); the
+        // second pair below really differs.
+        let want = reference_psnr(&reference, &distorted);
+        assert!(simd_result == want, "{simd_result} vs {want}");
+        let noisy: Vec<u8> = reference
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| v.wrapping_add((i / 100 % 10) as u8))
+            .collect();
+        let got = psnr_simd(&reference, &noisy, 640, 480).unwrap();
+        let want = reference_psnr(&reference, &noisy);
+        assert!(
+            got.is_finite() && (got - want).abs() < 1e-12,
+            "{got} vs {want}"
+        );
 
         // Results should be very close (within 0.5 dB tolerance)
         // SIMD may have minor numerical differences due to operation ordering
@@ -969,6 +986,213 @@ mod tests {
                 scalar_result,
                 (simd_result - scalar_result).abs()
             );
+        }
+    }
+
+    // ---- Differential: every SIMD kernel this CPU can run vs the scalar reference ----
+
+    type StatsKernel = fn(&[u8], &[u8], usize, usize) -> WindowStats;
+    type PsnrKernel = fn(&[u8], &[u8], usize, usize) -> Result<f64>;
+
+    /// Every window-stats kernel this machine can run, called directly (the dispatcher only ever
+    /// reaches the best one, so e.g. SSE2 is never run through it on an AVX2 machine).
+    fn stats_kernels() -> Vec<(&'static str, StatsKernel)> {
+        let mut k: Vec<(&'static str, StatsKernel)> = vec![
+            ("scalar", compute_window_stats_scalar),
+            ("dispatch", compute_window_stats_simd),
+        ];
+        #[cfg(target_arch = "x86_64")]
+        {
+            if is_x86_feature_detected!("avx2") {
+                k.push(("avx2", |r, d, s, e| unsafe {
+                    compute_window_stats_avx2(r, d, s, e)
+                }));
+            }
+            k.push(("sse2", |r, d, s, e| unsafe {
+                compute_window_stats_sse2(r, d, s, e)
+            }));
+        }
+        #[cfg(target_arch = "aarch64")]
+        k.push(("neon", |r, d, s, e| unsafe {
+            compute_window_stats_neon(r, d, s, e)
+        }));
+        k
+    }
+
+    fn psnr_kernels() -> Vec<(&'static str, PsnrKernel)> {
+        let mut k: Vec<(&'static str, PsnrKernel)> = vec![("dispatch", psnr_simd)];
+        #[cfg(target_arch = "x86_64")]
+        {
+            if is_x86_feature_detected!("avx2") {
+                k.push(("avx2", |r, d, w, h| unsafe { psnr_avx2(r, d, w, h) }));
+            }
+            if is_x86_feature_detected!("avx") {
+                k.push(("avx", |r, d, w, h| unsafe { psnr_avx(r, d, w, h) }));
+            }
+            k.push(("sse2", |r, d, w, h| unsafe { psnr_sse2(r, d, w, h) }));
+        }
+        #[cfg(target_arch = "aarch64")]
+        k.push(("neon", |r, d, w, h| unsafe { psnr_neon(r, d, w, h) }));
+        k
+    }
+
+    /// Independent PSNR: exact integer SSE, one division, one log.
+    fn reference_psnr(r: &[u8], d: &[u8]) -> f64 {
+        let sse: u64 = r
+            .iter()
+            .zip(d)
+            .map(|(&a, &b)| (a as i64 - b as i64).pow(2) as u64)
+            .sum();
+        if sse == 0 {
+            return f64::INFINITY;
+        }
+        10.0 * (255.0f64 * 255.0 / (sse as f64 / r.len() as f64)).log10()
+    }
+
+    fn assert_stats_eq(name: &str, got: WindowStats, want: WindowStats) {
+        assert_eq!(
+            (got.sum_x, got.sum_y, got.sum_xx, got.sum_yy, got.sum_xy, got.count),
+            (
+                want.sum_x,
+                want.sum_y,
+                want.sum_xx,
+                want.sum_yy,
+                want.sum_xy,
+                want.count
+            ),
+            "{name}"
+        );
+    }
+
+    proptest::proptest! {
+        /// All sums are exact integers, so every kernel must equal the scalar one bit for bit
+        /// (tolerance 0) for any in-bounds `start..end`, including unaligned starts, lengths
+        /// that are not a multiple of the vector width, and empty ranges. Lengths stay far below
+        /// the u32-lane overflow point (see `window_stats_lanes_do_not_overflow_on_long_ranges`).
+        #[test]
+        fn window_stats_kernels_match_scalar(
+            data in proptest::collection::vec((0u8..=255, 0u8..=255), 0..600),
+            a in 0usize..600,
+            b in 0usize..600,
+        ) {
+            let (r, d): (Vec<u8>, Vec<u8>) = data.into_iter().unzip();
+            let (start, end) = (a.min(b).min(r.len()), a.max(b).min(r.len()));
+            let want = compute_window_stats_scalar(&r, &d, start, end);
+            for (name, kernel) in stats_kernels() {
+                assert_stats_eq(name, kernel(&r, &d, start, end), want);
+            }
+        }
+
+        /// SSE is an exact integer below 2^53 on every path, so the kernels and the reference
+        /// round the same `sse / n` and agree to the last bit; 1e-12 dB only absorbs `log10`.
+        #[test]
+        fn psnr_kernels_match_reference(
+            data in proptest::collection::vec((0u8..=255, 0u8..=255), 1..2000),
+        ) {
+            let (r, d): (Vec<u8>, Vec<u8>) = data.into_iter().unzip();
+            let want = reference_psnr(&r, &d);
+            for (name, kernel) in psnr_kernels() {
+                let got = kernel(&r, &d, r.len(), 1).unwrap();
+                proptest::prop_assert!(
+                    got == want || (got - want).abs() < 1e-12,
+                    "{}: {} vs {}", name, got, want
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn psnr_kernels_cover_every_remainder_length() {
+        // 0..=70 crosses the 16- and 32-byte chunk sizes and every remainder length.
+        for len in 1..=70usize {
+            let r: Vec<u8> = (0..len).map(|i| (i * 37 % 256) as u8).collect();
+            let d: Vec<u8> = (0..len).map(|i| (i * 91 % 256) as u8).collect();
+            let want = reference_psnr(&r, &d);
+            for (name, kernel) in psnr_kernels() {
+                let got = kernel(&r, &d, len, 1).unwrap();
+                assert!(
+                    got == want || (got - want).abs() < 1e-12,
+                    "{name} len {len}: {got} vs {want}"
+                );
+                assert!(
+                    kernel(&r, &r, len, 1).unwrap().is_infinite(),
+                    "{name} len {len}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn psnr_kernels_error_when_distorted_is_shorter_than_a_chunk_read() {
+        // Error injection: the per-chunk bounds check is the only thing between a short
+        // `distorted` and an out-of-bounds vector load.
+        let r = vec![1u8; 64];
+        let d = vec![1u8; 20];
+        for (name, kernel) in psnr_kernels() {
+            assert!(kernel(&r, &d, 64, 1).is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn psnr_kernels_ignore_a_longer_distorted_tail() {
+        // Current behaviour: only `reference.len()` samples are compared; extra distorted
+        // samples are never read. `crate::psnr` rejects the mismatch before getting here.
+        let r = vec![9u8; 40];
+        let mut d = vec![9u8; 48];
+        d[44] = 0;
+        for (name, kernel) in psnr_kernels() {
+            assert!(kernel(&r, &d, 40, 1).unwrap().is_infinite(), "{name}");
+        }
+    }
+
+    #[test]
+    fn window_stats_start_past_the_data_reads_nothing() {
+        // `start >= safe_len`: no vector load at all. With start == end the result is empty.
+        let r = vec![200u8; 64];
+        for (name, kernel) in stats_kernels() {
+            let s = kernel(&r, &r, 80, 80);
+            assert_eq!((s.count, s.sum_x, s.sum_xx), (0, 0, 0), "{name}");
+        }
+    }
+
+    #[test]
+    fn window_stats_end_past_the_data_counts_unread_samples() {
+        // Current behaviour (#1062): the vector kernels clamp their loads to the data
+        // but still report `count = (end - start)` rounded down to the vector width, so a
+        // too-long range whose length is a multiple of 16 returns sums over 64 samples with a
+        // count of 80 instead of panicking like the scalar path. `ssim` never passes such a
+        // range (it checks `end` first).
+        let r = vec![1u8; 64];
+        let s = compute_window_stats_simd(&r, &r, 0, 80);
+        assert_eq!((s.sum_x, s.count), (64, 80));
+        assert!(std::panic::catch_unwind(|| compute_window_stats_scalar(&r, &r, 0, 80)).is_err());
+    }
+
+    #[test]
+    #[ignore = "#1059"]
+    fn window_stats_lanes_do_not_overflow_on_long_ranges() {
+        // Each u32 lane adds up to 4 * 255^2 per 16 samples, so it wraps after ~264K samples of
+        // 255. `ssim` only passes 8-sample rows, but the function is public.
+        let n = 300_000;
+        let r = vec![255u8; n];
+        let want = compute_window_stats_scalar(&r, &r, 0, n);
+        for (name, kernel) in stats_kernels() {
+            assert_stats_eq(name, kernel(&r, &r, 0, n), want);
+        }
+    }
+
+    #[test]
+    #[ignore = "#1059"]
+    fn psnr_kernels_do_not_overflow_on_a_heavily_distorted_1080p_frame() {
+        // Squared differences are summed in u32 lanes: a 1080p frame off by 100 everywhere
+        // wraps them, and the result reads 15.79 dB instead of 8.13 dB.
+        let (w, h) = (1920, 1080);
+        let r = vec![0u8; w * h];
+        let d = vec![100u8; w * h];
+        let want = reference_psnr(&r, &d);
+        for (name, kernel) in psnr_kernels() {
+            let got = kernel(&r, &d, w, h).unwrap();
+            assert!((got - want).abs() < 1e-9, "{name}: {got} vs {want}");
         }
     }
 }

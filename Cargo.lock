@@ -505,6 +505,7 @@ version = "0.21.0"
 dependencies = [
  "bitvue-engine",
  "bitvue-test-alloc",
+ "proptest",
  "rayon",
  "serde",
  "vmaf-head-sys",

@@ -38,3 +38,4 @@ parallel = ["dep:rayon"]
 
 [dev-dependencies]
 bitvue-test-alloc = { path = "../bitvue-test-alloc" }
+proptest = "1.12.0"

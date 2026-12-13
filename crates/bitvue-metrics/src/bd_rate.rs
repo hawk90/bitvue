@@ -386,4 +386,94 @@ mod tests {
         let err = calculate_bd_rate(&anchor, &test).unwrap_err();
         assert!(err.to_string().contains("overlap"), "{err}");
     }
+
+    #[test]
+    fn solve_4x4_rejects_a_singular_system() {
+        // Two identical rows: no unique solution, the pivot guard must fire.
+        let m = [
+            [1.0, 2.0, 3.0, 4.0],
+            [1.0, 2.0, 3.0, 4.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ];
+        let err = solve_4x4(m, [1.0, 1.0, 1.0, 1.0]).unwrap_err();
+        assert!(err.to_string().contains("degenerate"), "{err}");
+    }
+
+    #[test]
+    fn solve_4x4_solves_a_system_that_needs_row_swaps() {
+        // Zero on the first diagonal entry: only partial pivoting gets past column 0.
+        let m = [
+            [0.0, 2.0, 0.0, 1.0],
+            [3.0, 0.0, 1.0, 0.0],
+            [0.0, 1.0, 4.0, 0.0],
+            [1.0, 0.0, 0.0, 5.0],
+        ];
+        let want = [1.0, -2.0, 0.5, 3.0];
+        let b: Vec<f64> = m
+            .iter()
+            .map(|row| row.iter().zip(&want).map(|(a, x)| a * x).sum())
+            .collect();
+        let got = solve_4x4(m, [b[0], b[1], b[2], b[3]]).unwrap();
+        for (g, w) in got.iter().zip(&want) {
+            assert!((g - w).abs() < 1e-12, "{got:?} vs {want:?}");
+        }
+    }
+
+    #[test]
+    fn fit_cubic_recovers_an_exact_cubic_from_more_than_four_points() {
+        // Least squares on data that is exactly a cubic returns that cubic.
+        let c = [0.5, -1.25, 0.75, 0.125];
+        let xs: Vec<f64> = (0..7).map(|i| i as f64 * 0.5 - 1.0).collect();
+        let ys: Vec<f64> = xs
+            .iter()
+            .map(|&x| c[0] + c[1] * x + c[2] * x * x + c[3] * x * x * x)
+            .collect();
+        let got = fit_cubic(&xs, &ys).unwrap();
+        for (g, w) in got.iter().zip(&c) {
+            assert!((g - w).abs() < 1e-9, "{got:?} vs {c:?}");
+        }
+    }
+
+    #[test]
+    fn integrate_cubic_known_values() {
+        // ∫_1^3 (2 + 3x + 0x^2 + 4x^3) dx = 4 + 12 + 80 = 96
+        assert!((integrate_cubic([2.0, 3.0, 0.0, 4.0], 1.0, 3.0) - 96.0).abs() < 1e-12);
+        // Reversed bounds negate; an empty interval is zero.
+        assert!((integrate_cubic([2.0, 3.0, 0.0, 4.0], 3.0, 1.0) + 96.0).abs() < 1e-12);
+        assert_eq!(integrate_cubic([2.0, 3.0, 0.0, 4.0], 2.0, 2.0), 0.0);
+    }
+
+    #[test]
+    fn overlap_is_the_intersection_and_touching_domains_are_rejected() {
+        assert_eq!(
+            overlap(&[1.0, 2.0, 5.0], &[3.0, 4.0, 9.0]).unwrap(),
+            (3.0, 5.0)
+        );
+        assert_eq!(overlap(&[1.0, 9.0], &[3.0, 4.0]).unwrap(), (3.0, 4.0));
+        // A single shared point is not an interval to average over (and would divide by 0).
+        assert!(overlap(&[1.0, 3.0], &[3.0, 5.0]).is_err());
+        assert!(overlap(&[1.0, 2.0], &[3.0, 5.0]).is_err());
+    }
+
+    #[test]
+    fn sorted_xy_sorts_by_x_and_keeps_pairs_together() {
+        let pts = [
+            RdPoint {
+                bitrate_kbps: 300.0,
+                quality: 3.0,
+            },
+            RdPoint {
+                bitrate_kbps: 100.0,
+                quality: 1.0,
+            },
+            RdPoint {
+                bitrate_kbps: 200.0,
+                quality: 2.0,
+            },
+        ];
+        let (xs, ys) = sorted_xy(&pts, |p| p.quality, |p| p.bitrate_kbps);
+        assert_eq!(xs, vec![1.0, 2.0, 3.0]);
+        assert_eq!(ys, vec![100.0, 200.0, 300.0]);
+    }
 }
