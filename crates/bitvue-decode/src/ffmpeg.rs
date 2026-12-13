@@ -230,41 +230,48 @@ impl FfmpegDecoder {
         // Validate dimensions first
         plane_utils::validate_dimensions(width as usize, height as usize)?;
 
-        let (y_plane, y_stride, u_plane, u_stride, v_plane, v_stride) =
-            copy_yuv420p_planes(frame, width as usize, height as usize)?;
+        let planes = copy_yuv420p_planes(frame, width as usize, height as usize)?;
+        Ok(self.yuv420_frame(frame, width, height, planes, ""))
+    }
 
-        // Detect frame type
-        let frame_type = if frame.is_key() {
+    /// The `DecodedFrame` of 8-bit 4:2:0 `planes` (packed, with their source strides) of a
+    /// `width` x `height` picture, typed and timed from `source`, the picture libavcodec handed
+    /// out (a converter's output carries neither, #873). `how` ends the debug line.
+    fn yuv420_frame(
+        &mut self,
+        source: &Video,
+        width: u32,
+        height: u32,
+        (y_plane, y_stride, u_plane, u_stride, v_plane, v_stride): Yuv420Planes,
+        how: &str,
+    ) -> DecodedFrame {
+        let frame_type = if source.is_key() {
             Some(FrameType::Key)
         } else {
             Some(FrameType::Inter)
         };
-
-        // Get timestamp
-        let timestamp = self.output_timestamp(frame.timestamp());
+        let timestamp = self.output_timestamp(source.timestamp());
 
         debug!(
-            "Decoded {} frame: {}x{} {:?}",
+            "Decoded {} frame{how}: {}x{} {:?}",
             self.codec_type, width, height, frame_type
         );
 
-        // For YUV420P frames, chroma format is known (no calculation needed)
-        // This avoids recalculating for every frame in the video
-        Ok(DecodedFrame {
+        DecodedFrame {
             width,
             height,
-            bit_depth: 8, // FFmpeg typically outputs 8-bit
+            bit_depth: 8, // both paths hand out YUV420P
             y_plane: y_plane.into(),
-            y_stride: y_stride as usize,
+            y_stride,
             u_plane: Some(u_plane.into()),
-            u_stride: u_stride as usize,
+            u_stride,
             v_plane: Some(v_plane.into()),
-            v_stride: v_stride as usize,
+            v_stride,
             timestamp,
             frame_type,
             qp_avg: None, // FFmpeg doesn't provide QP info easily
             chroma_format: crate::decoder::ChromaFormat::Yuv420,
-        })
+        }
     }
 
     /// Keeps a scaler from `pixel_format` at `width` x `height` to YUV420P, created or
@@ -321,44 +328,15 @@ impl FfmpegDecoder {
             let config = plane_utils::PlaneConfig::new(w, h, yuv.stride(plane), 8)?;
             plane_utils::extract_plane(yuv.data(plane), config)
         };
-        let y_plane = packed(0, luma)?;
-        let y_stride = yuv.stride(0);
-        let u_plane = packed(1, chroma)?;
-        let u_stride = yuv.stride(1);
-        let v_plane = packed(2, chroma)?;
-        let v_stride = yuv.stride(2);
-
-        // Type and time from the source picture: the converter's output carries neither, so
-        // every converted picture was `Inter` and lost its time (#873).
-        let frame_type = if frame.is_key() {
-            Some(FrameType::Key)
-        } else {
-            Some(FrameType::Inter)
-        };
-
-        // Get timestamp
-        let timestamp = self.output_timestamp(frame.timestamp());
-
-        debug!(
-            "Decoded {} frame (converted): {}x{} {:?}",
-            self.codec_type, width, height, frame_type
+        let planes = (
+            packed(0, luma)?,
+            yuv.stride(0),
+            packed(1, chroma)?,
+            yuv.stride(1),
+            packed(2, chroma)?,
+            yuv.stride(2),
         );
-
-        Ok(DecodedFrame {
-            width,
-            height,
-            bit_depth: 8,
-            y_plane: y_plane.into(),
-            y_stride: y_stride as usize,
-            u_plane: Some(u_plane.into()),
-            u_stride: u_stride as usize,
-            v_plane: Some(v_plane.into()),
-            v_stride: v_stride as usize,
-            timestamp,
-            frame_type,
-            qp_avg: None,
-            chroma_format: crate::decoder::ChromaFormat::Yuv420,
-        })
+        Ok(self.yuv420_frame(frame, width, height, planes, " (converted)"))
     }
 }
 
@@ -384,14 +362,15 @@ fn check_frame_dimensions(width: u32, height: u32) -> Result<()> {
     Ok(())
 }
 
-/// The Y, U and V planes of an 8-bit YUV420P picture, each packed to its size, with
-/// libavcodec's strides: (Y, Y stride, U, U stride, V, V stride).
+/// The planes of an 8-bit 4:2:0 picture, each packed to its size, with the source strides:
+/// (Y, Y stride, U, U stride, V, V stride).
 #[cfg(feature = "ffmpeg")]
-fn copy_yuv420p_planes(
-    frame: &Video,
-    width: usize,
-    height: usize,
-) -> Result<(Vec<u8>, usize, Vec<u8>, usize, Vec<u8>, usize)> {
+type Yuv420Planes = (Vec<u8>, usize, Vec<u8>, usize, Vec<u8>, usize);
+
+/// The Y, U and V planes of an 8-bit YUV420P picture, each packed to its size, with
+/// libavcodec's strides.
+#[cfg(feature = "ffmpeg")]
+fn copy_yuv420p_planes(frame: &Video, width: usize, height: usize) -> Result<Yuv420Planes> {
     // Extract Y plane using shared utility
     let y_stride = frame.stride(0) as usize;
     let y_plane = plane_utils::extract_y_plane(
