@@ -76,6 +76,8 @@ impl Scratch {
 fn portable(text: &str) -> String {
     text.replace("\r\n", "\n")
         .replace("bitvue.exe", "bitvue")
+        // A JSON-escaped separator (`\\`) first, so it becomes one `/` like on Unix.
+        .replace("\\\\", "/")
         .replace('\\', "/")
 }
 
