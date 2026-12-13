@@ -323,4 +323,177 @@ mod tests {
         };
         assert!(err.to_string().contains("1920x1080"));
     }
+    /// The default `validate_yuv420_params` on its own (scalar and NEON both call it).
+    fn validate(
+        y: usize,
+        u: usize,
+        v: usize,
+        rgb: usize,
+        width: usize,
+        height: usize,
+        depth: u8,
+    ) -> ConversionResult<()> {
+        let mut out = vec![0u8; rgb];
+        ScalarStrategy::new().validate_yuv420_params(
+            &vec![0u8; y],
+            &vec![0u8; u],
+            &vec![0u8; v],
+            width,
+            height,
+            &mut out,
+            depth,
+        )
+    }
+
+    fn mismatch(r: ConversionResult<()>) -> (usize, usize) {
+        match r {
+            Err(ConversionError::PlaneSizeMismatch { expected, actual }) => (expected, actual),
+            other => panic!("expected a plane size mismatch, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn yuv420_params_accept_exactly_sized_planes_for_every_small_size() {
+        // chroma rounds up on both axes: 5x3 needs 3x2 chroma samples
+        for width in 1..=17usize {
+            for height in 1..=17usize {
+                let (luma, chroma) = (width * height, width.div_ceil(2) * height.div_ceil(2));
+                for depth in [8u8, 10, 12] {
+                    validate(luma, chroma, chroma, luma * 3, width, height, depth)
+                        .unwrap_or_else(|e| panic!("{width}x{height} {depth}: {e}"));
+                }
+                // one sample short in any plane, or one byte short of RGB, is refused with the
+                // sizes named
+                assert_eq!(
+                    mismatch(validate(
+                        luma - 1,
+                        chroma,
+                        chroma,
+                        luma * 3,
+                        width,
+                        height,
+                        8
+                    )),
+                    (luma, luma - 1)
+                );
+                assert_eq!(
+                    mismatch(validate(
+                        luma,
+                        chroma - 1,
+                        chroma,
+                        luma * 3,
+                        width,
+                        height,
+                        8
+                    )),
+                    (chroma, chroma - 1)
+                );
+                assert_eq!(
+                    mismatch(validate(
+                        luma,
+                        chroma,
+                        chroma - 1,
+                        luma * 3,
+                        width,
+                        height,
+                        8
+                    )),
+                    (chroma, chroma - 1)
+                );
+                assert_eq!(
+                    mismatch(validate(
+                        luma,
+                        chroma,
+                        chroma,
+                        luma * 3 - 1,
+                        width,
+                        height,
+                        8
+                    )),
+                    (luma * 3, luma * 3 - 1)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn yuv420_params_refuse_other_bit_depths_after_the_sizes() {
+        for depth in [0u8, 1, 7, 9, 11, 13, 14, 16, 255] {
+            assert!(matches!(
+                validate(4, 1, 1, 12, 2, 2, depth),
+                Err(ConversionError::UnsupportedBitDepth(d)) if d == depth
+            ));
+        }
+        // a size error is reported before the bit depth
+        assert!(matches!(
+            validate(3, 1, 1, 12, 2, 2, 16),
+            Err(ConversionError::PlaneSizeMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn yuv420_params_overflowing_sizes_are_invalid_dimensions_not_a_panic() {
+        // width * height overflows
+        assert!(matches!(
+            validate(0, 0, 0, 0, usize::MAX, 2, 8),
+            Err(ConversionError::InvalidDimensions {
+                width: usize::MAX,
+                height: 2
+            })
+        ));
+        // width * height fits but * 3 does not
+        let width = usize::MAX / 2;
+        assert!(matches!(
+            validate(0, 0, 0, 0, width, 2, 8),
+            Err(ConversionError::InvalidDimensions { height: 2, .. })
+        ));
+        // zero area: nothing to read, nothing to write
+        assert!(validate(0, 0, 0, 0, 0, 5, 8).is_ok());
+        assert!(validate(0, 0, 0, 0, 5, 0, 8).is_ok());
+    }
+
+    #[test]
+    fn every_conversion_error_names_its_numbers() {
+        let cases = [
+            (
+                ConversionError::FrameTooLarge(9000),
+                "Frame size exceeds maximum allowed: 9000x9000",
+            ),
+            (
+                ConversionError::PlaneSizeMismatch {
+                    expected: 12,
+                    actual: 3,
+                },
+                "Plane size mismatch: expected 12, got 3",
+            ),
+            (
+                ConversionError::MissingUPlane,
+                "U plane missing for YUV420 frame",
+            ),
+            (
+                ConversionError::MissingVPlane,
+                "V plane missing for YUV420 frame",
+            ),
+            (
+                ConversionError::UnsupportedBitDepth(9),
+                "Bit depth 9 not supported by this strategy",
+            ),
+        ];
+        for (err, text) in cases {
+            assert_eq!(err.to_string(), text);
+        }
+    }
+
+    #[test]
+    fn every_strategy_advertises_8k_and_high_bit_depth() {
+        for caps in [
+            StrategyCapabilities::scalar(),
+            StrategyCapabilities::avx2(),
+            StrategyCapabilities::neon(),
+            StrategyCapabilities::metal(),
+        ] {
+            assert_eq!(caps.max_resolution, (7680, 4320));
+            assert!(caps.supports_10bit && caps.supports_12bit);
+        }
+    }
 }

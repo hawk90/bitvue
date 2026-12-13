@@ -1151,6 +1151,107 @@ mod tests {
         }
     }
 
+    /// NEON refuses exactly what the scalar code refuses, with the same error: every plane one
+    /// sample short, RGB one byte short, bit depths other than 8/10/12, in all three layouts.
+    #[test]
+    fn neon_refuses_what_scalar_refuses() {
+        let (neon, scalar) = (NeonStrategy::new(), ScalarStrategy::new());
+        let (w, h) = (9usize, 3usize);
+        for layout in 0..3u8 {
+            let chroma = chroma_len(layout, w, h);
+            let ok = (w * h, chroma, chroma, w * h * 3);
+            let cases = [
+                (ok, 8u8),
+                ((ok.0 - 1, ok.1, ok.2, ok.3), 8),
+                ((ok.0, ok.1 - 1, ok.2, ok.3), 8),
+                ((ok.0, ok.1, ok.2 - 1, ok.3), 8),
+                ((ok.0, ok.1, ok.2, ok.3 - 1), 8),
+                (ok, 9),
+                (ok, 16),
+                (ok, 0),
+            ];
+            for ((y, u, v, rgb), depth) in cases {
+                let call = |s: &dyn YuvConversionStrategy| {
+                    let (yp, up, vp) = (vec![1u8; y], vec![2u8; u], vec![3u8; v]);
+                    let mut out = vec![0u8; rgb];
+                    let r = match layout {
+                        0 => s.convert_yuv420_to_rgb(&yp, &up, &vp, w, h, &mut out, depth),
+                        1 => s.convert_yuv422_to_rgb(&yp, &up, &vp, w, h, &mut out, depth),
+                        _ => s.convert_yuv444_to_rgb(&yp, &up, &vp, w, h, &mut out, depth),
+                    };
+                    (format!("{r:?}"), out)
+                };
+                assert_eq!(
+                    call(&neon),
+                    call(&scalar),
+                    "layout {layout} sizes {:?} depth {depth}",
+                    (y, u, v, rgb)
+                );
+            }
+        }
+    }
+
+    /// 10- and 12-bit planes only `width * height` bytes long pass the size check (it counts
+    /// samples, not bytes): the scalar code reads 0 for the missing half, and NEON must give the
+    /// same without reading past the plane (its vector-width check fails and the tail path
+    /// reads with bounds checks).
+    #[test]
+    fn high_bit_depth_planes_of_one_byte_per_sample_convert_like_scalar() {
+        let (neon, scalar) = (NeonStrategy::new(), ScalarStrategy::new());
+        for depth in [10u8, 12] {
+            for layout in 0..3u8 {
+                for (width, height) in [(8usize, 1usize), (16, 3), (17, 2), (40, 4)] {
+                    let chroma = chroma_len(layout, width, height);
+                    let y = exact((0..width * height).map(|i| (i * 37 + 3) as u8).collect());
+                    let u = exact((0..chroma).map(|i| (i * 11 + 1) as u8).collect());
+                    let v = exact((0..chroma).map(|i| (i * 5 + 200) as u8).collect());
+                    let args = (&y[..], &u[..], &v[..]);
+                    let want = run(&scalar, layout, args, width, height, depth);
+                    let got = run(&neon, layout, args, width, height, depth);
+                    assert_eq!(
+                        first_difference(&got, &want),
+                        None,
+                        "layout {layout} {width}x{height} {depth}-bit"
+                    );
+                }
+            }
+        }
+    }
+
+    /// RGB longer than the picture: the bytes past `width * height * 3` are not written, also
+    /// when the last vector step ends exactly at the picture's end.
+    #[test]
+    fn neon_leaves_the_output_past_the_picture_alone() {
+        let neon = NeonStrategy::new();
+        for depth in [8u8, 10] {
+            for layout in 0..3u8 {
+                for (width, height) in [(8usize, 2usize), (16, 1), (13, 3)] {
+                    let n = width * height;
+                    let bytes = if depth > 8 { 2 } else { 1 };
+                    let chroma = chroma_len(layout, width, height);
+                    let y = vec![0x40u8; n * bytes];
+                    let c = vec![0x20u8; chroma * bytes];
+                    let mut out = vec![0xA5u8; n * 3 + 24];
+                    match layout {
+                        0 => neon.convert_yuv420_to_rgb(&y, &c, &c, width, height, &mut out, depth),
+                        1 => neon.convert_yuv422_to_rgb(&y, &c, &c, width, height, &mut out, depth),
+                        _ => neon.convert_yuv444_to_rgb(&y, &c, &c, width, height, &mut out, depth),
+                    }
+                    .unwrap();
+                    assert!(
+                        out[n * 3..].iter().all(|&b| b == 0xA5),
+                        "layout {layout} {width}x{height} {depth}-bit"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn neon_is_available_on_aarch64() {
+        assert!(NeonStrategy::new().is_available());
+    }
+
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(512))]
 

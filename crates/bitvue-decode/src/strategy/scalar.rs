@@ -426,4 +426,161 @@ mod tests {
         let strategy = ScalarStrategy;
         assert_eq!(strategy.name(), "Scalar");
     }
+    /// The BT.601 formula written out independently of `yuv_to_rgb_pixel`: floor division by
+    /// 128 in i64, clamped to a byte.
+    fn oracle(y: u8, u: u8, v: u8) -> [u8; 3] {
+        let (y, u, v) = (i64::from(y), i64::from(u) - 128, i64::from(v) - 128);
+        let px = |n: i64| n.div_euclid(128).clamp(0, 255) as u8;
+        [
+            px(128 * y + 181 * v),
+            px(128 * y - 44 * u - 91 * v),
+            px(128 * y + 227 * u),
+        ]
+    }
+
+    #[test]
+    fn every_chroma_pair_at_many_lumas_matches_the_written_out_formula() {
+        let lumas: Vec<u8> = (0..=255u8)
+            .step_by(17)
+            .chain([1, 127, 128, 254, 255])
+            .collect();
+        for &y in &lumas {
+            for u in 0..=255u8 {
+                for v in 0..=255u8 {
+                    let (r, g, b) = yuv_to_rgb_pixel_u8(y, u, v);
+                    assert_eq!([r, g, b], oracle(y, u, v), "Y{y} U{u} V{v}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn read_sample_cuts_high_bit_depth_to_its_top_eight_bits() {
+        let le = |v: &[u16]| -> Vec<u8> { v.iter().flat_map(|s| s.to_le_bytes()).collect() };
+        let plane = le(&[0, 1, 3, 4, 1020, 1023, 4095, 0xFFFF]);
+        let ten: Vec<u8> = (0..8).map(|i| read_sample(&plane, i, 10)).collect();
+        // >> 2, then the low 8 bits: 0xFFFF >> 2 = 0x3FFF -> 0xFF
+        assert_eq!(ten, [0, 0, 0, 1, 255, 255, 0xFF, 0xFF]);
+        let twelve: Vec<u8> = (0..8).map(|i| read_sample(&plane, i, 12)).collect();
+        assert_eq!(twelve, [0, 0, 0, 0, 63, 63, 255, 0xFF]);
+        // an in-range 10-bit sample just above 1023 wraps (1024 >> 2 = 256 -> 0)
+        assert_eq!(read_sample(&le(&[1024]), 0, 10), 0);
+        // only the first byte of the last sample present: 0, not half a sample
+        assert_eq!(read_sample(&[0xFF, 0x03, 0xFF], 1, 10), 0);
+        assert_eq!(read_sample(&[0xFF, 0x03], 0, 10), 255);
+        // 8 bits past the end reads 0
+        assert_eq!(read_sample(&[9, 8], 2, 8), 0);
+        assert_eq!(read_sample(&[9, 8], 1, 8), 8);
+    }
+
+    /// Convert with `layout` (0 = 4:2:0, 1 = 4:2:2, 2 = 4:4:4) on planes of the given sizes.
+    fn convert(
+        layout: u8,
+        (y, u, v, rgb): (usize, usize, usize, usize),
+        width: usize,
+        height: usize,
+        depth: u8,
+    ) -> ConversionResult<()> {
+        let s = ScalarStrategy::new();
+        let (yp, up, vp) = (vec![0u8; y], vec![128u8; u], vec![128u8; v]);
+        let mut out = vec![0u8; rgb];
+        match layout {
+            0 => s.convert_yuv420_to_rgb(&yp, &up, &vp, width, height, &mut out, depth),
+            1 => s.convert_yuv422_to_rgb(&yp, &up, &vp, width, height, &mut out, depth),
+            _ => s.convert_yuv444_to_rgb(&yp, &up, &vp, width, height, &mut out, depth),
+        }
+    }
+
+    #[test]
+    fn yuv422_and_444_validate_every_plane_and_the_bit_depth() {
+        for (layout, chroma) in [(1u8, 3usize * 3), (2, 5 * 3)] {
+            // 5x3: 4:2:2 chroma is 3 wide (rounded up) and full height
+            let (w, h, luma) = (5usize, 3usize, 15usize);
+            assert!(convert(layout, (luma, chroma, chroma, luma * 3), w, h, 8).is_ok());
+            let short = |sizes| match convert(layout, sizes, w, h, 8) {
+                Err(ConversionError::PlaneSizeMismatch { expected, actual }) => (expected, actual),
+                other => panic!("layout {layout}: {other:?}"),
+            };
+            assert_eq!(
+                short((luma - 1, chroma, chroma, luma * 3)),
+                (luma, luma - 1)
+            );
+            assert_eq!(
+                short((luma, chroma - 1, chroma, luma * 3)),
+                (chroma, chroma - 1)
+            );
+            assert_eq!(
+                short((luma, chroma, chroma - 1, luma * 3)),
+                (chroma, chroma - 1)
+            );
+            assert_eq!(
+                short((luma, chroma, chroma, luma * 3 - 1)),
+                (luma * 3, luma * 3 - 1)
+            );
+            for depth in [0u8, 9, 16] {
+                assert!(matches!(
+                    convert(layout, (luma * 2, chroma * 2, chroma * 2, luma * 3), w, h, depth),
+                    Err(ConversionError::UnsupportedBitDepth(d)) if d == depth
+                ));
+            }
+            // zero area converts nothing
+            assert!(convert(layout, (0, 0, 0, 0), 0, 7, 8).is_ok());
+        }
+    }
+
+    /// 4:2:2 and 4:4:4 multiply the sizes without a check, unlike 4:2:0: an overflowing
+    /// size should be `InvalidDimensions` as it is for 4:2:0, but panics in a debug build
+    /// (#1033).
+    #[test]
+    #[ignore = "#1033"]
+    fn yuv422_and_444_overflowing_sizes_are_invalid_dimensions() {
+        for layout in [1u8, 2] {
+            assert!(matches!(
+                convert(layout, (0, 0, 0, 0), usize::MAX, 2, 8),
+                Err(ConversionError::InvalidDimensions { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn output_past_the_picture_is_left_alone() {
+        let s = ScalarStrategy::new();
+        for layout in 0..3u8 {
+            let (w, h) = (3usize, 3usize);
+            let chroma = match layout {
+                0 => 4,
+                1 => 6,
+                _ => 9,
+            };
+            let (y, c) = (vec![200u8; 9], vec![128u8; chroma]);
+            let mut out = vec![0xA5u8; 9 * 3 + 5];
+            match layout {
+                0 => s.convert_yuv420_to_rgb(&y, &c, &c, w, h, &mut out, 8),
+                1 => s.convert_yuv422_to_rgb(&y, &c, &c, w, h, &mut out, 8),
+                _ => s.convert_yuv444_to_rgb(&y, &c, &c, w, h, &mut out, 8),
+            }
+            .unwrap();
+            assert!(out[..27].iter().all(|&b| b == 200), "layout {layout}");
+            assert!(out[27..].iter().all(|&b| b == 0xA5), "layout {layout}");
+        }
+    }
+
+    #[test]
+    fn yuv420_shares_one_chroma_sample_per_2x2_block_with_odd_edges() {
+        // 3x3: chroma 2x2; the last column and row have their own samples (#757)
+        let s = ScalarStrategy::new();
+        let y = vec![100u8; 9];
+        let u = [10u8, 60, 110, 160];
+        let v = [250u8, 200, 150, 100];
+        let mut out = vec![0u8; 27];
+        s.convert_yuv420_to_rgb(&y, &u, &v, 3, 3, &mut out, 8)
+            .unwrap();
+        for row in 0..3 {
+            for col in 0..3 {
+                let c = (row / 2) * 2 + col / 2;
+                let at = (row * 3 + col) * 3;
+                assert_eq!(out[at..at + 3], oracle(100, u[c], v[c]), "({col},{row})");
+            }
+        }
+    }
 }

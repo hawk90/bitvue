@@ -592,26 +592,13 @@ mod tests {
 
     #[test]
     fn test_set_strategy_scalar() {
-        // Reset to auto first to ensure clean state
-        let _ = set_strategy(StrategyType::Auto);
-
-        // Get the current strategy after auto-detection
+        // The global registry has chosen by now (or chooses here); a later Scalar is accepted
+        // but changes nothing (#1057), and Auto does not re-detect either.
         let before = current_strategy();
-
-        let _ = set_strategy(StrategyType::Scalar);
-
-        // OnceLock doesn't allow overwriting, so the strategy won't change if already set
-        // The result will be Ok() only if the strategy was successfully set to Scalar
-        // On platforms with better strategies (NEON/AVX2), the strategy remains unchanged
-        assert!(matches!(
-            current_strategy(),
-            StrategyType::Neon | StrategyType::Avx2 | StrategyType::Scalar
-        ));
-
-        // Reset to auto
-        let _ = set_strategy(StrategyType::Auto);
-
-        // Verify we're back to auto-detected strategy
+        assert_ne!(before, StrategyType::Auto);
+        assert_eq!(set_strategy(StrategyType::Scalar), Ok(()));
+        assert_eq!(current_strategy(), before);
+        assert_eq!(set_strategy(StrategyType::Auto), Ok(()));
         assert_eq!(current_strategy(), before);
     }
 
@@ -680,5 +667,158 @@ mod tests {
 
         let rgb = yuv_to_rgb(&frame);
         assert_eq!(rgb.len(), 2 * 2 * 3);
+    }
+    fn frame_of(
+        width: u32,
+        height: u32,
+        bit_depth: u8,
+        chroma_format: ChromaFormat,
+        planes: (Vec<u8>, Option<Vec<u8>>, Option<Vec<u8>>),
+    ) -> DecodedFrame {
+        let (y, u, v) = planes;
+        DecodedFrame {
+            width,
+            height,
+            bit_depth,
+            y_plane: y.into_boxed_slice().into(),
+            y_stride: width as usize,
+            u_plane: u.map(|p| p.into_boxed_slice().into()),
+            u_stride: 0,
+            v_plane: v.map(|p| p.into_boxed_slice().into()),
+            v_stride: 0,
+            timestamp: 0,
+            frame_type: None,
+            qp_avg: None,
+            chroma_format,
+        }
+    }
+
+    #[test]
+    fn rgb_buffer_len_at_its_limits() {
+        // exactly 8K is allowed, one pixel more is the zeroed 8K buffer
+        assert_eq!(rgb_buffer_len(7680, 4320), Ok(MAX_FRAME_SIZE));
+        assert_eq!(
+            rgb_buffer_len(7680 * 4320 + 1, 1),
+            Err(vec![0; MAX_FRAME_SIZE])
+        );
+        // width * height overflows: a zeroed 1080p buffer
+        assert_eq!(rgb_buffer_len(usize::MAX, 2), Err(vec![0; 1920 * 1080 * 3]));
+        // width * height fits, * 3 does not (the largest u32 frame): the same
+        let max = u32::MAX as usize;
+        assert_eq!(rgb_buffer_len(max, max), Err(vec![0; 1920 * 1080 * 3]));
+        // zero area is an empty picture, not an error
+        assert_eq!(rgb_buffer_len(0, 1080), Ok(0));
+        assert_eq!(rgb_buffer_len(1920, 0), Ok(0));
+    }
+
+    #[test]
+    fn a_zero_sized_frame_converts_to_nothing() {
+        for format in [
+            ChromaFormat::Monochrome,
+            ChromaFormat::Yuv420,
+            ChromaFormat::Yuv422,
+            ChromaFormat::Yuv444,
+        ] {
+            let f = frame_of(0, 4, 8, format, (vec![], Some(vec![]), Some(vec![])));
+            assert!(yuv_to_rgb(&f).is_empty(), "{format:?}");
+        }
+    }
+
+    #[test]
+    fn a_missing_v_plane_alone_also_falls_back_to_grey() {
+        let y = vec![10u8, 90, 170, 250];
+        let grey: Vec<u8> = y.iter().flat_map(|&s| [s; 3]).collect();
+        for format in [
+            ChromaFormat::Yuv420,
+            ChromaFormat::Yuv422,
+            ChromaFormat::Yuv444,
+        ] {
+            let f = frame_of(2, 2, 8, format, (y.clone(), Some(vec![0; 4]), None));
+            assert_eq!(yuv_to_rgb(&f), grey, "{format:?}");
+        }
+    }
+
+    #[test]
+    fn a_conversion_the_strategy_refuses_falls_back_to_grey() {
+        // chroma planes too short for the frame: grey from luma, not garbage or a panic
+        let y = vec![30u8, 60, 90, 120, 150, 180];
+        let grey: Vec<u8> = y.iter().flat_map(|&s| [s; 3]).collect();
+        for format in [
+            ChromaFormat::Yuv420,
+            ChromaFormat::Yuv422,
+            ChromaFormat::Yuv444,
+        ] {
+            let f = frame_of(3, 2, 8, format, (y.clone(), Some(vec![255]), Some(vec![0])));
+            assert_eq!(yuv_to_rgb(&f), grey, "{format:?}");
+        }
+    }
+
+    #[test]
+    fn bit_depths_the_strategies_refuse_come_out_grey_from_the_top_eight_bits() {
+        // 16 bit: the strategies refuse it, the grey fallback shifts by 8
+        let le = |v: &[u16]| -> Vec<u8> { v.iter().flat_map(|s| s.to_le_bytes()).collect() };
+        let y = le(&[0x0000, 0x80FF, 0xFFFF, 0x1234]);
+        let chroma = Some(le(&[0x8000; 4]));
+        let f = frame_of(
+            2,
+            2,
+            16,
+            ChromaFormat::Yuv444,
+            (y.clone(), chroma.clone(), chroma),
+        );
+        let tops = [0x00u8, 0x80, 0xFF, 0x12];
+        let grey: Vec<u8> = tops.iter().flat_map(|&s| [s; 3]).collect();
+        assert_eq!(yuv_to_rgb(&f), grey);
+        let f = frame_of(2, 2, 16, ChromaFormat::Monochrome, (y, None, None));
+        assert_eq!(yuv_to_rgb(&f), grey);
+        // 9 bit: >> 1, low 8 bits kept (an out-of-range 0x200 wraps to 0)
+        let f = frame_of(
+            2,
+            1,
+            9,
+            ChromaFormat::Monochrome,
+            (le(&[0x1FF, 0x200]), None, None),
+        );
+        assert_eq!(yuv_to_rgb(&f), vec![0xFF, 0xFF, 0xFF, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_short_luma_plane_reads_as_black_past_its_end() {
+        // monochrome does not validate: missing samples are 0
+        let f = frame_of(
+            2,
+            2,
+            8,
+            ChromaFormat::Monochrome,
+            (vec![200, 100], None, None),
+        );
+        assert_eq!(
+            yuv_to_rgb(&f),
+            vec![200, 200, 200, 100, 100, 100, 0, 0, 0, 0, 0, 0]
+        );
+        // 10 bit: a sample whose second byte is missing is 0 too
+        let f = frame_of(
+            2,
+            1,
+            10,
+            ChromaFormat::Monochrome,
+            (vec![0xFF, 0x03, 0xFF], None, None),
+        );
+        assert_eq!(yuv_to_rgb(&f), vec![255, 255, 255, 0, 0, 0]);
+    }
+
+    /// The planes of a `DecodedFrame` are packed (`plane_utils::extract_plane` drops the
+    /// decoder's padding), so `yuv_to_rgb` does not look at the strides it carries.
+    #[test]
+    fn the_strides_a_frame_carries_do_not_change_its_colours() {
+        let y: Vec<u8> = (0..12).map(|i| i * 20).collect();
+        let u: Vec<u8> = (0..6).map(|i| 40 + i * 30).collect();
+        let v: Vec<u8> = (0..6).map(|i| 220 - i * 30).collect();
+        let packed = frame_of(4, 3, 8, ChromaFormat::Yuv420, (y, Some(u), Some(v)));
+        let mut padded = packed.clone();
+        padded.y_stride = 64;
+        padded.u_stride = 32;
+        padded.v_stride = 32;
+        assert_eq!(yuv_to_rgb(&padded), yuv_to_rgb(&packed));
     }
 }
