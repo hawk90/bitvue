@@ -1,8 +1,10 @@
 //! Sample table (`stbl`): `stsd`, `stsc`, `stco`/`co64`, `stsz`, `stts`, `ctts`, `stss`, and the
 //! per-sample offsets and timestamps derived from them.
 
-use super::box_header::{read_box_type, read_u32, read_u64, read_u8, BoxHeader};
-use super::{Mp4Info, MAX_BOX_DEPTH, MAX_ENTRY_COUNT, MAX_TOTAL_SAMPLES};
+use super::box_header::{
+    check_depth, for_each_child, read_box_type, read_u32, read_u64, read_u8, BoxHeader,
+};
+use super::{Mp4Info, MAX_ENTRY_COUNT, MAX_TOTAL_SAMPLES};
 use bitvue_engine::BitvueError;
 use std::io::{Cursor, Seek, SeekFrom};
 
@@ -14,65 +16,47 @@ pub(super) fn parse_stbl(
     depth: u8,
 ) -> Result<(), BitvueError> {
     // SECURITY: Check box nesting depth to prevent stack overflow
-    if depth >= MAX_BOX_DEPTH {
-        return Err(BitvueError::InvalidData(format!(
-            "MP4 box depth {} exceeds maximum {}",
-            depth, MAX_BOX_DEPTH
-        )));
-    }
-    let child_depth = depth + 1;
-    let box_end = header
-        .data_offset
-        .checked_add(header.data_size())
-        .ok_or_else(|| BitvueError::InvalidData("MP4 child box end offset overflow".to_string()))?;
+    let child_depth = check_depth(depth)?;
+    let box_end = header.end()?;
 
-    while cursor.position() < box_end {
-        let child_header = BoxHeader::parse(cursor)?;
-        let child_end = child_header
-            .data_offset
-            .checked_add(child_header.data_size())
-            .ok_or_else(|| {
-                BitvueError::InvalidData("MP4 child box end offset overflow".to_string())
-            })?;
-
+    for_each_child(cursor, box_end, |cursor, child_header| {
         match &child_header.box_type {
             b"stsd" => {
                 // Sample description (codec information) - may have nested boxes
-                parse_stsd(cursor, &child_header, info, child_depth)?;
+                parse_stsd(cursor, child_header, info, child_depth)?;
             }
             b"stts" => {
                 // Sample time to sample (durations) - leaf parser
-                parse_stts(cursor, &child_header, info)?;
+                parse_stts(cursor, child_header, info)?;
             }
             b"stco" => {
                 // Sample chunk offsets (32-bit) - leaf parser
-                parse_stco(cursor, &child_header, info)?;
+                parse_stco(cursor, child_header, info)?;
             }
             b"co64" => {
                 // Sample chunk offsets (64-bit) - leaf parser
-                parse_co64(cursor, &child_header, info)?;
+                parse_co64(cursor, child_header, info)?;
             }
             b"stsz" => {
                 // Sample sizes - leaf parser
-                parse_stsz(cursor, &child_header, info)?;
+                parse_stsz(cursor, child_header, info)?;
             }
             b"ctts" => {
                 // Composition time to sample (for PTS) - leaf parser
-                parse_ctts(cursor, &child_header, info)?;
+                parse_ctts(cursor, child_header, info)?;
             }
             b"stss" => {
                 // Sync sample table (key frames) - leaf parser
-                parse_stss(cursor, &child_header, info)?;
+                parse_stss(cursor, child_header, info)?;
             }
             b"stsc" => {
                 // Sample-to-chunk runs - leaf parser
-                parse_stsc(cursor, &child_header, info)?;
+                parse_stsc(cursor, child_header, info)?;
             }
             _ => {}
         }
-
-        cursor.seek(SeekFrom::Start(child_end))?;
-    }
+        Ok(())
+    })?;
 
     // The per-sample offsets and timestamps derived from these tables are computed once for the
     // whole track, in `parse_trak`: a track may hold several `stbl` boxes (#888).
@@ -92,6 +76,19 @@ pub(super) fn derive_sample_tables(info: &mut Mp4Info) -> Result<(), BitvueError
     Ok(())
 }
 
+/// Read a table's `entry_count` (after the full box's version and flags); more than
+/// `MAX_ENTRY_COUNT` is an error, so that a few bytes cannot ask for a huge table.
+pub(super) fn read_entry_count(cursor: &mut Cursor<&[u8]>) -> Result<u32, BitvueError> {
+    let entry_count = read_u32(cursor)?;
+    if entry_count > MAX_ENTRY_COUNT {
+        return Err(BitvueError::InvalidData(format!(
+            "Entry count {} exceeds maximum allowed {}",
+            entry_count, MAX_ENTRY_COUNT
+        )));
+    }
+    Ok(entry_count)
+}
+
 /// Parse stsd (Sample Description) box
 pub(super) fn parse_stsd(
     cursor: &mut Cursor<&[u8]>,
@@ -101,15 +98,7 @@ pub(super) fn parse_stsd(
 ) -> Result<(), BitvueError> {
     cursor.seek(SeekFrom::Current(4))?; // version + flags
 
-    let entry_count = read_u32(cursor)?;
-
-    // Validate entry count to prevent DoS via massive allocations
-    if entry_count > MAX_ENTRY_COUNT {
-        return Err(BitvueError::InvalidData(format!(
-            "Entry count {} exceeds maximum allowed {}",
-            entry_count, MAX_ENTRY_COUNT
-        )));
-    }
+    let entry_count = read_entry_count(cursor)?;
 
     if entry_count > 0 {
         // Parse first sample entry
@@ -133,13 +122,7 @@ pub(super) fn parse_stsc(
 ) -> Result<(), BitvueError> {
     cursor.seek(SeekFrom::Current(4))?; // version + flags
 
-    let entry_count = read_u32(cursor)?;
-    if entry_count > MAX_ENTRY_COUNT {
-        return Err(BitvueError::InvalidData(format!(
-            "Entry count {} exceeds maximum allowed {}",
-            entry_count, MAX_ENTRY_COUNT
-        )));
-    }
+    let entry_count = read_entry_count(cursor)?;
 
     for _ in 0..entry_count {
         let first_chunk = read_u32(cursor)?;
@@ -224,15 +207,7 @@ pub(super) fn parse_stco(
     let _version = read_u8(cursor)?;
     cursor.seek(SeekFrom::Current(3))?; // flags
 
-    let entry_count = read_u32(cursor)?;
-
-    // Validate entry count to prevent DoS via massive allocations
-    if entry_count > MAX_ENTRY_COUNT {
-        return Err(BitvueError::InvalidData(format!(
-            "Entry count {} exceeds maximum allowed {}",
-            entry_count, MAX_ENTRY_COUNT
-        )));
-    }
+    let entry_count = read_entry_count(cursor)?;
 
     for _ in 0..entry_count {
         let offset = read_u32(cursor)? as u64;
@@ -250,15 +225,7 @@ pub(super) fn parse_co64(
 ) -> Result<(), BitvueError> {
     cursor.seek(SeekFrom::Current(4))?; // version + flags
 
-    let entry_count = read_u32(cursor)?;
-
-    // Validate entry count to prevent DoS via massive allocations
-    if entry_count > MAX_ENTRY_COUNT {
-        return Err(BitvueError::InvalidData(format!(
-            "Entry count {} exceeds maximum allowed {}",
-            entry_count, MAX_ENTRY_COUNT
-        )));
-    }
+    let entry_count = read_entry_count(cursor)?;
 
     for _ in 0..entry_count {
         let offset = read_u64(cursor)?;
@@ -316,15 +283,7 @@ pub(super) fn parse_stts(
 ) -> Result<(), BitvueError> {
     cursor.seek(SeekFrom::Current(4))?; // version + flags
 
-    let entry_count = read_u32(cursor)?;
-
-    // Validate entry count to prevent DoS via massive allocations
-    if entry_count > MAX_ENTRY_COUNT {
-        return Err(BitvueError::InvalidData(format!(
-            "Entry count {} exceeds maximum allowed {}",
-            entry_count, MAX_ENTRY_COUNT
-        )));
-    }
+    let entry_count = read_entry_count(cursor)?;
 
     for _ in 0..entry_count {
         let sample_count = read_u32(cursor)?;
@@ -355,31 +314,17 @@ pub(super) fn parse_ctts(
     _header: &BoxHeader,
     info: &mut Mp4Info,
 ) -> Result<(), BitvueError> {
-    let version = read_u8(cursor)?;
+    let _version = read_u8(cursor)?;
     cursor.seek(SeekFrom::Current(3))?; // flags
 
-    let entry_count = read_u32(cursor)?;
-
-    // Validate entry count to prevent DoS via massive allocations
-    if entry_count > MAX_ENTRY_COUNT {
-        return Err(BitvueError::InvalidData(format!(
-            "Entry count {} exceeds maximum allowed {}",
-            entry_count, MAX_ENTRY_COUNT
-        )));
-    }
+    let entry_count = read_entry_count(cursor)?;
 
     for _ in 0..entry_count {
         let sample_count = read_u32(cursor)?;
 
-        let sample_offset = if version == 1 {
-            // Version 1: signed 32-bit offset
-            let raw = read_u32(cursor)?;
-            raw as i32
-        } else {
-            // Version 0: unsigned 32-bit offset (treated as signed)
-            let raw = read_u32(cursor)?;
-            raw as i32
-        };
+        // Version 1 offsets are signed; version 0 ones are unsigned but read as signed too, as
+        // ffmpeg does (encoders wrote negative offsets into version 0 boxes).
+        let sample_offset = read_u32(cursor)? as i32;
 
         // An entry is a run length: a `u32` here can ask for 4 billion offsets (16 GB) from a few
         // bytes of file. Bound the running total, across every `ctts` box, by the same limit the
@@ -409,15 +354,7 @@ pub(super) fn parse_stss(
 ) -> Result<(), BitvueError> {
     cursor.seek(SeekFrom::Current(4))?; // version + flags
 
-    let entry_count = read_u32(cursor)?;
-
-    // Validate entry count to prevent DoS via massive allocations
-    if entry_count > MAX_ENTRY_COUNT {
-        return Err(BitvueError::InvalidData(format!(
-            "Entry count {} exceeds maximum allowed {}",
-            entry_count, MAX_ENTRY_COUNT
-        )));
-    }
+    let entry_count = read_entry_count(cursor)?;
 
     for _ in 0..entry_count {
         let sample_number = read_u32(cursor)?;

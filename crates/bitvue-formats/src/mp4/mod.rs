@@ -95,24 +95,7 @@ fn extract_samples_with_validator<'a>(
     validator: CodecValidator,
 ) -> Result<Vec<Cow<'a, [u8]>>, BitvueError> {
     let info = parse_mp4(data)?;
-
-    // Verify codec using the provided validator
-    match &info.codec {
-        Some(codec) if validator(codec) => {
-            // Codec confirmed
-        }
-        Some(codec) => {
-            return Err(BitvueError::InvalidData(format!(
-                "Not an {} file: found codec '{}'",
-                codec_name, codec
-            )));
-        }
-        None => {
-            return Err(BitvueError::InvalidData(
-                "No codec information found in MP4".to_string(),
-            ));
-        }
-    }
+    check_codec(&info, codec_name, validator)?;
 
     // Validate sample count to prevent DoS
     if info.sample_sizes.len() > MAX_TOTAL_SAMPLES {
@@ -136,7 +119,37 @@ fn extract_samples_with_validator<'a>(
         )));
     }
 
-    // Validate every sample, remembering its byte range; returned in sample (decode) order.
+    let ranges = sample_ranges(&info, data.len())?;
+    check_no_overlap(&ranges)?;
+
+    // Zero-copy: borrowed slices of the input
+    Ok(ranges
+        .into_iter()
+        .map(|(start, end)| Cow::Borrowed(&data[start..end]))
+        .collect())
+}
+
+/// The track's codec must pass `validator`; otherwise an error naming what was found.
+fn check_codec(
+    info: &Mp4Info,
+    codec_name: &str,
+    validator: CodecValidator,
+) -> Result<(), BitvueError> {
+    match &info.codec {
+        Some(codec) if validator(codec) => Ok(()),
+        Some(codec) => Err(BitvueError::InvalidData(format!(
+            "Not an {} file: found codec '{}'",
+            codec_name, codec
+        ))),
+        None => Err(BitvueError::InvalidData(
+            "No codec information found in MP4".to_string(),
+        )),
+    }
+}
+
+/// The byte range of every sample, in sample (decode) order. A sample above `MAX_SAMPLE_SIZE`, or
+/// one that does not fit a file of `file_len` bytes, is an error.
+fn sample_ranges(info: &Mp4Info, file_len: usize) -> Result<Vec<(usize, usize)>, BitvueError> {
     let mut ranges: Vec<(usize, usize)> = Vec::with_capacity(info.sample_sizes.len());
     for (&offset, &size) in info.sample_offsets.iter().zip(info.sample_sizes.iter()) {
         // Validate u64 to usize conversion to prevent truncation on 32-bit
@@ -167,19 +180,21 @@ fn extract_samples_with_validator<'a>(
         })?;
 
         // Check against file size
-        if end > data.len() {
+        if end > file_len {
             return Err(BitvueError::InvalidData(format!(
                 "Sample at offset {} with size {} exceeds file size {}",
-                offset,
-                size,
-                data.len()
+                offset, size, file_len
             )));
         }
         ranges.push((offset, end));
     }
+    Ok(ranges)
+}
 
-    // Overlap check: neighbours in file order, whatever the sample order is.
-    let mut by_offset: Vec<(usize, usize)> = ranges.clone();
+/// No two samples may share a byte: neighbours in file order are compared, whatever the sample
+/// order is.
+fn check_no_overlap(ranges: &[(usize, usize)]) -> Result<(), BitvueError> {
+    let mut by_offset: Vec<(usize, usize)> = ranges.to_vec();
     by_offset.sort_unstable();
     for pair in by_offset.windows(2) {
         if pair[0].1 > pair[1].0 {
@@ -189,12 +204,7 @@ fn extract_samples_with_validator<'a>(
             )));
         }
     }
-
-    // Zero-copy: borrowed slices of the input
-    Ok(ranges
-        .into_iter()
-        .map(|(start, end)| Cow::Borrowed(&data[start..end]))
-        .collect())
+    Ok(())
 }
 
 /// Parse MP4 file and extract AV1 samples
