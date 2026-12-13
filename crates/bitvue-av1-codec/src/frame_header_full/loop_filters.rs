@@ -35,12 +35,11 @@ pub(super) fn parse_delta_lf_params(
 /// coding-unit data, independent of these values).
 ///
 /// Note: the spec's `loop_filter_delta_update` only rewrites deltas that are explicitly signaled
-/// (`update_ref_delta`/`update_mode_delta`); un-signaled deltas keep their *previous frame's*
-/// value (`PrevRefDeltas`/`PrevModeDeltas`, spec 7.20). This parser has no cross-frame delta
-/// state (unlike `RefFrameState`'s order-hint tracking, which is required for correct bit
-/// alignment) -- un-signaled deltas here reset to 0 rather than carrying forward. This only
-/// affects the *reported* delta values, never bit consumption (every delta's presence bit is
-/// still read correctly either way).
+/// (`update_ref_delta`/`update_mode_delta`); un-signaled deltas keep the values the frame starts
+/// from (`setup_past_independence`'s defaults, or the primary reference frame's, spec 7.20). This
+/// parser starts from 0 instead (#1078). Bit consumption is unaffected (every delta's presence
+/// bit is still read), but the values are, and `overlay_extraction::deblocking` computes its
+/// filter levels from them.
 pub(super) fn parse_loop_filter_params(
     reader: &mut BitReader,
     num_planes: u8,
@@ -174,27 +173,11 @@ pub(super) fn parse_lr_params(
             }
         }
     }
-    let mut unit_size = RESTORATION_TILESIZE_MAX;
-    let mut uv_unit_size = unit_size;
-    if uses_lr {
-        let mut lr_unit_shift: u32 = if seq.use_128x128_superblock {
-            1 + u32::from(reader.read_bit()?)
-        } else {
-            let shift = reader.read_bit()?;
-            if shift {
-                1 + u32::from(reader.read_bit()?)
-            } else {
-                0
-            }
-        };
-        lr_unit_shift = lr_unit_shift.min(2);
-        unit_size = RESTORATION_TILESIZE_MAX >> (2 - lr_unit_shift);
-        uv_unit_size = unit_size;
-        if seq.color_config.subsampling_x && seq.color_config.subsampling_y && uses_chroma_lr {
-            // lr_uv_shift
-            uv_unit_size >>= u32::from(reader.read_bit()?);
-        }
-    }
+    let (unit_size, uv_unit_size) = if uses_lr {
+        read_lr_unit_sizes(reader, seq, uses_chroma_lr)?
+    } else {
+        (RESTORATION_TILESIZE_MAX, RESTORATION_TILESIZE_MAX)
+    };
     Ok(LoopRestorationInfo {
         enabled: uses_lr,
         unit_size,
@@ -211,6 +194,30 @@ pub(super) fn parse_lr_params(
             LoopRestorationType::None
         },
     })
+}
+
+/// `lr_unit_shift`, `lr_unit_extra_shift` and `lr_uv_shift` (spec 5.9.20) as
+/// `(LoopRestorationSize[0], LoopRestorationSize[1])`.
+fn read_lr_unit_sizes(
+    reader: &mut BitReader,
+    seq: &SequenceHeader,
+    uses_chroma_lr: bool,
+) -> Result<(u32, u32)> {
+    // 128x128 superblocks code only `lr_unit_extra_shift` on top of an implied shift of 1.
+    let shifted = seq.use_128x128_superblock || reader.read_bit()?;
+    let lr_unit_shift: u32 = if shifted {
+        1 + u32::from(reader.read_bit()?)
+    } else {
+        0
+    };
+    let unit_size = RESTORATION_TILESIZE_MAX >> (2 - lr_unit_shift.min(2));
+    let uv_shift =
+        if seq.color_config.subsampling_x && seq.color_config.subsampling_y && uses_chroma_lr {
+            u32::from(reader.read_bit()?) // lr_uv_shift
+        } else {
+            0
+        };
+    Ok((unit_size, unit_size >> uv_shift))
 }
 
 #[cfg(test)]
@@ -304,12 +311,23 @@ mod tests {
 
     #[test]
     fn delta_lf_truncated_after_the_present_bit_is_an_error() {
-        let data = [0x80u8];
-        let mut r = BitReader::new(&data[..1]);
-        // present = 1 leaves 7 bits: res + multi fit; a one-byte buffer cut to 0 bits does not.
-        assert!(parse_delta_lf_params(&mut r, true, false).is_ok());
-        let mut r = BitReader::new(&[]);
+        // present = 1 as the second-to-last bit of the buffer: one bit left for the 2-bit
+        // `delta_lf_res`.
+        let data = [0xFFu8];
+        let mut r = BitReader::new(&data);
+        r.read_bits(6).unwrap();
         assert!(parse_delta_lf_params(&mut r, true, false).is_err());
+        // With two bits left the res fits and only `delta_lf_multi` is missing.
+        let mut r = BitReader::new(&data);
+        r.read_bits(5).unwrap();
+        assert!(parse_delta_lf_params(&mut r, true, false).is_err());
+        // Three bits left: all of it fits.
+        let mut r = BitReader::new(&data);
+        r.read_bits(4).unwrap();
+        assert_eq!(
+            parse_delta_lf_params(&mut r, true, false).unwrap(),
+            (true, true, 3)
+        );
     }
 
     // --- loop_filter_params --------------------------------------------------
@@ -441,8 +459,8 @@ mod tests {
         let full = b.bytes();
         let needed = b.len() as usize;
         assert!(parse_loop_filter_params(&mut BitReader::new(&full), 3, false, false).is_ok());
-        // `bytes()` pads one spare byte, so cut by whole bytes below what is needed
-        for cut in 0..needed / 8 {
+        // Every whole-byte cut that drops at least one coded bit.
+        for cut in 0..needed.div_ceil(8) {
             let r = parse_loop_filter_params(&mut BitReader::new(&full[..cut]), 3, false, false);
             assert!(r.is_err(), "{cut} bytes");
         }
@@ -617,7 +635,7 @@ mod tests {
             b.put(0, 12);
         }
         let full = b.bytes();
-        for cut in 0..b.len() as usize / 8 {
+        for cut in 0..(b.len() as usize).div_ceil(8) {
             let r = parse_cdef_params(&mut BitReader::new(&full[..cut]), &seq, false, false);
             assert!(r.is_err(), "{cut} bytes");
         }
@@ -745,7 +763,7 @@ mod tests {
             .put(1, 1)
             .put(1, 1);
         let full = b.bytes();
-        for cut in 0..b.len() as usize / 8 {
+        for cut in 0..(b.len() as usize).div_ceil(8) {
             let r = parse_lr_params(&mut BitReader::new(&full[..cut]), &seq, false, false);
             assert!(r.is_err(), "{cut} bytes");
         }

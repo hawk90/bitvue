@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn the_base_index_covers_its_whole_range() {
-        for base in [0, 1, 127, 128, 254, 255] {
+        for base in 0..=255 {
             let got = quant(1, false, &[(base, 8), UNCODED, (0, 1)]);
             assert_eq!(got.base_q_idx, base as u8);
         }

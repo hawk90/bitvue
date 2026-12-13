@@ -3,8 +3,10 @@
 //! that the later loop-filter / CDEF / loop-restoration sections key off. Split out of
 //! `parse_frame_header_full`.
 
+use super::frame_prelude::FramePrelude;
 use super::loop_filters::parse_delta_lf_params;
 use super::segmentation::{parse_segmentation_params, MAX_SEGMENTS};
+use super::size_and_refs::SizeAndRefs;
 use super::*;
 use crate::frame_header::{parse_quantization_params, QuantizationParams};
 
@@ -13,6 +15,16 @@ pub(super) struct QuantizerInput<'a> {
     pub(super) primary_ref_frame: u32,
     pub(super) ref_frame_idx: &'a [u32; REFS_PER_FRAME],
     pub(super) allow_intrabc: bool,
+}
+
+impl<'a> QuantizerInput<'a> {
+    pub(super) fn new(prelude: &FramePrelude, refs: &'a SizeAndRefs) -> Self {
+        Self {
+            primary_ref_frame: prelude.primary_ref_frame,
+            ref_frame_idx: &refs.ref_frame_idx,
+            allow_intrabc: refs.allow_intrabc,
+        }
+    }
 }
 
 pub(super) struct QuantizerSection {
@@ -136,11 +148,10 @@ pub(super) fn read_quantizer_section(
 
     // `load_previous()`: a frame with a primary reference starts from that slot's segmentation
     // features (and none otherwise, `setup_past_independence`).
-    let previous_segmentation = if primary_ref_frame == PRIMARY_REF_NONE {
-        SegmentationFeatures::default()
-    } else {
-        ref_state.segmentation[ref_frame_idx[primary_ref_frame as usize] as usize % NUM_REF_FRAMES]
-    };
+    let previous_segmentation = RefFrameState::primary_slot(primary_ref_frame, ref_frame_idx)
+        .map_or_else(SegmentationFeatures::default, |slot| {
+            ref_state.segmentation[slot]
+        });
     let segmentation =
         parse_segmentation_params(reader, primary_ref_frame, &previous_segmentation)?;
 

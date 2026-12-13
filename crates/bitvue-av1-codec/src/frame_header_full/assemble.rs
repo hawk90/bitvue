@@ -33,6 +33,24 @@ pub(super) struct SavedFrame<'a> {
     pub(super) film_grain: &'a FilmGrainInfo,
 }
 
+impl<'a> SavedFrame<'a> {
+    pub(super) fn new(
+        prelude: &FramePrelude,
+        refs: &SizeAndRefs,
+        quantizer: &'a QuantizerSection,
+        tools: &'a CodingTools,
+    ) -> Self {
+        Self {
+            frame_type: prelude.frame_type,
+            order_hint: prelude.order_hint,
+            segmentation: &quantizer.segmentation,
+            gm_params: &tools.gm_params,
+            size: (refs.size.upscaled_width, refs.size.height),
+            film_grain: &tools.film_grain,
+        }
+    }
+}
+
 /// Update the reference-slot state for whichever slots this frame refreshes, so a later
 /// `parse_frame_header_full` call (a later frame in the same sequential scan) sees this frame's
 /// order hint when computing `skip_mode_params`. Must run after every early-return path of the

@@ -1,6 +1,7 @@
 //! `read_size_and_refs` pinned over seeded sweeps of random sequence-header settings, random
 //! inputs from the earlier part of the header and random bits (result or error, every field,
-//! bits consumed), plus the two documented unsupported paths.
+//! bits consumed). The two documented unsupported paths (short signaling, `found_ref = 1`) are
+//! `tests.rs`'s `streams_it_cannot_parse_are_refused_with_a_reason`.
 
 use super::super::tests::base_seq;
 use super::*;
