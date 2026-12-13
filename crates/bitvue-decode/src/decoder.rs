@@ -101,6 +101,13 @@ impl ChromaFormat {
         }
     }
 
+    /// Bytes of each chroma plane of a `width` x `height` picture at `bytes_per_sample`;
+    /// `None` if that overflows `usize`.
+    fn plane_bytes(self, width: usize, height: usize, bytes_per_sample: usize) -> Option<usize> {
+        let (w, h) = self.plane_dims(width, height);
+        w.checked_mul(h)?.checked_mul(bytes_per_sample)
+    }
+
     /// Guesses the chroma format from the chroma plane size, for a caller that does not know
     /// it. A decoder or file that says its format must pass that instead (#842): the sizes
     /// coincide on a picture one pixel wide (4:2:2 is 4:4:4's size) or tall (4:2:0 is 4:2:2's),
@@ -125,13 +132,8 @@ impl ChromaFormat {
                     Self::Yuv444
                 } else {
                     // Checked arithmetic: no overflow on large dimensions.
-                    let expected = |format: Self| {
-                        let (w, h) = format.plane_dims(width, height);
-                        w.checked_mul(h)
-                            .and_then(|v| v.checked_mul(bytes_per_sample))
-                    };
-                    let expected_422 = expected(Self::Yuv422);
-                    let expected_420 = expected(Self::Yuv420);
+                    let expected_422 = Self::Yuv422.plane_bytes(width, height, bytes_per_sample);
+                    let expected_420 = Self::Yuv420.plane_bytes(width, height, bytes_per_sample);
 
                     if let Some(expected) = expected_422 {
                         if uv_size == expected {
@@ -562,73 +564,14 @@ impl Av1Decoder {
     ///
     /// Vector of decoded frames
     pub fn decode_from_file<P: AsRef<Path>>(&mut self, path: P) -> Result<Vec<DecodedFrame>> {
-        use std::fs::File;
         use std::io::{BufReader, Read};
 
-        let path_buf = path.as_ref();
-
-        // Security: Validate path doesn't escape working directory
-        let canonical = path_buf
-            .canonicalize()
-            .map_err(|e| DecodeError::Decode(format!("Invalid path: {}", e)))?;
-
-        // Canonicalised the same way as the path: on Windows `canonicalize` returns `\\?\C:\...`
-        // while `current_dir` is `C:\...`, so every path below the working directory was refused.
-        let current_dir = std::env::current_dir()
-            .and_then(|dir| dir.canonicalize())
-            .unwrap_or_else(|_| PathBuf::from("."));
-
-        if !canonical.starts_with(&current_dir) {
-            return Err(DecodeError::Decode(
-                "Path outside working directory not allowed".to_string(),
-            ));
-        }
-
-        // Open file and wrap in BufReader for buffered I/O
-        let file = File::open(&canonical)
-            .map_err(|e| DecodeError::Decode(format!("Failed to open file: {}", e)))?;
-
-        // Security: Validate file size before reading to prevent DoS via memory exhaustion
-        let metadata = file
-            .metadata()
-            .map_err(|e| DecodeError::Decode(format!("Failed to get file metadata: {}", e)))?;
-        let file_size = metadata.len();
-
-        if file_size > MAX_FILE_SIZE {
-            return Err(DecodeError::Decode(format!(
-                "File size {} bytes exceeds maximum {} bytes",
-                file_size, MAX_FILE_SIZE
-            )));
-        }
+        let (file, file_size) = open_below_working_dir(path.as_ref())?;
 
         // Use smaller buffer for streaming reads (16KB instead of loading entire file)
         // This reduces memory usage and allows faster startup
         let mut reader = BufReader::with_capacity(16 * 1024, file);
-
-        // Read just enough for format detection (first 32 bytes)
-        let mut header = [0u8; 32];
-        reader
-            .read_exact(&mut header)
-            .map_err(|e| DecodeError::Decode(format!("Failed to read file header: {}", e)))?;
-
-        // Security: Validate file format using magic number detection
-        let format = detect_format(&header);
-        match format {
-            VideoFormat::Ivf | VideoFormat::AnnexB => {
-                // Supported formats - proceed
-            }
-            VideoFormat::Unknown => {
-                return Err(DecodeError::Decode(
-                    "Unknown video format - could not detect from magic number".to_string(),
-                ));
-            }
-            _ => {
-                return Err(DecodeError::Decode(format!(
-                    "Unsupported video format: {:?}. This decoder only supports IVF and raw Annex B bitstreams.",
-                    format
-                )));
-            }
-        }
+        let (header, format) = read_signature(&mut reader)?;
 
         // Decode frames in streaming fashion - read and process frame by frame
         match format {
@@ -645,7 +588,7 @@ impl Av1Decoder {
                     .map_err(|e| DecodeError::Decode(format!("Failed to read file: {}", e)))?;
                 self.decode_all(&data)
             }
-            _ => unreachable!(), // Already handled above
+            _ => unreachable!(), // `read_signature` lets only these two through
         }
     }
 
@@ -715,6 +658,66 @@ impl Av1Decoder {
         self.ref_slots.forget();
         self.shown_type = None;
         self.shown_qp = None;
+    }
+}
+
+/// Opens `path` for [`Av1Decoder::decode_from_file`], with its size: the resolved path must lie
+/// below the working directory and the file must not be larger than `MAX_FILE_SIZE`.
+fn open_below_working_dir(path: &Path) -> Result<(std::fs::File, u64)> {
+    // Security: Validate path doesn't escape working directory
+    let canonical = path
+        .canonicalize()
+        .map_err(|e| DecodeError::Decode(format!("Invalid path: {}", e)))?;
+
+    // Canonicalised the same way as the path: on Windows `canonicalize` returns `\\?\C:\...`
+    // while `current_dir` is `C:\...`, so every path below the working directory was refused.
+    let current_dir = std::env::current_dir()
+        .and_then(|dir| dir.canonicalize())
+        .unwrap_or_else(|_| PathBuf::from("."));
+
+    if !canonical.starts_with(&current_dir) {
+        return Err(DecodeError::Decode(
+            "Path outside working directory not allowed".to_string(),
+        ));
+    }
+
+    // Open file and wrap in BufReader for buffered I/O
+    let file = std::fs::File::open(&canonical)
+        .map_err(|e| DecodeError::Decode(format!("Failed to open file: {}", e)))?;
+
+    // Security: Validate file size before reading to prevent DoS via memory exhaustion
+    let metadata = file
+        .metadata()
+        .map_err(|e| DecodeError::Decode(format!("Failed to get file metadata: {}", e)))?;
+    let file_size = metadata.len();
+
+    if file_size > MAX_FILE_SIZE {
+        return Err(DecodeError::Decode(format!(
+            "File size {} bytes exceeds maximum {} bytes",
+            file_size, MAX_FILE_SIZE
+        )));
+    }
+    Ok((file, file_size))
+}
+
+/// Reads the first 32 bytes of a file and the format their magic number names; only IVF and
+/// Annex B are let through (security: the format is validated from the magic number).
+fn read_signature(reader: &mut impl std::io::Read) -> Result<([u8; 32], VideoFormat)> {
+    let mut header = [0u8; 32];
+    reader
+        .read_exact(&mut header)
+        .map_err(|e| DecodeError::Decode(format!("Failed to read file header: {}", e)))?;
+
+    let format = detect_format(&header);
+    match format {
+        VideoFormat::Ivf | VideoFormat::AnnexB => Ok((header, format)),
+        VideoFormat::Unknown => Err(DecodeError::Decode(
+            "Unknown video format - could not detect from magic number".to_string(),
+        )),
+        _ => Err(DecodeError::Decode(format!(
+            "Unsupported video format: {:?}. This decoder only supports IVF and raw Annex B bitstreams.",
+            format
+        ))),
     }
 }
 
@@ -1003,17 +1006,17 @@ fn validate_chroma_planes(
 ) -> Result<()> {
     // Check common chroma subsampling formats with overflow protection
     let chroma_size = |format: ChromaFormat, name: &str| {
-        let (w, h) = format.plane_dims(frame.width as usize, frame.height as usize);
-        w.checked_mul(h)
-            .and_then(|v| v.checked_mul(bytes_per_sample))
+        format
+            .plane_bytes(
+                frame.width as usize,
+                frame.height as usize,
+                bytes_per_sample,
+            )
             .ok_or_else(|| DecodeError::Decode(format!("YUV {name} size calculation overflow")))
     };
     let size_420 = chroma_size(ChromaFormat::Yuv420, "4:2:0")?;
     let size_422 = chroma_size(ChromaFormat::Yuv422, "4:2:2")?;
-    let size_444 = (frame.width as usize)
-        .checked_mul(frame.height as usize)
-        .and_then(|v| v.checked_mul(bytes_per_sample))
-        .ok_or_else(|| DecodeError::Decode("YUV 4:4:4 size calculation overflow".to_string()))?;
+    let size_444 = chroma_size(ChromaFormat::Yuv444, "4:4:4")?;
 
     let valid_sizes = [size_420, size_422, size_444];
 
