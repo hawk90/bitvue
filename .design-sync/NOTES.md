@@ -65,7 +65,7 @@ app's dark shell. Fixed by wrapping every authored preview's JSX in a dark backg
 Full list: `EmptyState` + its 8 presets (`NoFileLoaded`/`NoFramesFound`/`NoFramesSelected`/
 `NoReferenceFrames`/`NoResultsFound`/`NoSearchResults`/`NoSelection`/`PanelEmptyState`),
 `PanelBase` + its 4 siblings (`PanelSection`/`PanelInfoRow`/`PanelEmpty`/`PanelLoading`),
-`Skeleton`, `DebugPanelToggle`, `WarningBanner`, `FilmstripDropdown`, `TimelineCursor`,
+`Skeleton`, `WarningBanner`, `FilmstripDropdown`, `TimelineCursor`,
 `TimelineHeader`, `DetailsPanel`, `InfoPanel`, `ApsTab`/`FrameSyntaxTab`/`ProbsTab`/`QmTab`/
 `RefListTab`/`ReferencesTab`, `DpbViewTab`/`FrameViewTab`, `ZoomControls`.
 
@@ -83,15 +83,6 @@ Full list: `EmptyState` + its 8 presets (`NoFileLoaded`/`NoFramesFound`/`NoFrame
   check, not by eyeballing alone. Fixed by branching the mock's `l1_refs` on the requested
   `frameIndex`. **Lesson**: when mocking a per-argument bridge call across multiple stories, vary
   the mock's response by the actual argument passed, don't return one shared fixture.
-- **`DebugPanelToggle` contrast**: its real CSS (`bg: rgb(30 30 30 / 95%)`, border
-  `rgb(255 255 255 / 10%)`) is intentionally a subtle, small (24×80px) edge-docked tab in the real
-  app — that's by design, not a bug. Two things made it look broken in isolation: (1) a wrapper
-  background too close to the button's own near-black background (first attempt used `#050505`,
-  which if anything made it worse), and (2) the button (`position: fixed`) getting lost in a large
-  empty wrapper. Fixed with a lighter `#3a3a3a` wrapper close to the button's own footprint —
-  `cfg.overrides.DebugPanelToggle: {"cardMode": "single", "primaryStory": "Open"}` in
-  `config.json` (flagged by `[GRID_OVERFLOW]`; the `Open` story additionally needs a *wider*
-  wrapper than `Closed` since `.debug-toggle.open` shifts to `right: 320px`).
 - **`TimelineCursor`**: also needed `cfg.overrides.TimelineCursor: {"cardMode": "column"}`
   (`[GRID_OVERFLOW]` — stories render wider than a grid cell).
 
@@ -168,7 +159,10 @@ wrapper / `window.bitvue`-mock conventions as the first 31.
   not on the card) for `position: fixed`/portal-style components whose content escapes any grid
   cell entirely — `ContextMenu`, `ErrorDialog`, `ExportDialog`, `GoToFrameDialog`,
   `KeyboardShortcutsDialog`, `ErrorBoundary`, `CropDialog`, `LoadDebugYuvDialog`,
-  `FilmstripTooltip`, `FrameSizesLegend`, `DebugPanel`.
+  `FilmstripTooltip`, `FrameSizesLegend`.
+
+(2026-12-13: `DebugPanel`/`DebugPanelToggle` were deleted from the app -- never rendered
+anywhere -- and removed from this sync.)
 
 **Result of this pass**: all 128 components authored (98 with real authored previews + 30 that
 render correctly with zero authoring), 127/128 clean per `package-validate.mjs`, 1 (`ErrorBoundary`)

@@ -22,10 +22,6 @@
     "StatusBar": null
   },
   "overrides": {
-    "DebugPanelToggle": {
-      "cardMode": "single",
-      "primaryStory": "Open"
-    },
     "TimelineCursor": {
       "cardMode": "column"
     },
@@ -168,10 +164,6 @@
     "VirtualizedFilmstrip": {
       "cardMode": "column"
     },
-    "DebugPanel": {
-      "cardMode": "single",
-      "primaryStory": "Default"
-    },
     "HexViewTab": {
       "cardMode": "column"
     },
@@ -239,8 +231,6 @@
     "LoadDebugYuvDialog": "../.design-sync/category-stubs/LoadDebugYuvDialog.md",
     "FrameNavigationToolbar": "../.design-sync/category-stubs/FrameNavigationToolbar.md",
     "LayoutToolbar": "../.design-sync/category-stubs/LayoutToolbar.md",
-    "DebugPanel": "../.design-sync/category-stubs/DebugPanel.md",
-    "DebugPanelToggle": "../.design-sync/category-stubs/DebugPanelToggle.md",
     "ErrorBoundary": "../.design-sync/category-stubs/ErrorBoundary.md",
     "ErrorToast": "../.design-sync/category-stubs/ErrorToast.md",
     "InlineLoading": "../.design-sync/category-stubs/InlineLoading.md",

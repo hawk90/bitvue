@@ -86,7 +86,7 @@ function mergePreservingAnalysis(
  *  FrameIndexMap`, CTX-02 fix). These two fields were always left `undefined` by
  *  `unitNodeToFrameInfo` above ("no bitvue-indexer equivalent yet") even though several real
  *  consumers already render them when present (DetailsPanel/StatisticsTab/FrameSyntaxTab/
- *  ThumbnailsView/VirtualizedThumbnailsView/DebugPanel/dataExport CSV+JSON). Joins by `pts`, not
+ *  ThumbnailsView/VirtualizedThumbnailsView/dataExport CSV+JSON). Joins by `pts`, not
  *  `decode_idx` -- `FrameIndexMap`'s decode_idx is intentionally internal-only per
  *  `frame_identity/timeline_extractor.rs`'s module doc ("decode_idx is internal only and must not
  *  be exposed"), and `get_timeline`'s response already carries real per-entry `pts`, so no wire
