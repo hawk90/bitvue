@@ -25,6 +25,8 @@ mod slice_mbs;
 mod types;
 
 #[cfg(test)]
+mod golden_tests;
+#[cfg(test)]
 mod tests;
 
 pub use grids::{

@@ -89,6 +89,51 @@ fn read_se_in(reader: &mut BitReader, name: &str, range: RangeInclusive<i32>) ->
     Ok(value)
 }
 
+/// The slice group map of a PPS with num_slice_groups_minus1 > 0 (7.3.2.2, from
+/// slice_group_map_type to the last slice_group_id): read past, keeping slice_group_map_type.
+fn skip_slice_group_map(reader: &mut BitReader, num_slice_groups_minus1: u32) -> Result<u32> {
+    let slice_group_map_type = reader.read_ue()?;
+
+    match slice_group_map_type {
+        0 => {
+            for _ in 0..=num_slice_groups_minus1 {
+                let _run_length_minus1 = reader.read_ue()?;
+            }
+        }
+        2 => {
+            for _ in 0..num_slice_groups_minus1 {
+                let _top_left = reader.read_ue()?;
+                let _bottom_right = reader.read_ue()?;
+            }
+        }
+        3..=5 => {
+            let _slice_group_change_direction_flag = reader.read_flag()?;
+            let _slice_group_change_rate_minus1 = reader.read_ue()?;
+        }
+        6 => {
+            let pic_size_in_map_units_minus1 = reader.read_ue()?;
+
+            // SECURITY: Validate pic_size_in_map_units_minus1 to prevent excessive loops
+            // This should be bounded by picture dimensions, but we add a safety limit
+            const MAX_PIC_SIZE_IN_MAP_UNITS_MINUS1: u32 = 1_000_000; // ~1M entries max
+            if pic_size_in_map_units_minus1 > MAX_PIC_SIZE_IN_MAP_UNITS_MINUS1 {
+                return Err(AvcError::InvalidPps(format!(
+                    "pic_size_in_map_units_minus1 {} exceeds maximum {}",
+                    pic_size_in_map_units_minus1, MAX_PIC_SIZE_IN_MAP_UNITS_MINUS1
+                )));
+            }
+
+            let bits = ((num_slice_groups_minus1 + 1) as f64).log2().ceil() as u8;
+            for _ in 0..=pic_size_in_map_units_minus1 {
+                let _slice_group_id = reader.read_bits(bits)?;
+            }
+        }
+        _ => {}
+    }
+
+    Ok(slice_group_map_type)
+}
+
 /// Parse PPS from NAL unit payload.
 pub fn parse_pps(data: &[u8]) -> Result<Pps> {
     let mut reader = BitReader::new(data);
@@ -110,48 +155,11 @@ pub fn parse_pps(data: &[u8]) -> Result<Pps> {
         )));
     }
 
-    let mut slice_group_map_type = 0;
-
-    if num_slice_groups_minus1 > 0 {
-        slice_group_map_type = reader.read_ue()?;
-
-        match slice_group_map_type {
-            0 => {
-                for _ in 0..=num_slice_groups_minus1 {
-                    let _run_length_minus1 = reader.read_ue()?;
-                }
-            }
-            2 => {
-                for _ in 0..num_slice_groups_minus1 {
-                    let _top_left = reader.read_ue()?;
-                    let _bottom_right = reader.read_ue()?;
-                }
-            }
-            3..=5 => {
-                let _slice_group_change_direction_flag = reader.read_flag()?;
-                let _slice_group_change_rate_minus1 = reader.read_ue()?;
-            }
-            6 => {
-                let pic_size_in_map_units_minus1 = reader.read_ue()?;
-
-                // SECURITY: Validate pic_size_in_map_units_minus1 to prevent excessive loops
-                // This should be bounded by picture dimensions, but we add a safety limit
-                const MAX_PIC_SIZE_IN_MAP_UNITS_MINUS1: u32 = 1_000_000; // ~1M entries max
-                if pic_size_in_map_units_minus1 > MAX_PIC_SIZE_IN_MAP_UNITS_MINUS1 {
-                    return Err(AvcError::InvalidPps(format!(
-                        "pic_size_in_map_units_minus1 {} exceeds maximum {}",
-                        pic_size_in_map_units_minus1, MAX_PIC_SIZE_IN_MAP_UNITS_MINUS1
-                    )));
-                }
-
-                let bits = ((num_slice_groups_minus1 + 1) as f64).log2().ceil() as u8;
-                for _ in 0..=pic_size_in_map_units_minus1 {
-                    let _slice_group_id = reader.read_bits(bits)?;
-                }
-            }
-            _ => {}
-        }
-    }
+    let slice_group_map_type = if num_slice_groups_minus1 > 0 {
+        skip_slice_group_map(&mut reader, num_slice_groups_minus1)?
+    } else {
+        0
+    };
 
     let num_ref_idx_l0_default_active_minus1 = reader.read_ue()?;
     let num_ref_idx_l1_default_active_minus1 = reader.read_ue()?;
