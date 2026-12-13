@@ -12,7 +12,7 @@ use crate::{deblocking, debug_yuv, decode_bridge, evidence_export, frame_analysi
 use crate::{residual_analysis, write_frame};
 use bitvue_engine::Core;
 use bitvue_protocol::{
-    CancelParams, FrameKind, HelloParams, HelloResult, Request, Response, WireError, WireErrorCode,
+    CancelParams, FrameKind, HelloParams, HelloResult, Request, Response, WireErrorCode,
     PROTOCOL_VERSION,
 };
 use std::collections::HashMap;
@@ -132,13 +132,10 @@ pub fn spawn_request(
 
     thread::spawn(move || {
         let cancelled_response = || {
-            let response = Response::failure(
+            let response = crate::command_support::wire_failure(
                 request.id,
-                WireError {
-                    code: WireErrorCode::Cancelled,
-                    message: "cancelled before execution started".to_string(),
-                    offset: None,
-                },
+                WireErrorCode::Cancelled,
+                "cancelled before execution started",
             );
             vec![(
                 FrameKind::Control,
@@ -260,13 +257,10 @@ where
             } else {
                 format!("request '{method}' worker ended without a result")
             };
-            single_control_frame(Response::failure(
+            single_control_frame(crate::command_support::wire_failure(
                 request_id,
-                WireError {
-                    code: WireErrorCode::Internal,
-                    message,
-                    offset: None,
-                },
+                WireErrorCode::Internal,
+                message,
             ))
         }
     }
@@ -321,13 +315,10 @@ fn compute_frames_with_panic_guard(
                 "bitvue-sidecar: handler for '{}' panicked: {message}",
                 request.method
             );
-            let response = Response::failure(
+            let response = crate::command_support::wire_failure(
                 request.id,
-                WireError {
-                    code: WireErrorCode::Internal,
-                    message: format!("internal error: handler panicked: {message}"),
-                    offset: None,
-                },
+                WireErrorCode::Internal,
+                format!("internal error: handler panicked: {message}"),
             );
             single_control_frame(response)
         }
@@ -338,26 +329,18 @@ fn compute_frames_with_panic_guard(
 /// reports whether it was found. Kept separate from I/O for the same reason `compute_frames` is:
 /// testable without touching a real writer, and consistent with how every other command works.
 pub fn compute_cancel_response(registry: &CancelRegistry, request: &Request) -> Response {
-    match serde_json::from_value::<CancelParams>(request.params.clone()) {
-        Ok(params) => {
-            let found = match registry.lock().unwrap().get(&params.target_id) {
-                Some(flag) => {
-                    flag.store(true, Ordering::SeqCst);
-                    true
-                }
-                None => false,
-            };
-            Response::success(request.id, serde_json::json!({ "found": found }))
+    let params: CancelParams = match crate::command_support::parse_params(request) {
+        Ok(p) => p,
+        Err(response) => return response,
+    };
+    let found = match registry.lock().unwrap().get(&params.target_id) {
+        Some(flag) => {
+            flag.store(true, Ordering::SeqCst);
+            true
         }
-        Err(err) => Response::failure(
-            request.id,
-            WireError {
-                code: WireErrorCode::InvalidData,
-                message: err.to_string(),
-                offset: None,
-            },
-        ),
-    }
+        None => false,
+    };
+    Response::success(request.id, serde_json::json!({ "found": found }))
 }
 
 /// Pure compute: turns a request into the frame(s) that should be written for it. No I/O, no
@@ -488,7 +471,7 @@ pub fn compute_frames(
 
 pub fn dispatch(core: &Core, request: &Request) -> Response {
     match request.method.as_str() {
-        "hello" => match serde_json::from_value::<HelloParams>(request.params.clone()) {
+        "hello" => match crate::command_support::parse_params::<HelloParams>(request) {
             Ok(_params) => {
                 let result = HelloResult {
                     protocol_version: PROTOCOL_VERSION.to_string(),
@@ -499,14 +482,7 @@ pub fn dispatch(core: &Core, request: &Request) -> Response {
                     serde_json::to_value(result).expect("HelloResult always serializes"),
                 )
             }
-            Err(err) => Response::failure(
-                request.id,
-                WireError {
-                    code: WireErrorCode::InvalidData,
-                    message: err.to_string(),
-                    offset: None,
-                },
-            ),
+            Err(response) => response,
         },
         "open_stream" => commands::stream::open_stream(core, request),
         "select_frame" => commands::selection::select_frame(core, request),
@@ -537,13 +513,10 @@ pub fn dispatch(core: &Core, request: &Request) -> Response {
         "get_residual_analysis" => residual_analysis::get_residual_analysis_command(core, request),
         "get_context_menu_items" => context_menu::get_context_menu_items(request),
         "export_evidence_bundle" => evidence_export::export_evidence_bundle_command(core, request),
-        other => Response::failure(
+        other => crate::command_support::wire_failure(
             request.id,
-            WireError {
-                code: WireErrorCode::Internal,
-                message: format!("method not implemented yet: {other}"),
-                offset: None,
-            },
+            WireErrorCode::Internal,
+            format!("method not implemented yet: {other}"),
         ),
     }
 }
@@ -571,13 +544,10 @@ fn index_stream(core: &Core, request: &Request, cancel_flag: &AtomicBool) -> Res
     // handlers cooperatively cancellable mid-execution (see module doc / `compute_frames`).
     let (events, cancelled) = bitvue_indexer::index_stream_with_cancel(core, stream, cancel_flag);
     if cancelled {
-        return Response::failure(
+        return crate::command_support::wire_failure(
             request.id,
-            WireError {
-                code: WireErrorCode::Cancelled,
-                message: "cancelled".to_string(),
-                offset: None,
-            },
+            WireErrorCode::Cancelled,
+            "cancelled",
         );
     }
     let events_json: Vec<serde_json::Value> = events.iter().map(event_to_json).collect();

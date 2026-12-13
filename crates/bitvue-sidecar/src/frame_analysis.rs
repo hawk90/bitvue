@@ -281,7 +281,7 @@ pub fn get_frame_analysis_command(
     request: &bitvue_protocol::Request,
 ) -> Vec<(bitvue_protocol::FrameKind, Vec<u8>)> {
     use crate::command_support::single_control_frame;
-    use bitvue_protocol::{FrameKind, Response, WireError, WireErrorCode};
+    use bitvue_protocol::{FrameKind, Response, WireErrorCode};
 
     let params: GetFrameAnalysisParams = match crate::command_support::parse_params(request) {
         Ok(p) => p,
@@ -302,13 +302,10 @@ pub fn get_frame_analysis_command(
     let mut value = match get_frame_analysis(data, params.frame_index) {
         Ok(value) => value,
         Err(message) => {
-            return single_control_frame(Response::failure(
+            return single_control_frame(crate::command_support::wire_failure(
                 request.id,
-                WireError {
-                    code: WireErrorCode::FrameNotFound,
-                    message,
-                    offset: None,
-                },
+                WireErrorCode::FrameNotFound,
+                message,
             ))
         }
     };

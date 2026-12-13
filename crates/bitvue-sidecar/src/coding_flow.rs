@@ -175,7 +175,7 @@ pub fn get_coding_flow_analysis_command(
     core: &bitvue_engine::Core,
     request: &bitvue_protocol::Request,
 ) -> bitvue_protocol::Response {
-    use bitvue_protocol::{Response, WireError, WireErrorCode};
+    use bitvue_protocol::{Response, WireErrorCode};
 
     let params: GetCodingFlowAnalysisParams = match crate::command_support::parse_params(request) {
         Ok(p) => p,
@@ -195,14 +195,9 @@ pub fn get_coding_flow_analysis_command(
 
     match get_coding_flow_analysis(data, params.frame_index) {
         Ok(value) => Response::success(request.id, value),
-        Err(message) => Response::failure(
-            request.id,
-            WireError {
-                code: WireErrorCode::FrameNotFound,
-                message,
-                offset: None,
-            },
-        ),
+        Err(message) => {
+            crate::command_support::wire_failure(request.id, WireErrorCode::FrameNotFound, message)
+        }
     }
 }
 

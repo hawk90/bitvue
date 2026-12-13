@@ -6,7 +6,7 @@ use super::compare::{
 };
 use super::{load, Crop, LoadParams};
 use bitvue_engine::Core;
-use bitvue_protocol::{FrameKind, Request, Response, WireError, WireErrorCode};
+use bitvue_protocol::{FrameKind, Request, Response, WireErrorCode};
 use std::sync::atomic::AtomicBool;
 
 /// Failure to load isn't a wire-level error -- same "domain outcome vs RPC outcome" split
@@ -50,13 +50,10 @@ pub fn unload_debug_yuv(state: &crate::DebugYuvSlot, request: &Request) -> Respo
 }
 
 pub fn no_debug_yuv_loaded(request_id: u32) -> Response {
-    Response::failure(
+    crate::command_support::wire_failure(
         request_id,
-        WireError {
-            code: WireErrorCode::NotFound,
-            message: "no debug YUV file loaded".to_string(),
-            offset: None,
-        },
+        WireErrorCode::NotFound,
+        "no debug YUV file loaded",
     )
 }
 
@@ -101,13 +98,10 @@ pub fn set_debug_yuv_crop(state: &crate::DebugYuvSlot, request: &Request) -> Res
                 Response::success(request.id, serde_json::json!({}))
             }
             // The crop in effect stays as it was.
-            Err(message) => Response::failure(
+            Err(message) => crate::command_support::wire_failure(
                 request.id,
-                WireError {
-                    code: WireErrorCode::InvalidRange,
-                    message,
-                    offset: None,
-                },
+                WireErrorCode::InvalidRange,
+                message,
             ),
         },
         None => no_debug_yuv_loaded(request.id),
@@ -147,14 +141,9 @@ pub fn get_yuv_diff_metrics(
                 "has_mismatch": m.has_mismatch,
             }),
         ),
-        Err(message) => Response::failure(
-            request.id,
-            WireError {
-                code: WireErrorCode::FrameNotFound,
-                message,
-                offset: None,
-            },
-        ),
+        Err(message) => {
+            crate::command_support::wire_failure(request.id, WireErrorCode::FrameNotFound, message)
+        }
     }
 }
 
@@ -177,22 +166,12 @@ pub fn find_first_diff_frame(
                 "total_checked": total_checked,
             }),
         ),
-        Err(FindFirstDiffError::Cancelled) => Response::failure(
-            request.id,
-            WireError {
-                code: WireErrorCode::Cancelled,
-                message: "cancelled".to_string(),
-                offset: None,
-            },
-        ),
-        Err(FindFirstDiffError::Other(message)) => Response::failure(
-            request.id,
-            WireError {
-                code: WireErrorCode::Internal,
-                message,
-                offset: None,
-            },
-        ),
+        Err(FindFirstDiffError::Cancelled) => {
+            crate::command_support::wire_failure(request.id, WireErrorCode::Cancelled, "cancelled")
+        }
+        Err(FindFirstDiffError::Other(message)) => {
+            crate::command_support::wire_failure(request.id, WireErrorCode::Internal, message)
+        }
     }
 }
 
@@ -245,22 +224,12 @@ pub fn get_yuv_diff_metrics_all(
                 }),
             )
         }
-        Err(FindFirstDiffError::Cancelled) => Response::failure(
-            request.id,
-            WireError {
-                code: WireErrorCode::Cancelled,
-                message: "cancelled".to_string(),
-                offset: None,
-            },
-        ),
-        Err(FindFirstDiffError::Other(message)) => Response::failure(
-            request.id,
-            WireError {
-                code: WireErrorCode::Internal,
-                message,
-                offset: None,
-            },
-        ),
+        Err(FindFirstDiffError::Cancelled) => {
+            crate::command_support::wire_failure(request.id, WireErrorCode::Cancelled, "cancelled")
+        }
+        Err(FindFirstDiffError::Other(message)) => {
+            crate::command_support::wire_failure(request.id, WireErrorCode::Internal, message)
+        }
     }
 }
 
@@ -298,14 +267,9 @@ pub fn get_debug_yuv_frame(
         params.amplify,
     ) {
         Ok(frame) => frame.into_reply(request.id),
-        Err(message) => crate::command_support::single_control_frame(Response::failure(
-            request.id,
-            WireError {
-                code: WireErrorCode::FrameNotFound,
-                message,
-                offset: None,
-            },
-        )),
+        Err(message) => crate::command_support::single_control_frame(
+            crate::command_support::wire_failure(request.id, WireErrorCode::FrameNotFound, message),
+        ),
     }
 }
 

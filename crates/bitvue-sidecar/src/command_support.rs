@@ -32,6 +32,17 @@ pub fn parse_params<T: DeserializeOwned>(request: &Request) -> Result<T, Respons
         .map_err(|err| wire_failure(request.id, WireErrorCode::InvalidData, err.to_string()))
 }
 
+/// The byte cache of an open stream, `None` when it is not open. Takes the stream's read lock
+/// only to clone the `Arc` and releases it before returning, so callers never hold it while
+/// reading or decoding the bytes. For callers whose "not open" error is not a wire reply.
+pub fn open_byte_cache(core: &Core, stream: StreamId) -> Option<Arc<ByteCache>> {
+    let stream_state = core.get_stream(stream);
+    let state = stream_state.read();
+    let cache = state.byte_cache.as_ref().map(Arc::clone);
+    drop(state);
+    cache
+}
+
 /// The byte cache of an open stream, or the `NotFound "stream not open"` reply. The stream's
 /// read lock is released before this returns, so callers never hold it while reading bytes.
 pub fn stream_byte_cache(
@@ -39,11 +50,8 @@ pub fn stream_byte_cache(
     stream: StreamId,
     request_id: u32,
 ) -> Result<Arc<ByteCache>, Response> {
-    let stream_state = core.get_stream(stream);
-    let state = stream_state.read();
-    let cache = state.byte_cache.as_ref().map(Arc::clone);
-    drop(state);
-    cache.ok_or_else(|| wire_failure(request_id, WireErrorCode::NotFound, "stream not open"))
+    open_byte_cache(core, stream)
+        .ok_or_else(|| wire_failure(request_id, WireErrorCode::NotFound, "stream not open"))
 }
 
 /// The whole stream's bytes. Infallible: `read_range`'s only failure is a range past the end of
@@ -1229,6 +1237,44 @@ mod tests {
             let cache = ByteCache::new(file.path(), 4, 8).unwrap();
             assert_eq!(read_all(&cache), bytes.as_slice(), "len {len}");
         }
+    }
+
+    /// `open_byte_cache` is `None` for a closed stream and the very cache `stream_byte_cache`
+    /// hands out for an open one; it too has released the lock on return.
+    #[test]
+    fn open_byte_cache_is_the_streams_cache_or_none() {
+        let core = Core::new();
+        assert!(open_byte_cache(&core, StreamId::A).is_none());
+        assert!(open_byte_cache(&core, StreamId::B).is_none());
+        crate::test_support::open_fixture_bytes(&core, "B", b"only b");
+        assert!(open_byte_cache(&core, StreamId::A).is_none());
+        let cache = open_byte_cache(&core, StreamId::B).unwrap();
+        assert!(core.get_stream(StreamId::B).try_write().is_some());
+        assert!(Arc::ptr_eq(
+            &cache,
+            &stream_byte_cache(&core, StreamId::B, 1).unwrap()
+        ));
+        assert_eq!(read_all(&cache), b"only b");
+    }
+
+    /// `stream_byte_cache` takes only the stream's read lock (it answers while another reader
+    /// holds it) and has released it on return, success or failure: a writer gets in right after,
+    /// while the returned cache is still alive.
+    #[test]
+    fn stream_byte_cache_reads_under_a_shared_lock_and_releases_it() {
+        let core = Core::new();
+        let state = core.get_stream(StreamId::A);
+        {
+            let _reader = state.read();
+            assert!(stream_byte_cache(&core, StreamId::A, 1).is_err());
+        }
+        assert!(state.try_write().is_some());
+        crate::test_support::open_fixture_bytes(&core, "A", b"bytes");
+        let reader = state.read();
+        let cache = stream_byte_cache(&core, StreamId::A, 2).unwrap();
+        drop(reader);
+        assert!(state.try_write().is_some(), "lock still held");
+        assert_eq!(read_all(&cache), b"bytes");
     }
 
     /// State transitions of `stream_byte_cache`: B alone open leaves A not found; closing a

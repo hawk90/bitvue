@@ -85,15 +85,8 @@ impl FrameSource<'_> {
         frame_index: usize,
         cancel_flag: &AtomicBool,
     ) -> Result<Vec<u8>, DiffFrameError> {
-        let byte_cache = {
-            let stream_state = core.get_stream(stream);
-            let state = stream_state.read();
-            state
-                .byte_cache
-                .as_ref()
-                .map(Arc::clone)
-                .ok_or_else(|| DiffFrameError::Other("stream not open".to_string()))?
-        };
+        let byte_cache = crate::command_support::open_byte_cache(core, stream)
+            .ok_or_else(|| DiffFrameError::Other("stream not open".to_string()))?;
         let identity = Arc::as_ptr(&byte_cache) as usize;
         let data = crate::command_support::read_all(&byte_cache);
         let decoded = match self {
@@ -524,6 +517,26 @@ mod tests {
     use crate::test_support::{
         fresh_compare_state, open_and_index_real_fixture_as_both_streams, open_real_fixture,
     };
+
+    /// A stream that is not open is `Other("stream not open")` from either frame source; the
+    /// wire never reaches this (`stream_dimensions` answers first), so it is pinned here.
+    #[test]
+    fn luma_of_a_stream_that_is_not_open_is_stream_not_open() {
+        let core = Core::new();
+        let sessions = DecodeSessions::new();
+        let flag = AtomicBool::new(false);
+        for mut source in [
+            FrameSource::Shared(&sessions),
+            FrameSource::Owned(Box::new([None, None])),
+        ] {
+            for stream in [StreamId::A, StreamId::B] {
+                match source.luma(&core, stream, 0, &flag) {
+                    Err(DiffFrameError::Other(message)) => assert_eq!(message, "stream not open"),
+                    _ => panic!("expected stream not open"),
+                }
+            }
+        }
+    }
 
     #[test]
     fn create_compare_workspace_end_to_end_builds_a_real_workspace() {
