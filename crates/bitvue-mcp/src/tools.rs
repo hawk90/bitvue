@@ -293,46 +293,12 @@ pub(crate) fn compare_streams(args: Value, state: &AppState) -> Result<String> {
         .find(|u| u.frame_index == Some(frame_index));
 
     match (frame_a, frame_b) {
-        (Some(fa), Some(fb)) => {
-            let size_diff = if payload_size(fa) > 0 && payload_size(fb) > 0 {
-                (payload_size(fa) as f64 - payload_size(fb) as f64) / payload_size(fb) as f64 * 100.0
-            } else {
-                0.0
-            };
-
-            let qp_a = fa.qp_avg.unwrap_or(0);
-            let qp_b = fb.qp_avg.unwrap_or(0);
-
-            Ok(json!({
-                "frame_index": frame_index,
-                "stream_a": {
-                    "file": path_a.to_string_lossy(),
-                    "type": fa.frame_type.clone().unwrap_or_else(|| std::sync::Arc::from("Unknown")).to_string(),
-                    "size": payload_size(fa),
-                    "qp": qp_a,
-                    "offset": payload_offset(fa)
-                },
-                "stream_b": {
-                    "file": path_b.to_string_lossy(),
-                    "type": fb.frame_type.clone().unwrap_or_else(|| std::sync::Arc::from("Unknown")).to_string(),
-                    "size": payload_size(fb),
-                    "qp": qp_b,
-                    "offset": payload_offset(fb)
-                },
-                "comparison": {
-                    "size_diff_percent": size_diff,
-                    "qp_diff": qp_a as i16 - qp_b as i16,
-                    "size_larger": if size_diff > 0.0 { "A" } else if size_diff < 0.0 { "B" } else { "Equal" },
-                    "quality_note": if qp_a < qp_b {
-                        "Stream A has lower QP (higher quality)"
-                    } else if qp_a > qp_b {
-                        "Stream B has lower QP (higher quality)"
-                    } else {
-                        "Both streams have similar QP"
-                    }
-                }
-            }).to_string())
-        }
+        (Some(fa), Some(fb)) => Ok(frame_pair_comparison(
+            frame_index,
+            (&path_a, fa),
+            (&path_b, fb),
+        )
+        .to_string()),
         (Some(fa), None) => Ok(json!({
             "message": format!("Frame {} exists in Stream A but not in Stream B", frame_index),
             "stream_a": {
@@ -354,6 +320,53 @@ pub(crate) fn compare_streams(args: Value, state: &AppState) -> Result<String> {
         })
         .to_string()),
     }
+}
+
+/// `compare_streams` for a frame present in both streams: each frame's type, size, QP and
+/// offset, and the size and QP differences.
+fn frame_pair_comparison(
+    frame_index: usize,
+    (path_a, fa): (&PathBuf, &UnitNode),
+    (path_b, fb): (&PathBuf, &UnitNode),
+) -> Value {
+    let size_diff = if payload_size(fa) > 0 && payload_size(fb) > 0 {
+        (payload_size(fa) as f64 - payload_size(fb) as f64) / payload_size(fb) as f64 * 100.0
+    } else {
+        0.0
+    };
+
+    let qp_a = fa.qp_avg.unwrap_or(0);
+    let qp_b = fb.qp_avg.unwrap_or(0);
+
+    json!({
+        "frame_index": frame_index,
+        "stream_a": {
+            "file": path_a.to_string_lossy(),
+            "type": fa.frame_type.clone().unwrap_or_else(|| std::sync::Arc::from("Unknown")).to_string(),
+            "size": payload_size(fa),
+            "qp": qp_a,
+            "offset": payload_offset(fa)
+        },
+        "stream_b": {
+            "file": path_b.to_string_lossy(),
+            "type": fb.frame_type.clone().unwrap_or_else(|| std::sync::Arc::from("Unknown")).to_string(),
+            "size": payload_size(fb),
+            "qp": qp_b,
+            "offset": payload_offset(fb)
+        },
+        "comparison": {
+            "size_diff_percent": size_diff,
+            "qp_diff": qp_a as i16 - qp_b as i16,
+            "size_larger": if size_diff > 0.0 { "A" } else if size_diff < 0.0 { "B" } else { "Equal" },
+            "quality_note": if qp_a < qp_b {
+                "Stream A has lower QP (higher quality)"
+            } else if qp_a > qp_b {
+                "Stream B has lower QP (higher quality)"
+            } else {
+                "Both streams have similar QP"
+            }
+        }
+    })
 }
 
 pub(crate) fn get_gop_structure(args: Value, state: &AppState) -> Result<String> {
