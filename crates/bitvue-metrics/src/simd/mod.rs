@@ -483,14 +483,18 @@ mod tests {
 
     #[test]
     fn window_stats_end_past_the_data_counts_unread_samples() {
-        // Current behaviour (#1062): the vector kernels clamp their loads to the data
-        // but still report `count = (end - start)` rounded down to the vector width, so a
+        // Current behaviour (#1062): the NEON kernel clamps its loads to the data but
+        // still reports `count = (end - start)` rounded down to the vector width, so a
         // too-long range whose length is a multiple of 16 returns sums over 64 samples with a
-        // count of 80 instead of panicking like the scalar path. `ssim` never passes such a
-        // range (it checks `end` first).
+        // count of 80 instead of panicking like the scalar path. On x86 the AVX2 kernel
+        // (32 wide) hands the last 16 to the scalar tail, which panics instead. `ssim` never
+        // passes such a range (it checks `end` first).
         let r = vec![1u8; 64];
-        let s = compute_window_stats_simd(&r, &r, 0, 80);
-        assert_eq!((s.sum_x, s.count), (64, 80));
+        #[cfg(target_arch = "aarch64")]
+        {
+            let s = compute_window_stats_simd(&r, &r, 0, 80);
+            assert_eq!((s.sum_x, s.count), (64, 80));
+        }
         assert!(std::panic::catch_unwind(|| compute_window_stats_scalar(&r, &r, 0, 80)).is_err());
     }
 
