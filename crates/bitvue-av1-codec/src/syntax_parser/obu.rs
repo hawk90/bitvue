@@ -3,11 +3,9 @@
 //! Parses AV1 OBU headers and creates detailed syntax trees with exact bit ranges.
 
 use super::{SyntaxBuilder, TrackedBitReader};
+use crate::leb128::MAX_LEB128_BYTES;
 use crate::obu::ObuType;
 use bitvue_engine::{BitvueError, Result};
-
-/// Maximum bytes for a valid LEB128 in AV1 (8 bytes = 56 bits max)
-const MAX_LEB128_BYTES: usize = 8;
 
 /// Parse OBU header with bit-level tracking
 ///
