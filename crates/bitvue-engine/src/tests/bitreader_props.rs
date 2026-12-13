@@ -400,6 +400,17 @@ fn emulation_prevention_input_over_the_cap_is_copied_unchanged() {
 }
 
 #[test]
+fn emulation_prevention_input_of_exactly_the_cap_is_still_processed() {
+    // The cap is "more than 50 MiB": an input of exactly 50 MiB is still unescaped.
+    const CAP: usize = 50 * 1024 * 1024;
+    let mut data = vec![0u8; CAP];
+    data[CAP - 1] = 0x03; // 00 00 03 at the very end
+    let out = remove_emulation_prevention_bytes(&data);
+    assert_eq!(out.len(), CAP - 1);
+    assert!(out.iter().all(|&b| b == 0));
+}
+
+#[test]
 fn emulation_prevention_back_to_back_and_trailing() {
     // Two escapes in a row, then 00 00 03 at the very end.
     let raw = [0, 0, 3, 0, 0, 3, 1, 0, 0, 3];
@@ -1029,6 +1040,22 @@ fn ue_and_uvlc_leading_zero_counts_31_and_32() {
         }
         other => panic!("expected Parse, got {other:?}"),
     }
+}
+
+#[test]
+fn ue_exactly_32_zero_bits_take_the_fast_path() {
+    // Exactly 32 bits left is enough for the leading_zeros() path: 32 zeros are rejected there,
+    // with its message and nothing consumed (the bit-by-bit path would have read all 32).
+    let data = [0u8; 4];
+    let mut r = BitReader::new(&data);
+    match r.read_ue() {
+        Err(BitvueError::Parse { offset, message }) => {
+            assert_eq!(offset, 0);
+            assert_eq!(message, "Exp-Golomb leading zeros exceeded maximum (31)");
+        }
+        other => panic!("expected Parse, got {other:?}"),
+    }
+    assert_eq!(r.position(), 0);
 }
 
 #[test]
