@@ -864,7 +864,7 @@ mod audit_stream_queue_tests {
         let mut queue = StreamQueue::new();
         queue.mark_in_flight(create_test_decode_job(StreamId::A, 1, 0));
         queue.mark_in_flight(create_test_decode_job(StreamId::A, 2, 0));
-        queue.enqueue(create_test_decode_job(StreamId::A, 3, 0));
+        queue.enqueue(create_test_decode_job(StreamId::A, 3, 0), None);
 
         assert!(queue.try_dequeue().is_none(), "third job must wait for a free slot");
         assert!(queue.latest_work.is_some(), "the queued job is kept, not dropped");
@@ -878,7 +878,7 @@ mod audit_stream_queue_tests {
     #[test]
     fn cancel_decode_convert_drops_a_queued_decode_job() {
         let mut queue = StreamQueue::new();
-        queue.enqueue(create_test_decode_job(StreamId::A, 3, 0));
+        queue.enqueue(create_test_decode_job(StreamId::A, 3, 0), None);
         queue.cancel_decode_convert();
         assert!(queue.latest_work.is_none());
         assert!(!queue.has_pending_work());
@@ -887,7 +887,7 @@ mod audit_stream_queue_tests {
     #[test]
     fn cancel_decode_convert_keeps_a_queued_non_decode_job() {
         let mut queue = StreamQueue::new();
-        queue.enqueue(create_test_parse_job(StreamId::A, 0));
+        queue.enqueue(create_test_parse_job(StreamId::A, 0), None);
         queue.cancel_decode_convert();
         assert_eq!(
             queue.latest_work.as_ref().map(|(job, _)| job.clone()),

@@ -97,42 +97,12 @@ impl SyncController {
             }
             SyncMode::Playhead => {
                 // Sync frame position only (temporal selection)
-                if let Some(ref temporal) = source.temporal {
-                    match temporal {
-                        crate::TemporalSelection::Point { frame_index } => {
-                            target.select_point(*frame_index);
-                        }
-                        crate::TemporalSelection::Block { frame_index, block } => {
-                            target.select_block(*frame_index, *block);
-                        }
-                        crate::TemporalSelection::Range { start, end } => {
-                            target.select_range(*start, *end);
-                        }
-                        crate::TemporalSelection::Marker { frame_index } => {
-                            target.select_marker(*frame_index);
-                        }
-                    }
-                }
+                Self::sync_temporal(source, target);
             }
             SyncMode::Full => {
                 // Full sync: temporal + unit + syntax + bitRange
                 // Sync temporal selection
-                if let Some(ref temporal) = source.temporal {
-                    match temporal {
-                        crate::TemporalSelection::Point { frame_index } => {
-                            target.select_point(*frame_index);
-                        }
-                        crate::TemporalSelection::Block { frame_index, block } => {
-                            target.select_block(*frame_index, *block);
-                        }
-                        crate::TemporalSelection::Range { start, end } => {
-                            target.select_range(*start, *end);
-                        }
-                        crate::TemporalSelection::Marker { frame_index } => {
-                            target.select_marker(*frame_index);
-                        }
-                    }
-                }
+                Self::sync_temporal(source, target);
 
                 // Sync unit selection
                 if let Some(ref unit) = source.unit {
@@ -147,6 +117,25 @@ impl SyncController {
                 // BitRange is stream-agnostic, can be copied directly
                 target.bit_range = source.bit_range;
             }
+        }
+    }
+
+    /// Replay the source's temporal selection on the target through the same `select_*` call
+    /// that made it, so the target's precedence rules apply (a Marker on an empty target
+    /// becomes a Point). No source temporal selection leaves the target's as it is.
+    fn sync_temporal(source: &SelectionState, target: &mut SelectionState) {
+        match source.temporal {
+            Some(crate::TemporalSelection::Point { frame_index }) => {
+                target.select_point(frame_index)
+            }
+            Some(crate::TemporalSelection::Block { frame_index, block }) => {
+                target.select_block(frame_index, block)
+            }
+            Some(crate::TemporalSelection::Range { start, end }) => target.select_range(start, end),
+            Some(crate::TemporalSelection::Marker { frame_index }) => {
+                target.select_marker(frame_index)
+            }
+            None => {}
         }
     }
 }

@@ -307,65 +307,46 @@ impl SelectionState {
     // Resize Handle Support
     // ========================================================================
 
+    /// Replace the selected block with `resize(block)` and re-derive the cursor; no-op when
+    /// the temporal selection is not a block.
+    fn resize_block(&mut self, resize: impl FnOnce(SpatialBlock) -> SpatialBlock) {
+        if let Some(TemporalSelection::Block { block, .. }) = &mut self.temporal {
+            *block = resize(*block);
+            self.update_cursor();
+        }
+    }
+
     /// Resize a block's bottom edge (Y+ axis)
     ///
     /// Updates the height of the current block selection.
     /// Preserves top edge (Y coordinate) while adjusting height.
     pub fn resize_block_bottom(&mut self, new_height: u32) {
-        if let Some(TemporalSelection::Block {
-            frame_index: _,
-            block,
-        }) = &mut self.temporal
-        {
-            let new_block = SpatialBlock {
-                x: block.x,
-                y: block.y,
-                w: block.w,
-                h: new_height,
-            };
-            *block = new_block;
-            self.update_cursor();
-        }
+        self.resize_block(|block| SpatialBlock {
+            h: new_height,
+            ..block
+        });
     }
 
     /// Resize a block's top edge (Y- axis)
     ///
     /// Updates both Y position and height to maintain bottom edge.
     pub fn resize_block_top(&mut self, new_y: u32, new_height: u32) {
-        if let Some(TemporalSelection::Block {
-            frame_index: _,
-            block,
-        }) = &mut self.temporal
-        {
-            let new_block = SpatialBlock {
-                x: block.x,
-                y: new_y,
-                w: block.w,
-                h: new_height,
-            };
-            *block = new_block;
-            self.update_cursor();
-        }
+        self.resize_block(|block| SpatialBlock {
+            y: new_y,
+            h: new_height,
+            ..block
+        });
     }
 
     /// Resize a block's left edge (X- axis)
     ///
     /// Updates both X position and width to maintain right edge.
     pub fn resize_block_left(&mut self, new_x: u32, new_width: u32) {
-        if let Some(TemporalSelection::Block {
-            frame_index: _,
-            block,
-        }) = &mut self.temporal
-        {
-            let new_block = SpatialBlock {
-                x: new_x,
-                y: block.y,
-                w: new_width,
-                h: block.h,
-            };
-            *block = new_block;
-            self.update_cursor();
-        }
+        self.resize_block(|block| SpatialBlock {
+            x: new_x,
+            w: new_width,
+            ..block
+        });
     }
 
     /// Resize a block's right edge (X+ axis)
@@ -373,20 +354,10 @@ impl SelectionState {
     /// Updates the width of the current block selection.
     /// Preserves left edge (X coordinate) while adjusting width.
     pub fn resize_block_right(&mut self, new_width: u32) {
-        if let Some(TemporalSelection::Block {
-            frame_index: _,
-            block,
-        }) = &mut self.temporal
-        {
-            let new_block = SpatialBlock {
-                x: block.x,
-                y: block.y,
-                w: new_width,
-                h: block.h,
-            };
-            *block = new_block;
-            self.update_cursor();
-        }
+        self.resize_block(|block| SpatialBlock {
+            w: new_width,
+            ..block
+        });
     }
 
     /// Resize a block's top-left corner (X-/Y- axes)
@@ -399,80 +370,47 @@ impl SelectionState {
         new_width: u32,
         new_height: u32,
     ) {
-        if let Some(TemporalSelection::Block {
-            frame_index: _,
-            block,
-        }) = &mut self.temporal
-        {
-            let new_block = SpatialBlock {
-                x: new_x,
-                y: new_y,
-                w: new_width,
-                h: new_height,
-            };
-            *block = new_block;
-            self.update_cursor();
-        }
+        self.resize_block(|_| SpatialBlock {
+            x: new_x,
+            y: new_y,
+            w: new_width,
+            h: new_height,
+        });
     }
 
     /// Resize a block's top-right corner (X+/Y- axes)
     ///
     /// Updates Y position, width, and height to maintain bottom-left corner.
     pub fn resize_block_top_right(&mut self, new_y: u32, new_width: u32, new_height: u32) {
-        if let Some(TemporalSelection::Block {
-            frame_index: _,
-            block,
-        }) = &mut self.temporal
-        {
-            let new_block = SpatialBlock {
-                x: block.x,
-                y: new_y,
-                w: new_width,
-                h: new_height,
-            };
-            *block = new_block;
-            self.update_cursor();
-        }
+        self.resize_block(|block| SpatialBlock {
+            y: new_y,
+            w: new_width,
+            h: new_height,
+            ..block
+        });
     }
 
     /// Resize a block's bottom-left corner (X-/Y+ axes)
     ///
     /// Updates X position, width, and height to maintain top-right corner.
     pub fn resize_block_bottom_left(&mut self, new_x: u32, new_width: u32, new_height: u32) {
-        if let Some(TemporalSelection::Block {
-            frame_index: _,
-            block,
-        }) = &mut self.temporal
-        {
-            let new_block = SpatialBlock {
-                x: new_x,
-                y: block.y,
-                w: new_width,
-                h: new_height,
-            };
-            *block = new_block;
-            self.update_cursor();
-        }
+        self.resize_block(|block| SpatialBlock {
+            x: new_x,
+            w: new_width,
+            h: new_height,
+            ..block
+        });
     }
 
     /// Resize a block's bottom-right corner (X+/Y+ axes)
     ///
     /// Updates width and height to maintain top-left corner.
     pub fn resize_block_bottom_right(&mut self, new_width: u32, new_height: u32) {
-        if let Some(TemporalSelection::Block {
-            frame_index: _,
-            block,
-        }) = &mut self.temporal
-        {
-            let new_block = SpatialBlock {
-                x: block.x,
-                y: block.y,
-                w: new_width,
-                h: new_height,
-            };
-            *block = new_block;
-            self.update_cursor();
-        }
+        self.resize_block(|block| SpatialBlock {
+            w: new_width,
+            h: new_height,
+            ..block
+        });
     }
 }
 

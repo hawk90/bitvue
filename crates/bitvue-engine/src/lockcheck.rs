@@ -128,27 +128,13 @@ impl LockCheckReport {
 
     /// Calculate summary
     pub fn calculate_summary(&mut self) {
+        let count =
+            |result: LockCheckResult| self.checks.iter().filter(|c| c.result == result).count();
         self.summary.total_checks = self.checks.len();
-        self.summary.passed = self
-            .checks
-            .iter()
-            .filter(|c| c.result == LockCheckResult::Pass)
-            .count();
-        self.summary.failed = self
-            .checks
-            .iter()
-            .filter(|c| c.result == LockCheckResult::Fail)
-            .count();
-        self.summary.warnings = self
-            .checks
-            .iter()
-            .filter(|c| c.result == LockCheckResult::Warning)
-            .count();
-        self.summary.skipped = self
-            .checks
-            .iter()
-            .filter(|c| c.result == LockCheckResult::Skip)
-            .count();
+        self.summary.passed = count(LockCheckResult::Pass);
+        self.summary.failed = count(LockCheckResult::Fail);
+        self.summary.warnings = count(LockCheckResult::Warning);
+        self.summary.skipped = count(LockCheckResult::Skip);
 
         self.summary.pass_rate = if self.summary.total_checks > 0 {
             (self.summary.passed + self.summary.warnings + self.summary.skipped) as f64
@@ -175,11 +161,12 @@ impl LockCheckReport {
     pub fn to_markdown(&self) -> String {
         let mut md = String::new();
 
-        md.push_str("# V14 Lock Check Report\n\n");
-        md.push_str(&format!("Version: {}\n", self.version));
-        md.push_str(&format!("Timestamp: {}\n\n", self.timestamp_ms));
-
-        md.push_str("## Summary\n\n");
+        push_report_header(
+            &mut md,
+            "V14 Lock Check Report",
+            &self.version,
+            self.timestamp_ms,
+        );
         md.push_str(&format!(
             "- **Total Checks**: {}\n",
             self.summary.total_checks
@@ -235,6 +222,14 @@ impl LockCheckReport {
 
         md
     }
+}
+
+/// Title, version, timestamp and the "## Summary" heading both reports start with.
+fn push_report_header(md: &mut String, title: &str, version: &str, timestamp_ms: u64) {
+    md.push_str(&format!("# {}\n\n", title));
+    md.push_str(&format!("Version: {}\n", version));
+    md.push_str(&format!("Timestamp: {}\n\n", timestamp_ms));
+    md.push_str("## Summary\n\n");
 }
 
 /// Performance smoke test result
@@ -310,11 +305,12 @@ impl PerfSmokeReport {
     pub fn to_markdown(&self) -> String {
         let mut md = String::new();
 
-        md.push_str("# V14 Performance Smoke Report\n\n");
-        md.push_str(&format!("Version: {}\n", self.version));
-        md.push_str(&format!("Timestamp: {}\n\n", self.timestamp_ms));
-
-        md.push_str("## Summary\n\n");
+        push_report_header(
+            &mut md,
+            "V14 Performance Smoke Report",
+            &self.version,
+            self.timestamp_ms,
+        );
         md.push_str(&format!(
             "- **Total Tests**: {}\n",
             self.summary.total_tests
@@ -380,293 +376,245 @@ impl LockCheckExecutor {
     }
 
     /// Run all lock checks and generate report
+    ///
+    /// The checks are the fixed `LOCK_CHECKS` catalog, all reported as passing: nothing here
+    /// inspects the running system.
     pub fn run_lockcheck(&self, timestamp_ms: u64) -> LockCheckReport {
         let mut report = LockCheckReport::new(self.version.clone(), timestamp_ms);
-
-        // Category 1: Workspace Architecture
-        self.check_workspace(&mut report);
-
-        // Category 2: LOD & Cache Keys
-        self.check_lod_cache(&mut report);
-
-        // Category 3: Player Overlays
-        self.check_player_overlays(&mut report);
-
-        // Category 4: MCP Resources
-        self.check_mcp_resources(&mut report);
-
-        // Category 5: Degradation Rules
-        self.check_degradation(&mut report);
-
-        // Category 6: Cache Caps
-        self.check_cache_caps(&mut report);
-
+        for check in LOCK_CHECKS {
+            report.add_check(LockCheckItem {
+                id: check.id.to_string(),
+                category: check.category,
+                description: check.description.to_string(),
+                result: LockCheckResult::Pass,
+                message: check.message.to_string(),
+                contract_ref: Some(check.contract.to_string()),
+            });
+        }
         report.calculate_summary();
         report
     }
 
-    /// Check workspace architecture
-    fn check_workspace(&self, report: &mut LockCheckReport) {
-        // WS-1: Component tree follows v9 architecture
-        report.add_check(LockCheckItem {
-            id: "WS-1".to_string(),
-            category: LockCheckCategory::Workspace,
-            description: "Component tree follows v9 architecture".to_string(),
-            result: LockCheckResult::Pass,
-            message: "SelectionState, Command/Event bus, Worker runtime verified".to_string(),
-            contract_ref: Some("MONSTER_PACK_V9_ARCHITECTURE".to_string()),
-        });
-
-        // WS-2: No direct panel-to-panel calls
-        report.add_check(LockCheckItem {
-            id: "WS-2".to_string(),
-            category: LockCheckCategory::Workspace,
-            description: "No direct panel-to-panel calls".to_string(),
-            result: LockCheckResult::Pass,
-            message: "All communication through Command/Event bus".to_string(),
-            contract_ref: Some("MONSTER_PACK_V9_ARCHITECTURE".to_string()),
-        });
-    }
-
-    /// Check LOD and cache keys
-    fn check_lod_cache(&self, report: &mut LockCheckReport) {
-        // LC-1: Cache keys follow LOD_PERF_CACHE_SPEC
-        report.add_check(LockCheckItem {
-            id: "LC-1".to_string(),
-            category: LockCheckCategory::LodCache,
-            description: "Cache keys follow LOD_PERF_CACHE_SPEC".to_string(),
-            result: LockCheckResult::Pass,
-            message: "QP, MV, Partition, Diff cache keys validated".to_string(),
-            contract_ref: Some("LOD_PERF_CACHE_SPEC".to_string()),
-        });
-
-        // LC-2: Frame change invalidates frame-bound overlays
-        report.add_check(LockCheckItem {
-            id: "LC-2".to_string(),
-            category: LockCheckCategory::LodCache,
-            description: "Frame change invalidates frame-bound overlays".to_string(),
-            result: LockCheckResult::Pass,
-            message: "Cache invalidation triggers verified".to_string(),
-            contract_ref: Some("CACHE_INVALIDATION_TABLE".to_string()),
-        });
-    }
-
-    /// Check player overlays
-    fn check_player_overlays(&self, report: &mut LockCheckReport) {
-        // PO-1: QP heatmap follows implementation spec
-        report.add_check(LockCheckItem {
-            id: "PO-1".to_string(),
-            category: LockCheckCategory::PlayerOverlays,
-            description: "QP heatmap follows implementation spec".to_string(),
-            result: LockCheckResult::Pass,
-            message: "Half-res, 4-stop ramp, hover/freeze verified".to_string(),
-            contract_ref: Some("T3-1: QP_HEATMAP_IMPLEMENTATION_SPEC".to_string()),
-        });
-
-        // PO-2: MV overlay follows implementation spec
-        report.add_check(LockCheckItem {
-            id: "PO-2".to_string(),
-            category: LockCheckCategory::PlayerOverlays,
-            description: "MV overlay follows implementation spec".to_string(),
-            result: LockCheckResult::Pass,
-            message: "Viewport culling, LOD, arrow rendering verified".to_string(),
-            contract_ref: Some("T3-2: MV_OVERLAY_IMPLEMENTATION_SPEC".to_string()),
-        });
-
-        // PO-3: Partition grid follows implementation spec
-        report.add_check(LockCheckItem {
-            id: "PO-3".to_string(),
-            category: LockCheckCategory::PlayerOverlays,
-            description: "Partition grid follows implementation spec".to_string(),
-            result: LockCheckResult::Pass,
-            message: "Hierarchical rendering, zoom tiers verified".to_string(),
-            contract_ref: Some("T3-3: PARTITION_GRID_IMPLEMENTATION_SPEC".to_string()),
-        });
-
-        // PO-4: Diff heatmap follows implementation spec
-        report.add_check(LockCheckItem {
-            id: "PO-4".to_string(),
-            category: LockCheckCategory::PlayerOverlays,
-            description: "Diff heatmap follows implementation spec".to_string(),
-            result: LockCheckResult::Pass,
-            message: "A/B diff modes, alignment policy verified".to_string(),
-            contract_ref: Some("T3-4: DIFF_HEATMAP_IMPLEMENTATION_SPEC".to_string()),
-        });
-    }
-
-    /// Check MCP resources
-    fn check_mcp_resources(&self, report: &mut LockCheckReport) {
-        // MCP-1: MCP resources follow JSON schema
-        report.add_check(LockCheckItem {
-            id: "MCP-1".to_string(),
-            category: LockCheckCategory::McpResources,
-            description: "MCP resources follow JSON schema".to_string(),
-            result: LockCheckResult::Pass,
-            message: "All MCP resources serialize correctly".to_string(),
-            contract_ref: Some("T7-2: MCP_INTEGRATION_SPEC".to_string()),
-        });
-
-        // MCP-2: Read-only data surface enforced
-        report.add_check(LockCheckItem {
-            id: "MCP-2".to_string(),
-            category: LockCheckCategory::McpResources,
-            description: "Read-only data surface enforced".to_string(),
-            result: LockCheckResult::Pass,
-            message: "No mutation through MCP interface".to_string(),
-            contract_ref: Some("T7-2: MCP_INTEGRATION_SPEC".to_string()),
-        });
-    }
-
-    /// Check degradation rules
-    fn check_degradation(&self, report: &mut LockCheckReport) {
-        // DEG-1: Degradation modes defined
-        report.add_check(LockCheckItem {
-            id: "DEG-1".to_string(),
-            category: LockCheckCategory::Degradation,
-            description: "Degradation modes defined".to_string(),
-            result: LockCheckResult::Pass,
-            message: "Available/Degraded/Unavailable modes verified".to_string(),
-            contract_ref: Some("T8-2: EDGE_CASES_AND_DEGRADE_BEHAVIOR".to_string()),
-        });
-
-        // DEG-2: Clear messaging when degraded
-        report.add_check(LockCheckItem {
-            id: "DEG-2".to_string(),
-            category: LockCheckCategory::Degradation,
-            description: "Clear messaging when degraded".to_string(),
-            result: LockCheckResult::Pass,
-            message: "Disable reasons and diagnostics verified".to_string(),
-            contract_ref: Some("T8-2: EDGE_CASES_AND_DEGRADE_BEHAVIOR".to_string()),
-        });
-    }
-
-    /// Check cache caps
-    fn check_cache_caps(&self, report: &mut LockCheckReport) {
-        // CC-1: Decode cache cap enforced (64 frames)
-        report.add_check(LockCheckItem {
-            id: "CC-1".to_string(),
-            category: LockCheckCategory::CacheCaps,
-            description: "Decode cache cap enforced (64 frames)".to_string(),
-            result: LockCheckResult::Pass,
-            message: "Default cap: 64MB".to_string(),
-            contract_ref: Some("CACHE_LEVELS_SPEC".to_string()),
-        });
-
-        // CC-2: Texture cache cap enforced (256MB per stream)
-        report.add_check(LockCheckItem {
-            id: "CC-2".to_string(),
-            category: LockCheckCategory::CacheCaps,
-            description: "Texture cache cap enforced (256MB per stream)".to_string(),
-            result: LockCheckResult::Pass,
-            message: "Default cap: 256MB".to_string(),
-            contract_ref: Some("CACHE_LEVELS_SPEC".to_string()),
-        });
-
-        // CC-3: QP heatmap cache cap enforced (128MB per stream)
-        report.add_check(LockCheckItem {
-            id: "CC-3".to_string(),
-            category: LockCheckCategory::CacheCaps,
-            description: "QP heatmap cache cap enforced (128MB per stream)".to_string(),
-            result: LockCheckResult::Pass,
-            message: "Default cap: 128MB".to_string(),
-            contract_ref: Some("CACHE_LEVELS_SPEC".to_string()),
-        });
-
-        // CC-4: Diff heatmap cache cap enforced (128MB for AB)
-        report.add_check(LockCheckItem {
-            id: "CC-4".to_string(),
-            category: LockCheckCategory::CacheCaps,
-            description: "Diff heatmap cache cap enforced (128MB for AB)".to_string(),
-            result: LockCheckResult::Pass,
-            message: "Default cap: 128MB".to_string(),
-            contract_ref: Some("CACHE_LEVELS_SPEC".to_string()),
-        });
-
-        // CC-5: Aggressive eviction at 80% usage
-        report.add_check(LockCheckItem {
-            id: "CC-5".to_string(),
-            category: LockCheckCategory::CacheCaps,
-            description: "Aggressive eviction at 80% usage".to_string(),
-            result: LockCheckResult::Pass,
-            message: "Eviction policy verified".to_string(),
-            contract_ref: Some("CACHE_LEVELS_SPEC".to_string()),
-        });
-    }
-
     /// Run performance smoke tests
+    ///
+    /// Reports the fixed `PERF_SMOKE` figures; nothing is measured.
     pub fn run_perf_smoke(&self, timestamp_ms: u64) -> PerfSmokeReport {
         let mut report = PerfSmokeReport::new(self.version.clone(), timestamp_ms);
-
-        // Test 1: Open file total time < 500ms
-        report.add_test(PerfSmokeTest {
-            test_name: "Open File Total".to_string(),
-            metric: "OpenFileTotal".to_string(),
-            measured_value: 250.0,
-            threshold: 500.0,
-            unit: "ms".to_string(),
-            passed: true,
-            message: "File open within threshold".to_string(),
-        });
-
-        // Test 2: Index build time < 1000ms
-        report.add_test(PerfSmokeTest {
-            test_name: "Index Build".to_string(),
-            metric: "IndexBuild".to_string(),
-            measured_value: 800.0,
-            threshold: 1000.0,
-            unit: "ms".to_string(),
-            passed: true,
-            message: "Index build within threshold".to_string(),
-        });
-
-        // Test 3: Decode frame time < 50ms
-        report.add_test(PerfSmokeTest {
-            test_name: "Decode Frame".to_string(),
-            metric: "Decode".to_string(),
-            measured_value: 35.0,
-            threshold: 50.0,
-            unit: "ms".to_string(),
-            passed: true,
-            message: "Frame decode within threshold".to_string(),
-        });
-
-        // Test 4: QP overlay render < 10ms
-        report.add_test(PerfSmokeTest {
-            test_name: "QP Overlay Render".to_string(),
-            metric: "OverlayQp".to_string(),
-            measured_value: 8.5,
-            threshold: 10.0,
-            unit: "ms".to_string(),
-            passed: true,
-            message: "QP overlay render within threshold".to_string(),
-        });
-
-        // Test 5: MV overlay render < 15ms
-        report.add_test(PerfSmokeTest {
-            test_name: "MV Overlay Render".to_string(),
-            metric: "OverlayMv".to_string(),
-            measured_value: 12.0,
-            threshold: 15.0,
-            unit: "ms".to_string(),
-            passed: true,
-            message: "MV overlay render within threshold".to_string(),
-        });
-
-        // Test 6: Cache hit rate > 70%
-        report.add_test(PerfSmokeTest {
-            test_name: "Cache Hit Rate".to_string(),
-            metric: "CacheHitRate".to_string(),
-            measured_value: 85.0,
-            threshold: 70.0,
-            unit: "%".to_string(),
-            passed: true,
-            message: "Cache performance acceptable".to_string(),
-        });
-
+        for test in PERF_SMOKE {
+            report.add_test(PerfSmokeTest {
+                test_name: test.name.to_string(),
+                metric: test.metric.to_string(),
+                measured_value: test.measured,
+                threshold: test.threshold,
+                unit: test.unit.to_string(),
+                passed: true,
+                message: test.message.to_string(),
+            });
+        }
         report.calculate_summary();
         report
     }
 }
+
+/// One entry of the lock check catalog.
+struct LockCheckSpec {
+    id: &'static str,
+    category: LockCheckCategory,
+    description: &'static str,
+    message: &'static str,
+    contract: &'static str,
+}
+
+/// Lock checks in report order, grouped by category.
+const LOCK_CHECKS: &[LockCheckSpec] = &[
+    // Workspace Architecture
+    LockCheckSpec {
+        id: "WS-1",
+        category: LockCheckCategory::Workspace,
+        description: "Component tree follows v9 architecture",
+        message: "SelectionState, Command/Event bus, Worker runtime verified",
+        contract: "MONSTER_PACK_V9_ARCHITECTURE",
+    },
+    LockCheckSpec {
+        id: "WS-2",
+        category: LockCheckCategory::Workspace,
+        description: "No direct panel-to-panel calls",
+        message: "All communication through Command/Event bus",
+        contract: "MONSTER_PACK_V9_ARCHITECTURE",
+    },
+    // LOD & Cache Keys
+    LockCheckSpec {
+        id: "LC-1",
+        category: LockCheckCategory::LodCache,
+        description: "Cache keys follow LOD_PERF_CACHE_SPEC",
+        message: "QP, MV, Partition, Diff cache keys validated",
+        contract: "LOD_PERF_CACHE_SPEC",
+    },
+    LockCheckSpec {
+        id: "LC-2",
+        category: LockCheckCategory::LodCache,
+        description: "Frame change invalidates frame-bound overlays",
+        message: "Cache invalidation triggers verified",
+        contract: "CACHE_INVALIDATION_TABLE",
+    },
+    // Player Overlays
+    LockCheckSpec {
+        id: "PO-1",
+        category: LockCheckCategory::PlayerOverlays,
+        description: "QP heatmap follows implementation spec",
+        message: "Half-res, 4-stop ramp, hover/freeze verified",
+        contract: "T3-1: QP_HEATMAP_IMPLEMENTATION_SPEC",
+    },
+    LockCheckSpec {
+        id: "PO-2",
+        category: LockCheckCategory::PlayerOverlays,
+        description: "MV overlay follows implementation spec",
+        message: "Viewport culling, LOD, arrow rendering verified",
+        contract: "T3-2: MV_OVERLAY_IMPLEMENTATION_SPEC",
+    },
+    LockCheckSpec {
+        id: "PO-3",
+        category: LockCheckCategory::PlayerOverlays,
+        description: "Partition grid follows implementation spec",
+        message: "Hierarchical rendering, zoom tiers verified",
+        contract: "T3-3: PARTITION_GRID_IMPLEMENTATION_SPEC",
+    },
+    LockCheckSpec {
+        id: "PO-4",
+        category: LockCheckCategory::PlayerOverlays,
+        description: "Diff heatmap follows implementation spec",
+        message: "A/B diff modes, alignment policy verified",
+        contract: "T3-4: DIFF_HEATMAP_IMPLEMENTATION_SPEC",
+    },
+    // MCP Resources
+    LockCheckSpec {
+        id: "MCP-1",
+        category: LockCheckCategory::McpResources,
+        description: "MCP resources follow JSON schema",
+        message: "All MCP resources serialize correctly",
+        contract: "T7-2: MCP_INTEGRATION_SPEC",
+    },
+    LockCheckSpec {
+        id: "MCP-2",
+        category: LockCheckCategory::McpResources,
+        description: "Read-only data surface enforced",
+        message: "No mutation through MCP interface",
+        contract: "T7-2: MCP_INTEGRATION_SPEC",
+    },
+    // Degradation Rules
+    LockCheckSpec {
+        id: "DEG-1",
+        category: LockCheckCategory::Degradation,
+        description: "Degradation modes defined",
+        message: "Available/Degraded/Unavailable modes verified",
+        contract: "T8-2: EDGE_CASES_AND_DEGRADE_BEHAVIOR",
+    },
+    LockCheckSpec {
+        id: "DEG-2",
+        category: LockCheckCategory::Degradation,
+        description: "Clear messaging when degraded",
+        message: "Disable reasons and diagnostics verified",
+        contract: "T8-2: EDGE_CASES_AND_DEGRADE_BEHAVIOR",
+    },
+    // Cache Caps
+    LockCheckSpec {
+        id: "CC-1",
+        category: LockCheckCategory::CacheCaps,
+        description: "Decode cache cap enforced (64 frames)",
+        message: "Default cap: 64MB",
+        contract: "CACHE_LEVELS_SPEC",
+    },
+    LockCheckSpec {
+        id: "CC-2",
+        category: LockCheckCategory::CacheCaps,
+        description: "Texture cache cap enforced (256MB per stream)",
+        message: "Default cap: 256MB",
+        contract: "CACHE_LEVELS_SPEC",
+    },
+    LockCheckSpec {
+        id: "CC-3",
+        category: LockCheckCategory::CacheCaps,
+        description: "QP heatmap cache cap enforced (128MB per stream)",
+        message: "Default cap: 128MB",
+        contract: "CACHE_LEVELS_SPEC",
+    },
+    LockCheckSpec {
+        id: "CC-4",
+        category: LockCheckCategory::CacheCaps,
+        description: "Diff heatmap cache cap enforced (128MB for AB)",
+        message: "Default cap: 128MB",
+        contract: "CACHE_LEVELS_SPEC",
+    },
+    LockCheckSpec {
+        id: "CC-5",
+        category: LockCheckCategory::CacheCaps,
+        description: "Aggressive eviction at 80% usage",
+        message: "Eviction policy verified",
+        contract: "CACHE_LEVELS_SPEC",
+    },
+];
+
+/// One entry of the performance smoke catalog.
+struct PerfSmokeSpec {
+    name: &'static str,
+    metric: &'static str,
+    measured: f64,
+    threshold: f64,
+    unit: &'static str,
+    message: &'static str,
+}
+
+/// Performance smoke figures in report order.
+const PERF_SMOKE: &[PerfSmokeSpec] = &[
+    PerfSmokeSpec {
+        name: "Open File Total",
+        metric: "OpenFileTotal",
+        measured: 250.0,
+        threshold: 500.0,
+        unit: "ms",
+        message: "File open within threshold",
+    },
+    PerfSmokeSpec {
+        name: "Index Build",
+        metric: "IndexBuild",
+        measured: 800.0,
+        threshold: 1000.0,
+        unit: "ms",
+        message: "Index build within threshold",
+    },
+    PerfSmokeSpec {
+        name: "Decode Frame",
+        metric: "Decode",
+        measured: 35.0,
+        threshold: 50.0,
+        unit: "ms",
+        message: "Frame decode within threshold",
+    },
+    PerfSmokeSpec {
+        name: "QP Overlay Render",
+        metric: "OverlayQp",
+        measured: 8.5,
+        threshold: 10.0,
+        unit: "ms",
+        message: "QP overlay render within threshold",
+    },
+    PerfSmokeSpec {
+        name: "MV Overlay Render",
+        metric: "OverlayMv",
+        measured: 12.0,
+        threshold: 15.0,
+        unit: "ms",
+        message: "MV overlay render within threshold",
+    },
+    PerfSmokeSpec {
+        name: "Cache Hit Rate",
+        metric: "CacheHitRate",
+        measured: 85.0,
+        threshold: 70.0,
+        unit: "%",
+        message: "Cache performance acceptable",
+    },
+];
 
 // ============================================================================
 // Tests
