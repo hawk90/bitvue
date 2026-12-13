@@ -451,6 +451,11 @@ fn av1_frame_types_get_distinct_labels() {
     assert_eq!(frame_type_label(Some(FrameType::IntraOnly)), "IO");
     assert_eq!(frame_type_label(Some(FrameType::Switch)), "SW");
     assert_eq!(frame_type_label(None), "?");
+    // Not AV1 frame types: H.264 switching slices keep their I/P reading, B is B
+    assert_eq!(frame_type_label(Some(FrameType::BFrame)), "B");
+    assert_eq!(frame_type_label(Some(FrameType::SI)), "I");
+    assert_eq!(frame_type_label(Some(FrameType::SP)), "P");
+    assert_eq!(frame_type_label(Some(FrameType::Unknown)), "?");
     let labels: std::collections::HashSet<_> = [
         FrameType::Key,
         FrameType::Inter,

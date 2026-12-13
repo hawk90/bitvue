@@ -295,6 +295,21 @@ impl BaseParser {
             capabilities,
         }
     }
+
+    /// An empty input: the end of the stream.
+    fn end_of_stream(&mut self) -> ParseResult {
+        self.state.flags.eos = true;
+        ParseResult::new(0)
+    }
+
+    /// The placeholder frame step of the strategies that do not parse their codec yet (#1048):
+    /// up to 100 bytes, counted as one frame.
+    fn placeholder_frame(&mut self, data: &[u8]) -> ParseResult {
+        let bytes_consumed = data.len().min(100);
+        self.state.frame_index += 1;
+        self.state.offset += bytes_consumed as u64;
+        ParseResult::new(bytes_consumed).with_frame_index(self.state.frame_index - 1)
+    }
 }
 
 impl ParserStrategy for BaseParser {
@@ -398,13 +413,7 @@ impl ParserStrategy for Av1ParserStrategy {
 
         // IVF signature
         if &data[0..4] == b"DKIF" {
-            // Parse IVF header
-            let _width = u16::from_le_bytes([data[12], data[13]]) as u32;
-            let _height = u16::from_le_bytes([data[14], data[15]]) as u32;
-            let _timebase_den = u32::from_le_bytes([data[16], data[17], data[18], data[19]]);
-            let _timebase_num = u32::from_le_bytes([data[20], data[21], data[22], data[23]]);
-            let _num_frames = u32::from_le_bytes([data[24], data[25], data[26], data[27]]);
-
+            // The IVF header's fields are not read: nothing here reports them
             Ok(ParseResult::new(32).with_metadata(ParseMetadata {
                 display_order: Some(0),
                 decode_order: Some(0),
@@ -418,8 +427,7 @@ impl ParserStrategy for Av1ParserStrategy {
 
     fn parse_frame(&mut self, data: &[u8]) -> ParseResultType<ParseResult> {
         if data.is_empty() {
-            self.base.state.flags.eos = true;
-            return Ok(ParseResult::new(0));
+            return Ok(self.base.end_of_stream());
         }
 
         // Parse OBU header
@@ -431,8 +439,6 @@ impl ParserStrategy for Av1ParserStrategy {
         }
 
         let obu_type = (data[0] & 0x78) >> 3;
-        let _obu_extension = (data[0] & 0x04) != 0;
-        let _obu_has_size_field = (data[0] & 0x02) != 0;
 
         // Check for sequence header
         if obu_type == 1 {
@@ -441,13 +447,8 @@ impl ParserStrategy for Av1ParserStrategy {
             self.base.state.flags.header_parsed = true;
         }
 
-        // For now, return a simple result
         // Full AV1 parsing would be implemented here
-        let bytes_consumed = std::cmp::min(data.len(), 100); // Placeholder
-        self.base.state.frame_index += 1;
-        self.base.state.offset += bytes_consumed as u64;
-
-        Ok(ParseResult::new(bytes_consumed).with_frame_index(self.base.state.frame_index - 1))
+        Ok(self.base.placeholder_frame(data))
     }
 
     fn seek(&mut self, offset: u64) -> ParseResultType<()> {
@@ -525,8 +526,7 @@ impl ParserStrategy for AvcParserStrategy {
 
     fn parse_frame(&mut self, data: &[u8]) -> ParseResultType<ParseResult> {
         if data.is_empty() {
-            self.base.state.flags.eos = true;
-            return Ok(ParseResult::new(0));
+            return Ok(self.base.end_of_stream());
         }
 
         // Find NAL unit start code
@@ -619,17 +619,10 @@ impl ParserStrategy for HevcParserStrategy {
 
     fn parse_frame(&mut self, data: &[u8]) -> ParseResultType<ParseResult> {
         if data.is_empty() {
-            self.base.state.flags.eos = true;
-            return Ok(ParseResult::new(0));
+            return Ok(self.base.end_of_stream());
         }
-
-        // HEVC NAL unit parsing
-        // Similar structure to AVC but with different NAL types
-        let bytes_consumed = data.len().min(100); // Placeholder
-        self.base.state.frame_index += 1;
-        self.base.state.offset += bytes_consumed as u64;
-
-        Ok(ParseResult::new(bytes_consumed).with_frame_index(self.base.state.frame_index - 1))
+        // HEVC NAL unit parsing would go here (similar structure to AVC, other NAL types)
+        Ok(self.base.placeholder_frame(data))
     }
 
     fn seek(&mut self, offset: u64) -> ParseResultType<()> {
@@ -687,15 +680,9 @@ impl ParserStrategy for VvcParserStrategy {
 
     fn parse_frame(&mut self, data: &[u8]) -> ParseResultType<ParseResult> {
         if data.is_empty() {
-            self.base.state.flags.eos = true;
-            return Ok(ParseResult::new(0));
+            return Ok(self.base.end_of_stream());
         }
-
-        let bytes_consumed = data.len().min(100); // Placeholder
-        self.base.state.frame_index += 1;
-        self.base.state.offset += bytes_consumed as u64;
-
-        Ok(ParseResult::new(bytes_consumed).with_frame_index(self.base.state.frame_index - 1))
+        Ok(self.base.placeholder_frame(data))
     }
 
     fn seek(&mut self, offset: u64) -> ParseResultType<()> {
@@ -753,15 +740,9 @@ impl ParserStrategy for Vp9ParserStrategy {
 
     fn parse_frame(&mut self, data: &[u8]) -> ParseResultType<ParseResult> {
         if data.is_empty() {
-            self.base.state.flags.eos = true;
-            return Ok(ParseResult::new(0));
+            return Ok(self.base.end_of_stream());
         }
-
-        let bytes_consumed = data.len().min(100); // Placeholder
-        self.base.state.frame_index += 1;
-        self.base.state.offset += bytes_consumed as u64;
-
-        Ok(ParseResult::new(bytes_consumed).with_frame_index(self.base.state.frame_index - 1))
+        Ok(self.base.placeholder_frame(data))
     }
 
     fn seek(&mut self, offset: u64) -> ParseResultType<()> {
@@ -925,9 +906,14 @@ mod tests {
         parser.base.state.frame_index = 10;
         parser.base.state.offset = 1000;
 
+        parser.sequence_header_parsed = true;
+        parser.base.state.flags.eos = true;
+
         parser.reset();
         assert_eq!(parser.frame_count(), 0);
         assert_eq!(parser.state().offset, 0);
+        assert!(!parser.sequence_header_parsed);
+        assert!(!parser.is_complete());
     }
 
     #[test]
@@ -943,14 +929,380 @@ mod tests {
         let mut parser = Av1ParserStrategy::new();
         let data = [0u8; 1]; // Less than minimum required
         let result = parser.parse_header(&data);
-        assert!(result.is_err());
+        assert!(matches!(
+            result,
+            Err(ParseError::InsufficientData {
+                required: 32,
+                available: 1
+            })
+        ));
+        // 31 bytes, one short of an IVF header, even when they start with the signature
+        let mut data = [0u8; 31];
+        data[..4].copy_from_slice(b"DKIF");
+        assert!(matches!(
+            parser.parse_header(&data),
+            Err(ParseError::InsufficientData {
+                required: 32,
+                available: 31
+            })
+        ));
+    }
+
+    /// Was `test_av1_with_nal_prefix_length`: an AVC builder, and it never looked at the length.
+    #[test]
+    fn avc_nal_prefix_length_is_3_or_4_and_anything_else_is_4() {
+        for (asked, kept) in [(3, 3), (4, 4), (0, 4), (2, 4), (5, 4), (usize::MAX, 4)] {
+            let parser = AvcParserStrategy::new().with_nal_prefix_length(asked);
+            assert_eq!(parser.nal_prefix_length, kept, "asked {asked}");
+            assert_eq!(parser.codec_type(), Codec::Avc);
+        }
+        assert_eq!(AvcParserStrategy::new().nal_prefix_length, 4);
     }
 
     #[test]
-    fn test_av1_with_nal_prefix_length() {
-        let parser = AvcParserStrategy::new().with_nal_prefix_length(3);
-        // Parser created successfully
-        assert_eq!(parser.codec_type(), Codec::Avc);
+    fn every_parse_error_displays_its_fields() {
+        let s = |m: &str| m.to_string();
+        for (error, text) in [
+            (
+                ParseError::InvalidData { message: s("a") },
+                "Invalid data: a",
+            ),
+            (
+                ParseError::UnsupportedFeature { feature: s("b") },
+                "Unsupported feature: b",
+            ),
+            (
+                ParseError::InsufficientData {
+                    required: 3,
+                    available: 1,
+                },
+                "Insufficient data: required 3, available 1",
+            ),
+            (
+                ParseError::HeaderError { message: s("c") },
+                "Header error: c",
+            ),
+            (ParseError::FrameError { message: s("d") }, "Frame error: d"),
+            (
+                ParseError::SyntaxError { message: s("e") },
+                "Syntax error: e",
+            ),
+            (
+                ParseError::OutOfRange {
+                    value: s("9"),
+                    range: s("0..8"),
+                },
+                "Out of range: 9, range: 0..8",
+            ),
+        ] {
+            assert_eq!(error.to_string(), text);
+            let as_dyn: &dyn std::error::Error = &error;
+            assert!(as_dyn.source().is_none());
+        }
+    }
+
+    #[test]
+    fn with_metadata_replaces_the_metadata() {
+        let result = ParseResult::new(1).with_metadata(ParseMetadata {
+            poc: Some(-3),
+            pts: Some(9),
+            ..Default::default()
+        });
+        assert_eq!(
+            (result.metadata.poc, result.metadata.pts),
+            (Some(-3), Some(9))
+        );
+        assert_eq!(result.metadata.dts, None);
+        let fresh = ParseResult::new(7);
+        assert_eq!(
+            (
+                fresh.bytes_consumed,
+                fresh.bits_consumed,
+                fresh.unit_key,
+                fresh.frame_index
+            ),
+            (7, 0, None, None)
+        );
+    }
+
+    #[test]
+    fn default_capabilities_per_codec() {
+        // (codec, temporal, spatial, quality)
+        for (codec, t, s, q) in [
+            (Codec::Av1, true, true, true),
+            (Codec::Vp9, true, true, true),
+            (Codec::Vvc, true, true, false),
+            (Codec::Avc, false, false, false),
+            (Codec::Hevc, false, false, false),
+            (Codec::Mpeg2, false, false, false),
+        ] {
+            let c = BaseParser::with_codec_type(codec).capabilities();
+            assert_eq!(c.codec_type, codec);
+            assert!(c.incremental_parsing && !c.seeking);
+            assert_eq!(c.max_frame_size, 0);
+            assert_eq!(
+                (c.temporal_layers, c.spatial_layers, c.quality_layers),
+                (t, s, q),
+                "{codec}"
+            );
+        }
+    }
+
+    fn caps(seeking: bool) -> ParserCapabilities {
+        ParserCapabilities {
+            codec_type: Codec::Mpeg2,
+            incremental_parsing: false,
+            seeking,
+            max_frame_size: 64,
+            temporal_layers: false,
+            spatial_layers: true,
+            quality_layers: false,
+        }
+    }
+
+    /// `BaseParser::new` keeps the capabilities it is given; it seeks only when they allow it.
+    #[test]
+    fn base_parser_seeks_only_when_its_capabilities_allow() {
+        let mut parser = BaseParser::new(Codec::Mpeg2, caps(true));
+        assert_eq!(parser.codec_type(), Codec::Mpeg2);
+        let c = parser.capabilities();
+        assert_eq!((c.max_frame_size, c.spatial_layers), (64, true));
+        parser.seek(1234).unwrap();
+        assert_eq!(parser.state().offset, 1234);
+        parser.reset();
+        assert_eq!(parser.state().offset, 0);
+
+        let mut parser = BaseParser::new(Codec::Mpeg2, caps(false));
+        assert!(matches!(
+            parser.seek(5),
+            Err(ParseError::UnsupportedFeature { .. })
+        ));
+        assert_eq!(parser.state().offset, 0);
+    }
+
+    #[test]
+    fn base_parser_parses_nothing() {
+        let mut parser = BaseParser::new(Codec::Mpeg2, caps(false));
+        for result in [parser.parse_header(&[1; 64]), parser.parse_frame(&[1; 64])] {
+            assert!(matches!(result, Err(ParseError::UnsupportedFeature { .. })));
+        }
+        // parse_frames passes the first error on
+        assert!(parser.parse_frames(&[1; 8]).is_err());
+        assert!(parser.parse_frames(&[]).unwrap().is_empty());
+        assert_eq!(parser.frame_count(), 0);
+    }
+
+    #[test]
+    fn av1_parse_header_reads_an_ivf_header_or_assumes_raw_obus() {
+        let mut ivf = [0u8; 32];
+        ivf[..4].copy_from_slice(b"DKIF");
+        let mut parser = Av1ParserStrategy::new();
+        let r = parser.parse_header(&ivf).unwrap();
+        assert_eq!(r.bytes_consumed, 32);
+        assert_eq!(
+            (r.metadata.display_order, r.metadata.decode_order),
+            (Some(0), Some(0))
+        );
+        // Not an IVF signature (one byte off): raw OBUs, nothing consumed
+        let mut raw = ivf;
+        raw[3] = b'G';
+        let r = parser.parse_header(&raw).unwrap();
+        assert_eq!(r.bytes_consumed, 0);
+        assert_eq!(r.metadata.display_order, None);
+    }
+
+    #[test]
+    fn av1_parse_frame_counts_marks_the_sequence_header_and_advances() {
+        let mut parser = Av1ParserStrategy::new();
+        assert!(matches!(
+            parser.parse_frame(&[0x12]),
+            Err(ParseError::InsufficientData {
+                required: 2,
+                available: 1
+            })
+        ));
+        assert_eq!(parser.frame_count(), 0);
+
+        // Temporal delimiter (type 2): not a sequence header
+        let r = parser.parse_frame(&[0x12, 0x00]).unwrap();
+        assert_eq!((r.bytes_consumed, r.frame_index), (2, Some(0)));
+        assert!(!parser.sequence_header_parsed && !parser.state().flags.header_parsed);
+        // Other types, including 9 (the type field's high bit with 1's low bits), are not one
+        for byte in [
+            0x00,
+            0x10,
+            0x18 | 0x04 | 0x02 | 0x01,
+            0x80 | 0x10,
+            0x40 | 0x08,
+        ] {
+            parser.parse_frame(&[byte, 0]).unwrap();
+            assert!(!parser.sequence_header_parsed, "{byte:#x}");
+        }
+        // Sequence header (type 1), with the extension and size bits set too
+        let r = parser.parse_frame(&[0x0E; 250]).unwrap();
+        assert_eq!((r.bytes_consumed, r.frame_index), (100, Some(6)));
+        assert!(parser.sequence_header_parsed && parser.state().flags.header_parsed);
+        assert_eq!(parser.frame_count(), 7);
+        assert_eq!(parser.state().offset, 2 + 5 * 2 + 100);
+        assert!(!parser.is_complete());
+
+        parser.reset();
+        assert!(!parser.sequence_header_parsed);
+        assert!(!parser.state().flags.header_parsed);
+    }
+
+    #[test]
+    fn avc_parse_frame_finds_the_start_code_of_its_prefix_length() {
+        // 3-byte prefix: a 3-byte start code after two bytes of garbage, IDR at macroblock 0
+        let mut parser = AvcParserStrategy::new().with_nal_prefix_length(3);
+        let r = parser
+            .parse_frame(&[0xAA, 0xBB, 0, 0, 1, 0x65, 0x88])
+            .unwrap();
+        assert_eq!(r.bytes_consumed, 7);
+        assert_eq!(r.frame_index, None, "AVC results carry no frame index");
+        assert_eq!(parser.frame_count(), 1);
+        assert_eq!(parser.state().offset, 7);
+        assert!(parser.capabilities().incremental_parsing);
+        assert!(parser.seek(0).is_err());
+
+        // A start code with nothing after it
+        for (len, data) in [(3, &[0u8, 0, 1][..]), (4, &[0, 0, 0, 1][..])] {
+            let mut parser = AvcParserStrategy::new().with_nal_prefix_length(len);
+            assert!(matches!(
+                parser.parse_frame(data),
+                Err(ParseError::InsufficientData { required, available })
+                    if required == len + 1 && available == data.len()
+            ));
+        }
+        // Long data is consumed 100 bytes at a time
+        let mut data = vec![0, 0, 0, 1, 0x65, 0x88];
+        data.resize(300, 0xAB);
+        let mut parser = AvcParserStrategy::new();
+        assert_eq!(parser.parse_frame(&data).unwrap().bytes_consumed, 100);
+        assert_eq!(parser.parse_header(&data).unwrap().bytes_consumed, 0);
+        assert!(parser.parse_frame(&[]).unwrap().bytes_consumed == 0 && parser.is_complete());
+    }
+
+    /// HEVC, VVC and VP9 (placeholders): every call is one frame of up to 100 bytes.
+    #[test]
+    fn placeholder_strategies_count_each_call_as_a_frame() {
+        let parsers: [Box<dyn ParserStrategy>; 3] = [
+            Box::new(HevcParserStrategy::default()),
+            Box::new(VvcParserStrategy::default()),
+            Box::new(Vp9ParserStrategy::default()),
+        ];
+        for mut parser in parsers {
+            let codec = parser.codec_type();
+            assert_eq!(parser.capabilities().codec_type, codec);
+            assert_eq!(parser.parse_header(&[1; 40]).unwrap().bytes_consumed, 0);
+            let r = parser.parse_frame(&[1; 40]).unwrap();
+            assert_eq!((r.bytes_consumed, r.frame_index), (40, Some(0)), "{codec}");
+            let r = parser.parse_frame(&[1; 140]).unwrap();
+            assert_eq!((r.bytes_consumed, r.frame_index), (100, Some(1)), "{codec}");
+            assert_eq!(parser.state().offset, 140);
+            assert!(parser.seek(10).is_err());
+            assert!(!parser.is_complete());
+            assert_eq!(parser.parse_frame(&[]).unwrap().bytes_consumed, 0);
+            assert!(parser.is_complete());
+            parser.reset();
+            assert_eq!((parser.frame_count(), parser.state().offset), (0, 0));
+            assert!(!parser.is_complete());
+        }
+        assert_eq!(AvcParserStrategy::default().codec_type(), Codec::Avc);
+        assert_eq!(Av1ParserStrategy::default().codec_type(), Codec::Av1);
+    }
+
+    /// `parse_frames` walks the whole buffer: the results add up to it (metamorphic with calling
+    /// `parse_frame` by hand).
+    #[test]
+    fn parse_frames_covers_the_buffer() {
+        for len in [0usize, 1, 99, 100, 101, 250] {
+            let mut parser = HevcParserStrategy::new();
+            let results = parser.parse_frames(&vec![7; len]).unwrap();
+            assert_eq!(results.len(), len.div_ceil(100), "{len}");
+            assert_eq!(results.iter().map(|r| r.bytes_consumed).sum::<usize>(), len);
+            assert_eq!(parser.frame_count(), results.len());
+            let indices: Vec<_> = results.iter().map(|r| r.frame_index).collect();
+            assert_eq!(indices, (0..results.len()).map(Some).collect::<Vec<_>>());
+            assert!(
+                !parser.is_complete(),
+                "parse_frames never sends an empty slice"
+            );
+        }
+        // An error part way through is passed on: AV1 needs two bytes, the tail is one
+        let mut parser = Av1ParserStrategy::new();
+        assert!(matches!(
+            parser.parse_frames(&[0x12; 101]),
+            Err(ParseError::InsufficientData { .. })
+        ));
+    }
+
+    /// Current behaviour, pinned (#1048): once a parser has seen the end of the stream,
+    /// `parse_frames` parses one frame (the count goes up) and returns no result; only `reset`
+    /// clears the flag.
+    #[test]
+    fn parse_frames_after_the_end_of_stream_counts_a_frame_it_does_not_return() {
+        let mut parser = VvcParserStrategy::new();
+        parser.parse_frame(&[]).unwrap();
+        assert!(parser.is_complete());
+        let results = parser.parse_frames(&[1; 250]).unwrap();
+        assert!(results.is_empty());
+        assert_eq!(parser.frame_count(), 1);
+        assert!(parser.is_complete());
+    }
+
+    /// Current behaviour, pinned (#1048): without a start code the first prefix-length bytes are
+    /// taken for one, and what follows is read as a NAL unit.
+    #[test]
+    fn avc_data_without_a_start_code_is_read_as_a_nal_unit() {
+        let mut parser = AvcParserStrategy::new();
+        let r = parser
+            .parse_frame(&[0xAA, 0xBB, 0xCC, 0xDD, 0x65, 0x88])
+            .unwrap();
+        assert_eq!(r.bytes_consumed, 6);
+        assert_eq!(parser.frame_count(), 1, "an IDR picture made up of garbage");
+    }
+
+    /// Current behaviour, pinned (#1048): a one-byte OBU (a header without a size field) is
+    /// refused, and raw OBU data shorter than an IVF header is an error.
+    #[test]
+    fn av1_short_raw_obu_input_is_refused() {
+        let mut parser = Av1ParserStrategy::new();
+        assert!(parser.parse_frame(&[0x10]).is_err());
+        assert!(matches!(
+            parser.parse_header(&[0x12, 0x00]),
+            Err(ParseError::InsufficientData { required: 32, .. })
+        ));
+    }
+
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig { cases: 256, failure_persistence: None, ..ProptestConfig::default() })]
+
+            /// Any bytes, any strategy: no panic; on success the results consume the whole
+            /// buffer and the offset says so, each result 1..=100 bytes.
+            #[test]
+            fn parse_frames_never_panics_and_accounts_for_every_byte(
+                codec in prop::sample::select(ParserFactory::supported_codecs()),
+                prefix3 in any::<bool>(),
+                data in prop::collection::vec(any::<u8>(), 0..400),
+            ) {
+                let mut parser: Box<dyn ParserStrategy> = if codec == Codec::Avc {
+                    Box::new(AvcParserStrategy::new().with_nal_prefix_length(if prefix3 { 3 } else { 4 }))
+                } else {
+                    ParserFactory::create(codec).unwrap()
+                };
+                let _ = parser.parse_header(&data);
+                if let Ok(results) = parser.parse_frames(&data) {
+                    prop_assert_eq!(results.iter().map(|r| r.bytes_consumed).sum::<usize>(), data.len());
+                    prop_assert!(results.iter().all(|r| (1..=100).contains(&r.bytes_consumed)));
+                    prop_assert_eq!(parser.state().offset, data.len() as u64);
+                }
+            }
+        }
     }
 
     /// Feed each NAL unit (start code included) to the parser; its frame count after each.

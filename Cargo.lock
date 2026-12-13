@@ -391,6 +391,7 @@ dependencies = [
  "bitvue-av1-codec",
  "bitvue-engine",
  "bitvue-test-alloc",
+ "proptest",
  "serde",
  "thiserror",
 ]
@@ -468,6 +469,7 @@ dependencies = [
  "bitvue-av1-codec",
  "bitvue-engine",
  "bitvue-test-alloc",
+ "proptest",
  "tempfile",
 ]
 
@@ -527,6 +529,7 @@ name = "bitvue-protocol"
 version = "0.21.0"
 dependencies = [
  "bitvue-test-alloc",
+ "proptest",
  "serde",
  "serde_json",
  "thiserror",
