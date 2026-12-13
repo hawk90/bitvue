@@ -1302,3 +1302,90 @@ fn sample_size_limit_is_100_mib() {
         assert!(e.contains(needle), "{size}: {e}");
     }
 }
+
+/// A container at depth `MAX_BOX_DEPTH - 1` is read, but the container inside it would be at the
+/// limit: the depth passed down is one more than the parent's (moov → trak → mdia → minf → stbl).
+#[test]
+fn nesting_depth_grows_by_one_per_container_level() {
+    let below = MAX_BOX_DEPTH - 1;
+    let cases: [(&[u8; 4], &[u8; 4]); 4] = [
+        (b"moov", b"trak"),
+        (b"trak", b"mdia"),
+        (b"mdia", b"minf"),
+        (b"minf", b"stbl"),
+    ];
+    for (outer, inner) in cases {
+        let boxed = bx(outer, &bx(inner, &[]));
+        let data = &boxed[..];
+        let mut c = Cursor::new(data);
+        let h = BoxHeader::parse(&mut c).unwrap();
+        let mut info = Mp4Info::default();
+        let r = match outer {
+            b"moov" => parse_moov(&mut c, &h, &mut info, &mut Vec::new(), data, below),
+            b"trak" => parse_trak(&mut c, &h, &mut info, data, below),
+            b"mdia" => parse_mdia(&mut c, &h, &mut info, data, below),
+            _ => parse_minf(&mut c, &h, &mut info, data, below),
+        };
+        let e = r.unwrap_err().to_string();
+        assert!(
+            e.contains(&format!("depth {MAX_BOX_DEPTH} exceeds")),
+            "{}: {e}",
+            String::from_utf8_lossy(outer)
+        );
+        // the same box one level higher is fine
+        let mut c = Cursor::new(data);
+        let h = BoxHeader::parse(&mut c).unwrap();
+        let r = match outer {
+            b"moov" => parse_moov(&mut c, &h, &mut info, &mut Vec::new(), data, below - 1),
+            b"trak" => parse_trak(&mut c, &h, &mut info, data, below - 1),
+            b"mdia" => parse_mdia(&mut c, &h, &mut info, data, below - 1),
+            _ => parse_minf(&mut c, &h, &mut info, data, below - 1),
+        };
+        r.unwrap();
+    }
+}
+
+/// `mvex` as the last box of the file: its child loop stops at its end and does not try to read
+/// one more box header there.
+#[test]
+fn mvex_at_the_end_of_the_file_is_read_without_a_further_header() {
+    let mut f = ftyp();
+    f.extend(fmoov(
+        &[empty_trak(1, b"vide", b"avc1")],
+        &[trex(1, 100, 5, NON_SYNC)],
+    ));
+    let info = parse_mp4(&f).unwrap();
+    assert_eq!(info.track_id, Some(1));
+}
+
+/// The fragment sample limit admits exactly `MAX_TOTAL_SAMPLES` samples (one `trun` of a million
+/// default-size samples) and refuses one more.
+#[test]
+fn trun_admits_exactly_the_sample_limit() {
+    let file_with = |count: u32| {
+        let mut f = ftyp();
+        f.extend(video_moov());
+        f.extend(moof(&[traf(&[
+            tfhd(1, DEFAULT_BASE_IS_MOOF, &[]),
+            trun(0, 0, count, &[]),
+        ])]));
+        f
+    };
+    let info = parse_mp4(&file_with(1_000_000)).unwrap();
+    assert_eq!(info.sample_count, 1_000_000);
+    invalid(
+        parse_mp4(&file_with(1_000_001)).map(|_| ()),
+        "Sample count exceeds maximum allowed 1000000",
+    );
+}
+
+/// `stsc` has the same entry-count limit as the other tables: past it the count alone is the
+/// error; at it the entries are read (and here run out).
+#[test]
+fn stsc_limits_its_entry_count() {
+    let (r, _) = run(&full(b"stsc", 0, &be(&[10_000_001])), parse_stsc);
+    invalid(r, "Entry count 10000001 exceeds maximum allowed 10000000");
+    let (r, _) = run(&full(b"stsc", 0, &be(&[10_000_000])), parse_stsc);
+    let e = r.unwrap_err().to_string();
+    assert!(!e.contains("exceeds"), "{e}");
+}

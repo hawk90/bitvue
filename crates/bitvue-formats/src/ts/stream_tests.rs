@@ -1113,3 +1113,119 @@ fn is_ts_ignores_an_incomplete_second_packet() {
         assert!(is_ts(&data), "{len} bytes");
     }
 }
+
+// ---- 12-bit lengths and 16-bit numbers above one byte, bounds at the payload end ----
+
+/// `section_length` and `program_number` keep their high bits: a PAT section of 70 programs is
+/// 289 bytes long, and program 0x0100 is a program, not the network entry (program 0).
+#[test]
+fn pat_lengths_and_program_numbers_above_255_keep_their_high_bits() {
+    let programs: Vec<(u16, u16)> = (0..70).map(|i| (0x0100 + i, 0x1000 + i)).collect();
+    let p = pat(&programs);
+    let e = parse_pat(&p, true).unwrap();
+    let got: Vec<(u16, u16)> = e.iter().map(|x| (x._program_number, x.pmt_pid)).collect();
+    assert_eq!(got, programs);
+}
+
+/// `section_length`, `program_info_length` and `ES_info_length` keep their high bits: 300 bytes of
+/// program descriptors and 260 bytes of one stream's descriptors are skipped whole.
+#[test]
+fn pmt_lengths_above_255_keep_their_high_bits() {
+    let program_info = [0x0Au8, 0x02, b'x', b'x'].repeat(75); // 300 bytes
+    let es_info = [0x0Au8, 0x02, b'y', b'y'].repeat(65); // 260 bytes
+    let p = pmt(
+        &program_info,
+        &[(0x0F, 0x102, &es_info), (STREAM_TYPE_AVC, 0x100, &[])],
+    );
+    let s = parse_pmt(&p, true).unwrap();
+    let got: Vec<(u8, u16, bool)> = s
+        .iter()
+        .map(|x| (x.stream_type, x.elementary_pid, x.has_descriptors))
+        .collect();
+    assert_eq!(
+        got,
+        vec![(0x0F, 0x102, true), (STREAM_TYPE_AVC, 0x100, false)]
+    );
+}
+
+/// A long pointer_field puts the table near the end of the payload; the length checks are on
+/// `offset + n`, so a table that just fits is still read.
+#[test]
+fn psi_tables_after_a_long_pointer_field_are_read() {
+    let pointer = 40usize;
+    let with_pointer = |section: &[u8]| {
+        let mut v = vec![pointer as u8];
+        v.extend(vec![0xFF; pointer]);
+        v.extend_from_slice(&section[1..]); // drop the builder's zero pointer_field
+        v
+    };
+    let pat_payload = with_pointer(&pat(&[(1, 0x1000)]));
+    assert_eq!(pat_payload.len(), 1 + pointer + 16);
+    assert_eq!(parse_pat(&pat_payload, true).unwrap().len(), 1);
+    let pmt_payload = with_pointer(&pmt(&[], &[(STREAM_TYPE_AVC, 0x100, &[])]));
+    assert_eq!(parse_pmt(&pmt_payload, true).unwrap().len(), 1);
+}
+
+/// A section cut by the end of the payload (section_length claims more): an entry whose last
+/// byte is the payload's last byte is still read.
+#[test]
+fn pmt_entry_ending_exactly_at_the_payload_end_is_read() {
+    let mut p = pmt(
+        &[],
+        &[
+            (STREAM_TYPE_AVC, 0x100, &[]),
+            (STREAM_TYPE_HEVC, 0x101, &[]),
+        ],
+    );
+    p.truncate(p.len() - 4); // drop the CRC: the 2nd entry now ends the payload
+    let got: Vec<u8> = parse_pmt(&p, true)
+        .unwrap()
+        .iter()
+        .map(|s| s.stream_type)
+        .collect();
+    assert_eq!(got, vec![STREAM_TYPE_AVC, STREAM_TYPE_HEVC]);
+}
+
+/// A one-byte ES_info loop is a descriptor loop that holds something (malformed, but not empty):
+/// private data with it is not taken for AV1.
+#[test]
+fn pmt_one_byte_es_info_counts_as_descriptors() {
+    let p = pmt(&[], &[(STREAM_TYPE_AV1, 0x100, &[0x0A])]);
+    let s = parse_pmt(&p, true).unwrap();
+    assert!(s[0].has_descriptors);
+    assert_eq!(s[0].registration, None);
+    assert_eq!(s[0].video_codec(), None);
+}
+
+/// Five bytes with an adaptation field of length 0 are a whole header: no error, no payload.
+#[test]
+fn five_byte_packet_with_an_empty_adaptation_field_is_ok() {
+    let p = parse_ts_packet(&[TS_SYNC_BYTE, 0x40, 0x11, 0x30, 0x00]).unwrap();
+    assert_eq!(p.pid, 0x11);
+    assert!(p.payload.is_empty());
+    // one byte less and the adaptation_field_length is missing
+    let e = parse_ts_packet(&[TS_SYNC_BYTE, 0x40, 0x11, 0x30]).unwrap_err();
+    assert!(e.to_string().contains("length missing"), "{e}");
+}
+
+/// A six-byte PES (start code, stream_id, PES_packet_length) of a stream without the optional
+/// header is whole: an empty payload, not "too short".
+#[test]
+fn six_byte_pes_without_optional_header_is_ok() {
+    let p = parse_pes(&[0, 0, 1, 0xBF, 0, 0]).unwrap();
+    assert!(p.payload.is_empty());
+    assert!(parse_pes(&[0, 0, 1, 0xBF, 0]).is_err());
+}
+
+/// Current behaviour, not the spec's (#1054): padding_stream (0xBE) has no optional PES header
+/// (ISO/IEC 13818-1 Table 2-21), but it is read as if it had one. Its 0xFF stuffing gives
+/// PTS_DTS_flags 3 and PES_header_data_length 255: a PTS and DTS of 2^33 - 1 are made up, 264
+/// bytes are skipped and the rest of the stuffing comes back as payload.
+#[test]
+fn padding_stream_pes_is_read_with_an_optional_header() {
+    let mut padding = vec![0, 0, 1, 0xBE, 0x01, 0x26];
+    padding.resize(300, 0xFF);
+    let p = parse_pes(&padding).unwrap();
+    assert_eq!((p.pts, p.dts), (Some((1 << 33) - 1), Some((1 << 33) - 1)));
+    assert_eq!(p.payload, vec![0xFF; 300 - 264]);
+}
