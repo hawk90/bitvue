@@ -1226,6 +1226,51 @@ av1_fuzz_oversized_frame.ivf FAIL packet=Some(0) ts=Some(0) Decode("Unknown erro
 av1_fuzz_oversized_frame.ivf#cut FAIL packet=Some(0) ts=None Decode("IVF packet 0 at byte 32: 3313 of 5552 payload bytes, packet dropped")
 av1_fuzz_oversized_frame.ivf#flip FAIL packet=Some(0) ts=Some(0) Decode("Unknown error -34")
 av1_fuzz_oversized_frame.ivf#raw FAIL call Decode("packet 0 (ts=0): Decode failed: Unknown error -34 (0 frame(s) decoded, 1 failure(s))")
+av1_libaom_activemap_cyclic_refresh.ivf 0 192x128 8bit Yuv420 ts=0 type=Some(Key) qp=Some(76) strides=256/128/128 y=84d7f87be5446339 u=d36b0b0af85e1034 v=72c0c8f384f194f1 frame=319a649aaf004159021125e5b60dae6b rgb=c9b04140831b7f25
+av1_libaom_activemap_cyclic_refresh.ivf 1 192x128 8bit Yuv420 ts=1 type=Some(Inter) qp=Some(190) strides=256/128/128 y=94273599a5d0f1c8 u=603e9b41d2197767 v=986e0b65da3e9b2d frame=3f09f4cbd0487155e06be56c0f7a9517 rgb=263df0ef5e7eb767
+av1_libaom_activemap_cyclic_refresh.ivf 2 192x128 8bit Yuv420 ts=2 type=Some(Inter) qp=Some(210) strides=256/128/128 y=9c23b55f5ac2949f u=1dfd0188e829a523 v=7248c05fe8ffe286 frame=e06972a964ce863a51baedde69a9c6aa rgb=0d37bdc7fe7fdba2
+av1_libaom_activemap_cyclic_refresh.ivf 3 192x128 8bit Yuv420 ts=3 type=Some(Inter) qp=Some(230) strides=256/128/128 y=7cbf57f7335080fc u=1adec26c710121a2 v=c700cfcc09b60bac frame=cb1209e50008e7edca824b984db78388 rgb=f9b452e0ba925315
+av1_libaom_activemap_cyclic_refresh.ivf 4 192x128 8bit Yuv420 ts=4 type=Some(Inter) qp=Some(234) strides=256/128/128 y=831808de8c2d0526 u=45ed4add8f124b4a v=cc141547e67b9be2 frame=0d63103e60e66f4af042970d2c820a98 rgb=0c9034e08b9b7114
+av1_libaom_activemap_cyclic_refresh.ivf 5 192x128 8bit Yuv420 ts=5 type=Some(Inter) qp=Some(236) strides=256/128/128 y=c32cb48e62b12f1c u=521bd80da3d73010 v=5374b07b835342b3 frame=6d95bc2c1fc9739f617e03d57ad78b4b rgb=faa195f64865114b
+av1_libaom_activemap_cyclic_refresh.ivf 6 192x128 8bit Yuv420 ts=6 type=Some(Inter) qp=Some(232) strides=256/128/128 y=d14e95454718588e u=5af3a0bee94e887f v=cfd80d5bf4c48c23 frame=4ef74e59ce1659c68060b79c52cb9634 rgb=89617b88fed53821
+av1_libaom_activemap_cyclic_refresh.ivf 7 192x128 8bit Yuv420 ts=7 type=Some(Inter) qp=Some(245) strides=256/128/128 y=876169cf4ead991f u=8db0e9e895649560 v=bdf8c766a652482e frame=43c1c0549a284ebda2824107ca237ec6 rgb=b41735376329939f
+av1_libaom_activemap_cyclic_refresh.ivf 8 192x128 8bit Yuv420 ts=8 type=Some(Inter) qp=Some(242) strides=256/128/128 y=168de7947f1d91bf u=cd7de1a067d1cace v=102cb2bd62bf0991 frame=fe1e82ea9da77de164aaf96172d2a8c2 rgb=d6b215c1617b14b6
+av1_libaom_activemap_cyclic_refresh.ivf 9 192x128 8bit Yuv420 ts=9 type=Some(Inter) qp=Some(249) strides=256/128/128 y=d4e266826a78c21f u=db0b2cba40317833 v=5b16eb78b8b8ef46 frame=8cccb19f39ff86a5542cc9e7ec9bea59 rgb=7e92999eab0b17fe
+av1_libaom_activemap_cyclic_refresh.ivf 10 192x128 8bit Yuv420 ts=10 type=Some(Inter) qp=Some(246) strides=256/128/128 y=faad9176d6a2db09 u=09d51770075c9ce7 v=2a3f9a90d82963c6 frame=b58d5dd0b509dbd7dcc9cd63a752a204 rgb=ef06736e81b17dba
+av1_libaom_activemap_cyclic_refresh.ivf 11 192x128 8bit Yuv420 ts=11 type=Some(Inter) qp=Some(246) strides=256/128/128 y=710462d1882b2e15 u=8239d092bf726bbf v=d35092a9abfa76ed frame=09254daaebb2a08bc2e196c7e0728d26 rgb=9689ad3ff4d48f61
+av1_libaom_activemap_cyclic_refresh.ivf 12 192x128 8bit Yuv420 ts=12 type=Some(Inter) qp=Some(247) strides=256/128/128 y=5f68307ba5e68201 u=c7db012fa8f8b4a5 v=e3aea6631d15cff3 frame=18b75b55e134c0959358865ece503bab rgb=7cee6d7799ff1e09
+av1_libaom_activemap_cyclic_refresh.ivf 13 192x128 8bit Yuv420 ts=13 type=Some(Inter) qp=Some(246) strides=256/128/128 y=a3d4fd0a555d1c8f u=fe8338c5b2ec9738 v=4bff53c15d577f10 frame=9c3d179b9bc431393b7468a65c464b25 rgb=f95eb36eeb81f688
+av1_libaom_activemap_cyclic_refresh.ivf#cut 0 192x128 8bit Yuv420 ts=0 type=Some(Key) qp=Some(76) strides=256/128/128 y=84d7f87be5446339 u=d36b0b0af85e1034 v=72c0c8f384f194f1 frame=319a649aaf004159021125e5b60dae6b rgb=c9b04140831b7f25
+av1_libaom_activemap_cyclic_refresh.ivf#cut 1 192x128 8bit Yuv420 ts=1 type=Some(Inter) qp=Some(190) strides=256/128/128 y=94273599a5d0f1c8 u=603e9b41d2197767 v=986e0b65da3e9b2d frame=3f09f4cbd0487155e06be56c0f7a9517 rgb=263df0ef5e7eb767
+av1_libaom_activemap_cyclic_refresh.ivf#cut FAIL packet=Some(2) ts=None Decode("IVF packet 2 at byte 3412: 281 of 356 payload bytes, packet dropped")
+av1_libaom_activemap_cyclic_refresh.ivf#flip 0 192x128 8bit Yuv420 ts=0 type=Some(Key) qp=Some(76) strides=256/128/128 y=84d7f87be5446339 u=d36b0b0af85e1034 v=72c0c8f384f194f1 frame=319a649aaf004159021125e5b60dae6b rgb=c9b04140831b7f25
+av1_libaom_activemap_cyclic_refresh.ivf#flip FAIL packet=Some(1) ts=Some(1) Decode("Invalid argument")
+av1_libaom_activemap_cyclic_refresh.ivf#flip FAIL packet=Some(2) ts=Some(2) Decode("Invalid argument")
+av1_libaom_activemap_cyclic_refresh.ivf#flip FAIL packet=Some(3) ts=Some(3) Decode("Invalid argument")
+av1_libaom_activemap_cyclic_refresh.ivf#flip FAIL packet=Some(4) ts=Some(4) Decode("Invalid argument")
+av1_libaom_activemap_cyclic_refresh.ivf#flip FAIL packet=Some(5) ts=Some(5) Decode("Invalid argument")
+av1_libaom_activemap_cyclic_refresh.ivf#flip FAIL packet=Some(6) ts=Some(6) Decode("Invalid argument")
+av1_libaom_activemap_cyclic_refresh.ivf#flip FAIL packet=Some(7) ts=Some(7) Decode("Invalid argument")
+av1_libaom_activemap_cyclic_refresh.ivf#flip FAIL packet=Some(8) ts=Some(8) Decode("Invalid argument")
+av1_libaom_activemap_cyclic_refresh.ivf#flip FAIL packet=Some(9) ts=Some(9) Decode("Invalid argument")
+av1_libaom_activemap_cyclic_refresh.ivf#flip FAIL packet=Some(10) ts=Some(10) Decode("Invalid argument")
+av1_libaom_activemap_cyclic_refresh.ivf#flip FAIL packet=Some(11) ts=Some(11) Decode("Invalid argument")
+av1_libaom_activemap_cyclic_refresh.ivf#flip FAIL packet=Some(12) ts=Some(12) Decode("Invalid argument")
+av1_libaom_activemap_cyclic_refresh.ivf#flip FAIL packet=Some(13) ts=Some(13) Decode("Invalid argument")
+av1_libaom_activemap_cyclic_refresh.ivf#raw 0 192x128 8bit Yuv420 ts=0 type=None qp=None strides=256/128/128 y=84d7f87be5446339 u=d36b0b0af85e1034 v=72c0c8f384f194f1 frame=319a649aaf004159021125e5b60dae6b rgb=c9b04140831b7f25
+av1_libaom_activemap_cyclic_refresh.ivf#raw 1 192x128 8bit Yuv420 ts=0 type=None qp=None strides=256/128/128 y=94273599a5d0f1c8 u=603e9b41d2197767 v=986e0b65da3e9b2d frame=3f09f4cbd0487155e06be56c0f7a9517 rgb=263df0ef5e7eb767
+av1_libaom_activemap_cyclic_refresh.ivf#raw 2 192x128 8bit Yuv420 ts=0 type=None qp=None strides=256/128/128 y=9c23b55f5ac2949f u=1dfd0188e829a523 v=7248c05fe8ffe286 frame=e06972a964ce863a51baedde69a9c6aa rgb=0d37bdc7fe7fdba2
+av1_libaom_activemap_cyclic_refresh.ivf#raw 3 192x128 8bit Yuv420 ts=0 type=None qp=None strides=256/128/128 y=7cbf57f7335080fc u=1adec26c710121a2 v=c700cfcc09b60bac frame=cb1209e50008e7edca824b984db78388 rgb=f9b452e0ba925315
+av1_libaom_activemap_cyclic_refresh.ivf#raw 4 192x128 8bit Yuv420 ts=0 type=None qp=None strides=256/128/128 y=831808de8c2d0526 u=45ed4add8f124b4a v=cc141547e67b9be2 frame=0d63103e60e66f4af042970d2c820a98 rgb=0c9034e08b9b7114
+av1_libaom_activemap_cyclic_refresh.ivf#raw 5 192x128 8bit Yuv420 ts=0 type=None qp=None strides=256/128/128 y=c32cb48e62b12f1c u=521bd80da3d73010 v=5374b07b835342b3 frame=6d95bc2c1fc9739f617e03d57ad78b4b rgb=faa195f64865114b
+av1_libaom_activemap_cyclic_refresh.ivf#raw 6 192x128 8bit Yuv420 ts=0 type=None qp=None strides=256/128/128 y=d14e95454718588e u=5af3a0bee94e887f v=cfd80d5bf4c48c23 frame=4ef74e59ce1659c68060b79c52cb9634 rgb=89617b88fed53821
+av1_libaom_activemap_cyclic_refresh.ivf#raw 7 192x128 8bit Yuv420 ts=0 type=None qp=None strides=256/128/128 y=876169cf4ead991f u=8db0e9e895649560 v=bdf8c766a652482e frame=43c1c0549a284ebda2824107ca237ec6 rgb=b41735376329939f
+av1_libaom_activemap_cyclic_refresh.ivf#raw 8 192x128 8bit Yuv420 ts=0 type=None qp=None strides=256/128/128 y=168de7947f1d91bf u=cd7de1a067d1cace v=102cb2bd62bf0991 frame=fe1e82ea9da77de164aaf96172d2a8c2 rgb=d6b215c1617b14b6
+av1_libaom_activemap_cyclic_refresh.ivf#raw 9 192x128 8bit Yuv420 ts=0 type=None qp=None strides=256/128/128 y=d4e266826a78c21f u=db0b2cba40317833 v=5b16eb78b8b8ef46 frame=8cccb19f39ff86a5542cc9e7ec9bea59 rgb=7e92999eab0b17fe
+av1_libaom_activemap_cyclic_refresh.ivf#raw 10 192x128 8bit Yuv420 ts=0 type=None qp=None strides=256/128/128 y=faad9176d6a2db09 u=09d51770075c9ce7 v=2a3f9a90d82963c6 frame=b58d5dd0b509dbd7dcc9cd63a752a204 rgb=ef06736e81b17dba
+av1_libaom_activemap_cyclic_refresh.ivf#raw 11 192x128 8bit Yuv420 ts=0 type=None qp=None strides=256/128/128 y=710462d1882b2e15 u=8239d092bf726bbf v=d35092a9abfa76ed frame=09254daaebb2a08bc2e196c7e0728d26 rgb=9689ad3ff4d48f61
+av1_libaom_activemap_cyclic_refresh.ivf#raw 12 192x128 8bit Yuv420 ts=0 type=None qp=None strides=256/128/128 y=5f68307ba5e68201 u=c7db012fa8f8b4a5 v=e3aea6631d15cff3 frame=18b75b55e134c0959358865ece503bab rgb=7cee6d7799ff1e09
+av1_libaom_activemap_cyclic_refresh.ivf#raw 13 192x128 8bit Yuv420 ts=0 type=None qp=None strides=256/128/128 y=a3d4fd0a555d1c8f u=fe8338c5b2ec9738 v=4bff53c15d577f10 frame=9c3d179b9bc431393b7468a65c464b25 rgb=f95eb36eeb81f688
 av1_rav1e_testsrc2.ivf 0 320x240 8bit Yuv420 ts=0 type=Some(Key) qp=Some(49) strides=384/192/192 y=09ae5dd512e57521 u=2b507012a0fdcd30 v=ad6e3ea332d1e1fc frame=239e13f80e15e3088c175d040f2a894c rgb=b6c57f33729a4d20
 av1_rav1e_testsrc2.ivf 1 320x240 8bit Yuv420 ts=1 type=Some(Inter) qp=Some(130) strides=384/192/192 y=3080c0a192c7dbed u=e127d3962a5e65a9 v=cf4952a67dcfab57 frame=2cbb6fee07a301ff4cf2aabd3424775a rgb=6dff8e0e2b8f3f1b
 av1_rav1e_testsrc2.ivf 2 320x240 8bit Yuv420 ts=2 type=Some(Inter) qp=None strides=384/192/192 y=55ad63a4a6424ce5 u=9c523338078af55d v=729831a6037172fe frame=0c49cdc1e87e6ba53c203a39eb97d555 rgb=449c024b9e0dc070
