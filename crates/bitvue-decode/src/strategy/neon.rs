@@ -231,14 +231,16 @@ unsafe fn yuv420_to_rgb_neon_impl(
 
             // Bounds check
             let y_safe = y_idx + 8 <= y_plane.len();
-            let uv_safe = uv_idx + 4 <= u_plane.len() && uv_idx + 4 <= v_plane.len();
+            // vld1_u8 reads 8 chroma bytes though the step uses 4; a step whose 8 bytes would
+            // run past the plane end goes to the scalar tail below.
+            let uv_safe = uv_idx + 8 <= u_plane.len() && uv_idx + 8 <= v_plane.len();
 
             // Process 8 pixels at once with NEON
             if x + 8 <= width && y_safe && uv_safe {
                 // Load 8 Y pixels as u8
                 let y_vec = vld1_u8(y_plane.as_ptr().add(y_idx));
 
-                // Load 4 U and V pixels
+                // Load 4 U and V pixels (8 bytes read; uv_safe covers all 8)
                 let u_4 = vld1_u8(u_plane.as_ptr().add(uv_idx));
                 let v_4 = vld1_u8(v_plane.as_ptr().add(uv_idx));
 
@@ -394,14 +396,16 @@ unsafe fn yuv422_to_rgb_neon_impl(
 
             // Bounds check
             let y_safe = y_idx + 8 <= y_plane.len();
-            let uv_safe = uv_idx + 4 <= u_plane.len() && uv_idx + 4 <= v_plane.len();
+            // vld1_u8 reads 8 chroma bytes though the step uses 4; a step whose 8 bytes would
+            // run past the plane end goes to the scalar tail below.
+            let uv_safe = uv_idx + 8 <= u_plane.len() && uv_idx + 8 <= v_plane.len();
 
             // Process 8 pixels at once with NEON
             if x + 8 <= width && y_safe && uv_safe {
                 // Load 8 Y pixels as u8
                 let y_vec = vld1_u8(y_plane.as_ptr().add(y_idx));
 
-                // Load 4 U and V pixels, duplicate to 8
+                // Load 4 U and V pixels (8 bytes read; uv_safe covers all 8), duplicate to 8
                 let u_4 = vld1_u8(u_plane.as_ptr().add(uv_idx));
                 let v_4 = vld1_u8(v_plane.as_ptr().add(uv_idx));
 
@@ -1302,6 +1306,39 @@ mod tests {
         }
     }
 
+    /// `bytes` in an allocation of exactly `bytes.len()` (no spare capacity), so a vector load
+    /// past the end of the plane leaves the allocation and AddressSanitizer reports it.
+    fn exact(bytes: Vec<u8>) -> Box<[u8]> {
+        bytes.into_boxed_slice()
+    }
+
+    /// Planes allocated to exactly the size the call needs, every 8-aligned width from 8 to 64
+    /// and heights 2 and 4, all three layouts: the vector step on the last chroma samples
+    /// stays inside the U/V planes (a 4-sample chroma step must not load 8 bytes) and the
+    /// output equals the scalar code's.
+    #[test]
+    fn exactly_sized_planes_convert_like_scalar_without_reading_past_them() {
+        let (neon, scalar) = (NeonStrategy::new(), ScalarStrategy::new());
+        for layout in 0..3u8 {
+            for width in (8usize..=64).step_by(8) {
+                for height in [2usize, 4] {
+                    let chroma = chroma_len(layout, width, height);
+                    let y = exact((0..width * height).map(|i| (i * 7) as u8).collect());
+                    let u = exact((0..chroma).map(|i| (i * 13 + 5) as u8).collect());
+                    let v = exact((0..chroma).map(|i| (i * 29 + 77) as u8).collect());
+                    let args = (&y[..], &u[..], &v[..]);
+                    let want = run(&scalar, layout, args, width, height, 8);
+                    let got = run(&neon, layout, args, width, height, 8);
+                    assert_eq!(
+                        first_difference(&got, &want),
+                        None,
+                        "layout {layout} {width}x{height}"
+                    );
+                }
+            }
+        }
+    }
+
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(512))]
 
@@ -1330,6 +1367,33 @@ mod tests {
             let y = plane((0..width * height).map(|_| next()), depth);
             let u = plane((0..chroma).map(|_| next()), depth);
             let v = plane((0..chroma).map(|_| next()), depth);
+            let args = (&y[..], &u[..], &v[..]);
+            let want = run(&ScalarStrategy::new(), layout, args, width, height, depth);
+            let got = run(&NeonStrategy::new(), layout, args, width, height, depth);
+            proptest::prop_assert_eq!(first_difference(&got, &want), None);
+        }
+
+        /// Differential on exactly-sized planes (no spare capacity, so an over-read is outside
+        /// the allocation): any size, depth and layout, NEON equals scalar byte for byte.
+        #[test]
+        fn neon_equals_scalar_on_exactly_sized_planes(
+            width in 1usize..=72,
+            height in 1usize..=6,
+            depth in proptest::sample::select(vec![8u8, 10, 12]),
+            layout in 0u8..3,
+            seed in proptest::num::u64::ANY,
+        ) {
+            let mut state = seed | 1;
+            let mut next = move || {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 24) as u16 & ((1u16 << depth) - 1)
+            };
+            let chroma = chroma_len(layout, width, height);
+            let y = exact(plane((0..width * height).map(|_| next()), depth));
+            let u = exact(plane((0..chroma).map(|_| next()), depth));
+            let v = exact(plane((0..chroma).map(|_| next()), depth));
             let args = (&y[..], &u[..], &v[..]);
             let want = run(&ScalarStrategy::new(), layout, args, width, height, depth);
             let got = run(&NeonStrategy::new(), layout, args, width, height, depth);
