@@ -129,77 +129,6 @@ impl From<Qp> for u8 {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_qp_valid_values() {
-        assert!(Qp::new(0).is_ok());
-        assert!(Qp::new(32).is_ok());
-        assert!(Qp::new(255).is_ok());
-    }
-
-    #[test]
-    fn test_qp_invalid_values() {
-        assert!(Qp::new(-1).is_err());
-        assert!(Qp::new(256).is_err());
-        assert!(Qp::new(i16::MIN).is_err());
-        assert!(Qp::new(i16::MAX).is_err());
-    }
-
-    #[test]
-    fn test_qp_value_accessors() {
-        let qp = Qp::new(100).unwrap();
-        assert_eq!(qp.value(), 100);
-        assert_eq!(qp.as_u8(), 100);
-        assert_eq!(qp.as_f32(), 100.0);
-    }
-
-    #[test]
-    fn test_qp_conversions() {
-        let qp = Qp::new(64).unwrap();
-        assert_eq!(i16::from(qp), 64);
-        assert_eq!(u8::from(qp), 64);
-        assert_eq!(f32::from(qp), 64.0);
-    }
-
-    #[test]
-    fn test_qp_ord() {
-        let qp1 = Qp::new(20).unwrap();
-        let qp2 = Qp::new(40).unwrap();
-        assert!(qp1 < qp2);
-        assert_eq!(qp1, Qp::new(20).unwrap());
-    }
-
-    #[test]
-    fn test_qp_copy_clone() {
-        let qp = Qp::new(50).unwrap();
-        let qp_copy = qp;
-        assert_eq!(qp, qp_copy);
-        // Intentionally call `.clone()` explicitly (not just rely on Copy's implicit bitwise
-        // copy) -- this test's name promises to cover both traits, and `Copy` requires `Clone`
-        // to exist regardless of whether callers ever invoke it explicitly.
-        #[allow(clippy::clone_on_copy)]
-        let qp_clone = qp_copy.clone();
-        assert_eq!(qp, qp_clone);
-    }
-
-    #[test]
-    fn test_qp_unchecked() {
-        // Safe because 100 is in valid range
-        let qp = unsafe { Qp::new_unchecked(100) };
-        assert_eq!(qp.value(), 100);
-    }
-
-    #[test]
-    fn test_qp_constants() {
-        assert_eq!(Qp::MIN, 0);
-        assert_eq!(Qp::MAX, 255);
-        assert_eq!(Qp::DEFAULT, 32);
-    }
-}
-
 /// Quarter-Pel Motion Vector Component
 ///
 /// AV1 motion vectors are specified in quarter-pel (quarter-pixel) precision.
@@ -423,6 +352,77 @@ impl From<TimestampPts> for i64 {
     #[inline]
     fn from(pts: TimestampPts) -> Self {
         pts.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_qp_valid_values() {
+        assert!(Qp::new(0).is_ok());
+        assert!(Qp::new(32).is_ok());
+        assert!(Qp::new(255).is_ok());
+    }
+
+    #[test]
+    fn test_qp_invalid_values() {
+        assert!(Qp::new(-1).is_err());
+        assert!(Qp::new(256).is_err());
+        assert!(Qp::new(i16::MIN).is_err());
+        assert!(Qp::new(i16::MAX).is_err());
+    }
+
+    #[test]
+    fn test_qp_value_accessors() {
+        let qp = Qp::new(100).unwrap();
+        assert_eq!(qp.value(), 100);
+        assert_eq!(qp.as_u8(), 100);
+        assert_eq!(qp.as_f32(), 100.0);
+    }
+
+    #[test]
+    fn test_qp_conversions() {
+        let qp = Qp::new(64).unwrap();
+        assert_eq!(i16::from(qp), 64);
+        assert_eq!(u8::from(qp), 64);
+        assert_eq!(f32::from(qp), 64.0);
+    }
+
+    #[test]
+    fn test_qp_ord() {
+        let qp1 = Qp::new(20).unwrap();
+        let qp2 = Qp::new(40).unwrap();
+        assert!(qp1 < qp2);
+        assert_eq!(qp1, Qp::new(20).unwrap());
+    }
+
+    #[test]
+    fn test_qp_copy_clone() {
+        let qp = Qp::new(50).unwrap();
+        let qp_copy = qp;
+        assert_eq!(qp, qp_copy);
+        // Intentionally call `.clone()` explicitly (not just rely on Copy's implicit bitwise
+        // copy) -- this test's name promises to cover both traits, and `Copy` requires `Clone`
+        // to exist regardless of whether callers ever invoke it explicitly.
+        #[allow(clippy::clone_on_copy)]
+        let qp_clone = qp_copy.clone();
+        assert_eq!(qp, qp_clone);
+    }
+
+    #[test]
+    fn test_qp_unchecked() {
+        // Safe because 100 is in valid range
+        let qp = unsafe { Qp::new_unchecked(100) };
+        assert_eq!(qp.value(), 100);
+    }
+
+    #[test]
+    fn test_qp_constants() {
+        assert_eq!(Qp::MIN, 0);
+        assert_eq!(Qp::MAX, 255);
+        assert_eq!(Qp::DEFAULT, 32);
     }
 }
 

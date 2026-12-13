@@ -613,10 +613,29 @@ mod tests {
         // Overlapping ranges (key->target, context_before, context_after) must not duplicate entries.
         let result = extract(&obus, &request(1, 5, 5, true));
         assert_eq!(result.obu_indices, vec![0, 1, 2, 3, 4, 6, 7]);
-        // The tile group (5) is not a frame OBU, so it is not part of the selection.
+        // The tile group (5) is not a frame OBU, so it is not part of the selection (a bug:
+        // see `a_frame_header_brings_its_tile_groups`).
         let total: u64 = result.obu_indices.iter().map(|&i| obus[i].total_size).sum();
         assert_eq!(result.estimated_size as u64, total);
         assert_eq!(result.frame_count, 3); // Frame, FrameHeader, Frame
+    }
+
+    /// A frame coded as a frame header OBU plus tile group OBUs needs its tile groups: without
+    /// them the "minimal repro" has no tile data and does not decode. The selection takes only the
+    /// frame / frame header OBU of each frame (asserted as current behaviour in
+    /// `the_indices_are_sorted_unique_and_the_totals_match_the_selected_obus`).
+    #[test]
+    #[ignore = "#1071"]
+    fn a_frame_header_brings_its_tile_groups() {
+        let obus = vec![
+            obu(SequenceHeader, None, 8),
+            obu(TemporalDelimiter, None, 0),
+            obu(FrameHeader, Some(FrameType::Key), 5),
+            obu(TileGroup, None, 20),
+            obu(TileGroup, None, 20),
+        ];
+        let result = extract(&obus, &request(0, 0, 0, true));
+        assert_eq!(result.obu_indices, vec![0, 1, 2, 3, 4]);
     }
 
     #[test]

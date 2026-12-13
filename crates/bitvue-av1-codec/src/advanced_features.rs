@@ -664,6 +664,8 @@ mod tests {
         }
     }
 
+    /// Current behaviour (`div_ceil` on the coded width); the spec count differs, see
+    /// `restoration_units_follow_count_units_in_frame_on_the_upscaled_frame`.
     #[test]
     fn restoration_unit_grid_boundaries() {
         for (width, height, unit, expected) in [
@@ -679,6 +681,36 @@ mod tests {
             let data = extract_loop_restoration_data(&lr_header(width, height, unit)).unwrap();
             assert_eq!(data.units.len(), expected, "{width}x{height} unit {unit}");
         }
+    }
+
+    /// Spec 5.11.57 `count_units_in_frame`: `Max((size + (unitSize >> 1)) / unitSize, 1)` units,
+    /// the last one absorbing a remainder shorter than half a unit, laid out on the *upscaled*
+    /// width (7.17). `tile::restoration::count_units` does this; the extractor uses `div_ceil`
+    /// on the coded width (asserted as current behaviour in `restoration_unit_grid_boundaries`).
+    #[test]
+    #[ignore = "#1072"]
+    fn restoration_units_follow_count_units_in_frame_on_the_upscaled_frame() {
+        let spec = |size: u32, unit: u32| ((size + (unit >> 1)) / unit).max(1);
+        for (width, height, unit) in [(65, 64, 64), (1800, 1000, 256), (100, 31, 64)] {
+            let data = extract_loop_restoration_data(&lr_header(width, height, unit)).unwrap();
+            let want = spec(width, unit) * spec(height, unit);
+            assert_eq!(
+                data.units.len() as u32,
+                want,
+                "{width}x{height} unit {unit}"
+            );
+        }
+        // Superres: 64 coded columns upscaled to 128 are two 64-sample units, not one.
+        let header = FrameHeader {
+            super_resolution: SuperResolutionInfo {
+                enabled: true,
+                scale_denominator: 16,
+            },
+            upscaled_width: 128,
+            ..lr_header(64, 64, 64)
+        };
+        let data = extract_loop_restoration_data(&header).unwrap();
+        assert_eq!(data.units.len(), 2);
     }
 
     // ---- film grain ----

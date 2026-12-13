@@ -6,7 +6,10 @@
 
 use bitvue_av1_codec::ivf::{parse_ivf_packets, IvfTruncation, IVF_MAX_FRAME_SIZE};
 use bitvue_av1_codec::leb128::MAX_LEB128_BYTES;
-use bitvue_av1_codec::sequence::{ChromaSamplePosition, ColorPrimaries};
+use bitvue_av1_codec::sequence::{
+    Av1Profile, ChromaSamplePosition, ColorPrimaries, MatrixCoefficients, SequenceHeader,
+    TransferCharacteristics,
+};
 use bitvue_av1_codec::{
     decode_uleb128, encode_uleb128, extract_obu_data, extract_required_obus, is_av1_ivf, is_ivf,
     leb128_size, parse_all_obus, parse_all_obus_resilient, parse_av1, parse_ivf_frames,
@@ -805,6 +808,341 @@ proptest! {
             if let Ok(raw) = extract_obu_data(&data) {
                 parse_everything(&raw);
             }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Known bugs, reproduced on main (audit U08). Each `#[ignore]` test states the spec / dav1d
+// behaviour and fails today; the linked issue fixes it and removes the `ignore`.
+// ---------------------------------------------------------------------------------------------
+
+/// Spec 6.2.3: `extension_header_reserved_3bits` "must be set to 0. The value is ignored by a
+/// decoder." dav1d reads the three bits and drops them (`obu.c`, `dav1d_parse_obus`). The parser
+/// refuses the OBU instead, so a stream from a later spec revision that uses these bits stops
+/// at its first layered OBU.
+#[test]
+#[ignore = "#1068"]
+fn extension_reserved_bits_are_ignored_not_refused() {
+    for reserved in 0..8u8 {
+        // OBU_PADDING with extension (tid 7, sid 3) and a 0-byte size field
+        let data = [0x7E, 0xF8 | reserved, 0x00];
+        let (parsed, len) = parse_obu(&data, 0).unwrap_or_else(|e| panic!("{reserved}: {e}"));
+        assert_eq!(len, 3);
+        assert_eq!(
+            (parsed.header.temporal_id, parsed.header.spatial_id),
+            (7, 3)
+        );
+    }
+}
+
+/// A LEB128 `obu_size` that the data ends inside is a truncation (end of data), like every other
+/// cut in this layer, not a "longer than 8 bytes" format error; `parse_all_obus_resilient` grades
+/// the two differently (Fatal/100 vs Error/85).
+#[test]
+#[ignore = "#1069"]
+fn leb128_cut_short_is_reported_as_end_of_data() {
+    for len in 1..MAX_LEB128_BYTES {
+        let err = decode_uleb128(&vec![0x80; len]).unwrap_err();
+        assert!(
+            matches!(err, BitvueError::UnexpectedEof(_)),
+            "{len} bytes: {err:?}"
+        );
+    }
+    // The same cut inside an OBU's size field, seen by the resilient parser.
+    let (_, diags) = parse_all_obus_resilient(&[0x12, 0x80], StreamId::A);
+    assert_eq!(diags[0].message, "Unexpected end of file", "{:?}", diags[0]);
+}
+
+/// A packet (IVF frame, MP4/MKV sample) bounds its last OBU when that OBU has no `obu_size`
+/// (`obu_has_size_field = 0`: "the OBU extends to the end of the packet"); dav1d parses every
+/// packet on its own. `extract_obu_data` (and `parse_av1` through it) concatenates the packets
+/// first, so such an OBU swallows every packet after it.
+#[test]
+#[ignore = "#1070"]
+fn a_sizeless_last_obu_ends_at_its_packet_not_at_the_end_of_the_file() {
+    // Each packet: a temporal delimiter, then a padding OBU without a size field.
+    let packet = [obu(2, None, true, &[]), obu(15, None, false, &[0xAA, 0xBB])].concat();
+    let file = ivf(32, &[(0, packet.clone()), (1, packet.clone()), (2, packet)]);
+    let info = parse_av1(&file).unwrap();
+    assert_eq!(info.obu_count, 6, "two OBUs in each of the three packets");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sequence header writer: round trip, bit flips and truncation of real headers
+// ---------------------------------------------------------------------------------------------
+
+/// `uvlc()` (spec 4.10.3) for `value`: `leadingZeros` zeros, a one, then the low bits.
+fn put_uvlc(b: &mut Bits, value: u32) {
+    let x = u64::from(value) + 1;
+    let lz = 63 - x.leading_zeros() as u8;
+    b.put(0, lz).put(1, 1).put(x - (1 << lz), lz);
+}
+
+/// The code a descriptor enum was read from (the inverse of its `from_u8`).
+fn code_of<T: PartialEq>(from_u8: fn(u8) -> T, value: &T) -> u64 {
+    u64::from((0..=255u8).find(|&v| from_u8(v) == *value).unwrap())
+}
+
+/// Spec 5.5 `sequence_header_obu()` written from a parsed header, written out from the syntax
+/// table independently of `sequence/parse.rs`. Two codings parse to the same header and are
+/// written as the first: `initial_display_delay_present_flag` = 1 with no operating point using
+/// it, and a colour description that codes (2, 2, 2).
+fn write_seq(h: &SequenceHeader) -> Bits {
+    let mut b = Bits::default();
+    let profile = match h.profile {
+        Av1Profile::Main => 0,
+        Av1Profile::High => 1,
+        Av1Profile::Professional => 2,
+        Av1Profile::Reserved(v) => v,
+    };
+    let reduced = h.reduced_still_picture_header;
+    b.put(u64::from(profile), 3)
+        .put(u64::from(h.still_picture), 1)
+        .put(u64::from(reduced), 1);
+    if reduced {
+        b.put(u64::from(h.operating_points[0].seq_level_idx), 5);
+    } else {
+        b.put(u64::from(h.timing_info.is_some()), 1);
+        if let Some(t) = &h.timing_info {
+            b.put(u64::from(t.num_units_in_display_tick), 32)
+                .put(u64::from(t.time_scale), 32)
+                .put(u64::from(t.equal_picture_interval), 1);
+            if t.equal_picture_interval {
+                put_uvlc(&mut b, t.num_ticks_per_picture.unwrap() - 1);
+            }
+            b.put(u64::from(h.decoder_model_info.is_some()), 1);
+            if let Some(d) = &h.decoder_model_info {
+                b.put(u64::from(d.buffer_delay_length_minus_1), 5)
+                    .put(u64::from(d.num_units_in_decoding_tick), 32)
+                    .put(u64::from(d.buffer_removal_time_length_minus_1), 5)
+                    .put(u64::from(d.frame_presentation_time_length_minus_1), 5);
+            }
+        }
+        let delay_present = h
+            .operating_points
+            .iter()
+            .any(|op| op.initial_display_delay.is_some());
+        b.put(u64::from(delay_present), 1);
+        b.put(h.operating_points.len() as u64 - 1, 5);
+        for op in &h.operating_points {
+            b.put(u64::from(op.idc), 12)
+                .put(u64::from(op.seq_level_idx), 5);
+            if op.seq_level_idx > 7 {
+                b.put(u64::from(op.seq_tier), 1);
+            }
+            if let Some(d) = &h.decoder_model_info {
+                b.put(u64::from(op.decoder_model_present), 1);
+                if op.decoder_model_present {
+                    let n = d.buffer_delay_length_minus_1 + 1;
+                    let p = op.operating_parameters.unwrap();
+                    b.put(u64::from(p.decoder_buffer_delay), n)
+                        .put(u64::from(p.encoder_buffer_delay), n)
+                        .put(u64::from(p.low_delay_mode), 1);
+                }
+            }
+            if delay_present {
+                b.put(u64::from(op.initial_display_delay.is_some()), 1);
+                if let Some(d) = op.initial_display_delay {
+                    b.put(u64::from(d - 1), 4);
+                }
+            }
+        }
+    }
+    b.put(u64::from(h.frame_width_bits_minus_1), 4)
+        .put(u64::from(h.frame_height_bits_minus_1), 4)
+        .put(
+            u64::from(h.max_frame_width - 1),
+            h.frame_width_bits_minus_1 + 1,
+        )
+        .put(
+            u64::from(h.max_frame_height - 1),
+            h.frame_height_bits_minus_1 + 1,
+        );
+    if !reduced {
+        b.put(u64::from(h.frame_id_numbers_present), 1);
+        if h.frame_id_numbers_present {
+            b.put(u64::from(h.delta_frame_id_length_minus_2.unwrap()), 4)
+                .put(u64::from(h.additional_frame_id_length_minus_1.unwrap()), 3);
+        }
+    }
+    for flag in [
+        h.use_128x128_superblock,
+        h.enable_filter_intra,
+        h.enable_intra_edge_filter,
+    ] {
+        b.put(u64::from(flag), 1);
+    }
+    if !reduced {
+        for flag in [
+            h.enable_interintra_compound,
+            h.enable_masked_compound,
+            h.enable_warped_motion,
+            h.enable_dual_filter,
+            h.enable_order_hint,
+        ] {
+            b.put(u64::from(flag), 1);
+        }
+        if h.enable_order_hint {
+            b.put(u64::from(h.enable_jnt_comp), 1)
+                .put(u64::from(h.enable_ref_frame_mvs), 1);
+        }
+        b.put(u64::from(h.seq_choose_screen_content_tools), 1);
+        if !h.seq_choose_screen_content_tools {
+            b.put(u64::from(h.seq_force_screen_content_tools), 1);
+        }
+        if h.seq_force_screen_content_tools > 0 {
+            b.put(u64::from(h.seq_choose_integer_mv), 1);
+            if !h.seq_choose_integer_mv {
+                b.put(u64::from(h.seq_force_integer_mv), 1);
+            }
+        }
+        if h.enable_order_hint {
+            b.put(u64::from(h.order_hint_bits_minus_1.unwrap()), 3);
+        }
+    }
+    for flag in [h.enable_superres, h.enable_cdef, h.enable_restoration] {
+        b.put(u64::from(flag), 1);
+    }
+    // color_config() (spec 5.5.2)
+    let c = &h.color_config;
+    b.put(u64::from(c.bit_depth > 8), 1);
+    if profile == 2 && c.bit_depth > 8 {
+        b.put(u64::from(c.bit_depth == 12), 1);
+    }
+    if profile != 1 {
+        b.put(u64::from(c.mono_chrome), 1);
+    }
+    let cp = code_of(ColorPrimaries::from_u8, &c.color_primaries);
+    let tc = code_of(
+        TransferCharacteristics::from_u8,
+        &c.transfer_characteristics,
+    );
+    let mc = code_of(MatrixCoefficients::from_u8, &c.matrix_coefficients);
+    let described = (cp, tc, mc) != (2, 2, 2);
+    b.put(u64::from(described), 1);
+    if described {
+        b.put(cp, 8).put(tc, 8).put(mc, 8);
+    }
+    if c.mono_chrome {
+        b.put(u64::from(c.color_range), 1);
+    } else if (cp, tc, mc) != (1, 13, 0) {
+        b.put(u64::from(c.color_range), 1);
+        if profile == 2 && c.bit_depth == 12 {
+            b.put(u64::from(c.subsampling_x), 1);
+            if c.subsampling_x {
+                b.put(u64::from(c.subsampling_y), 1);
+            }
+        }
+        if c.subsampling_x && c.subsampling_y {
+            b.put(c.chroma_sample_position as u64, 2);
+        }
+    }
+    if !c.mono_chrome {
+        b.put(u64::from(c.separate_uv_delta_q), 1);
+    }
+    b.put(u64::from(h.film_grain_params_present), 1);
+    b
+}
+
+/// Writing a parsed header and parsing it again gives the same header.
+fn assert_rewrites_to_itself(h: &SequenceHeader, what: &str) {
+    let again = parse_sequence_header(&write_seq(h).bytes())
+        .unwrap_or_else(|e| panic!("{what}: rewritten header does not parse: {e}"));
+    assert_eq!(format!("{again:?}"), format!("{h:?}"), "{what}");
+}
+
+/// The sequence header OBU payload of every test clip.
+fn real_sequence_headers() -> Vec<(&'static str, Vec<u8>)> {
+    CLIPS
+        .iter()
+        .map(|&name| {
+            let raw = extract_obu_data(&test_clip(name)).unwrap();
+            let obus = parse_all_obus(&raw).unwrap();
+            let seq = obus
+                .iter()
+                .find(|o| o.header.obu_type == ObuType::SequenceHeader)
+                .unwrap();
+            (name, seq.payload.to_vec())
+        })
+        .collect()
+}
+
+/// Differential: the independent writer reproduces each real header bit for bit (the encoder's
+/// own coding), so every field the parser returns is the one the encoder wrote.
+#[test]
+fn real_sequence_headers_rewrite_bit_for_bit() {
+    for (name, payload) in real_sequence_headers() {
+        let h = parse_sequence_header(&payload).unwrap();
+        let bits = write_seq(&h);
+        let coded: Vec<bool> = (0..bits.0.len())
+            .map(|i| payload[i / 8] >> (7 - i % 8) & 1 == 1)
+            .collect();
+        assert_eq!(bits.0, coded, "{name}");
+        // trailing_bits(): a one, then zeros to the byte end.
+        assert!(payload.len() * 8 > bits.0.len(), "{name}");
+        assert!(
+            payload[bits.0.len() / 8] >> (7 - bits.0.len() % 8) & 1 == 1,
+            "{name}"
+        );
+    }
+}
+
+/// Error injection: every single-bit flip of every real header parses (to a header that writes
+/// back to itself) or fails, never panics; every cut before the last coded bit fails.
+#[test]
+fn real_sequence_headers_under_every_bit_flip_and_cut() {
+    for (name, payload) in real_sequence_headers() {
+        let coded_bits = write_seq(&parse_sequence_header(&payload).unwrap()).0.len();
+        let mut parsed = 0;
+        for bit in 0..payload.len() * 8 {
+            let mut flipped = payload.clone();
+            flipped[bit / 8] ^= 0x80 >> (bit % 8);
+            if let Ok(h) = parse_sequence_header(&flipped) {
+                assert_rewrites_to_itself(&h, &format!("{name} bit {bit}"));
+                parsed += 1;
+            }
+        }
+        // Flipping a trailing bit leaves the header as it was.
+        assert!(parsed >= payload.len() * 8 - coded_bits, "{name}");
+        for len in 0..coded_bits.div_ceil(8) {
+            assert!(
+                parse_sequence_header(&payload[..len]).is_err(),
+                "{name} cut at {len}"
+            );
+        }
+    }
+}
+
+/// Metamorphic: flipping `film_grain_params_present` (the last coded bit) changes that field
+/// and nothing else.
+#[test]
+fn flipping_the_last_coded_bit_toggles_only_film_grain_params_present() {
+    for (name, payload) in real_sequence_headers() {
+        let h = parse_sequence_header(&payload).unwrap();
+        let last = write_seq(&h).0.len() - 1;
+        let mut flipped = payload.clone();
+        flipped[last / 8] ^= 0x80 >> (last % 8);
+        let mut g = parse_sequence_header(&flipped).unwrap();
+        assert_ne!(
+            g.film_grain_params_present, h.film_grain_params_present,
+            "{name}"
+        );
+        g.film_grain_params_present = h.film_grain_params_present;
+        assert_eq!(format!("{g:?}"), format!("{h:?}"), "{name}");
+    }
+}
+
+proptest! {
+    #![proptest_config(config(512))]
+
+    /// Any bytes that parse as a sequence header write back to the same header.
+    #[test]
+    fn any_parsed_sequence_header_rewrites_to_itself(
+        data in proptest::collection::vec(any::<u8>(), 0..64),
+    ) {
+        if let Ok(h) = parse_sequence_header(&data) {
+            assert_rewrites_to_itself(&h, "random");
         }
     }
 }

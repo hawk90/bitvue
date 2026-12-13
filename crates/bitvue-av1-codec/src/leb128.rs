@@ -220,12 +220,16 @@ mod tests {
         assert_eq!(len, 8);
         assert_eq!(value, (1u64 << 56) - 1);
 
-        // Invalid: value would require 57 bits (exceeds MAX_LEB128_BITS)
-        // This should be rejected by the overflow check
+        // Invalid: a continuation bit on the 8th byte would need a 9th group (bits 56..62).
+        // It is refused by the 8-byte limit; `add_group`'s 56-bit check cannot fire from here
+        // (it is tested directly in `add_group_refuses_a_shift_at_or_past_56_bits`).
         let overflow_leb128 = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80];
         assert!(
-            decode_uleb128(&overflow_leb128).is_err(),
-            "Should reject LEB128 exceeding 56 bits"
+            matches!(
+                decode_uleb128(&overflow_leb128),
+                Err(BitvueError::Parse { ref message, .. }) if message.contains("exceeded maximum 8")
+            ),
+            "Should reject a continuation past the 8th byte"
         );
     }
 
