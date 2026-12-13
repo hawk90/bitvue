@@ -219,3 +219,62 @@ fn test_sei_count_by_type() {
         Some(&1)
     );
 }
+
+/// Pins the SEI text search: it compares against the type's display `name()` (not the variant
+/// name), case-insensitively with Unicode rules, as a substring; the type filter applies first.
+#[test]
+fn test_metadata_inspector_filtered_sei_text_search() {
+    let sei = |message_type: SeiMessageType, byte_offset: u64| SeiMessage {
+        message_type,
+        payload_size: 1,
+        byte_offset,
+        frame_idx: None,
+        data: SeiData::Raw(vec![]),
+    };
+    let mut metadata = StreamMetadata::new();
+    metadata
+        .sei_messages
+        .push(sei(SeiMessageType::PicTiming, 1)); // "Picture Timing"
+    metadata
+        .sei_messages
+        .push(sei(SeiMessageType::MasteringDisplayColourVolume, 2));
+    metadata.sei_messages.push(sei(SeiMessageType::SparePic, 3)); // "Other"
+    metadata
+        .sei_messages
+        .push(sei(SeiMessageType::Unknown(7), 4)); // "Other"
+
+    let offsets = |search: Option<&str>, type_filter: Option<SeiMessageType>| {
+        let mut inspector = MetadataInspector::new();
+        inspector.filter.text_search = search.map(str::to_string);
+        inspector.filter.sei_type_filter = type_filter;
+        inspector
+            .filtered_sei(&metadata)
+            .iter()
+            .map(|m| m.byte_offset)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(offsets(None, None), [1, 2, 3, 4]);
+    assert_eq!(offsets(Some(""), None), [1, 2, 3, 4]);
+    assert_eq!(offsets(Some("picture"), None), [1]);
+    assert_eq!(offsets(Some("PICTURE TIMING"), None), [1]);
+    assert_eq!(offsets(Some("ure tim"), None), [1]);
+    // The variant name is not searched, only the display name.
+    assert_eq!(offsets(Some("PicTiming"), None), Vec::<u64>::new());
+    assert_eq!(offsets(Some("other"), None), [3, 4]);
+    assert_eq!(offsets(Some("i"), None), [1, 2]);
+    assert_eq!(offsets(Some("Picture Timings"), None), Vec::<u64>::new());
+    // Both filters must pass.
+    assert_eq!(
+        offsets(Some("picture"), Some(SeiMessageType::PicTiming)),
+        [1]
+    );
+    assert_eq!(
+        offsets(Some("colour"), Some(SeiMessageType::PicTiming)),
+        Vec::<u64>::new()
+    );
+    // Unicode lowercasing of the search.
+    assert_eq!(offsets(Some("ᴘ"), None), Vec::<u64>::new());
+    assert_eq!(offsets(Some("MASTERİNG"), None), Vec::<u64>::new());
+    assert_eq!(offsets(Some("MASTERING"), None), [2]);
+}

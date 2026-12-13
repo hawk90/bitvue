@@ -3,11 +3,9 @@
 //! Parses AV1 OBU headers and creates detailed syntax trees with exact bit ranges.
 
 use super::{SyntaxBuilder, TrackedBitReader};
+use crate::leb128::MAX_LEB128_BYTES;
 use crate::obu::ObuType;
 use bitvue_engine::{BitvueError, Result};
-
-/// Maximum bytes for a valid LEB128 in AV1 (8 bytes = 56 bits max)
-const MAX_LEB128_BYTES: usize = 8;
 
 /// Parse OBU header with bit-level tracking
 ///
@@ -499,6 +497,23 @@ mod tests {
         let mut longest = vec![0x80u8; 7];
         longest.push(0x01);
         assert_eq!(leb(&longest).0.unwrap(), 1 << 49);
+    }
+
+    #[test]
+    fn a_ninth_size_byte_is_refused_with_the_exact_error_before_it_is_read() {
+        // Even a terminating ninth byte is refused; the error points just past the eighth byte
+        // (64 bits from the start of the reader) and names the 8-byte limit.
+        let mut nine = vec![0x80u8; 8];
+        nine.push(0x01);
+        for data in [vec![0x80u8; 8], nine] {
+            match leb(&data).0.unwrap_err() {
+                BitvueError::Parse { offset, message } => {
+                    assert_eq!(offset, 64, "{data:02X?}");
+                    assert_eq!(message, "LEB128 exceeded maximum 8 bytes");
+                }
+                other => panic!("unexpected error {other:?}"),
+            }
+        }
     }
 
     #[test]
