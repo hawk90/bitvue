@@ -170,6 +170,26 @@ fn temporal_point_info_is_read_only_with_a_decoder_model_and_unequal_picture_int
     assert_eq!(tpi(&no_timing), 4);
 }
 
+/// `frame_presentation_time` belongs to shown frames only: a hidden frame reads the same bits with
+/// and without unequal picture intervals, a shown one 4 more.
+#[test]
+fn a_hidden_frame_has_no_presentation_time() {
+    for (first, shown) in [(0b0100_0000u8, false), (0b0110_0000, true)] {
+        let mut data = noise(0x783, 32);
+        data[0] = first | (data[0] & 0x1f); // INTER_FRAME, show_frame
+        let timed = run(&model_seq(false, &[(0, true)]), &data);
+        let untimed = run(&model_seq(true, &[(0, true)]), &data);
+        let (timed_p, untimed_p) = (timed.out.unwrap(), untimed.out.unwrap());
+        assert_eq!(timed_p.show_frame, shown);
+        assert_eq!(timed_p.frame_presentation_time.is_some(), shown);
+        assert_eq!(untimed_p.frame_presentation_time, None);
+        if !shown {
+            assert_eq!(timed.position, untimed.position);
+            assert_eq!(describe(&timed_p), describe(&untimed_p));
+        }
+    }
+}
+
 /// Spec 5.9.2: `buffer_removal_time_present_flag`, then one `buffer_removal_time` per operating
 /// point that has a decoder model and contains the frame's temporal and spatial layer.
 #[test]

@@ -636,6 +636,26 @@ fn ref_frame_sign_bias_flags_references_displayed_after_the_frame() {
     assert_eq!(ref_frame_sign_bias(&hints, None, 6, &seq), [false; 7]);
 }
 
+/// `ref_order_distance` wraps at `OrderHintBits` = `order_hint_bits_minus_1 + 1` (7 here), not at
+/// one bit fewer or the raw field: 34 apart stays +34/-34 with 7 bits, but would wrap to its
+/// opposite sign with 5 or 6.
+#[test]
+fn ref_order_distance_wraps_at_the_full_order_hint_width() {
+    let seq = parse_sequence_header(&minimal_seq_header_bytes()).unwrap();
+    assert_eq!(seq.order_hint_bits_minus_1, Some(6));
+    let mut hints = [0u32; NUM_REF_FRAMES];
+    hints[1] = 40; // 34 after the frame
+    hints[2] = 100; // 94 after it: past half of 128, so 34 before it
+    let idx = [1u8, 2, 1, 2, 1, 2, 1];
+
+    let dist = ref_order_distance(&hints, Some(&idx), 6, &seq);
+    assert_eq!(dist, [34, -34, 34, -34, 34, -34, 34]);
+    assert_eq!(
+        ref_frame_sign_bias(&hints, Some(&idx), 6, &seq),
+        dist.map(|d| d > 0)
+    );
+}
+
 /// FNV-1a over a string, enough to pin a long `Debug` rendering to one number.
 fn fnv1a(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
@@ -1045,6 +1065,113 @@ fn inter_frame_header_reads_every_element_and_stops_at_the_last_bit() {
         [0, 5, 5, 0, 0, 0, 0, 0],
         "refresh_frame_flags {INTER_REFRESH_FLAGS:#b}"
     );
+}
+
+/// `PrevGmParams` come from slot `ref_frame_idx[primary_ref_frame]` (3 here: primary 2, indices
+/// 1..=7), not from slot 0: the same coded TRANSLATION reads as the same parameters when only
+/// slot 3 holds the previous ones as when every slot does, and differently when only slot 0 does.
+#[test]
+fn previous_global_motion_comes_from_the_primary_reference_frames_slot() {
+    let seq = base_seq();
+    let mut b = HeaderBits::default();
+    put_inter_header_through_ref_idx(
+        &mut b,
+        &seq,
+        &InterHeader {
+            error_resilient: false,
+            frame_size_override: false,
+            short_signaling: false,
+        },
+    );
+    b.put(0, 1); // render_and_frame_size_different
+    b.put(1, 1); // allow_high_precision_mv
+    b.put(1, 1); // is_filter_switchable
+    b.put(1, 1); // is_motion_mode_switchable
+    b.put(0, 1); // disable_frame_end_update_cdf
+    put_tile_info_through_tx_mode(&mut b);
+    b.put(0, 1); // reference_select
+    b.put(1, 1); // reduced_tx_set
+    b.put(1, 1).put(0, 1).put(1, 1); // LAST: TRANSLATION
+    for _ in 0..2 {
+        b.put(0, 1).put(0, 3); // decode_subexp = 0
+    }
+    for _ in 0..6 {
+        b.put(0, 1); // IDENTITY
+    }
+    let mut previous = [GM_IDENTITY_PARAMS; 8];
+    previous[1][0] = 3 << 13;
+    previous[1][1] = -(5 << 13);
+    let parse_from = |slots: &[usize]| {
+        let mut state = RefFrameState::new();
+        for &slot in slots {
+            state.gm_params[slot] = previous;
+        }
+        let h = parse_frame_header_full(&b.bytes(), &seq, &mut state).unwrap();
+        assert_eq!(h.header_size_bits, b.bit_len());
+        h.gm_params[1]
+    };
+    let from_slot_3 = parse_from(&[3]);
+    assert_eq!(from_slot_3, parse_from(&[0, 1, 2, 3, 4, 5, 6, 7]));
+    assert_ne!(from_slot_3, parse_from(&[0]));
+    assert_ne!(from_slot_3, parse_from(&[]));
+}
+
+/// The same for segmentation (`segmentation_update_data = 0`, spec `load_previous`): the features
+/// come from slot `ref_frame_idx[primary_ref_frame]` = 3.
+#[test]
+fn previous_segmentation_features_come_from_the_primary_reference_frames_slot() {
+    let seq = base_seq();
+    let mut b = HeaderBits::default();
+    put_inter_header_through_ref_idx(
+        &mut b,
+        &seq,
+        &InterHeader {
+            error_resilient: false,
+            frame_size_override: false,
+            short_signaling: false,
+        },
+    );
+    b.put(0, 1); // render_and_frame_size_different
+    b.put(1, 1); // allow_high_precision_mv
+    b.put(1, 1); // is_filter_switchable
+    b.put(1, 1); // is_motion_mode_switchable
+    b.put(0, 1); // disable_frame_end_update_cdf
+    b.put(1, 1).put(0, 1).put(0, 1); // tile_info
+    b.put(40, 8).put(0, 4); // quantization_params
+                            // segmentation_enabled, update_map, temporal_update = 0, update_data = 0
+    b.put(1, 1).put(1, 1).put(0, 1).put(0, 1);
+    b.put(1, 1).put(0, 2); // delta_q_present, delta_q_res
+    b.put(0, 1); // delta_lf_present
+    b.put(0, 6).put(0, 6).put(0, 3).put(0, 1); // loop filter
+    b.put(0, 2)
+        .put(0, 2)
+        .put(5, 4)
+        .put(1, 2)
+        .put(3, 4)
+        .put(0, 2); // cdef
+    b.put(0, 2).put(0, 2).put(0, 2); // lr
+    b.put(0, 1); // tx_mode_select
+    b.put(0, 1); // reference_select
+    b.put(1, 1); // reduced_tx_set
+    for _ in 0..7 {
+        b.put(0, 1); // IDENTITY
+    }
+    let mut previous = SegmentationFeatures::default();
+    previous.feature_enabled[2][1] = true;
+    previous.feature_data[2][1] = 7;
+    let parse_from = |slots: &[usize]| {
+        let mut state = RefFrameState::new();
+        for &slot in slots {
+            state.segmentation[slot] = previous;
+        }
+        let h = parse_frame_header_full(&b.bytes(), &seq, &mut state).unwrap();
+        assert_eq!(h.header_size_bits, b.bit_len());
+        (h.segmentation.feature_enabled, h.segmentation.feature_data)
+    };
+    let from_slot_3 = parse_from(&[3]);
+    assert_eq!(from_slot_3.1[2][1], 7);
+    assert_eq!(from_slot_3, parse_from(&[0, 1, 2, 3, 4, 5, 6, 7]));
+    assert_ne!(from_slot_3, parse_from(&[0]));
 }
 
 /// With `error_resilient_mode`: no `primary_ref_frame`, `use_ref_frame_mvs` or
@@ -1938,6 +2065,19 @@ fn a_reference_is_scaled_when_its_upscaled_size_differs_from_the_coded_size() {
     assert_eq!(ref_scaled_flags(&state, &taller)[1..3], [true, false]);
 }
 
+/// The scale is rounded (`+ FrameWidth / 2`, spec 7.11.3.3): from 32768 pixels wide on, a
+/// reference one pixel narrower rounds to exactly 1.0 and is not scaled; below that it is.
+#[test]
+fn a_one_pixel_difference_rounds_to_unscaled_only_on_very_wide_frames() {
+    let mut state = RefFrameState::new();
+    state.size[0] = (40_000 - 1, 64);
+    state.size[1] = (1000 - 1, 64);
+    let wide = size_and_refs(40_000, 64, [0; 7]);
+    assert_eq!(ref_scaled_flags(&state, &wide), [false; 8]);
+    let narrow = size_and_refs(1000, 64, [1; 7]);
+    assert_eq!(ref_scaled_flags(&state, &narrow)[1..], [true; 7]);
+}
+
 #[test]
 fn a_refreshed_slot_remembers_its_upscaled_size_and_show_existing_copies_it() {
     let mut state = RefFrameState::new();
@@ -2029,6 +2169,59 @@ fn global_motion_parameters_recentre_on_either_side_of_the_previous_frames_value
     // The rest of a translation is the identity.
     assert_eq!(params[1][2..], GM_IDENTITY_PARAMS[2..]);
     assert_eq!(params[3], GM_IDENTITY_PARAMS);
+}
+
+/// A zero `decode_subexp` code repeats the previous frame's value wherever it lies: at the bottom
+/// (`r = 0`), in the middle, and at the top, where the reference is mirrored (`mx - 1 - r`) and
+/// back. Same translation setup as the test above.
+#[test]
+fn a_zero_global_motion_code_repeats_the_previous_frames_value() {
+    let shift = 14;
+    let mut prev: GmParams = [GM_IDENTITY_PARAMS; 8];
+    prev[1][0] = -256 << shift;
+    prev[1][1] = 0;
+    prev[2][0] = 256 << shift;
+    prev[2][1] = 255 << shift;
+
+    let mut b = HeaderBits::default();
+    for _ in 1..=2 {
+        b.put(1, 1).put(0, 1).put(1, 1); // TRANSLATION
+        b.put(0, 1).put(0, 3).put(0, 1).put(0, 3);
+    }
+    for _ in 3..=7 {
+        b.put(0, 1);
+    }
+    let bytes = b.bytes();
+    let mut reader = BitReader::new(&bytes);
+    let (_, params) = parse_global_motion_params(&mut reader, false, &prev).unwrap();
+    assert_eq!(reader.position(), b.bit_len());
+    assert_eq!(params[1][..2], prev[1][..2]);
+    assert_eq!(params[2][..2], prev[2][..2]);
+}
+
+/// A ROTZOOM codes only `gm_params[2]` and `[3]`; `[4]` is `-[3]` and `[5]` is `[2]` (spec
+/// 5.9.24). The codes put both coded parameters off their identity values.
+#[test]
+fn rotzoom_derives_the_last_two_parameters_from_the_coded_ones() {
+    let prev: GmParams = [GM_IDENTITY_PARAMS; 8];
+    let mut b = HeaderBits::default();
+    b.put(1, 1).put(1, 1); // is_global, is_rot_zoom
+    for _ in 0..2 {
+        b.put(0, 1).put(5, 3); // subexp 5: three below the reference
+    }
+    b.put(0, 1).put(0, 3).put(0, 1).put(0, 3); // translation
+    for _ in 2..=7 {
+        b.put(0, 1);
+    }
+    let bytes = b.bytes();
+    let mut reader = BitReader::new(&bytes);
+    let (types, params) = parse_global_motion_params(&mut reader, false, &prev).unwrap();
+    assert_eq!(reader.position(), b.bit_len());
+    assert_eq!(types[1], GM_TYPE_ROTZOOM);
+    let p = params[1];
+    assert_ne!(p[2], GM_IDENTITY_PARAMS[2]);
+    assert_ne!(p[3], 0);
+    assert_eq!((p[4], p[5]), (-p[3], p[2]));
 }
 
 /// `show_existing_frame = 1` with `frame_id_numbers_present_flag`: `display_frame_id` follows the
