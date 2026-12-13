@@ -3,20 +3,18 @@
 //!
 //! Left uncovered because no input reaches them:
 //! - `container.rs` `buffer.len() >= 5` false: files under 8 bytes return `Unknown` before it.
-//! - `ts.rs` `parse_pmt` `offset < payload.len()` false / `offset + 5 > payload.len()` true:
-//!   `end` is clamped to `payload.len()`, so `offset + 5 <= end` already implies both.
 //! - `ts.rs` `flush_pes` `nal.is_empty()`: `find_nal_ranges` never returns an empty unit.
 //! - `ts.rs` `checked_add` failures in `parse_ts_packet` / `parse_pmt`: the offsets are bounded by
 //!   the 188-byte packet plus 12-bit lengths, nowhere near `usize::MAX`.
 //! - `mp4.rs` `usize::try_from` failures (sample offset/size, box end): 32-bit targets only.
-//! - `mp4.rs` `parse_traf`'s own end-offset overflow: `parse_moof` computes the same sum first.
-//!   Likewise every container's own end-offset overflow (`parse_moov`, `parse_trak`, `parse_mdia`,
-//!   `parse_minf`, `parse_stbl`, `parse_mvex`, `parse_moof`): the parent loop (or `parse_mp4` for
-//!   top-level boxes) computed and checked the same `data_offset + data_size` before the call.
+//! - `mp4` a container's own `header.end()` failing (`parse_moov`, `parse_trak`, `parse_mdia`,
+//!   `parse_minf`, `parse_stbl`, `parse_mvex`, `parse_moof`, `parse_traf`): the parent's child walk
+//!   (or `parse_mp4` for top-level boxes) computed and checked the same `data_offset + data_size`
+//!   before the call. The children's end-offset overflow is tested below.
 //! - `mp4/mod.rs` `extract_samples_with_validator` sample count above the limit: `parse_mp4`
 //!   already refuses more than `MAX_SAMPLES_PER_TRACK` samples in `stsz` and `trun`, and keeps one
 //!   track.
-//! - `mkv.rs` `parse_simple_block` frame `read_exact` failure: the frame size was checked against
+//! - `mkv` `push_frames` frame `read_exact` failure: the frame size was checked against
 //!   the bytes left just before.
 
 mod common;

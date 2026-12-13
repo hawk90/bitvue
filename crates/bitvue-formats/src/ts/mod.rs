@@ -91,21 +91,13 @@ pub fn extract_av1_samples(data: &[u8]) -> Result<Vec<Vec<u8>>> {
 /// with start codes stripped. When the selected video stream is not H.264 (or there is none),
 /// the list is empty rather than an error, so callers can tell "no stream" from "parse failure".
 pub fn extract_avc_samples(data: &[u8]) -> Result<Vec<Vec<u8>>> {
-    let Some(video_pid) = video_pid_for(&program_streams(data)?, TsVideoCodec::Avc) else {
-        return Ok(Vec::new());
-    };
-    let samples = extract_video_samples_for_pid(data, video_pid, is_avc_keyframe)?;
-    Ok(samples.into_iter().map(|s| s.data).collect())
+    nal_units_of(data, TsVideoCodec::Avc, is_avc_keyframe)
 }
 
 /// Extract H.265/HEVC samples from TS file: as [`extract_avc_samples`], for a selected video
 /// stream of stream type 0x24.
 pub fn extract_hevc_samples(data: &[u8]) -> Result<Vec<Vec<u8>>> {
-    let Some(video_pid) = video_pid_for(&program_streams(data)?, TsVideoCodec::Hevc) else {
-        return Ok(Vec::new());
-    };
-    let samples = extract_video_samples_for_pid(data, video_pid, is_hevc_keyframe)?;
-    Ok(samples.into_iter().map(|s| s.data).collect())
+    nal_units_of(data, TsVideoCodec::Hevc, is_hevc_keyframe)
 }
 
 /// Extract H.264/AVC video samples: one `VideoSample` per access unit (coded picture).
@@ -114,11 +106,7 @@ pub fn extract_hevc_samples(data: &[u8]) -> Result<Vec<Vec<u8>>> {
 /// picture (Annex B, 4-byte start codes) with its PTS/DTS and key-frame flag, so
 /// `result.len()` is the frame count.
 pub fn extract_avc_video_samples(data: &[u8]) -> Result<Vec<VideoSample>> {
-    let Some(video_pid) = video_pid_for(&program_streams(data)?, TsVideoCodec::Avc) else {
-        return Ok(Vec::new());
-    };
-    let nals = extract_nals_for_pid(data, video_pid, is_avc_keyframe)?;
-    Ok(group_access_units(nals, is_avc_aud))
+    access_units_of(data, TsVideoCodec::Avc, is_avc_keyframe, is_avc_aud)
 }
 
 /// Extract H.265/HEVC video samples: one `VideoSample` per access unit (coded picture).
@@ -127,11 +115,34 @@ pub fn extract_avc_video_samples(data: &[u8]) -> Result<Vec<VideoSample>> {
 /// picture (Annex B, 4-byte start codes) with its PTS/DTS and key-frame flag, so
 /// `result.len()` is the frame count.
 pub fn extract_hevc_video_samples(data: &[u8]) -> Result<Vec<VideoSample>> {
-    let Some(video_pid) = video_pid_for(&program_streams(data)?, TsVideoCodec::Hevc) else {
+    access_units_of(data, TsVideoCodec::Hevc, is_hevc_keyframe, is_hevc_aud)
+}
+
+/// The NAL units of the selected video stream when it is `codec` (none otherwise).
+fn nal_units_of(
+    data: &[u8],
+    codec: TsVideoCodec,
+    is_keyframe: fn(&[u8]) -> bool,
+) -> Result<Vec<Vec<u8>>> {
+    let Some(video_pid) = video_pid_for(&program_streams(data)?, codec) else {
         return Ok(Vec::new());
     };
-    let nals = extract_nals_for_pid(data, video_pid, is_hevc_keyframe)?;
-    Ok(group_access_units(nals, is_hevc_aud))
+    let samples = extract_video_samples_for_pid(data, video_pid, is_keyframe)?;
+    Ok(samples.into_iter().map(|s| s.data).collect())
+}
+
+/// The access units of the selected video stream when it is `codec` (none otherwise).
+fn access_units_of(
+    data: &[u8],
+    codec: TsVideoCodec,
+    is_keyframe: fn(&[u8]) -> bool,
+    is_aud: fn(&[u8]) -> bool,
+) -> Result<Vec<VideoSample>> {
+    let Some(video_pid) = video_pid_for(&program_streams(data)?, codec) else {
+        return Ok(Vec::new());
+    };
+    let nals = extract_nals_for_pid(data, video_pid, is_keyframe)?;
+    Ok(group_access_units(nals, is_aud))
 }
 
 /// AV1 samples and their PTS.

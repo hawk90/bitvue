@@ -85,36 +85,24 @@ pub(super) fn video_pid_for(streams: &[PmtStream], codec: TsVideoCodec) -> Optio
         .map(|(pid, _)| pid)
 }
 
-/// Parse PAT (Program Association Table)
-pub(super) fn parse_pat(payload: &[u8], pusi: bool) -> Result<Vec<PatEntry>> {
-    if payload.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    // Skip pointer_field (only present when PUSI is set)
-    // pointer_field is 1 byte indicating offset to PSI table start
+/// Find the PSI section of `table_id` that a packet payload starts: skip the pointer_field (only
+/// present when PUSI is set; it gives the number of bytes before the table), check table_id and
+/// read section_length. Returns the offset just past section_length and the end of the section's
+/// data (before its CRC_32, and at most the end of the payload); `None` when the payload holds no
+/// such section header.
+fn section_bounds(payload: &[u8], pusi: bool, table_id: u8) -> Option<(usize, usize)> {
     let mut offset = if pusi {
-        let pointer_field = payload[0] as usize;
-        1 + pointer_field // Skip pointer_field byte + its value
+        1 + usize::from(*payload.first()?)
     } else {
         0
     };
-
-    if offset >= payload.len() {
-        return Ok(Vec::new());
+    if *payload.get(offset)? != table_id {
+        return None;
     }
-
-    // PSI header
-    if payload[offset] != 0x00 {
-        // table_id should be 0x00 for PAT
-        return Ok(Vec::new());
-    }
-
     offset += 1;
     if offset + 2 > payload.len() {
-        return Ok(Vec::new());
+        return None;
     }
-
     let section_length =
         (((payload[offset] & 0x0F) as usize) << 8) | (payload[offset + 1] as usize);
     offset += 2;
@@ -123,6 +111,14 @@ pub(super) fn parse_pat(payload: &[u8], pusi: bool) -> Result<Vec<PatEntry>> {
         .saturating_add(section_length)
         .saturating_sub(4) // CRC_32
         .min(payload.len());
+    Some((offset, section_end))
+}
+
+/// Parse PAT (Program Association Table)
+pub(super) fn parse_pat(payload: &[u8], pusi: bool) -> Result<Vec<PatEntry>> {
+    let Some((mut offset, section_end)) = section_bounds(payload, pusi, 0x00) else {
+        return Ok(Vec::new());
+    };
 
     // Skip transport_stream_id (2), version (1), section_number (1), last_section_number (1)
     offset += 5;
@@ -149,47 +145,14 @@ pub(super) fn parse_pat(payload: &[u8], pusi: bool) -> Result<Vec<PatEntry>> {
 
 /// Parse PMT (Program Map Table)
 pub(super) fn parse_pmt(payload: &[u8], pusi: bool) -> Result<Vec<PmtStream>> {
-    if payload.is_empty() {
+    let Some((offset, section_end)) = section_bounds(payload, pusi, 0x02) else {
         return Ok(Vec::new());
-    }
-
-    // Skip pointer_field (only present when PUSI is set)
-    // pointer_field is 1 byte indicating offset to PSI table start
-    let mut offset = if pusi {
-        let pointer_field = payload[0] as usize;
-        1 + pointer_field // Skip pointer_field byte + its value
-    } else {
-        0
     };
-
-    if offset >= payload.len() {
-        return Ok(Vec::new());
-    }
-
-    // PMT table_id should be 0x02
-    if payload[offset] != 0x02 {
-        return Ok(Vec::new());
-    }
-
-    offset += 1;
-    if offset + 2 > payload.len() {
-        return Ok(Vec::new());
-    }
-
-    let section_length =
-        (((payload[offset] & 0x0F) as usize) << 8) | (payload[offset + 1] as usize);
-    offset += 2;
-    // section_length counts the bytes after its own field, CRC_32 included.
-    let section_end = offset
-        .saturating_add(section_length)
-        .saturating_sub(4) // CRC_32
-        .min(payload.len());
 
     // Skip program_number (2), version (1), section_number (1), last_section_number (1), then
     // PCR_PID (2) -- ISO/IEC 13818-1 puts it before program_info_length (#261).
-    offset = match offset.checked_add(5 + 2) {
-        Some(v) => v,
-        None => return Ok(Vec::new()),
+    let Some(offset) = offset.checked_add(5 + 2) else {
+        return Ok(Vec::new());
     };
 
     if offset + 2 > payload.len() {
@@ -199,22 +162,21 @@ pub(super) fn parse_pmt(payload: &[u8], pusi: bool) -> Result<Vec<PmtStream>> {
     let program_info_length =
         (((payload[offset] & 0x0F) as u16) << 8) | (payload[offset + 1] as u16);
     // Use checked arithmetic to prevent overflow
-    offset = match offset
+    let Some(offset) = offset
         .checked_add(2)
         .and_then(|v| v.checked_add(program_info_length as usize))
-    {
-        Some(v) => v,
-        None => return Ok(Vec::new()),
+    else {
+        return Ok(Vec::new());
     };
 
+    Ok(pmt_streams(payload, offset, section_end))
+}
+
+/// The PMT's elementary stream entries from `offset` to `end` (`end` is at most the payload end);
+/// an entry cut by `end` is left out.
+fn pmt_streams(payload: &[u8], mut offset: usize, end: usize) -> Vec<PmtStream> {
     let mut streams = Vec::new();
-    let end = section_end;
-
-    while offset + 5 <= end && offset < payload.len() {
-        if offset + 5 > payload.len() {
-            break;
-        }
-
+    while offset + 5 <= end {
         let stream_type = payload[offset];
         let elementary_pid =
             (((payload[offset + 1] & 0x1F) as u16) << 8) | (payload[offset + 2] as u16);
@@ -241,8 +203,7 @@ pub(super) fn parse_pmt(payload: &[u8], pusi: bool) -> Result<Vec<PmtStream>> {
             None => break,
         };
     }
-
-    Ok(streams)
+    streams
 }
 
 /// `format_identifier` of the first whole registration descriptor in a descriptor loop.
