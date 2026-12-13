@@ -1070,42 +1070,139 @@ mod tests {
         assert!(decoder.is_ok());
     }
 
+    /// `av1_test.ivf` (the crate's oldest clip): every packet decodes to a 320x240 8-bit 4:2:0
+    /// picture stamped with its packet's timestamp. It used to skip itself when the clip was
+    /// missing and accept any non-empty result.
     #[test]
     fn test_decode_ivf_file() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("test_data/av1_test.ivf");
-
-        if !path.exists() {
-            // Skip test if file doesn't exist
-            return;
-        }
-
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test_data/av1_test.ivf");
         let data = std::fs::read(&path).unwrap();
+        let packets = clip_packets("av1_test.ivf");
+        let frames = Av1Decoder::new().unwrap().decode_all(&data).unwrap();
+        assert_eq!(frames.len(), packets.len());
+        for (i, frame) in frames.iter().enumerate() {
+            assert_eq!(
+                (
+                    frame.width,
+                    frame.height,
+                    frame.bit_depth,
+                    frame.chroma_format
+                ),
+                (320, 240, 8, ChromaFormat::Yuv420),
+                "frame {i}"
+            );
+            assert_eq!(frame.timestamp, i as i64, "frame {i}");
+        }
+        assert_eq!(frames[0].frame_type, Some(FrameType::Key));
+    }
+
+    /// Plane sizes that fit no format are taken for 4:2:0; one plane without the other is
+    /// monochrome.
+    #[test]
+    fn from_frame_data_guesses_4_2_0_for_an_unknown_size_and_needs_both_planes() {
+        let guess =
+            |u: Option<&[u8]>, v: Option<&[u8]>| ChromaFormat::from_frame_data(4, 4, 8, u, v);
+        assert_eq!(guess(Some(&[0; 5]), Some(&[0; 5])), ChromaFormat::Yuv420);
+        assert_eq!(guess(Some(&[0; 0]), Some(&[0; 0])), ChromaFormat::Yuv420);
+        assert_eq!(guess(Some(&[0; 16]), Some(&[0; 16])), ChromaFormat::Yuv444);
+        assert_eq!(guess(Some(&[0; 8]), Some(&[0; 8])), ChromaFormat::Yuv422);
+        assert_eq!(guess(Some(&[0; 4]), None), ChromaFormat::Monochrome);
+        assert_eq!(guess(None, Some(&[0; 4])), ChromaFormat::Monochrome);
+        assert_eq!(guess(None, None), ChromaFormat::Monochrome);
+    }
+
+    /// The `Decoder` trait over `Av1Decoder`: a missing timestamp is 0, pictures come out of
+    /// `get_frame`, a flush forgets the reference state, and `reset` gives a decoder that
+    /// starts over (a key frame decodes again, an inter frame alone does not).
+    #[test]
+    fn the_decoder_trait_drives_dav1d() {
+        let packets = clip_packets("av1_aomenc_testsrc2.ivf");
+        let mut decoder: Box<dyn crate::traits::Decoder> = Box::new(Av1Decoder::new().unwrap());
+        assert_eq!(decoder.codec_type(), crate::traits::Codec::Av1);
+        let caps = decoder.capabilities();
+        assert_eq!(
+            (caps.codec, caps.max_width, caps.max_height, caps.hw_accel),
+            (crate::traits::Codec::Av1, 8192, 8192, false)
+        );
+        assert_eq!(caps.supported_bit_depths, [8, 10, 12]);
+
+        decoder.send_data(&packets[0], None).unwrap();
+        let key = decoder.get_frame().unwrap();
+        assert_eq!((key.timestamp, key.frame_type), (0, Some(FrameType::Key)));
+        assert!(matches!(decoder.get_frame(), Err(DecodeError::NoFrame)));
+        decoder.send_data(&packets[1], Some(-5)).unwrap();
+        assert_eq!(decoder.get_frame().unwrap().timestamp, -5);
+        // a flush drops the references: the next inter packet shows nothing
+        decoder.flush();
+        assert!(matches!(decoder.get_frame(), Err(DecodeError::NoFrame)));
+        let _ = decoder.send_data(&packets[2], Some(1));
+        assert!(decoder.get_frame().is_err(), "no picture after a flush");
+
+        // so does a reset, with the key frame just decoded
+        decoder.send_data(&packets[0], Some(2)).unwrap();
+        assert_eq!(decoder.get_frame().unwrap().timestamp, 2);
+        decoder.reset().unwrap();
+        let _ = decoder.send_data(&packets[1], Some(3));
+        assert!(decoder.get_frame().is_err(), "no picture after a reset");
+        decoder.send_data(&packets[0], Some(4)).unwrap();
+        assert_eq!(decoder.get_frame().unwrap().timestamp, 4);
+        let all = decoder.decode_all(&packets.concat()).unwrap();
+        assert_eq!(all.len(), packets.len());
+    }
+
+    /// Packets sent without reading the pictures out: dav1d takes them until a picture is
+    /// waiting, then holds the next one (the binding's "Try again", the data is kept). Sending
+    /// more before the pictures are read is refused with a message, not the binding's panic,
+    /// and nothing of it is taken; once the pictures are read the same packet goes in, and every
+    /// picture of the clip comes out once, in order.
+    #[test]
+    fn data_sent_while_dav1d_holds_input_is_refused_until_the_pictures_are_read() {
+        let packets = clip_packets("av1_aomenc_testsrc2.ivf");
         let mut decoder = Av1Decoder::new().unwrap();
-        let frames = decoder.decode_all(&data);
-
-        assert!(frames.is_ok(), "Decode failed: {:?}", frames.err());
-        let frames = frames.unwrap();
-
-        // Frame count depends on test data - accept any non-zero count
-        // (test file may have 2, 250, or other frame count depending on version)
-        assert!(!frames.is_empty(), "Expected at least 1 frame");
-
-        // Check first frame has valid dimensions (320x288 and 352x288 are common test resolutions)
-        let first = &frames[0];
+        let mut pictures = Vec::new();
+        let mut read = |decoder: &mut Av1Decoder| {
+            while let Ok(frame) = decoder.get_frame() {
+                pictures.push(frame.timestamp);
+            }
+        };
+        let mut held = None;
+        let mut refused = 0;
+        for (i, packet) in packets.iter().enumerate() {
+            loop {
+                match decoder.send_data_owned(packet.clone(), i as i64) {
+                    Ok(()) => break,
+                    Err(e) if e.to_string() == "Decode failed: Try again" => {
+                        held.get_or_insert(i);
+                        break;
+                    }
+                    Err(e) => {
+                        assert_eq!(
+                            e.to_string(),
+                            "Decode failed: decoder has unconsumed input; its frames must be \
+                             drained first",
+                            "packet {i}"
+                        );
+                        refused += 1;
+                        read(&mut decoder);
+                    }
+                }
+            }
+        }
+        loop {
+            read(&mut decoder);
+            match decoder.decoder.send_pending_data() {
+                Ok(()) => break,
+                Err(e) => assert!(e.is_again(), "{e}"),
+            }
+        }
+        read(&mut decoder);
         assert!(
-            first.width > 0 && first.width <= 4096,
-            "Width should be positive and reasonable"
+            held.is_some(),
+            "dav1d should hold a packet when pictures are not read"
         );
-        assert!(
-            first.height > 0 && first.height <= 4096,
-            "Height should be positive and reasonable"
-        );
-        assert_eq!(first.bit_depth, 8, "Bit depth should be 8");
+        assert!(refused > 0);
+        assert_eq!(pictures, (0..packets.len() as i64).collect::<Vec<_>>());
     }
 
     #[test]
