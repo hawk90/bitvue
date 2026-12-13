@@ -216,46 +216,11 @@ impl FfmpegDecoder {
         let height = frame.height();
         let pixel_format = frame.format();
 
-        // Validate dimensions to prevent DoS via unbounded loops
-        // Limit to 8K resolution (7680x4320) per axis
-        const MAX_DIMENSION: u32 = 7680;
-        if width > MAX_DIMENSION || height > MAX_DIMENSION {
-            return Err(DecodeError::Decode(format!(
-                "Frame dimensions {}x{} exceed maximum {}x{}",
-                width, height, MAX_DIMENSION, MAX_DIMENSION
-            )));
-        }
-        if width == 0 || height == 0 {
-            return Err(DecodeError::Decode(format!(
-                "Invalid frame dimensions: {}x{}",
-                width, height
-            )));
-        }
+        check_frame_dimensions(width, height)?;
 
         // Determine which frame to extract data from (avoid clone when already YUV420P)
         if pixel_format != Pixel::YUV420P {
-            // Create or recreate scaler if format/dimensions changed
-            let needs_new_scaler = self.scaler.as_ref().map_or(true, |s| {
-                s.src_format != pixel_format || s.width != width || s.height != height
-            });
-            if needs_new_scaler {
-                let ctx = SwsContext::get(
-                    pixel_format,
-                    width,
-                    height,
-                    Pixel::YUV420P,
-                    width,
-                    height,
-                    Flags::BILINEAR,
-                )
-                .map_err(|e| DecodeError::Decode(format!("Failed to create scaler: {}", e)))?;
-                self.scaler = Some(SafeScaler {
-                    ctx,
-                    src_format: pixel_format,
-                    width,
-                    height,
-                });
-            }
+            self.ensure_scaler(pixel_format, width, height)?;
 
             // Scale to YUV420P - need to clone the scaled frame since it's owned
             return self.extract_converted_frame(frame);
@@ -265,35 +230,8 @@ impl FfmpegDecoder {
         // Validate dimensions first
         plane_utils::validate_dimensions(width as usize, height as usize)?;
 
-        // Extract Y plane using shared utility
-        let y_stride = frame.stride(0) as usize;
-        let y_plane = plane_utils::extract_y_plane(
-            frame.data(0),
-            width as usize,
-            height as usize,
-            y_stride,
-            8, // FFmpeg always uses 8-bit for YUV420P
-        )?;
-
-        // Extract U plane using shared utility (420 chroma subsampling)
-        let u_stride = frame.stride(1) as usize;
-        let u_plane = plane_utils::extract_uv_plane_420(
-            frame.data(1),
-            width as usize,
-            height as usize,
-            u_stride,
-            8,
-        )?;
-
-        // Extract V plane using shared utility (420 chroma subsampling)
-        let v_stride = frame.stride(2) as usize;
-        let v_plane = plane_utils::extract_uv_plane_420(
-            frame.data(2),
-            width as usize,
-            height as usize,
-            v_stride,
-            8,
-        )?;
+        let (y_plane, y_stride, u_plane, u_stride, v_plane, v_stride) =
+            copy_yuv420p_planes(frame, width as usize, height as usize)?;
 
         // Detect frame type
         let frame_type = if frame.is_key() {
@@ -327,6 +265,33 @@ impl FfmpegDecoder {
             qp_avg: None, // FFmpeg doesn't provide QP info easily
             chroma_format: crate::decoder::ChromaFormat::Yuv420,
         })
+    }
+
+    /// Keeps a scaler from `pixel_format` at `width` x `height` to YUV420P, created or
+    /// recreated when the format or the dimensions changed.
+    fn ensure_scaler(&mut self, pixel_format: Pixel, width: u32, height: u32) -> Result<()> {
+        let needs_new_scaler = self.scaler.as_ref().map_or(true, |s| {
+            s.src_format != pixel_format || s.width != width || s.height != height
+        });
+        if needs_new_scaler {
+            let ctx = SwsContext::get(
+                pixel_format,
+                width,
+                height,
+                Pixel::YUV420P,
+                width,
+                height,
+                Flags::BILINEAR,
+            )
+            .map_err(|e| DecodeError::Decode(format!("Failed to create scaler: {}", e)))?;
+            self.scaler = Some(SafeScaler {
+                ctx,
+                src_format: pixel_format,
+                width,
+                height,
+            });
+        }
+        Ok(())
     }
 
     /// Helper: Extract frame data after colorspace conversion (requires owning the frame)
@@ -395,6 +360,57 @@ impl FfmpegDecoder {
             chroma_format: crate::decoder::ChromaFormat::Yuv420,
         })
     }
+}
+
+/// A picture larger than 8K (7680) on either axis, or empty, is refused before any plane is
+/// read (a DoS guard on the copy loops).
+#[cfg(feature = "ffmpeg")]
+fn check_frame_dimensions(width: u32, height: u32) -> Result<()> {
+    // Validate dimensions to prevent DoS via unbounded loops
+    // Limit to 8K resolution (7680x4320) per axis
+    const MAX_DIMENSION: u32 = 7680;
+    if width > MAX_DIMENSION || height > MAX_DIMENSION {
+        return Err(DecodeError::Decode(format!(
+            "Frame dimensions {}x{} exceed maximum {}x{}",
+            width, height, MAX_DIMENSION, MAX_DIMENSION
+        )));
+    }
+    if width == 0 || height == 0 {
+        return Err(DecodeError::Decode(format!(
+            "Invalid frame dimensions: {}x{}",
+            width, height
+        )));
+    }
+    Ok(())
+}
+
+/// The Y, U and V planes of an 8-bit YUV420P picture, each packed to its size, with
+/// libavcodec's strides: (Y, Y stride, U, U stride, V, V stride).
+#[cfg(feature = "ffmpeg")]
+fn copy_yuv420p_planes(
+    frame: &Video,
+    width: usize,
+    height: usize,
+) -> Result<(Vec<u8>, usize, Vec<u8>, usize, Vec<u8>, usize)> {
+    // Extract Y plane using shared utility
+    let y_stride = frame.stride(0) as usize;
+    let y_plane = plane_utils::extract_y_plane(
+        frame.data(0),
+        width,
+        height,
+        y_stride,
+        8, // FFmpeg always uses 8-bit for YUV420P
+    )?;
+
+    // Extract U plane using shared utility (420 chroma subsampling)
+    let u_stride = frame.stride(1) as usize;
+    let u_plane = plane_utils::extract_uv_plane_420(frame.data(1), width, height, u_stride, 8)?;
+
+    // Extract V plane using shared utility (420 chroma subsampling)
+    let v_stride = frame.stride(2) as usize;
+    let v_plane = plane_utils::extract_uv_plane_420(frame.data(2), width, height, v_stride, 8)?;
+
+    Ok((y_plane, y_stride, u_plane, u_stride, v_plane, v_stride))
 }
 
 #[cfg(feature = "ffmpeg")]
