@@ -192,6 +192,132 @@ impl YuvConversionStrategy for NeonStrategy {
     }
 }
 
+/// BT.601 conversion of 8 pixels (fixed-point arithmetic with /128):
+///
+/// - R = Y + (181 * V) >> 7
+/// - G = (128Y - 44U - 91V) >> 7
+/// - B = Y + (227 * U) >> 7
+///
+/// `u` and `v` are the raw 8-bit chroma samples of the 8 pixels (centred on 128 here); the
+/// result is R, G and B narrowed to 8 bits with saturation (the 0-255 clamp). Always inlined
+/// into the row loops, so the coefficient vectors stay hoisted out of them.
+///
+/// # Safety
+/// NEON must be available (it is on every aarch64 target this crate builds for).
+#[inline(always)]
+unsafe fn bt601_8_pixels_neon(
+    y_vec: uint8x8_t,
+    u_vec: uint8x8_t,
+    v_vec: uint8x8_t,
+) -> (uint8x8_t, uint8x8_t, uint8x8_t) {
+    let v_coeff: int16x8_t = vdupq_n_s16(181);
+    let u_g_coeff: int16x8_t = vdupq_n_s16(44);
+    let v_g_coeff: int16x8_t = vdupq_n_s16(91);
+    let u_b_coeff: int16x8_t = vdupq_n_s16(227);
+    let const_128: int16x8_t = vdupq_n_s16(128);
+
+    // Convert Y to i16 (zero-extend from 8 to 16 bits), U/V to i16 centred on 0
+    let y_i16 = vreinterpretq_s16_u16(vmovl_u8(y_vec));
+    let u_i16 = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(u_vec)), const_128);
+    let v_i16 = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(v_vec)), const_128);
+
+    // The products need 32 bits: each half of 4 lanes is widened on its own
+    let (r_low, g_low, b_low) = bt601_4_lanes_neon(
+        vget_low_s16(y_i16),
+        vget_low_s16(u_i16),
+        vget_low_s16(v_i16),
+        (
+            vget_low_s16(v_coeff),
+            vget_low_s16(u_g_coeff),
+            vget_low_s16(v_g_coeff),
+            vget_low_s16(u_b_coeff),
+        ),
+    );
+    let (r_high, g_high, b_high) = bt601_4_lanes_neon(
+        vget_high_s16(y_i16),
+        vget_high_s16(u_i16),
+        vget_high_s16(v_i16),
+        (
+            vget_high_s16(v_coeff),
+            vget_high_s16(u_g_coeff),
+            vget_high_s16(v_g_coeff),
+            vget_high_s16(u_b_coeff),
+        ),
+    );
+
+    // Combine low and high halves, narrow back to 8-bit with saturation
+    (
+        vqmovun_s16(vcombine_s16(r_low, r_high)),
+        vqmovun_s16(vcombine_s16(g_low, g_high)),
+        vqmovun_s16(vcombine_s16(b_low, b_high)),
+    )
+}
+
+/// R, G and B of 4 lanes (one half of [`bt601_8_pixels_neon`]); `coeffs` is (V for R, U for
+/// G, V for G, U for B).
+///
+/// # Safety
+/// NEON must be available.
+#[inline(always)]
+unsafe fn bt601_4_lanes_neon(
+    y: int16x4_t,
+    u: int16x4_t,
+    v: int16x4_t,
+    coeffs: (int16x4_t, int16x4_t, int16x4_t, int16x4_t),
+) -> (int16x4_t, int16x4_t, int16x4_t) {
+    let (v_coeff, u_g_coeff, v_g_coeff, u_b_coeff) = coeffs;
+
+    let r = vadd_s16(y, vmovn_s32(vshrq_n_s32(vmull_s16(v, v_coeff), 7)));
+
+    // G = (128Y - 44U - 91V) >> 7: the sum rounded once, as the scalar code does.
+    // Rounding 44U and 91V each on its own was off by up to 2 (#841). R and B need no
+    // such care: 128Y is a multiple of 128, so Y + (cV >> 7) == (128Y + cV) >> 7.
+    let g_wide = vsubq_s32(
+        vsubq_s32(vshll_n_s16::<7>(y), vmull_s16(u, u_g_coeff)),
+        vmull_s16(v, v_g_coeff),
+    );
+    let g = vmovn_s32(vshrq_n_s32::<7>(g_wide));
+
+    let b = vadd_s16(y, vmovn_s32(vshrq_n_s32(vmull_s16(u, u_b_coeff), 7)));
+
+    (r, g, b)
+}
+
+/// 4 chroma samples, each repeated for the 2 luma pixels it covers:
+/// [u0, u1, u2, u3] -> [u0, u0, u1, u1, u2, u2, u3, u3] (the low half of a zip with itself).
+///
+/// # Safety
+/// NEON must be available.
+#[inline(always)]
+unsafe fn duplicate_chroma_neon(c: uint8x8_t) -> uint8x8_t {
+    vzip_u8(c, c).0
+}
+
+/// The scalar conversion of `count` pixels from luma index `y_idx`; pixel `i` takes chroma
+/// sample `uv_idx + (i >> chroma_shift)` (1 for 4:2:0 / 4:2:2, 0 for 4:4:4). The row tails
+/// and the steps the vector loads cannot cover.
+#[inline(always)]
+fn convert_8bit_pixels_scalar(
+    planes: (&[u8], &[u8], &[u8]),
+    rgb: &mut [u8],
+    (y_idx, uv_idx, count, chroma_shift): (usize, usize, usize, u32),
+) {
+    let (y_plane, u_plane, v_plane) = planes;
+    for i in 0..count {
+        let idx = y_idx + i;
+        let uv_i = uv_idx + (i >> chroma_shift);
+
+        let y_val = y_plane[idx] as i32;
+        let u_val = u_plane[uv_i] as i32 - 128;
+        let v_val = v_plane[uv_i] as i32 - 128;
+
+        let (r, g, b) = yuv_to_rgb_pixel(y_val, u_val, v_val);
+        rgb[idx * 3] = r;
+        rgb[idx * 3 + 1] = g;
+        rgb[idx * 3 + 2] = b;
+    }
+}
+
 /// NEON implementation of YUV420 to RGB conversion
 ///
 /// # Safety
@@ -209,153 +335,10 @@ unsafe fn yuv420_to_rgb_neon_impl(
 ) {
     let uv_width = width.div_ceil(2); // an odd last column has its own chroma sample (#757)
 
-    // Coefficients for BT.601 color space (fixed-point arithmetic with /128)
-    // R = Y + 181/128 * V
-    // G = Y - 44/128 * U - 91/128 * V
-    // B = Y + 227/128 * U
-    //
-    // Using vdupq_n_s16 for 16-lane vectors (8-lane versions are vdup_n_s16)
-    let v_coeff: int16x8_t = vdupq_n_s16(181);
-    let u_g_coeff: int16x8_t = vdupq_n_s16(44);
-    let v_g_coeff: int16x8_t = vdupq_n_s16(91);
-    let u_b_coeff: int16x8_t = vdupq_n_s16(227);
-    let const_128: int16x8_t = vdupq_n_s16(128);
-
     for y in 0..height {
         let y_row_start = y * width;
         let uv_row = (y / 2) * uv_width;
-
-        for x in (0..width).step_by(8) {
-            let y_idx = y_row_start + x;
-            let uv_idx = uv_row + (x / 2);
-
-            // Bounds check
-            let y_safe = y_idx + 8 <= y_plane.len();
-            // vld1_u8 reads 8 chroma bytes though the step uses 4; a step whose 8 bytes would
-            // run past the plane end goes to the scalar tail below.
-            let uv_safe = uv_idx + 8 <= u_plane.len() && uv_idx + 8 <= v_plane.len();
-
-            // Process 8 pixels at once with NEON
-            if x + 8 <= width && y_safe && uv_safe {
-                // Load 8 Y pixels as u8
-                let y_vec = vld1_u8(y_plane.as_ptr().add(y_idx));
-
-                // Load 4 U and V pixels (8 bytes read; uv_safe covers all 8)
-                let u_4 = vld1_u8(u_plane.as_ptr().add(uv_idx));
-                let v_4 = vld1_u8(v_plane.as_ptr().add(uv_idx));
-
-                // Duplicate U/V values: [u0, u1, u2, u3] -> [u0, u0, u1, u1, u2, u2, u3, u3]
-                // We use vzip to interleave and take the low half
-                let u_zipped = vzip_u8(u_4, u_4);
-                let v_zipped = vzip_u8(v_4, v_4);
-
-                // vzip_u8 returns uint8x8x2_t - take the first element which has the interleaved values
-                let u_vec = u_zipped.0;
-                let v_vec = v_zipped.0;
-
-                // Convert Y to i16 (zero-extend from 8 to 16 bits)
-                // vmovl_u8 returns int16x8_t (8 lanes)
-                let y_i16 = vreinterpretq_s16_u16(vmovl_u8(y_vec));
-
-                // Convert U/V to i16 and subtract 128 (center the chroma values)
-                let u_i16 = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(u_vec)), const_128);
-                let v_i16 = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(v_vec)), const_128);
-
-                // Compute R, G, B using BT.601 coefficients
-                // R = Y + (181 * V) >> 7
-                // G = Y - ((44 * U) >> 7) - ((91 * V) >> 7)
-                // B = Y + (227 * U) >> 7
-
-                // For 8-lane vectors, we need to split into two 4-lane halves
-                // Use vget_low/vget_high to split the vectors
-
-                let y_low = vget_low_s16(y_i16);
-                let y_high = vget_high_s16(y_i16);
-                let u_low = vget_low_s16(u_i16);
-                let u_high = vget_high_s16(u_i16);
-                let v_low = vget_low_s16(v_i16);
-                let v_high = vget_high_s16(v_i16);
-
-                let v_coeff_low = vget_low_s16(v_coeff);
-                let v_coeff_high = vget_high_s16(v_coeff);
-                let u_g_coeff_low = vget_low_s16(u_g_coeff);
-                let u_g_coeff_high = vget_high_s16(u_g_coeff);
-                let v_g_coeff_low = vget_low_s16(v_g_coeff);
-                let v_g_coeff_high = vget_high_s16(v_g_coeff);
-                let u_b_coeff_low = vget_low_s16(u_b_coeff);
-                let u_b_coeff_high = vget_high_s16(u_b_coeff);
-
-                // Process low half (first 4 pixels)
-                let v_mult_low = vmull_s16(v_low, v_coeff_low);
-                let v_scaled_low = vshrq_n_s32(v_mult_low, 7);
-                let v_narrow_low = vmovn_s32(v_scaled_low);
-                let r_low = vadd_s16(y_low, v_narrow_low);
-
-                // G = (128Y - 44U - 91V) >> 7: the sum rounded once, as the scalar code does.
-                // Rounding 44U and 91V each on its own was off by up to 2 (#841). R and B need no
-                // such care: 128Y is a multiple of 128, so Y + (cV >> 7) == (128Y + cV) >> 7.
-                let g_wide_low = vsubq_s32(
-                    vsubq_s32(vshll_n_s16::<7>(y_low), vmull_s16(u_low, u_g_coeff_low)),
-                    vmull_s16(v_low, v_g_coeff_low),
-                );
-                let g_low = vmovn_s32(vshrq_n_s32::<7>(g_wide_low));
-
-                let u_mult_b_low = vmull_s16(u_low, u_b_coeff_low);
-                let u_scaled_b_low = vshrq_n_s32(u_mult_b_low, 7);
-                let u_narrow_b_low = vmovn_s32(u_scaled_b_low);
-
-                let b_low = vadd_s16(y_low, u_narrow_b_low);
-
-                // Process high half (last 4 pixels)
-                let v_mult_high = vmull_s16(v_high, v_coeff_high);
-                let v_scaled_high = vshrq_n_s32(v_mult_high, 7);
-                let v_narrow_high = vmovn_s32(v_scaled_high);
-                let r_high = vadd_s16(y_high, v_narrow_high);
-
-                // G = (128Y - 44U - 91V) >> 7: the sum rounded once, as the scalar code does.
-                // Rounding 44U and 91V each on its own was off by up to 2 (#841). R and B need no
-                // such care: 128Y is a multiple of 128, so Y + (cV >> 7) == (128Y + cV) >> 7.
-                let g_wide_high = vsubq_s32(
-                    vsubq_s32(vshll_n_s16::<7>(y_high), vmull_s16(u_high, u_g_coeff_high)),
-                    vmull_s16(v_high, v_g_coeff_high),
-                );
-                let g_high = vmovn_s32(vshrq_n_s32::<7>(g_wide_high));
-
-                let u_mult_b_high = vmull_s16(u_high, u_b_coeff_high);
-                let u_scaled_b_high = vshrq_n_s32(u_mult_b_high, 7);
-                let u_narrow_b_high = vmovn_s32(u_scaled_b_high);
-
-                let b_high = vadd_s16(y_high, u_narrow_b_high);
-
-                // Combine low and high halves
-                let r = vcombine_s16(r_low, r_high);
-                let g = vcombine_s16(g_low, g_high);
-                let b = vcombine_s16(b_low, b_high);
-
-                // Narrow back to 8-bit with saturation (this handles 0-255 clamping automatically)
-                let r_u8 = vqmovun_s16(r);
-                let g_u8 = vqmovun_s16(g);
-                let b_u8 = vqmovun_s16(b);
-
-                // Store RGB values interleaved
-                store_rgb_interleaved_neon(rgb, y_idx * 3, r_u8, g_u8, b_u8);
-            } else {
-                // Fallback to scalar for remaining pixels
-                for i in 0..8.min(width - x) {
-                    let idx = y_idx + i;
-                    let uv_i = uv_idx + (i / 2);
-
-                    let y_val = y_plane[idx] as i32;
-                    let u_val = u_plane[uv_i] as i32 - 128;
-                    let v_val = v_plane[uv_i] as i32 - 128;
-
-                    let (r, g, b) = yuv_to_rgb_pixel(y_val, u_val, v_val);
-                    rgb[idx * 3] = r;
-                    rgb[idx * 3 + 1] = g;
-                    rgb[idx * 3 + 2] = b;
-                }
-            }
-        }
+        convert_subsampled_row_neon((y_plane, u_plane, v_plane), rgb, y_row_start, uv_row, width);
     }
 }
 
@@ -379,132 +362,50 @@ unsafe fn yuv422_to_rgb_neon_impl(
 ) {
     let uv_width = width.div_ceil(2); // an odd last column has its own chroma sample (#757)
 
-    // Coefficients for BT.601 color space (fixed-point arithmetic with /128)
-    let v_coeff: int16x8_t = vdupq_n_s16(181);
-    let u_g_coeff: int16x8_t = vdupq_n_s16(44);
-    let v_g_coeff: int16x8_t = vdupq_n_s16(91);
-    let u_b_coeff: int16x8_t = vdupq_n_s16(227);
-    let const_128: int16x8_t = vdupq_n_s16(128);
-
     for y in 0..height {
         let y_row_start = y * width;
         let uv_row = y * uv_width;
+        convert_subsampled_row_neon((y_plane, u_plane, v_plane), rgb, y_row_start, uv_row, width);
+    }
+}
 
-        for x in (0..width).step_by(8) {
-            let y_idx = y_row_start + x;
-            let uv_idx = uv_row + (x / 2);
+/// One row of a 4:2:0 or 4:2:2 picture (chroma halved horizontally): 8 pixels a step with
+/// NEON, in scalar code where the step would read past a plane or the row.
+///
+/// # Safety
+/// NEON must be available; `rgb` holds 3 bytes for every luma sample of the picture.
+#[inline(always)]
+unsafe fn convert_subsampled_row_neon(
+    planes: (&[u8], &[u8], &[u8]),
+    rgb: &mut [u8],
+    y_row_start: usize,
+    uv_row: usize,
+    width: usize,
+) {
+    let (y_plane, u_plane, v_plane) = planes;
+    for x in (0..width).step_by(8) {
+        let y_idx = y_row_start + x;
+        let uv_idx = uv_row + (x / 2);
 
-            // Bounds check
-            let y_safe = y_idx + 8 <= y_plane.len();
-            // vld1_u8 reads 8 chroma bytes though the step uses 4; a step whose 8 bytes would
-            // run past the plane end goes to the scalar tail below.
-            let uv_safe = uv_idx + 8 <= u_plane.len() && uv_idx + 8 <= v_plane.len();
+        // Bounds check
+        let y_safe = y_idx + 8 <= y_plane.len();
+        // vld1_u8 reads 8 chroma bytes though the step uses 4; a step whose 8 bytes would
+        // run past the plane end goes to the scalar tail below.
+        let uv_safe = uv_idx + 8 <= u_plane.len() && uv_idx + 8 <= v_plane.len();
 
-            // Process 8 pixels at once with NEON
-            if x + 8 <= width && y_safe && uv_safe {
-                // Load 8 Y pixels as u8
-                let y_vec = vld1_u8(y_plane.as_ptr().add(y_idx));
+        // Process 8 pixels at once with NEON
+        if x + 8 <= width && y_safe && uv_safe {
+            // Load 8 Y pixels, 4 U and V pixels (8 bytes read; uv_safe covers all 8) each
+            // repeated for 2 pixels
+            let y_vec = vld1_u8(y_plane.as_ptr().add(y_idx));
+            let u_vec = duplicate_chroma_neon(vld1_u8(u_plane.as_ptr().add(uv_idx)));
+            let v_vec = duplicate_chroma_neon(vld1_u8(v_plane.as_ptr().add(uv_idx)));
 
-                // Load 4 U and V pixels (8 bytes read; uv_safe covers all 8), duplicate to 8
-                let u_4 = vld1_u8(u_plane.as_ptr().add(uv_idx));
-                let v_4 = vld1_u8(v_plane.as_ptr().add(uv_idx));
-
-                // Duplicate each UV value: [u0, u1, u2, u3] -> [u0, u0, u1, u1, u2, u2, u3, u3]
-                let u_zipped = vzip_u8(u_4, u_4);
-                let v_zipped = vzip_u8(v_4, v_4);
-                let u_vec = u_zipped.0;
-                let v_vec = v_zipped.0;
-
-                // Convert to i16 and subtract 128
-                let y_i16 = vreinterpretq_s16_u16(vmovl_u8(y_vec));
-                let u_i16 = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(u_vec)), const_128);
-                let v_i16 = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(v_vec)), const_128);
-
-                // Compute R, G, B using BT.601 coefficients
-                let y_low = vget_low_s16(y_i16);
-                let y_high = vget_high_s16(y_i16);
-                let u_low = vget_low_s16(u_i16);
-                let u_high = vget_high_s16(u_i16);
-                let v_low = vget_low_s16(v_i16);
-                let v_high = vget_high_s16(v_i16);
-
-                let v_coeff_low = vget_low_s16(v_coeff);
-                let v_coeff_high = vget_high_s16(v_coeff);
-                let u_g_coeff_low = vget_low_s16(u_g_coeff);
-                let u_g_coeff_high = vget_high_s16(u_g_coeff);
-                let v_g_coeff_low = vget_low_s16(v_g_coeff);
-                let v_g_coeff_high = vget_high_s16(v_g_coeff);
-                let u_b_coeff_low = vget_low_s16(u_b_coeff);
-                let u_b_coeff_high = vget_high_s16(u_b_coeff);
-
-                // Process low half
-                let v_mult_low = vmull_s16(v_low, v_coeff_low);
-                let v_scaled_low = vshrq_n_s32(v_mult_low, 7);
-                let v_narrow_low = vmovn_s32(v_scaled_low);
-                let r_low = vadd_s16(y_low, v_narrow_low);
-
-                // G = (128Y - 44U - 91V) >> 7: the sum rounded once, as the scalar code does.
-                // Rounding 44U and 91V each on its own was off by up to 2 (#841). R and B need no
-                // such care: 128Y is a multiple of 128, so Y + (cV >> 7) == (128Y + cV) >> 7.
-                let g_wide_low = vsubq_s32(
-                    vsubq_s32(vshll_n_s16::<7>(y_low), vmull_s16(u_low, u_g_coeff_low)),
-                    vmull_s16(v_low, v_g_coeff_low),
-                );
-                let g_low = vmovn_s32(vshrq_n_s32::<7>(g_wide_low));
-
-                let u_mult_b_low = vmull_s16(u_low, u_b_coeff_low);
-                let u_scaled_b_low = vshrq_n_s32(u_mult_b_low, 7);
-                let u_narrow_b_low = vmovn_s32(u_scaled_b_low);
-
-                let b_low = vadd_s16(y_low, u_narrow_b_low);
-
-                // Process high half
-                let v_mult_high = vmull_s16(v_high, v_coeff_high);
-                let v_scaled_high = vshrq_n_s32(v_mult_high, 7);
-                let v_narrow_high = vmovn_s32(v_scaled_high);
-                let r_high = vadd_s16(y_high, v_narrow_high);
-
-                // G = (128Y - 44U - 91V) >> 7: the sum rounded once, as the scalar code does.
-                // Rounding 44U and 91V each on its own was off by up to 2 (#841). R and B need no
-                // such care: 128Y is a multiple of 128, so Y + (cV >> 7) == (128Y + cV) >> 7.
-                let g_wide_high = vsubq_s32(
-                    vsubq_s32(vshll_n_s16::<7>(y_high), vmull_s16(u_high, u_g_coeff_high)),
-                    vmull_s16(v_high, v_g_coeff_high),
-                );
-                let g_high = vmovn_s32(vshrq_n_s32::<7>(g_wide_high));
-
-                let u_mult_b_high = vmull_s16(u_high, u_b_coeff_high);
-                let u_scaled_b_high = vshrq_n_s32(u_mult_b_high, 7);
-                let u_narrow_b_high = vmovn_s32(u_scaled_b_high);
-
-                let b_high = vadd_s16(y_high, u_narrow_b_high);
-
-                // Combine and narrow to 8-bit
-                let r = vcombine_s16(r_low, r_high);
-                let g = vcombine_s16(g_low, g_high);
-                let b = vcombine_s16(b_low, b_high);
-
-                let r_u8 = vqmovun_s16(r);
-                let g_u8 = vqmovun_s16(g);
-                let b_u8 = vqmovun_s16(b);
-
-                store_rgb_interleaved_neon(rgb, y_idx * 3, r_u8, g_u8, b_u8);
-            } else {
-                // Fallback to scalar for remaining pixels
-                for i in 0..8.min(width - x) {
-                    let idx = y_idx + i;
-                    let uv_i = uv_idx + (i / 2);
-
-                    let y_val = y_plane[idx] as i32;
-                    let u_val = u_plane[uv_i] as i32 - 128;
-                    let v_val = v_plane[uv_i] as i32 - 128;
-
-                    let (r, g, b) = yuv_to_rgb_pixel(y_val, u_val, v_val);
-                    rgb[idx * 3] = r;
-                    rgb[idx * 3 + 1] = g;
-                    rgb[idx * 3 + 2] = b;
-                }
-            }
+            let (r, g, b) = bt601_8_pixels_neon(y_vec, u_vec, v_vec);
+            store_rgb_interleaved_neon(rgb, y_idx * 3, r, g, b);
+        } else {
+            // Fallback to scalar for remaining pixels
+            convert_8bit_pixels_scalar(planes, rgb, (y_idx, uv_idx, 8.min(width - x), 1));
         }
     }
 }
@@ -527,13 +428,6 @@ unsafe fn yuv444_to_rgb_neon_impl(
     height: usize,
     rgb: &mut [u8],
 ) {
-    // Coefficients for BT.601 color space (fixed-point arithmetic with /128)
-    let v_coeff: int16x8_t = vdupq_n_s16(181);
-    let u_g_coeff: int16x8_t = vdupq_n_s16(44);
-    let v_g_coeff: int16x8_t = vdupq_n_s16(91);
-    let u_b_coeff: int16x8_t = vdupq_n_s16(227);
-    let const_128: int16x8_t = vdupq_n_s16(128);
-
     for y in 0..height {
         let y_row_start = y * width;
 
@@ -551,94 +445,12 @@ unsafe fn yuv444_to_rgb_neon_impl(
                 let u_vec = vld1_u8(u_plane.as_ptr().add(y_idx));
                 let v_vec = vld1_u8(v_plane.as_ptr().add(y_idx));
 
-                // Convert to i16 and subtract 128 for U/V
-                let y_i16 = vreinterpretq_s16_u16(vmovl_u8(y_vec));
-                let u_i16 = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(u_vec)), const_128);
-                let v_i16 = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(v_vec)), const_128);
-
-                // Compute R, G, B using BT.601 coefficients
-                let y_low = vget_low_s16(y_i16);
-                let y_high = vget_high_s16(y_i16);
-                let u_low = vget_low_s16(u_i16);
-                let u_high = vget_high_s16(u_i16);
-                let v_low = vget_low_s16(v_i16);
-                let v_high = vget_high_s16(v_i16);
-
-                let v_coeff_low = vget_low_s16(v_coeff);
-                let v_coeff_high = vget_high_s16(v_coeff);
-                let u_g_coeff_low = vget_low_s16(u_g_coeff);
-                let u_g_coeff_high = vget_high_s16(u_g_coeff);
-                let v_g_coeff_low = vget_low_s16(v_g_coeff);
-                let v_g_coeff_high = vget_high_s16(v_g_coeff);
-                let u_b_coeff_low = vget_low_s16(u_b_coeff);
-                let u_b_coeff_high = vget_high_s16(u_b_coeff);
-
-                // Process low half
-                let v_mult_low = vmull_s16(v_low, v_coeff_low);
-                let v_scaled_low = vshrq_n_s32(v_mult_low, 7);
-                let v_narrow_low = vmovn_s32(v_scaled_low);
-                let r_low = vadd_s16(y_low, v_narrow_low);
-
-                // G = (128Y - 44U - 91V) >> 7: the sum rounded once, as the scalar code does.
-                // Rounding 44U and 91V each on its own was off by up to 2 (#841). R and B need no
-                // such care: 128Y is a multiple of 128, so Y + (cV >> 7) == (128Y + cV) >> 7.
-                let g_wide_low = vsubq_s32(
-                    vsubq_s32(vshll_n_s16::<7>(y_low), vmull_s16(u_low, u_g_coeff_low)),
-                    vmull_s16(v_low, v_g_coeff_low),
-                );
-                let g_low = vmovn_s32(vshrq_n_s32::<7>(g_wide_low));
-
-                let u_mult_b_low = vmull_s16(u_low, u_b_coeff_low);
-                let u_scaled_b_low = vshrq_n_s32(u_mult_b_low, 7);
-                let u_narrow_b_low = vmovn_s32(u_scaled_b_low);
-
-                let b_low = vadd_s16(y_low, u_narrow_b_low);
-
-                // Process high half
-                let v_mult_high = vmull_s16(v_high, v_coeff_high);
-                let v_scaled_high = vshrq_n_s32(v_mult_high, 7);
-                let v_narrow_high = vmovn_s32(v_scaled_high);
-                let r_high = vadd_s16(y_high, v_narrow_high);
-
-                // G = (128Y - 44U - 91V) >> 7: the sum rounded once, as the scalar code does.
-                // Rounding 44U and 91V each on its own was off by up to 2 (#841). R and B need no
-                // such care: 128Y is a multiple of 128, so Y + (cV >> 7) == (128Y + cV) >> 7.
-                let g_wide_high = vsubq_s32(
-                    vsubq_s32(vshll_n_s16::<7>(y_high), vmull_s16(u_high, u_g_coeff_high)),
-                    vmull_s16(v_high, v_g_coeff_high),
-                );
-                let g_high = vmovn_s32(vshrq_n_s32::<7>(g_wide_high));
-
-                let u_mult_b_high = vmull_s16(u_high, u_b_coeff_high);
-                let u_scaled_b_high = vshrq_n_s32(u_mult_b_high, 7);
-                let u_narrow_b_high = vmovn_s32(u_scaled_b_high);
-
-                let b_high = vadd_s16(y_high, u_narrow_b_high);
-
-                // Combine and narrow to 8-bit
-                let r = vcombine_s16(r_low, r_high);
-                let g = vcombine_s16(g_low, g_high);
-                let b = vcombine_s16(b_low, b_high);
-
-                let r_u8 = vqmovun_s16(r);
-                let g_u8 = vqmovun_s16(g);
-                let b_u8 = vqmovun_s16(b);
-
-                store_rgb_interleaved_neon(rgb, y_idx * 3, r_u8, g_u8, b_u8);
+                let (r, g, b) = bt601_8_pixels_neon(y_vec, u_vec, v_vec);
+                store_rgb_interleaved_neon(rgb, y_idx * 3, r, g, b);
             } else {
                 // Fallback to scalar for remaining pixels
-                for i in 0..8.min(width - x) {
-                    let idx = y_idx + i;
-
-                    let y_val = y_plane[idx] as i32;
-                    let u_val = u_plane[idx] as i32 - 128;
-                    let v_val = v_plane[idx] as i32 - 128;
-
-                    let (r, g, b) = yuv_to_rgb_pixel(y_val, u_val, v_val);
-                    rgb[idx * 3] = r;
-                    rgb[idx * 3 + 1] = g;
-                    rgb[idx * 3 + 2] = b;
-                }
+                let planes = (y_plane, u_plane, v_plane);
+                convert_8bit_pixels_scalar(planes, rgb, (y_idx, y_idx, 8.min(width - x), 0));
             }
         }
     }
