@@ -439,8 +439,6 @@ impl ParserStrategy for Av1ParserStrategy {
         }
 
         let obu_type = (data[0] & 0x78) >> 3;
-        let _obu_extension = (data[0] & 0x04) != 0;
-        let _obu_has_size_field = (data[0] & 0x02) != 0;
 
         // Check for sequence header
         if obu_type == 1 {
