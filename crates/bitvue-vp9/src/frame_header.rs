@@ -358,30 +358,8 @@ pub fn parse_frame_header_with_state(
 ) -> Result<FrameHeader> {
     let mut reader = BitReader::new(data);
     let mut header = FrameHeader::default();
-    // color_config() coded by (or implied for) this frame.
-    let mut coded_color = None;
 
-    // frame_marker (2 bits, must be 0b10)
-    let frame_marker = reader.read_literal(2)?;
-    if frame_marker != 2 {
-        return Err(Vp9Error::InvalidData(format!(
-            "Invalid frame marker: {}, expected 2",
-            frame_marker
-        )));
-    }
-
-    // profile_low_bit (1 bit)
-    let profile_low = reader.read_literal(1)? as u8;
-
-    // profile_high_bit (1 bit)
-    let profile_high = reader.read_literal(1)? as u8;
-
-    let profile = (profile_high << 1) | profile_low;
-
-    // For profile 3, there's a reserved bit
-    if profile == 3 {
-        let _reserved = reader.read_literal(1)?;
-    }
+    let profile = parse_frame_marker_and_profile(&mut reader)?;
 
     // show_existing_frame (1 bit)
     let show_existing_frame = reader.read_literal(1)? != 0;
@@ -389,14 +367,7 @@ pub fn parse_frame_header_with_state(
     if show_existing_frame {
         // frame_to_show_map_idx (3 bits): the frame shows that slot's picture and refreshes none.
         let slot = reader.read_literal(3)? as usize;
-        header.show_frame = true;
-        if let Some((w, h)) = state.ref_frame_size(slot) {
-            (header.width, header.height) = (w, h);
-            (header.render_width, header.render_height) = (w, h);
-        }
-        if let Some(color) = state.ref_color[slot] {
-            color.apply(&mut header);
-        }
+        show_existing(&mut header, state, slot);
         return Ok(header);
     }
 
@@ -413,28 +384,9 @@ pub fn parse_frame_header_with_state(
     // error_resilient_mode (1 bit)
     header.error_resilient_mode = reader.read_literal(1)? != 0;
 
-    if header.frame_type == FrameType::Key {
-        // frame_sync_code (24 bits, must be 0x498342)
-        let sync_code = reader.read_literal(24)?;
-        if sync_code != 0x498342 {
-            return Err(Vp9Error::InvalidData(format!(
-                "Invalid sync code: {:#x}, expected 0x498342",
-                sync_code
-            )));
-        }
-
-        // Parse color config
-        parse_color_config(&mut reader, &mut header, profile)?;
-
-        // Parse frame size
-        parse_frame_size(&mut reader, &mut header)?;
-
-        // Parse render size
-        parse_render_size(&mut reader, &mut header)?;
-
-        // Key frames refresh all reference frames
-        header.refresh_frame_flags = 0xFF;
-        coded_color = Some(ColorConfig::of(&header));
+    // color_config() coded by (or implied for) this frame.
+    let coded_color = if header.frame_type == FrameType::Key {
+        Some(parse_key_frame(&mut reader, &mut header, profile)?)
     } else {
         // Inter frame
         if !header.show_frame {
@@ -448,78 +400,12 @@ pub fn parse_frame_header_with_state(
         }
 
         if header.intra_only {
-            // frame_sync_code (24 bits)
-            let sync_code = reader.read_literal(24)?;
-            if sync_code != 0x498342 {
-                return Err(Vp9Error::InvalidData(format!(
-                    "Invalid sync code: {:#x}",
-                    sync_code
-                )));
-            }
-
-            // Profile 0: only 8-bit
-            if profile > 0 {
-                parse_color_config(&mut reader, &mut header, profile)?;
-            } else {
-                header.color_space = ColorSpace::Bt601;
-                header.subsampling_x = true;
-                header.subsampling_y = true;
-                header.bit_depth = 8;
-            }
-
-            coded_color = Some(ColorConfig::of(&header));
-
-            // refresh_frame_flags (8 bits)
-            header.refresh_frame_flags = reader.read_literal(8)? as u8;
-
-            parse_frame_size(&mut reader, &mut header)?;
-            parse_render_size(&mut reader, &mut header)?;
+            Some(parse_intra_only_frame(&mut reader, &mut header, profile)?)
         } else {
-            // refresh_frame_flags (8 bits)
-            header.refresh_frame_flags = reader.read_literal(8)? as u8;
-
-            // Reference frame indices
-            for i in 0..3 {
-                header.ref_frame_idx[i] = reader.read_literal(3)? as u8;
-                header.ref_frame_sign_bias[i + 1] = reader.read_literal(1)? != 0;
-            }
-
-            // No color_config(): keep the last one (spec 7.2).
-            if let Some(color) = state.color {
-                color.apply(&mut header);
-            }
-
-            // frame_size_with_refs (spec 6.2.6): the first found_ref[i] = 1 takes the size of
-            // slot ref_frame_idx[i]; with none set, frame_size() follows.
-            let mut found_ref = false;
-            for &slot in &header.ref_frame_idx {
-                if reader.read_literal(1)? != 0 {
-                    let slot = usize::from(slot);
-                    (header.width, header.height) = (state.ref_width[slot], state.ref_height[slot]);
-                    (header.render_width, header.render_height) = (header.width, header.height);
-                    found_ref = true;
-                    break;
-                }
-            }
-            if !found_ref {
-                parse_frame_size(&mut reader, &mut header)?;
-            }
-
-            parse_render_size(&mut reader, &mut header)?;
-
-            // allow_high_precision_mv (1 bit)
-            header.allow_high_precision_mv = reader.read_literal(1)? != 0;
-
-            // read_interpolation_filter(): is_filter_switchable f(1), else
-            // raw_interpolation_filter f(2) mapped through literal_to_type.
-            let is_filter_switchable = reader.read_literal(1)? != 0;
-            header.interpolation_filter = if is_filter_switchable {
-                InterpolationFilter::Switchable
-            } else {
-                LITERAL_TO_TYPE[reader.read_literal(2)? as usize]
-            };
+            parse_inter_frame(&mut reader, &mut header, state)?;
+            None
         }
-    }
+    };
 
     if !header.error_resilient_mode {
         // refresh_frame_context (1 bit)
@@ -556,6 +442,174 @@ pub fn parse_frame_header_with_state(
 
     state.update(&header, coded_color);
     Ok(header)
+}
+
+/// `frame_marker`, `profile_low_bit`, `profile_high_bit` and, for profile 3, `reserved_zero`
+/// (spec 6.2); returns `Profile`.
+fn parse_frame_marker_and_profile(reader: &mut BitReader) -> Result<u8> {
+    // frame_marker (2 bits, must be 0b10)
+    let frame_marker = reader.read_literal(2)?;
+    if frame_marker != 2 {
+        return Err(Vp9Error::InvalidData(format!(
+            "Invalid frame marker: {}, expected 2",
+            frame_marker
+        )));
+    }
+
+    // profile_low_bit (1 bit)
+    let profile_low = reader.read_literal(1)? as u8;
+
+    // profile_high_bit (1 bit)
+    let profile_high = reader.read_literal(1)? as u8;
+
+    let profile = (profile_high << 1) | profile_low;
+
+    // For profile 3, there's a reserved bit
+    if profile == 3 {
+        let _reserved = reader.read_literal(1)?;
+    }
+    Ok(profile)
+}
+
+/// `show_existing_frame` = 1: the size and color config of slot `slot`, shown.
+fn show_existing(header: &mut FrameHeader, state: &Vp9HeaderState, slot: usize) {
+    header.show_frame = true;
+    if let Some((w, h)) = state.ref_frame_size(slot) {
+        (header.width, header.height) = (w, h);
+        (header.render_width, header.render_height) = (w, h);
+    }
+    if let Some(color) = state.ref_color[slot] {
+        color.apply(header);
+    }
+}
+
+/// The key frame part of `uncompressed_header()` (spec 6.2): `frame_sync_code()`,
+/// `color_config()`, `frame_size()`, `render_size()`; returns the coded color config.
+fn parse_key_frame(
+    reader: &mut BitReader,
+    header: &mut FrameHeader,
+    profile: u8,
+) -> Result<ColorConfig> {
+    // frame_sync_code (24 bits, must be 0x498342)
+    let sync_code = reader.read_literal(24)?;
+    if sync_code != 0x498342 {
+        return Err(Vp9Error::InvalidData(format!(
+            "Invalid sync code: {:#x}, expected 0x498342",
+            sync_code
+        )));
+    }
+
+    // Parse color config
+    parse_color_config(reader, header, profile)?;
+
+    // Parse frame size
+    parse_frame_size(reader, header)?;
+
+    // Parse render size
+    parse_render_size(reader, header)?;
+
+    // Key frames refresh all reference frames
+    header.refresh_frame_flags = 0xFF;
+    Ok(ColorConfig::of(header))
+}
+
+/// The `intra_only` = 1 part of `uncompressed_header()` (spec 6.2): `frame_sync_code()`, the
+/// color config (coded from profile 1, else 8-bit 4:2:0 BT.601), `refresh_frame_flags`,
+/// `frame_size()`, `render_size()`; returns the color config.
+fn parse_intra_only_frame(
+    reader: &mut BitReader,
+    header: &mut FrameHeader,
+    profile: u8,
+) -> Result<ColorConfig> {
+    // frame_sync_code (24 bits)
+    let sync_code = reader.read_literal(24)?;
+    if sync_code != 0x498342 {
+        return Err(Vp9Error::InvalidData(format!(
+            "Invalid sync code: {:#x}",
+            sync_code
+        )));
+    }
+
+    // Profile 0: only 8-bit
+    if profile > 0 {
+        parse_color_config(reader, header, profile)?;
+    } else {
+        header.color_space = ColorSpace::Bt601;
+        header.subsampling_x = true;
+        header.subsampling_y = true;
+        header.bit_depth = 8;
+    }
+
+    let color = ColorConfig::of(header);
+
+    // refresh_frame_flags (8 bits)
+    header.refresh_frame_flags = reader.read_literal(8)? as u8;
+
+    parse_frame_size(reader, header)?;
+    parse_render_size(reader, header)?;
+    Ok(color)
+}
+
+/// The inter frame part of `uncompressed_header()` (spec 6.2): `refresh_frame_flags`, the
+/// reference indices and sign biases, `frame_size_with_refs()`, `allow_high_precision_mv`,
+/// `read_interpolation_filter()`. The color config is the last one coded (spec 7.2).
+fn parse_inter_frame(
+    reader: &mut BitReader,
+    header: &mut FrameHeader,
+    state: &Vp9HeaderState,
+) -> Result<()> {
+    // refresh_frame_flags (8 bits)
+    header.refresh_frame_flags = reader.read_literal(8)? as u8;
+
+    // Reference frame indices
+    for i in 0..3 {
+        header.ref_frame_idx[i] = reader.read_literal(3)? as u8;
+        header.ref_frame_sign_bias[i + 1] = reader.read_literal(1)? != 0;
+    }
+
+    // No color_config(): keep the last one (spec 7.2).
+    if let Some(color) = state.color {
+        color.apply(header);
+    }
+
+    parse_frame_size_with_refs(reader, header, state)?;
+
+    // allow_high_precision_mv (1 bit)
+    header.allow_high_precision_mv = reader.read_literal(1)? != 0;
+
+    // read_interpolation_filter(): is_filter_switchable f(1), else
+    // raw_interpolation_filter f(2) mapped through literal_to_type.
+    let is_filter_switchable = reader.read_literal(1)? != 0;
+    header.interpolation_filter = if is_filter_switchable {
+        InterpolationFilter::Switchable
+    } else {
+        LITERAL_TO_TYPE[reader.read_literal(2)? as usize]
+    };
+    Ok(())
+}
+
+/// `frame_size_with_refs()` (spec 6.2.6): the first `found_ref[i]` = 1 takes the size of slot
+/// `ref_frame_idx[i]`; with none set, `frame_size()` follows. Then `render_size()`.
+fn parse_frame_size_with_refs(
+    reader: &mut BitReader,
+    header: &mut FrameHeader,
+    state: &Vp9HeaderState,
+) -> Result<()> {
+    let mut found_ref = false;
+    for &slot in &header.ref_frame_idx {
+        if reader.read_literal(1)? != 0 {
+            let slot = usize::from(slot);
+            (header.width, header.height) = (state.ref_width[slot], state.ref_height[slot]);
+            (header.render_width, header.render_height) = (header.width, header.height);
+            found_ref = true;
+            break;
+        }
+    }
+    if !found_ref {
+        parse_frame_size(reader, header)?;
+    }
+
+    parse_render_size(reader, header)
 }
 
 fn parse_color_config(reader: &mut BitReader, header: &mut FrameHeader, profile: u8) -> Result<()> {
