@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use crate::bitreader::{check_range, BitReader};
 use crate::error::{Result, VvcError};
 use crate::nal::NalUnitType;
-use crate::pps::{rect_ctb_addrs, CtbRect, Pps, TileLayout};
+use crate::pps::{rect_ctb_addrs, CtbRect, Pps, SliceLayout, TileLayout};
 use crate::sps::{
     ceil_log2, parse_ref_pic_list_struct, ChromaFormat, RefPicListStruct, RplContext, Sps,
 };
@@ -446,91 +446,16 @@ pub fn parse_picture_header_structure(
         h.ref_pic_lists = Some(parse_ref_pic_lists(r, sps, pps)?);
     }
     let p = &sps.partition;
-    let dt = &sps.dual_tree;
     if p.sps_partition_constraints_override_enabled_flag {
         h.ph_partition_constraints_override_flag = r.read_bit()?;
     }
-    h.partition = PhPartition {
-        log2_diff_min_qt_min_cb_intra_slice_luma: p
-            .sps_log2_diff_min_qt_min_cb_intra_slice_luma
-            .into(),
-        max_mtt_hierarchy_depth_intra_slice_luma: dt
-            .max_mtt_hierarchy_depth_intra_slice_luma
-            .into(),
-        log2_diff_max_bt_min_qt_intra_slice_luma: p
-            .sps_log2_diff_max_bt_min_qt_intra_slice_luma
-            .into(),
-        log2_diff_max_tt_min_qt_intra_slice_luma: p
-            .sps_log2_diff_max_tt_min_qt_intra_slice_luma
-            .into(),
-        log2_diff_min_qt_min_cb_intra_slice_chroma: p
-            .sps_log2_diff_min_qt_min_cb_intra_slice_chroma
-            .into(),
-        max_mtt_hierarchy_depth_intra_slice_chroma: dt
-            .max_mtt_hierarchy_depth_intra_slice_chroma
-            .into(),
-        log2_diff_max_bt_min_qt_intra_slice_chroma: p
-            .sps_log2_diff_max_bt_min_qt_intra_slice_chroma
-            .into(),
-        log2_diff_max_tt_min_qt_intra_slice_chroma: p
-            .sps_log2_diff_max_tt_min_qt_intra_slice_chroma
-            .into(),
-        log2_diff_min_qt_min_cb_inter_slice: p.sps_log2_diff_min_qt_min_cb_inter_slice.into(),
-        max_mtt_hierarchy_depth_inter_slice: dt.max_mtt_hierarchy_depth_inter_slice.into(),
-        log2_diff_max_bt_min_qt_inter_slice: p.sps_log2_diff_max_bt_min_qt_inter_slice.into(),
-        log2_diff_max_tt_min_qt_inter_slice: p.sps_log2_diff_max_tt_min_qt_inter_slice.into(),
-    };
-    let ctb_log2 = sps.ctb_log2_size();
-    let min_cb_log2 = u32::from(sps.sps_log2_min_luma_coding_block_size_minus2) + 2;
-    let max6 = ctb_log2.min(6);
-    let mtt_max = 2 * (ctb_log2 - min_cb_log2);
-    let pc = &mut h.partition;
+    h.partition = sps_partition_constraints(sps);
+    let b = PartitionBounds::of(sps);
+    let (ctb_log2, min_cb_log2) = (b.ctb_log2, b.min_cb_log2);
     if h.ph_intra_slice_allowed_flag {
+        let pc = &mut h.partition;
         if h.ph_partition_constraints_override_flag {
-            pc.log2_diff_min_qt_min_cb_intra_slice_luma = r.read_ue_in(
-                "ph_log2_diff_min_qt_min_cb_intra_slice_luma",
-                0,
-                max6 - min_cb_log2,
-            )?;
-            pc.max_mtt_hierarchy_depth_intra_slice_luma =
-                r.read_ue_in("ph_max_mtt_hierarchy_depth_intra_slice_luma", 0, mtt_max)?;
-            if pc.max_mtt_hierarchy_depth_intra_slice_luma != 0 {
-                let qt = pc.log2_diff_min_qt_min_cb_intra_slice_luma + min_cb_log2;
-                let bt_max = if dt.qtbtt_dual_tree_intra_flag {
-                    max6
-                } else {
-                    ctb_log2
-                };
-                pc.log2_diff_max_bt_min_qt_intra_slice_luma = r.read_ue_in(
-                    "ph_log2_diff_max_bt_min_qt_intra_slice_luma",
-                    0,
-                    bt_max - qt,
-                )?;
-                pc.log2_diff_max_tt_min_qt_intra_slice_luma =
-                    r.read_ue_in("ph_log2_diff_max_tt_min_qt_intra_slice_luma", 0, max6 - qt)?;
-            }
-            if dt.qtbtt_dual_tree_intra_flag {
-                pc.log2_diff_min_qt_min_cb_intra_slice_chroma = r.read_ue_in(
-                    "ph_log2_diff_min_qt_min_cb_intra_slice_chroma",
-                    0,
-                    max6 - min_cb_log2,
-                )?;
-                pc.max_mtt_hierarchy_depth_intra_slice_chroma =
-                    r.read_ue_in("ph_max_mtt_hierarchy_depth_intra_slice_chroma", 0, mtt_max)?;
-                if pc.max_mtt_hierarchy_depth_intra_slice_chroma != 0 {
-                    let qt = pc.log2_diff_min_qt_min_cb_intra_slice_chroma + min_cb_log2;
-                    pc.log2_diff_max_bt_min_qt_intra_slice_chroma = r.read_ue_in(
-                        "ph_log2_diff_max_bt_min_qt_intra_slice_chroma",
-                        0,
-                        max6 - qt,
-                    )?;
-                    pc.log2_diff_max_tt_min_qt_intra_slice_chroma = r.read_ue_in(
-                        "ph_log2_diff_max_tt_min_qt_intra_slice_chroma",
-                        0,
-                        max6 - qt,
-                    )?;
-                }
-            }
+            parse_ph_intra_partition(r, pc, sps.dual_tree.qtbtt_dual_tree_intra_flag, &b)?;
         }
         let qt = pc.log2_diff_min_qt_min_cb_intra_slice_luma + min_cb_log2;
         let subdiv_max = 2 * (ctb_log2 - qt + pc.max_mtt_hierarchy_depth_intra_slice_luma);
@@ -544,21 +469,9 @@ pub fn parse_picture_header_structure(
         }
     }
     if h.ph_inter_slice_allowed_flag {
+        let pc = &mut h.partition;
         if h.ph_partition_constraints_override_flag {
-            pc.log2_diff_min_qt_min_cb_inter_slice = r.read_ue_in(
-                "ph_log2_diff_min_qt_min_cb_inter_slice",
-                0,
-                max6 - min_cb_log2,
-            )?;
-            pc.max_mtt_hierarchy_depth_inter_slice =
-                r.read_ue_in("ph_max_mtt_hierarchy_depth_inter_slice", 0, mtt_max)?;
-            if pc.max_mtt_hierarchy_depth_inter_slice != 0 {
-                let qt = pc.log2_diff_min_qt_min_cb_inter_slice + min_cb_log2;
-                pc.log2_diff_max_bt_min_qt_inter_slice =
-                    r.read_ue_in("ph_log2_diff_max_bt_min_qt_inter_slice", 0, ctb_log2 - qt)?;
-                pc.log2_diff_max_tt_min_qt_inter_slice =
-                    r.read_ue_in("ph_log2_diff_max_tt_min_qt_inter_slice", 0, max6 - qt)?;
-            }
+            parse_ph_inter_partition(r, pc, &b)?;
         }
         let qt = pc.log2_diff_min_qt_min_cb_inter_slice + min_cb_log2;
         let subdiv_max = 2 * (ctb_log2 - qt + pc.max_mtt_hierarchy_depth_inter_slice);
@@ -570,49 +483,7 @@ pub fn parse_picture_header_structure(
             h.ph_cu_chroma_qp_offset_subdiv_inter_slice =
                 r.read_ue_in("ph_cu_chroma_qp_offset_subdiv_inter_slice", 0, subdiv_max)?;
         }
-        let rpl = h.ref_pic_lists.clone().unwrap_or_default();
-        if sps.sps_temporal_mvp_enabled_flag {
-            h.ph_temporal_mvp_enabled_flag = r.read_bit()?;
-            if h.ph_temporal_mvp_enabled_flag && pps.pps_rpl_info_in_ph_flag {
-                if rpl.num_ref_entries(1) > 0 {
-                    h.ph_collocated_from_l0_flag = r.read_bit()?;
-                }
-                let list = if h.ph_collocated_from_l0_flag { 0 } else { 1 };
-                if rpl.num_ref_entries(list) > 1 {
-                    h.ph_collocated_ref_idx =
-                        r.read_ue_in("ph_collocated_ref_idx", 0, rpl.num_ref_entries(list) - 1)?;
-                }
-            }
-        }
-        if sps.sps_mmvd_fullpel_only_enabled_flag {
-            h.ph_mmvd_fullpel_only_flag = r.read_bit()?;
-        }
-        // 7.4.3.8 inferences of the flags below when not present.
-        h.ph_mvd_l1_zero_flag = true;
-        h.ph_bdof_disabled_flag = !sps.sps_bdof_enabled_flag;
-        h.ph_dmvr_disabled_flag = !sps.sps_dmvr_enabled_flag;
-        if !pps.pps_rpl_info_in_ph_flag || rpl.num_ref_entries(1) > 0 {
-            h.ph_mvd_l1_zero_flag = r.read_bit()?;
-            if sps.sps_bdof_control_present_in_ph_flag {
-                h.ph_bdof_disabled_flag = r.read_bit()?;
-            }
-            if sps.sps_dmvr_control_present_in_ph_flag {
-                h.ph_dmvr_disabled_flag = r.read_bit()?;
-            }
-        } else {
-            h.ph_bdof_disabled_flag = true;
-            h.ph_dmvr_disabled_flag = true;
-        }
-        h.ph_prof_disabled_flag = if sps.sps_prof_control_present_in_ph_flag {
-            r.read_bit()?
-        } else {
-            !sps.sps_affine_prof_enabled_flag
-        };
-        if (pps.pps_weighted_pred_flag || pps.pps_weighted_bipred_flag)
-            && pps.pps_wp_info_in_ph_flag
-        {
-            h.pred_weight_table = Some(parse_pred_weight_table(r, sps, pps, &rpl, [0, 0])?);
-        }
+        parse_ph_inter_tools(r, &mut h, sps, pps)?;
     }
     if pps.pps_qp_delta_info_in_ph_flag {
         h.ph_qp_delta = read_qp_delta(r, "ph_qp_delta", sps, pps)?;
@@ -646,6 +517,210 @@ pub fn parse_picture_header_structure(
         }
     }
     Ok(h)
+}
+
+/// The partition constraints of the SPS, which a picture header inherits unless
+/// `ph_partition_constraints_override_flag` is 1 (7.4.3.8).
+fn sps_partition_constraints(sps: &Sps) -> PhPartition {
+    let p = &sps.partition;
+    let dt = &sps.dual_tree;
+    PhPartition {
+        log2_diff_min_qt_min_cb_intra_slice_luma: p
+            .sps_log2_diff_min_qt_min_cb_intra_slice_luma
+            .into(),
+        max_mtt_hierarchy_depth_intra_slice_luma: dt
+            .max_mtt_hierarchy_depth_intra_slice_luma
+            .into(),
+        log2_diff_max_bt_min_qt_intra_slice_luma: p
+            .sps_log2_diff_max_bt_min_qt_intra_slice_luma
+            .into(),
+        log2_diff_max_tt_min_qt_intra_slice_luma: p
+            .sps_log2_diff_max_tt_min_qt_intra_slice_luma
+            .into(),
+        log2_diff_min_qt_min_cb_intra_slice_chroma: p
+            .sps_log2_diff_min_qt_min_cb_intra_slice_chroma
+            .into(),
+        max_mtt_hierarchy_depth_intra_slice_chroma: dt
+            .max_mtt_hierarchy_depth_intra_slice_chroma
+            .into(),
+        log2_diff_max_bt_min_qt_intra_slice_chroma: p
+            .sps_log2_diff_max_bt_min_qt_intra_slice_chroma
+            .into(),
+        log2_diff_max_tt_min_qt_intra_slice_chroma: p
+            .sps_log2_diff_max_tt_min_qt_intra_slice_chroma
+            .into(),
+        log2_diff_min_qt_min_cb_inter_slice: p.sps_log2_diff_min_qt_min_cb_inter_slice.into(),
+        max_mtt_hierarchy_depth_inter_slice: dt.max_mtt_hierarchy_depth_inter_slice.into(),
+        log2_diff_max_bt_min_qt_inter_slice: p.sps_log2_diff_max_bt_min_qt_inter_slice.into(),
+        log2_diff_max_tt_min_qt_inter_slice: p.sps_log2_diff_max_tt_min_qt_inter_slice.into(),
+    }
+}
+
+/// Bounds of the picture header partition constraint ranges (7.4.3.8): `CtbLog2SizeY`,
+/// `MinCbLog2SizeY`, `Min(6, CtbLog2SizeY)` and `2 * (CtbLog2SizeY - MinCbLog2SizeY)`.
+#[derive(Clone, Copy)]
+struct PartitionBounds {
+    ctb_log2: u32,
+    min_cb_log2: u32,
+    max6: u32,
+    mtt_max: u32,
+}
+
+impl PartitionBounds {
+    fn of(sps: &Sps) -> Self {
+        let ctb_log2 = sps.ctb_log2_size();
+        let min_cb_log2 = u32::from(sps.sps_log2_min_luma_coding_block_size_minus2) + 2;
+        Self {
+            ctb_log2,
+            min_cb_log2,
+            max6: ctb_log2.min(6),
+            mtt_max: 2 * (ctb_log2 - min_cb_log2),
+        }
+    }
+}
+
+/// The intra slice partition constraints of a picture header with
+/// `ph_partition_constraints_override_flag` = 1 (7.3.2.8): luma, then chroma with a dual tree.
+fn parse_ph_intra_partition(
+    r: &mut BitReader,
+    pc: &mut PhPartition,
+    qtbtt_dual_tree_intra_flag: bool,
+    b: &PartitionBounds,
+) -> Result<()> {
+    let PartitionBounds {
+        ctb_log2,
+        min_cb_log2,
+        max6,
+        mtt_max,
+    } = *b;
+    pc.log2_diff_min_qt_min_cb_intra_slice_luma = r.read_ue_in(
+        "ph_log2_diff_min_qt_min_cb_intra_slice_luma",
+        0,
+        max6 - min_cb_log2,
+    )?;
+    pc.max_mtt_hierarchy_depth_intra_slice_luma =
+        r.read_ue_in("ph_max_mtt_hierarchy_depth_intra_slice_luma", 0, mtt_max)?;
+    if pc.max_mtt_hierarchy_depth_intra_slice_luma != 0 {
+        let qt = pc.log2_diff_min_qt_min_cb_intra_slice_luma + min_cb_log2;
+        let bt_max = if qtbtt_dual_tree_intra_flag {
+            max6
+        } else {
+            ctb_log2
+        };
+        pc.log2_diff_max_bt_min_qt_intra_slice_luma = r.read_ue_in(
+            "ph_log2_diff_max_bt_min_qt_intra_slice_luma",
+            0,
+            bt_max - qt,
+        )?;
+        pc.log2_diff_max_tt_min_qt_intra_slice_luma =
+            r.read_ue_in("ph_log2_diff_max_tt_min_qt_intra_slice_luma", 0, max6 - qt)?;
+    }
+    if qtbtt_dual_tree_intra_flag {
+        pc.log2_diff_min_qt_min_cb_intra_slice_chroma = r.read_ue_in(
+            "ph_log2_diff_min_qt_min_cb_intra_slice_chroma",
+            0,
+            max6 - min_cb_log2,
+        )?;
+        pc.max_mtt_hierarchy_depth_intra_slice_chroma =
+            r.read_ue_in("ph_max_mtt_hierarchy_depth_intra_slice_chroma", 0, mtt_max)?;
+        if pc.max_mtt_hierarchy_depth_intra_slice_chroma != 0 {
+            let qt = pc.log2_diff_min_qt_min_cb_intra_slice_chroma + min_cb_log2;
+            pc.log2_diff_max_bt_min_qt_intra_slice_chroma = r.read_ue_in(
+                "ph_log2_diff_max_bt_min_qt_intra_slice_chroma",
+                0,
+                max6 - qt,
+            )?;
+            pc.log2_diff_max_tt_min_qt_intra_slice_chroma = r.read_ue_in(
+                "ph_log2_diff_max_tt_min_qt_intra_slice_chroma",
+                0,
+                max6 - qt,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The inter slice partition constraints of a picture header with
+/// `ph_partition_constraints_override_flag` = 1 (7.3.2.8).
+fn parse_ph_inter_partition(
+    r: &mut BitReader,
+    pc: &mut PhPartition,
+    b: &PartitionBounds,
+) -> Result<()> {
+    let PartitionBounds {
+        ctb_log2,
+        min_cb_log2,
+        max6,
+        mtt_max,
+    } = *b;
+    pc.log2_diff_min_qt_min_cb_inter_slice = r.read_ue_in(
+        "ph_log2_diff_min_qt_min_cb_inter_slice",
+        0,
+        max6 - min_cb_log2,
+    )?;
+    pc.max_mtt_hierarchy_depth_inter_slice =
+        r.read_ue_in("ph_max_mtt_hierarchy_depth_inter_slice", 0, mtt_max)?;
+    if pc.max_mtt_hierarchy_depth_inter_slice != 0 {
+        let qt = pc.log2_diff_min_qt_min_cb_inter_slice + min_cb_log2;
+        pc.log2_diff_max_bt_min_qt_inter_slice =
+            r.read_ue_in("ph_log2_diff_max_bt_min_qt_inter_slice", 0, ctb_log2 - qt)?;
+        pc.log2_diff_max_tt_min_qt_inter_slice =
+            r.read_ue_in("ph_log2_diff_max_tt_min_qt_inter_slice", 0, max6 - qt)?;
+    }
+    Ok(())
+}
+
+/// The inter tools of a picture header that allows inter slices (7.3.2.8, inferences
+/// 7.4.3.8): collocated picture, MMVD full-pel, `ph_mvd_l1_zero_flag`, BDOF/DMVR/PROF
+/// disabling and the prediction weight table.
+fn parse_ph_inter_tools(
+    r: &mut BitReader,
+    h: &mut PictureHeader,
+    sps: &Sps,
+    pps: &Pps,
+) -> Result<()> {
+    let rpl = h.ref_pic_lists.clone().unwrap_or_default();
+    if sps.sps_temporal_mvp_enabled_flag {
+        h.ph_temporal_mvp_enabled_flag = r.read_bit()?;
+        if h.ph_temporal_mvp_enabled_flag && pps.pps_rpl_info_in_ph_flag {
+            if rpl.num_ref_entries(1) > 0 {
+                h.ph_collocated_from_l0_flag = r.read_bit()?;
+            }
+            let list = if h.ph_collocated_from_l0_flag { 0 } else { 1 };
+            if rpl.num_ref_entries(list) > 1 {
+                h.ph_collocated_ref_idx =
+                    r.read_ue_in("ph_collocated_ref_idx", 0, rpl.num_ref_entries(list) - 1)?;
+            }
+        }
+    }
+    if sps.sps_mmvd_fullpel_only_enabled_flag {
+        h.ph_mmvd_fullpel_only_flag = r.read_bit()?;
+    }
+    // 7.4.3.8 inferences of the flags below when not present.
+    h.ph_mvd_l1_zero_flag = true;
+    h.ph_bdof_disabled_flag = !sps.sps_bdof_enabled_flag;
+    h.ph_dmvr_disabled_flag = !sps.sps_dmvr_enabled_flag;
+    if !pps.pps_rpl_info_in_ph_flag || rpl.num_ref_entries(1) > 0 {
+        h.ph_mvd_l1_zero_flag = r.read_bit()?;
+        if sps.sps_bdof_control_present_in_ph_flag {
+            h.ph_bdof_disabled_flag = r.read_bit()?;
+        }
+        if sps.sps_dmvr_control_present_in_ph_flag {
+            h.ph_dmvr_disabled_flag = r.read_bit()?;
+        }
+    } else {
+        h.ph_bdof_disabled_flag = true;
+        h.ph_dmvr_disabled_flag = true;
+    }
+    h.ph_prof_disabled_flag = if sps.sps_prof_control_present_in_ph_flag {
+        r.read_bit()?
+    } else {
+        !sps.sps_affine_prof_enabled_flag
+    };
+    if (pps.pps_weighted_pred_flag || pps.pps_weighted_bipred_flag) && pps.pps_wp_info_in_ph_flag {
+        h.pred_weight_table = Some(parse_pred_weight_table(r, sps, pps, &rpl, [0, 0])?);
+    }
+    Ok(())
 }
 
 fn pps_deblocking(pps: &Pps) -> DeblockingParams {
@@ -766,6 +841,194 @@ fn num_entry_points(addrs: &[u32], tiles: &TileLayout, wpp: bool) -> u32 {
         }
     }
     n
+}
+
+/// `sh_num_ref_idx_active_override_flag` and `sh_num_ref_idx_active_minus1[i]` (7.3.7.1), and
+/// `NumRefIdxActive[i]` (7.4.8), checked against the reference picture lists.
+fn parse_num_ref_idx_active(
+    r: &mut BitReader,
+    s: &mut SliceHeader,
+    rpl: &RefPicLists,
+    pps: &Pps,
+) -> Result<()> {
+    let ty = s.sh_slice_type;
+    s.sh_num_ref_idx_active_override_flag = true;
+    if (ty != SliceType::I && rpl.num_ref_entries(0) > 1)
+        || (ty == SliceType::B && rpl.num_ref_entries(1) > 1)
+    {
+        s.sh_num_ref_idx_active_override_flag = r.read_bit()?;
+        if s.sh_num_ref_idx_active_override_flag {
+            let lists = if ty == SliceType::B { 2 } else { 1 };
+            for (i, v) in s.sh_num_ref_idx_active_minus1[..lists]
+                .iter_mut()
+                .enumerate()
+            {
+                if rpl.num_ref_entries(i) > 1 {
+                    *v = r.read_ue_in("sh_num_ref_idx_active_minus1", 0, 14)?;
+                }
+            }
+        }
+    }
+    for i in 0..2 {
+        if ty == SliceType::B || (ty == SliceType::P && i == 0) {
+            s.num_ref_idx_active[i] = if s.sh_num_ref_idx_active_override_flag {
+                s.sh_num_ref_idx_active_minus1[i] + 1
+            } else {
+                rpl.num_ref_entries(i)
+                    .min(u32::from(pps.pps_num_ref_idx_default_active_minus1[i]) + 1)
+            };
+            if s.num_ref_idx_active[i] > rpl.num_ref_entries(i) {
+                // 7.4.8: NumRefIdxActive[i] - 1 indexes RefPicList[i].
+                return Err(invalid(format!(
+                    "NumRefIdxActive[{i}] {} exceeds num_ref_entries {}",
+                    s.num_ref_idx_active[i],
+                    rpl.num_ref_entries(i)
+                )));
+            }
+            if s.num_ref_idx_active[i] == 0 {
+                return Err(invalid(format!(
+                    "{ty:?} slice with no active reference in list {i}"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `sh_cabac_init_flag`, the collocated picture and `pred_weight_table()` of a P or B slice
+/// (7.3.7.1), with the values the picture header gives when they are in it.
+fn parse_sh_inter_params(
+    r: &mut BitReader,
+    s: &mut SliceHeader,
+    ph: &PictureHeader,
+    sps: &Sps,
+    pps: &Pps,
+    rpl: &RefPicLists,
+) -> Result<()> {
+    let ty = s.sh_slice_type;
+    s.sh_collocated_from_l0_flag = true;
+    if ty != SliceType::I {
+        if pps.pps_cabac_init_present_flag {
+            s.sh_cabac_init_flag = r.read_bit()?;
+        }
+        if ph.ph_temporal_mvp_enabled_flag {
+            if !pps.pps_rpl_info_in_ph_flag {
+                if ty == SliceType::B {
+                    s.sh_collocated_from_l0_flag = r.read_bit()?;
+                }
+                let list = if s.sh_collocated_from_l0_flag { 0 } else { 1 };
+                if s.num_ref_idx_active[list] > 1 {
+                    s.sh_collocated_ref_idx =
+                        r.read_ue_in("sh_collocated_ref_idx", 0, s.num_ref_idx_active[list] - 1)?;
+                }
+            } else {
+                s.sh_collocated_from_l0_flag = ty != SliceType::B || ph.ph_collocated_from_l0_flag;
+                s.sh_collocated_ref_idx = ph.ph_collocated_ref_idx;
+            }
+        }
+        if !pps.pps_wp_info_in_ph_flag
+            && ((pps.pps_weighted_pred_flag && ty == SliceType::P)
+                || (pps.pps_weighted_bipred_flag && ty == SliceType::B))
+        {
+            s.pred_weight_table = Some(parse_pred_weight_table(
+                r,
+                sps,
+                pps,
+                rpl,
+                s.num_ref_idx_active,
+            )?);
+        }
+    }
+    Ok(())
+}
+
+/// `sh_cb_qp_offset`, `sh_cr_qp_offset` and `sh_joint_cbcr_qp_offset` (7.3.7.1), each with
+/// its sum with the PPS offset in -12..=12 (7.4.8).
+fn parse_sh_chroma_qp_offsets(
+    r: &mut BitReader,
+    s: &mut SliceHeader,
+    sps: &Sps,
+    pps: &Pps,
+) -> Result<()> {
+    s.sh_cb_qp_offset = r.read_se_in("sh_cb_qp_offset", -12, 12)?;
+    check_range(
+        "pps_cb_qp_offset + sh_cb_qp_offset",
+        (i32::from(pps.pps_cb_qp_offset) + s.sh_cb_qp_offset).into(),
+        -12,
+        12,
+    )?;
+    s.sh_cr_qp_offset = r.read_se_in("sh_cr_qp_offset", -12, 12)?;
+    check_range(
+        "pps_cr_qp_offset + sh_cr_qp_offset",
+        (i32::from(pps.pps_cr_qp_offset) + s.sh_cr_qp_offset).into(),
+        -12,
+        12,
+    )?;
+    if sps.sps_joint_cbcr_enabled_flag {
+        s.sh_joint_cbcr_qp_offset = r.read_se_in("sh_joint_cbcr_qp_offset", -12, 12)?;
+        check_range(
+            "pps_joint_cbcr_qp_offset_value + sh_joint_cbcr_qp_offset",
+            (i32::from(pps.pps_joint_cbcr_qp_offset_value) + s.sh_joint_cbcr_qp_offset).into(),
+            -12,
+            12,
+        )?;
+    }
+    Ok(())
+}
+
+/// `sh_dep_quant_used_flag` ... `sh_reverse_last_sig_coeff_flag` (7.3.7.1): the residual
+/// coding tools of the slice.
+fn parse_sh_residual_coding_flags(r: &mut BitReader, s: &mut SliceHeader, sps: &Sps) -> Result<()> {
+    if sps.sps_dep_quant_enabled_flag {
+        s.sh_dep_quant_used_flag = r.read_bit()?;
+    }
+    if sps.sps_sign_data_hiding_enabled_flag && !s.sh_dep_quant_used_flag {
+        s.sh_sign_data_hiding_used_flag = r.read_bit()?;
+    }
+    if sps.sps_transform_skip_enabled_flag
+        && !s.sh_dep_quant_used_flag
+        && !s.sh_sign_data_hiding_used_flag
+    {
+        s.sh_ts_residual_coding_disabled_flag = r.read_bit()?;
+    }
+    if !s.sh_ts_residual_coding_disabled_flag && sps.sps_ts_residual_coding_rice_present_in_sh_flag
+    {
+        s.sh_ts_residual_coding_rice_idx_minus1 = r.read_bits(3)?;
+    }
+    if sps.sps_reverse_last_sig_coeff_enabled_flag {
+        s.sh_reverse_last_sig_coeff_flag = r.read_bit()?;
+    }
+    Ok(())
+}
+
+/// The CTB rectangles of a slice (6.5.1): a rectangular slice of the PPS layout, or the
+/// tiles in raster order from `sh_slice_address`.
+fn slice_ctb_rects(
+    s: &SliceHeader,
+    pps: &Pps,
+    slices: &[SliceLayout],
+    tiles: &TileLayout,
+) -> Result<Vec<CtbRect>> {
+    if pps.pps_rect_slice_flag {
+        slices
+            .iter()
+            .find(|l| {
+                l.subpic_idx == s.curr_subpic_idx && l.subpic_level_slice_idx == s.sh_slice_address
+            })
+            .map(|l| l.rects.clone())
+            .ok_or_else(|| {
+                invalid(format!(
+                    "sh_slice_address {} names no slice of subpicture {}",
+                    s.sh_slice_address, s.curr_subpic_idx
+                ))
+            })
+    } else {
+        Ok(
+            (s.sh_slice_address..=s.sh_slice_address + s.sh_num_tiles_in_slice_minus1)
+                .map(|t| tiles.tile_rect(t))
+                .collect(),
+        )
+    }
 }
 
 /// Parse a slice header from a coded slice NAL unit RBSP (7.3.7.1) to the `byte_alignment()`
@@ -895,80 +1158,8 @@ pub fn parse_slice_header(
         .clone()
         .or_else(|| ph.ref_pic_lists.clone())
         .unwrap_or_default();
-    let ty = s.sh_slice_type;
-    s.sh_num_ref_idx_active_override_flag = true;
-    if (ty != SliceType::I && rpl.num_ref_entries(0) > 1)
-        || (ty == SliceType::B && rpl.num_ref_entries(1) > 1)
-    {
-        s.sh_num_ref_idx_active_override_flag = r.read_bit()?;
-        if s.sh_num_ref_idx_active_override_flag {
-            let lists = if ty == SliceType::B { 2 } else { 1 };
-            for (i, v) in s.sh_num_ref_idx_active_minus1[..lists]
-                .iter_mut()
-                .enumerate()
-            {
-                if rpl.num_ref_entries(i) > 1 {
-                    *v = r.read_ue_in("sh_num_ref_idx_active_minus1", 0, 14)?;
-                }
-            }
-        }
-    }
-    for i in 0..2 {
-        if ty == SliceType::B || (ty == SliceType::P && i == 0) {
-            s.num_ref_idx_active[i] = if s.sh_num_ref_idx_active_override_flag {
-                s.sh_num_ref_idx_active_minus1[i] + 1
-            } else {
-                rpl.num_ref_entries(i)
-                    .min(u32::from(pps.pps_num_ref_idx_default_active_minus1[i]) + 1)
-            };
-            if s.num_ref_idx_active[i] > rpl.num_ref_entries(i) {
-                // 7.4.8: NumRefIdxActive[i] - 1 indexes RefPicList[i].
-                return Err(invalid(format!(
-                    "NumRefIdxActive[{i}] {} exceeds num_ref_entries {}",
-                    s.num_ref_idx_active[i],
-                    rpl.num_ref_entries(i)
-                )));
-            }
-            if s.num_ref_idx_active[i] == 0 {
-                return Err(invalid(format!(
-                    "{ty:?} slice with no active reference in list {i}"
-                )));
-            }
-        }
-    }
-    s.sh_collocated_from_l0_flag = true;
-    if ty != SliceType::I {
-        if pps.pps_cabac_init_present_flag {
-            s.sh_cabac_init_flag = r.read_bit()?;
-        }
-        if ph.ph_temporal_mvp_enabled_flag {
-            if !pps.pps_rpl_info_in_ph_flag {
-                if ty == SliceType::B {
-                    s.sh_collocated_from_l0_flag = r.read_bit()?;
-                }
-                let list = if s.sh_collocated_from_l0_flag { 0 } else { 1 };
-                if s.num_ref_idx_active[list] > 1 {
-                    s.sh_collocated_ref_idx =
-                        r.read_ue_in("sh_collocated_ref_idx", 0, s.num_ref_idx_active[list] - 1)?;
-                }
-            } else {
-                s.sh_collocated_from_l0_flag = ty != SliceType::B || ph.ph_collocated_from_l0_flag;
-                s.sh_collocated_ref_idx = ph.ph_collocated_ref_idx;
-            }
-        }
-        if !pps.pps_wp_info_in_ph_flag
-            && ((pps.pps_weighted_pred_flag && ty == SliceType::P)
-                || (pps.pps_weighted_bipred_flag && ty == SliceType::B))
-        {
-            s.pred_weight_table = Some(parse_pred_weight_table(
-                &mut r,
-                sps,
-                pps,
-                &rpl,
-                s.num_ref_idx_active,
-            )?);
-        }
-    }
+    parse_num_ref_idx_active(&mut r, &mut s, &rpl, pps)?;
+    parse_sh_inter_params(&mut r, &mut s, &ph, sps, pps, &rpl)?;
     let init = 26 + i32::from(pps.pps_init_qp_minus26);
     s.sh_qp_delta = if pps.pps_qp_delta_info_in_ph_flag {
         ph.ph_qp_delta
@@ -977,29 +1168,7 @@ pub fn parse_slice_header(
     };
     s.slice_qp_y = init + s.sh_qp_delta;
     if pps.pps_slice_chroma_qp_offsets_present_flag {
-        s.sh_cb_qp_offset = r.read_se_in("sh_cb_qp_offset", -12, 12)?;
-        check_range(
-            "pps_cb_qp_offset + sh_cb_qp_offset",
-            (i32::from(pps.pps_cb_qp_offset) + s.sh_cb_qp_offset).into(),
-            -12,
-            12,
-        )?;
-        s.sh_cr_qp_offset = r.read_se_in("sh_cr_qp_offset", -12, 12)?;
-        check_range(
-            "pps_cr_qp_offset + sh_cr_qp_offset",
-            (i32::from(pps.pps_cr_qp_offset) + s.sh_cr_qp_offset).into(),
-            -12,
-            12,
-        )?;
-        if sps.sps_joint_cbcr_enabled_flag {
-            s.sh_joint_cbcr_qp_offset = r.read_se_in("sh_joint_cbcr_qp_offset", -12, 12)?;
-            check_range(
-                "pps_joint_cbcr_qp_offset_value + sh_joint_cbcr_qp_offset",
-                (i32::from(pps.pps_joint_cbcr_qp_offset_value) + s.sh_joint_cbcr_qp_offset).into(),
-                -12,
-                12,
-            )?;
-        }
+        parse_sh_chroma_qp_offsets(&mut r, &mut s, sps, pps)?;
     }
     if pps.pps_cu_chroma_qp_offset_list_enabled_flag {
         s.sh_cu_chroma_qp_offset_enabled_flag = r.read_bit()?;
@@ -1027,25 +1196,7 @@ pub fn parse_slice_header(
     } else {
         s.deblocking = ph.deblocking;
     }
-    if sps.sps_dep_quant_enabled_flag {
-        s.sh_dep_quant_used_flag = r.read_bit()?;
-    }
-    if sps.sps_sign_data_hiding_enabled_flag && !s.sh_dep_quant_used_flag {
-        s.sh_sign_data_hiding_used_flag = r.read_bit()?;
-    }
-    if sps.sps_transform_skip_enabled_flag
-        && !s.sh_dep_quant_used_flag
-        && !s.sh_sign_data_hiding_used_flag
-    {
-        s.sh_ts_residual_coding_disabled_flag = r.read_bit()?;
-    }
-    if !s.sh_ts_residual_coding_disabled_flag && sps.sps_ts_residual_coding_rice_present_in_sh_flag
-    {
-        s.sh_ts_residual_coding_rice_idx_minus1 = r.read_bits(3)?;
-    }
-    if sps.sps_reverse_last_sig_coeff_enabled_flag {
-        s.sh_reverse_last_sig_coeff_flag = r.read_bit()?;
-    }
+    parse_sh_residual_coding_flags(&mut r, &mut s, sps)?;
     if pps.pps_slice_header_extension_present_flag {
         let n = r.read_ue_in("sh_slice_header_extension_length", 0, 256)?;
         for _ in 0..n {
@@ -1056,24 +1207,7 @@ pub fn parse_slice_header(
     // The slice's CTBs (6.5.1): a rectangular slice of the PPS layout, or tiles in raster
     // order from sh_slice_address.
     s.pic_width_in_ctbs = tiles.pic_width_in_ctbs;
-    s.ctb_rects = if pps.pps_rect_slice_flag {
-        slices
-            .iter()
-            .find(|l| {
-                l.subpic_idx == s.curr_subpic_idx && l.subpic_level_slice_idx == s.sh_slice_address
-            })
-            .map(|l| l.rects.clone())
-            .ok_or_else(|| {
-                invalid(format!(
-                    "sh_slice_address {} names no slice of subpicture {}",
-                    s.sh_slice_address, s.curr_subpic_idx
-                ))
-            })?
-    } else {
-        (s.sh_slice_address..=s.sh_slice_address + s.sh_num_tiles_in_slice_minus1)
-            .map(|t| tiles.tile_rect(t))
-            .collect()
-    };
+    s.ctb_rects = slice_ctb_rects(&s, pps, &slices, &tiles)?;
     let addrs = s.ctb_addrs();
     s.num_entry_points = num_entry_points(&addrs, &tiles, sps.sps_entropy_coding_sync_enabled_flag);
     if sps.sps_entry_point_offsets_present_flag && s.num_entry_points > 0 {
