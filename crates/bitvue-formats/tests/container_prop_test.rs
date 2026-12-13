@@ -3,7 +3,9 @@
 //! - no panic on arbitrary bytes, on real clips with 1..=8 bytes changed, on truncated clips, and
 //!   on arbitrary box/element size fields;
 //! - metamorphic: appending junk after the media (a trailing MP4 box, bytes after a known-size
-//!   Matroska Segment, TS packets of another PID or null packets) changes no sample;
+//!   Matroska Segment, TS packets of another PID or null packets) changes no sample, and neither
+//!   does writing Matroska element sizes in any VINT width from 1 to 8 bytes;
+//! - structured: MP4 samples in random chunk layouts (`stsc` runs, gaps) come back in order;
 //! - differential: the same encode in MKV, WebM and IVF has the same frames; H.264/HEVC NAL units
 //!   from MP4 equal those of the Annex B elementary stream, and so do those of a TS built from it.
 //!
@@ -596,3 +598,106 @@ fn real_clips_are_detected_by_their_magic_bytes() {
 }
 
 bitvue_test_alloc::install!();
+
+/// An EBML element whose size is written as a `width`-byte VINT (`width` at least what the size
+/// needs).
+fn el_width(id: &[u8], payload: &[u8], width: usize) -> Vec<u8> {
+    let mut v = id.to_vec();
+    v.extend(ebml_vint(payload.len() as u64, width));
+    v.extend_from_slice(payload);
+    v
+}
+
+/// A one-track MKV whose every element size is written `widths[i]` bytes wide (cycled), with the
+/// given frames as SimpleBlocks of one Cluster; widths of 0 mean "as narrow as possible".
+fn mkv_with_size_widths(frames: &[Vec<u8>], widths: &[usize]) -> Vec<u8> {
+    let mut next = 0usize;
+    let mut el = |id: &[u8], payload: &[u8]| {
+        let need = (1..=8)
+            .find(|&w| (payload.len() as u64) < (1u64 << (7 * w)) - 1)
+            .unwrap();
+        let w = widths[next % widths.len()].max(need);
+        next += 1;
+        el_width(id, payload, w)
+    };
+    let entry = [el(&[0xD7], &[1]), el(&[0x83], &[1]), el(&[0x86], b"V_AV1")].concat();
+    let entry = el(&[0xAE], &entry);
+    let tracks = el(&TRACKS, &entry);
+    let mut cluster_body = el(&[0xE7], &[0]);
+    for (i, frame) in frames.iter().enumerate() {
+        let mut block = vec![0x81];
+        block.extend_from_slice(&(i as i16).to_be_bytes());
+        block.push(if i == 0 { 0x80 } else { 0x00 });
+        block.extend_from_slice(frame);
+        cluster_body.extend(el(&[0xA3], &block));
+    }
+    let cluster = el(&CLUSTER, &cluster_body);
+    let header = el(&EBML, &[]);
+    let segment = el(&SEGMENT, &[tracks, cluster].concat());
+    [header, segment].concat()
+}
+
+proptest! {
+    #![proptest_config(config(64))]
+
+    /// Metamorphic: an element size may be written in any VINT width from 1 to 8 bytes; how wide
+    /// each one is changes no frame, timestamp or key frame.
+    #[test]
+    fn mkv_element_size_widths_do_not_change_the_frames(
+        frames in prop::collection::vec(prop::collection::vec(any::<u8>(), 1..40), 1..6),
+        widths in prop::collection::vec(1usize..=8, 1..12),
+    ) {
+        let narrow = mkv::parse_mkv(&mkv_with_size_widths(&frames, &[0])).unwrap();
+        prop_assert_eq!(&narrow.samples, &frames);
+        let wide = mkv::parse_mkv(&mkv_with_size_widths(&frames, &widths)).unwrap();
+        prop_assert_eq!(&wide.samples, &narrow.samples);
+        prop_assert_eq!(&wide.timestamps, &narrow.timestamps);
+        prop_assert_eq!(&wide.key_frames, &narrow.key_frames);
+        prop_assert_eq!(wide.codec_id.as_deref(), Some("V_AV1"));
+    }
+
+    /// Structured generator: samples grouped into chunks of random sizes, chunks placed in the file
+    /// with random gaps and described by `stsc` runs; extraction gives back every sample in order.
+    #[test]
+    fn mp4_chunk_layouts_give_back_every_sample(
+        samples in prop::collection::vec(prop::collection::vec(any::<u8>(), 1..30), 1..24),
+        chunk_sizes in prop::collection::vec(1usize..5, 1..24),
+        gaps in prop::collection::vec(0usize..20, 1..24),
+    ) {
+        // split the samples into chunks
+        let mut chunks: Vec<&[Vec<u8>]> = Vec::new();
+        let mut rest = &samples[..];
+        let mut k = 0;
+        while !rest.is_empty() {
+            let n = chunk_sizes[k % chunk_sizes.len()].min(rest.len());
+            chunks.push(&rest[..n]);
+            rest = &rest[n..];
+            k += 1;
+        }
+        // mdat: each chunk after a gap of filler bytes
+        let ftyp = bx(b"ftyp", b"isom\0\0\0\0isomav01");
+        let mut payload = Vec::new();
+        let mut offsets = Vec::new();
+        for (i, chunk) in chunks.iter().enumerate() {
+            payload.extend(vec![0xEE; gaps[i % gaps.len()]]);
+            offsets.push((ftyp.len() + 8 + payload.len()) as u32);
+            payload.extend(chunk.concat());
+        }
+        // stsc: a run starts wherever the samples-per-chunk count changes
+        let mut runs: Vec<(u32, u32)> = Vec::new();
+        for (i, chunk) in chunks.iter().enumerate() {
+            if runs.last().is_none_or(|&(_, per)| per != chunk.len() as u32) {
+                runs.push((i as u32 + 1, chunk.len() as u32));
+            }
+        }
+        let sizes: Vec<u32> = samples.iter().map(|s| s.len() as u32).collect();
+        let moov = movie_with_stbl(&[stsd(b"av01"), stsz(&sizes), stco(&offsets), stsc(&runs)]);
+        let file = [ftyp, bx(b"mdat", &payload), moov].concat();
+        let got: Vec<Vec<u8>> = mp4::extract_av1_samples(&file)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.into_owned())
+            .collect();
+        prop_assert_eq!(got, samples);
+    }
+}
