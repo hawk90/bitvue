@@ -353,7 +353,8 @@ fn synthetic_frames_give_the_same_grids_and_errors() {
 // Recorded with `GOLDEN_PRINT=1` on the code before the #557 refactor.
 // Order: qp, mv, energy, bit, prediction mode, transform.
 const REAL_GOLDEN: [(u64, usize); 6] = [
-    (2169891902965230871, 16061),
+    // #1008: the QP grid has a cell per 4x4 pixels (it was 64x64); only the qp digests changed.
+    (3900436016417185197, 1451224),
     (9462468701204883848, 184123),
     (5844071075137566189, 19914),
     // #866: frames 1-2 of `av1_aomenc_lossless_tiled.ivf` read `use_obmc` (integer MVs), not
@@ -368,8 +369,8 @@ const REAL_ERR: [usize; 6] = [15, 15, 0, 0, 15, 15];
 const SYNTH_GOLDEN: [(u64, usize); 6] = [
     // #998: a cell holds the block's `get_qindex(0, segment_id)` (spec 7.12.2). These frames have
     // no delta-Q and no base_q_idx, so it is the caller's base 32, not the unit's own `qp` (random,
-    // negative ones included), which only counts with delta-Q.
-    (15461122619055574547, 3466870),
+    // negative ones included), which only counts with delta-Q. #1008: a cell per 4x4 pixels.
+    (3193110817148303927, 15585536),
     (17170702697539259885, 106847907),
     (10232343661937863865, 7097220),
     (15616482689352703705, 14214236),

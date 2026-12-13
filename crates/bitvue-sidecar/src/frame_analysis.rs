@@ -518,78 +518,80 @@ mod tests {
         assert_eq!(actual.join("\n"), GOLDEN_GRID_DIGESTS.trim());
     }
 
+    // #1008: the AV1 qp_grid lines were re-recorded for 4x4 cells (64x64 before); no other
+    // line changed.
     const GOLDEN_GRID_DIGESTS: &str = "\
-av1_test/0/qp_grid 4c84f7a660c2845d 140
+av1_test/0/qp_grid 1914fb3a33e724fa 14480
 av1_test/0/mv_grid 3bea8643d6bdfb28 1915
 av1_test/0/partition_grid b267b656243031ec 82207
 av1_test/0/prediction_mode_grid fb545073114b7802 721
 av1_test/0/transform_grid eef6ee7e1e9b4312 701
 av1_test/0/energy_grid d2d0190d87cc3b0a 196
 av1_test/0/bit_grid 8858286e27d7be0d 840
-av1_test/2/qp_grid fc6bfc43db6f5387 162
+av1_test/2/qp_grid aed735fee045eedc 19282
 av1_test/2/mv_grid 834b11cabedb87e0 1555
 av1_test/2/partition_grid 0a5ec56aa224b30e 4224
 av1_test/2/prediction_mode_grid 60ba79d7fed1b488 985
 av1_test/2/transform_grid 518d688b481b19c7 701
 av1_test/2/energy_grid 5fd438ed094c0f1b 144
 av1_test/2/bit_grid f2b70227892ec605 892
-av1_test/5/qp_grid bd344d9a701da45f 162
+av1_test/5/qp_grid 8e23b1323032439c 19282
 av1_test/5/mv_grid 834b11cabedb87e0 1555
 av1_test/5/partition_grid 856e884941212b87 8176
 av1_test/5/prediction_mode_grid 26d588b4d66e7f31 997
 av1_test/5/transform_grid 4a148be7caa37491 701
 av1_test/5/energy_grid 5fd438ed094c0f1b 144
 av1_test/5/bit_grid 58b9154fc7e3c2fe 890
-av1_test/65/qp_grid dfa1847d1660dd05 140
+av1_test/65/qp_grid f869c0c37708809e 14480
 av1_test/65/mv_grid 038f4eadfca3c0c2 1555
 av1_test/65/partition_grid 6e8dedde7d50c9d9 12104
 av1_test/65/prediction_mode_grid e0f1f9e13ef73628 996
 av1_test/65/transform_grid 6235adc7bbc9502f 701
 av1_test/65/energy_grid 1100701bf1713092 149
 av1_test/65/bit_grid 195ff0416c1935d6 885
-tiles5/0/qp_grid a5fb9725f5d1c96e 153
+tiles5/0/qp_grid 1e54f4c2b793be79 17425
 tiles5/0/mv_grid 3bea8643d6bdfb28 1915
 tiles5/0/partition_grid 37f922fbec5f24b4 14667
 tiles5/0/prediction_mode_grid 73c3f1b32184339c 737
 tiles5/0/transform_grid dc5ef83c031fe0ef 701
 tiles5/0/energy_grid 92db6f305c3fe023 236
 tiles5/0/bit_grid 19fe79e0d0b7fd1d 851
-tiles5/1/qp_grid 801110163b045d8f 162
+tiles5/1/qp_grid bfe626706e23b298 19282
 tiles5/1/mv_grid 47ab41f77c437fb0 1564
 tiles5/1/partition_grid b1d8bf0495012c8d 16945
 tiles5/1/prediction_mode_grid 4851bfded57f2618 995
 tiles5/1/transform_grid cf621fe8a356ab97 701
 tiles5/1/energy_grid bce3a8d094229aa3 149
 tiles5/1/bit_grid 00b7b0afd3d2057a 883
-testsrc2/0/qp_grid 8b4a5f0443c1b726 140
+testsrc2/0/qp_grid 5eb46c9430cb85b5 14480
 testsrc2/0/mv_grid cf84f9c0ddc83a66 1915
 testsrc2/0/partition_grid a41690d1adda1524 24940
 testsrc2/0/prediction_mode_grid b30971900b13fed0 819
 testsrc2/0/transform_grid bb6e94c5297ec48a 701
 testsrc2/0/energy_grid aaff38166157be33 166
 testsrc2/0/bit_grid 0f025f47769db746 865
-testsrc2/1/qp_grid e882057706995091 140
+testsrc2/1/qp_grid 0f55fd91f34f931a 14480
 testsrc2/1/mv_grid 8b808d8e4c099d26 1548
 testsrc2/1/partition_grid 8de544f30426c523 18250
 testsrc2/1/prediction_mode_grid e12063efa542ce67 993
 testsrc2/1/transform_grid 9318a8f440854197 701
 testsrc2/1/energy_grid 2c3591cf2c621b7b 147
 testsrc2/1/bit_grid adbeccc81e349ef5 876
-globalmotion/0/qp_grid b4b9e89c5a639433 170
+globalmotion/0/qp_grid 189bed8c26c6c751 19088
 globalmotion/0/mv_grid 65270ff315cb1061 2815
 globalmotion/0/partition_grid b680968e6da32ea7 37040
 globalmotion/0/prediction_mode_grid a973688a60bff05b 906
 globalmotion/0/transform_grid 8ce84ac38cca22bd 893
 globalmotion/0/energy_grid 56f44fb6e8863061 208
 globalmotion/0/bit_grid add4d302e750b5ad 1260
-globalmotion/1/qp_grid 6f0ab899c54c9707 202
+globalmotion/1/qp_grid 7c55caa957d62a7b 25426
 globalmotion/1/mv_grid 0ff9d2719157564b 2461
 globalmotion/1/partition_grid ca2bd7e1237b836d 31550
 globalmotion/1/prediction_mode_grid 1b255b74a9c4e378 1277
 globalmotion/1/transform_grid db9249ddb22a7836 893
 globalmotion/1/energy_grid bb65f601e950ab90 189
 globalmotion/1/bit_grid 56874dbb3774fecb 1265
-globalmotion/2/qp_grid 6f0ab899c54c9707 202
+globalmotion/2/qp_grid 7c55caa957d62a7b 25426
 globalmotion/2/mv_grid 11210f35e9b1c177 2316
 globalmotion/2/partition_grid 7418c9af77993b48 26607
 globalmotion/2/prediction_mode_grid 07ed680672cb16e0 1284
@@ -630,14 +632,37 @@ globalmotion/2/bit_grid d5915201b123675a 1265";
     }
 
     /// #998: the QP map carries each block's `get_qindex(0, segment_id)` (spec 7.12.2), not the
-    /// frame's `base_q_idx` (15 on this key frame). The four 64x64 cells show the first block of
-    /// each (#1008): dav1d gives them qindex 26, 18, 2 and 2 (segments 7, 5, 0, 0).
+    /// frame's `base_q_idx` (15 on this key frame). #1008: a cell per 4x4 pixels, so every
+    /// segment's qindex shows (dav1d: 2, 5, 9, 13, 15, 18, 22, 26 for segments 0..7), not only
+    /// the first block of each 64x64 cell (26, 18, 2, 2).
     #[test]
     fn get_frame_analysis_qp_grid_carries_the_segment_qindex_of_the_blocks() {
         let clip = include_bytes!("../../../test_data/av1_aomenc_segmentation_palette.ivf");
         let result = get_frame_analysis(clip, 0).unwrap();
         let qp_grid = &result["qp_grid"];
-        assert_eq!(qp_grid["qp"], json!([26, 18, 2, 2]));
+        assert_eq!(
+            [
+                &qp_grid["grid_w"],
+                &qp_grid["grid_h"],
+                &qp_grid["block_w"],
+                &qp_grid["block_h"]
+            ],
+            [&json!(32), &json!(32), &json!(4), &json!(4)]
+        );
+        let mut seen: Vec<i64> = qp_grid["qp"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|q| q.as_i64().unwrap())
+            .collect();
+        assert_eq!(
+            (seen[0], seen[16]),
+            (26, 18),
+            "dav1d's (0, 0) and (64, 0) blocks"
+        );
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen, [2, 5, 9, 13, 15, 18, 22, 26]);
         assert_eq!(
             (qp_grid["qp_min"].as_i64(), qp_grid["qp_max"].as_i64()),
             (Some(2), Some(26))
@@ -773,7 +798,21 @@ globalmotion/2/bit_grid d5915201b123675a 1265";
             .is_empty());
         let energy = result["energy_grid"]["energy_bpp"].as_array().unwrap();
         assert!(!energy.is_empty());
-        assert_eq!(energy.len(), qp_bytes.len() / 2);
+        // One i16 per QP cell; the QP grid has 4x4 cells (#1008), the energy grid 64x64 ones.
+        let qp_grid = &result["qp_grid"];
+        assert_eq!(
+            (qp_grid["block_w"].as_u64(), qp_grid["block_h"].as_u64()),
+            (Some(4), Some(4))
+        );
+        assert_eq!(
+            qp_bytes.len() / 2,
+            (qp_grid["grid_w"].as_u64().unwrap() * qp_grid["grid_h"].as_u64().unwrap()) as usize
+        );
+        assert_eq!((qp_bytes.len() / 2) as u64, (320 / 4) * (240 / 4));
+        assert_eq!(
+            energy.len() as u64,
+            320_u64.div_ceil(64) * 240_u64.div_ceil(64)
+        );
     }
 
     #[test]

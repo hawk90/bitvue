@@ -105,6 +105,8 @@ pub(crate) struct FrameDecodeInputs<'a> {
     /// The CDFs the tile starts from (the primary reference frame's saved CDFs). `None`: the
     /// defaults for the frame's quantizer.
     pub initial_cdf: Option<crate::symbol::CdfContext>,
+    /// `PrevSegmentIds` (spec 7.21 `load_previous_segment_ids`). `None`: zeros.
+    pub prev_segment_ids: Option<std::sync::Arc<crate::tile::SegmentMap>>,
 }
 
 /// One decoded frame.
@@ -129,7 +131,7 @@ fn parse_coding_units_with_outcome(
         parsed,
         FrameDecodeInputs {
             temporal,
-            initial_cdf: None,
+            ..FrameDecodeInputs::default()
         },
     )?;
     Ok((decode.units, decode.outcome))
@@ -187,6 +189,9 @@ pub(crate) fn decode_frame(
             &row_sbs,
             inputs.temporal,
         )?;
+        state
+            .tile_ctx
+            .set_prev_segment_ids(inputs.prev_segment_ids.clone());
 
         // (running QP is tracked across superblocks inside `decode_superblock_rows`)
         #[cfg(test)]

@@ -239,6 +239,27 @@ mod tests {
         assert!(total > 0);
     }
 
+    /// #1008: the histogram counts 4x4 cells, so every segment's qindex is in it, weighted by
+    /// the area its blocks cover (64x64 cells kept only the first block of each: 26, 18, 2, 2).
+    #[test]
+    fn get_codec_extended_info_qp_histogram_has_every_segments_qindex_by_area() {
+        let clip = include_bytes!("../../../test_data/av1_aomenc_segmentation_palette.ivf");
+        let result = get_codec_extended_info(clip, 0).unwrap();
+        let buckets: Vec<(i64, u64)> = result["qp_histogram"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| (b["qp"].as_i64().unwrap(), b["count"].as_u64().unwrap()))
+            .collect();
+        assert_eq!(
+            buckets.iter().map(|b| b.0).collect::<Vec<_>>(),
+            [2, 5, 9, 13, 15, 18, 22, 26]
+        );
+        // 128x128 pixels, every 4x4 cell covered once.
+        assert_eq!(buckets.iter().map(|b| b.1).sum::<u64>(), 32 * 32);
+        assert!(buckets.iter().all(|b| b.1 > 0));
+    }
+
     #[test]
     fn get_codec_extended_info_out_of_range_frame_index_is_a_real_error() {
         assert!(get_codec_extended_info(AV1_IVF_FIXTURE, 999_999).is_err());

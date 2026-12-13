@@ -184,6 +184,9 @@ pub struct TileContext {
     /// established single-tile-only precedent, see `TileContext`'s own doc history).
     seg_id_grid: Vec<i16>,
     seg_id_grid_stride: u32,
+    /// `PrevSegmentIds` (spec 7.21 `load_previous_segment_ids`): the previous frame's map that a
+    /// block without its own segment id predicts from (`predicted_segment_id`). `None` = zeros.
+    prev_segment_ids: Option<std::sync::Arc<crate::tile::SegmentMap>>,
 
     /// Real palette (spec 5.11.46) above/left context state -- `pal_sz` (`[0]`=Y, `[1]`=UV,
     /// shared by U and V since they're always read together) and `pal_colors` (`[0]`=Y, `[1]`=U,
@@ -271,6 +274,7 @@ impl TileContext {
             left_seg_pred: vec![false; tile_height_4x4.max(1) as usize],
             seg_id_grid: vec![-1; (tile_width_4x4.max(1) * tile_height_4x4.max(1)) as usize],
             seg_id_grid_stride: tile_width_4x4.max(1),
+            prev_segment_ids: None,
             above_pal_sz: [
                 vec![0; tile_width_4x4.max(1) as usize],
                 vec![0; tile_width_4x4.max(1) as usize],

@@ -1212,14 +1212,7 @@ fn a_corrupted_tile_stops_at_the_first_failed_superblock_and_adds_nothing_after_
         bytes[pos] ^= 0xA5;
         let mut variant = parsed.clone();
         variant.tile_data = std::sync::Arc::from(bytes);
-        decode_frame(
-            &variant,
-            FrameDecodeInputs {
-                temporal: None,
-                initial_cdf: None,
-            },
-        )
-        .unwrap()
+        decode_frame(&variant, FrameDecodeInputs::default()).unwrap()
     };
 
     // (byte flipped, superblocks decoded before the failure), found by flipping every 7th byte

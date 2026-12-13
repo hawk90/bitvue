@@ -9,7 +9,10 @@
 //! To re-record after an intentional parsing change, run with `GOLDEN_PRINT=1`.
 //! The `lossless` entries were re-recorded for #388 (chroma is cut into 4x4 transform blocks in a
 //! lossless frame): they were the only two digests that changed, every other configuration's
-//! digest is the one recorded before.
+//! digest is the one recorded before. The four configurations with a `SEG_LVL_SKIP`/
+//! `SEG_LVL_GLOBALMV` segment (`seg-temporal-pre`, `seg-skip-feature`, `seg-globalmv`,
+//! `seg-everything`) were re-recorded for #1011: such a block reads no `inter_mode` (GLOBALMV) and,
+//! with `SEG_LVL_REF_FRAME` too, no `skip_mode`. No other digest changed.
 
 use bitvue_av1_codec::frame_header::TxfmMode;
 use bitvue_av1_codec::frame_header_full::SegmentationInfo;
@@ -337,10 +340,10 @@ const GOLDEN: &[(&str, u64)] = &[
     ("seg-pre-skip", 0xccc487e0519bb7cf),
     ("seg-post-skip", 0xfe2eff29be9f1611),
     ("seg-temporal", 0x194dfa100226fd37),
-    ("seg-temporal-pre", 0x7d7e899d3bd5f751),
-    ("seg-skip-feature", 0x813d5986d9f95af5),
-    ("seg-globalmv", 0x1f9df5fad2923276),
-    ("seg-everything", 0x552ed577772d3985),
+    ("seg-temporal-pre", 0x3b5221d4a3a7c167),
+    ("seg-skip-feature", 0x0c1beec0eb63081c),
+    ("seg-globalmv", 0x2743f11c58dcbab5),
+    ("seg-everything", 0xecec7a60d550727f),
     ("lossless", 0x610da55f2d7ac1df),
     ("txfm-only4x4", 0xaeac1a834a310285),
     ("txfm-switchable", 0xbc21d40192f1d614),
@@ -428,10 +431,10 @@ const DEEP_GOLDEN: &[(&str, u64)] = &[
     ("seg-pre-skip", 0x5e7bd768ef4589ed),
     ("seg-post-skip", 0x2d5395d1ff0e6bf8),
     ("seg-temporal", 0x6d9a5d6a4336beda),
-    ("seg-temporal-pre", 0xbd716696f15483e3),
-    ("seg-skip-feature", 0xe2de2448fa2d762a),
-    ("seg-globalmv", 0x40a3763f0ab76467),
-    ("seg-everything", 0xfe8dcfb397d741da),
+    ("seg-temporal-pre", 0xb267045cbd44ff59),
+    ("seg-skip-feature", 0xc23dc21cbce870db),
+    ("seg-globalmv", 0x748160a8ccae2f39),
+    ("seg-everything", 0xac58eb3f13998d8f),
     ("lossless", 0x14f145565e7e3c89),
     ("txfm-only4x4", 0x3b9d070b9944e444),
     ("txfm-switchable", 0x5c93aedfe50411d0),

@@ -9,9 +9,10 @@ use bitvue_engine::Result;
 
 /// Pre-skip position -- ported from dav1d's `decode_b` (`src/decode.c`) call-site structure, not
 /// the spec pseudocode alone, to get the `update_map`/`seg_id_pre_skip` branching exactly right.
-/// Real spec unifies `!update_map` (pulls from the previous frame's segment map, no bits read)
-/// and the `seg_id_pre_skip` real read into one `if/else if` here; the remaining case
-/// (`update_map && !seg_id_pre_skip`) is deferred to [`read_post_skip`].
+/// Real spec unifies `!update_map` (spec 5.11.19: `segment_id = predictedSegmentId`, the previous
+/// frame's map under the block, no bits read) and the `seg_id_pre_skip` real read into one
+/// `if/else if` here; the remaining case (`update_map && !seg_id_pre_skip`) is deferred to
+/// [`read_post_skip`].
 ///
 /// `None` = segment id not resolved at this position (caller keeps its current value).
 pub(super) fn read_pre_skip(
@@ -24,10 +25,10 @@ pub(super) fn read_pre_skip(
         return Ok(None);
     }
     if !segmentation.update_map {
-        // No bits read either way -- see `SegmentationInfo`'s doc for why this crate reports
-        // `0` (no cross-frame segment-map state) rather than the real previous-frame value.
-        tile_ctx.set_segment_id(mi.x4, mi.y4, mi.width, mi.height, 0);
-        Ok(Some(0))
+        // No bits read: `get_segment_id()` over `PrevSegmentIds` (spec 5.11.19/5.11.21).
+        let predicted = tile_ctx.predicted_segment_id(mi);
+        tile_ctx.set_segment_id(mi.x4, mi.y4, mi.width, mi.height, predicted);
+        Ok(Some(predicted))
     } else if segmentation.seg_id_pre_skip {
         read_segment_id(decoder, tile_ctx, mi, segmentation, None).map(Some)
     } else {
@@ -85,11 +86,9 @@ fn read_segment_id(
     tile_ctx.set_seg_pred(x4, y4, width_4x4, height_4x4, seg_pred);
 
     let segment_id = if seg_pred {
-        // Temporal prediction: real spec pulls this from the previous frame's segment map. Real
-        // bits (`seg_pred` above) are already consumed correctly regardless -- no further bits
-        // are read here, so reporting `0` (no cross-frame segment-map state, see
-        // `SegmentationInfo`'s doc) doesn't risk desync, only this one CU's reported value.
-        0
+        // Temporal prediction (spec 5.11.19): `predictedSegmentId`, the previous frame's map
+        // under the block (`get_segment_id()`); no further bits.
+        tile_ctx.predicted_segment_id(mi)
     } else {
         let (ctx, pred) = tile_ctx.segment_id_context(x4, y4);
         match skip_already_known {
@@ -233,27 +232,61 @@ mod tests {
         }
     }
 
+    /// A 16x16-unit tile whose previous-frame map is `id` everywhere except unit (5, 5) = 2.
+    fn ctx_with_prev_map(id: u8) -> TileContext {
+        let mut units = vec![crate::tile::CodingUnit::new(0, 0, 64, 64)];
+        units[0].segment_id = id;
+        let mut low = crate::tile::CodingUnit::new(20, 20, 4, 4);
+        low.segment_id = 2;
+        units.push(low);
+        let mut ctx = TileContext::new(16, 16);
+        ctx.set_frame_extent(64, 64);
+        ctx.set_prev_segment_ids(Some(std::sync::Arc::new(
+            crate::tile::SegmentMap::from_units(&units, 16, 16),
+        )));
+        ctx
+    }
+
     #[test]
-    fn without_update_map_the_id_is_zero_and_nothing_is_read() {
+    fn without_update_map_the_id_is_the_previous_map_under_the_block_and_nothing_is_read() {
         let data = noise(2, 32);
         let untouched = bits(&mut SymbolDecoder::new(&data).unwrap());
         let s = seg(false, true, true, 7);
         let mut d = SymbolDecoder::new(&data).unwrap();
+        let mut ctx = ctx_with_prev_map(6);
+        // Pre-skip reports the previous map's id and records it; post-skip leaves it alone.
+        assert_eq!(
+            read_pre_skip(&mut d, &mut ctx, mi(0, 0), s).unwrap(),
+            Some(6)
+        );
+        assert_eq!(
+            read_post_skip(&mut d, &mut ctx, mi(0, 0), s, false).unwrap(),
+            None
+        );
+        assert_eq!(
+            ctx.segment_id_context(2, 0).1,
+            6,
+            "recorded for the neighbours"
+        );
+        // A block over unit (5, 5) takes the minimum, 2.
+        assert_eq!(
+            read_pre_skip(&mut d, &mut ctx, mi(4, 4), s).unwrap(),
+            Some(2)
+        );
+        assert_eq!(ctx.segment_id_context(6, 5).1, 2);
+        assert_eq!(bits(&mut d), untouched);
+
+        // No previous map (zeros): 0, recorded -- with the left and above-left cells written and
+        // the cell above not, exactly one pair agrees (context 1); with nothing recorded all three
+        // would agree (2).
+        let mut d = SymbolDecoder::new(&data).unwrap();
         let mut ctx = TileContext::new(16, 16);
-        // Pre-skip reports 0 and records it; post-skip leaves the id alone.
         assert_eq!(
             read_pre_skip(&mut d, &mut ctx, mi(4, 4), s).unwrap(),
             Some(0)
         );
-        assert_eq!(
-            read_post_skip(&mut d, &mut ctx, mi(4, 4), s, false).unwrap(),
-            None
-        );
-        // The 0 is recorded: with the left and above-left cells written and the cell above not,
-        // exactly one pair agrees (context 1); with nothing recorded all three would agree (2).
         assert_eq!(ctx.segment_id_context(6, 5).0, 1);
         assert_eq!(bits(&mut d), untouched);
-        assert_eq!(ctx.segment_id_context(5, 4).1, 0);
     }
 
     #[test]
@@ -381,7 +414,7 @@ mod tests {
     }
 
     #[test]
-    fn temporal_update_reads_seg_pred_and_a_predicted_block_reports_zero() {
+    fn temporal_update_reads_seg_pred_and_a_predicted_block_takes_the_previous_map() {
         let s = seg(true, true, true, 7);
         let (mut predicted, mut explicit) = (0, 0);
         for seed in 1..=64u64 {
@@ -390,13 +423,15 @@ mod tests {
             let seg_pred = r.read_seg_pred(0).unwrap();
 
             let mut d = SymbolDecoder::new(&data).unwrap();
-            let mut ctx = TileContext::new(16, 16);
+            let mut ctx = ctx_with_prev_map(5);
             let id = read_pre_skip(&mut d, &mut ctx, mi(0, 0), s)
                 .unwrap()
                 .unwrap();
+            // The flag is recorded for the next block's seg_pred context either way.
+            assert_eq!(ctx.seg_pred_context(0, 0), 2 * u8::from(seg_pred));
             if seg_pred {
                 predicted += 1;
-                assert_eq!(id, 0, "seed {seed}: temporal prediction reports 0");
+                assert_eq!(id, 5, "seed {seed}: the previous map's id");
                 assert_eq!(
                     bits(&mut d),
                     bits(&mut r),
@@ -411,6 +446,7 @@ mod tests {
                     "seed {seed}"
                 );
             }
+            assert_eq!(ctx.segment_id_context(2, 0).1, id, "seed {seed}: recorded");
         }
         assert!(
             predicted > 0 && explicit > 0,

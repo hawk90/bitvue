@@ -412,6 +412,44 @@ fn seg_feature_active_and_data_match_spec_semantics() {
     assert_eq!(seg.seg_feature_data(2, SEG_LVL_REF_FRAME), 0);
 }
 
+/// spec 5.11.10 `read_skip_mode` and 5.11.23 `inter_block_mode_info`, restated: every
+/// combination of the eight features on one segment, with segmentation on and off (#1011).
+#[test]
+fn skip_mode_and_globalmv_gates_match_the_spec_for_every_feature_combination() {
+    for mask in 0u32..(1 << SEG_LVL_MAX) {
+        for enabled in [false, true] {
+            let mut seg = SegmentationInfo {
+                enabled,
+                ..SegmentationInfo::default()
+            };
+            for (feature, on) in seg.feature_enabled[5].iter_mut().enumerate() {
+                *on = mask & (1 << feature) != 0;
+            }
+            let on = |feature: usize| enabled && mask & (1 << feature) != 0;
+            assert_eq!(
+                seg.disables_skip_mode(5),
+                on(SEG_LVL_SKIP) || on(SEG_LVL_REF_FRAME) || on(SEG_LVL_GLOBALMV),
+                "mask {mask:#010b} enabled {enabled}"
+            );
+            assert_eq!(
+                seg.forces_global_mv(5),
+                on(SEG_LVL_SKIP) || on(SEG_LVL_GLOBALMV),
+                "mask {mask:#010b} enabled {enabled}"
+            );
+            // Another segment never inherits them.
+            assert!(!seg.disables_skip_mode(4) && !seg.forces_global_mv(4));
+        }
+    }
+    // An out-of-range segment id is never active.
+    let mut seg = SegmentationInfo {
+        enabled: true,
+        ..SegmentationInfo::default()
+    };
+    seg.feature_enabled[7][SEG_LVL_SKIP] = true;
+    assert!(seg.disables_skip_mode(7) && seg.forces_global_mv(7));
+    assert!(!seg.disables_skip_mode(8) && !seg.forces_global_mv(8));
+}
+
 #[test]
 fn parse_segmentation_params_retains_real_feature_enabled_and_data() {
     let (mut bits, mut push) = bits_writer();
