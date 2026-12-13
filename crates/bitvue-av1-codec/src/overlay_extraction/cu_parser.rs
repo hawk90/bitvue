@@ -31,13 +31,22 @@ pub fn parse_coding_units_checked(parsed: &ParsedFrame) -> Result<ParsedCodingUn
         return Ok(decoded.clone());
     }
     let base_qp = parsed.frame_type.base_qp.unwrap_or(128) as i16;
-    // Everything besides the tile bytes that the parse reads (see `compute_frame_cache_key`).
+    // Everything besides the tile bytes that the parse reads (see `compute_frame_cache_key`):
+    // `coding_params`, what `tile_context_for` sets on the tile context (the references' sign
+    // biases and order distances steer the MV candidate list) and how `tile_slices` cuts the tiles.
+    let dims = &parsed.dimensions;
     let context = format!(
-        "{:?}|{}|{}|{}",
+        "{:?}|{}x{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}",
         parsed.coding_params(),
-        parsed.dimensions.sb_size,
-        parsed.dimensions.sb_cols,
-        parsed.dimensions.sb_rows
+        dims.width,
+        dims.height,
+        dims.sb_size,
+        dims.sb_cols,
+        dims.sb_rows,
+        parsed.ref_frame_sign_bias,
+        parsed.ref_order_distance,
+        parsed.tiles,
+        parsed.tile_groups,
     );
     let cache_key = compute_frame_cache_key(&parsed.tile_data, base_qp, &context);
     get_or_parse_coding_units(cache_key, || parse_coding_units_with_outcome(parsed, None))
