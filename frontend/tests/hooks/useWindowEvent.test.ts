@@ -5,7 +5,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook } from "@testing-library/react";
-import { useWindowEvent, useWindowEvents } from "@/hooks/useWindowEvent";
+import { useWindowEvent } from "@/hooks/useWindowEvent";
 
 // Mock window.addEventListener and removeEventListener
 const addEventListenerSpy = vi.spyOn(window, "addEventListener");
@@ -97,111 +97,6 @@ describe("useWindowEvent", () => {
     });
 
     expect(addEventListenerSpy).toHaveBeenCalledTimes(3);
-  });
-});
-
-describe("useWindowEvents", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  afterEach(() => {
-    addEventListenerSpy.mockClear();
-    removeEventListenerSpy.mockClear();
-  });
-
-  it("should register multiple event listeners", () => {
-    const handlers = {
-      keydown: vi.fn(),
-      resize: vi.fn(),
-      scroll: vi.fn(),
-    };
-
-    renderHook(() => useWindowEvents(handlers));
-
-    expect(addEventListenerSpy).toHaveBeenCalledTimes(3);
-  });
-
-  it("should remove all event listeners on unmount", () => {
-    const handlers = {
-      keydown: vi.fn(),
-      resize: vi.fn(),
-    };
-
-    const { unmount } = renderHook(() => useWindowEvents(handlers));
-
-    unmount();
-
-    expect(removeEventListenerSpy).toHaveBeenCalledTimes(2);
-  });
-
-  it("should pass options to all listeners", () => {
-    const handlers = {
-      keydown: vi.fn(),
-      resize: vi.fn(),
-    };
-    const options = { passive: true };
-
-    renderHook(() => useWindowEvents(handlers, options));
-
-    expect(addEventListenerSpy).toHaveBeenCalledWith(
-      "keydown",
-      expect.any(Function),
-      options,
-    );
-    expect(addEventListenerSpy).toHaveBeenCalledWith(
-      "resize",
-      expect.any(Function),
-      options,
-    );
-  });
-
-  it("should call correct handler for each event", () => {
-    const handlers = {
-      keydown: vi.fn(),
-      resize: vi.fn(),
-    };
-
-    renderHook(() => useWindowEvents(handlers));
-
-    // Get the registered listeners
-    const keydownListener = addEventListenerSpy.mock.calls.find(
-      (c) => c[0] === "keydown",
-    )?.[1];
-    const resizeListener = addEventListenerSpy.mock.calls.find(
-      (c) => c[0] === "resize",
-    )?.[1];
-
-    // Trigger events
-    keydownListener(new KeyboardEvent("keydown", { key: "Escape" }));
-    resizeListener(new Event("resize"));
-
-    expect(handlers.keydown).toHaveBeenCalledTimes(1);
-    expect(handlers.resize).toHaveBeenCalledTimes(1);
-  });
-
-  it("should handle empty events object", () => {
-    const { unmount } = renderHook(() => useWindowEvents({}));
-
-    expect(addEventListenerSpy).not.toHaveBeenCalled();
-
-    unmount();
-
-    expect(removeEventListenerSpy).not.toHaveBeenCalled();
-  });
-
-  it("should update when handlers change", () => {
-    const handlers1 = { keydown: vi.fn() };
-    const handlers2 = { resize: vi.fn() };
-
-    const { rerender } = renderHook(({ h }) => useWindowEvents(h), {
-      initialProps: { h: handlers1 },
-    });
-
-    rerender({ h: handlers2 });
-
-    expect(addEventListenerSpy).toHaveBeenCalledTimes(2); // initial + update
-    expect(removeEventListenerSpy).toHaveBeenCalledTimes(1); // cleanup of first
   });
 });
 

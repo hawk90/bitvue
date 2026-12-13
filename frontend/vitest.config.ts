@@ -291,10 +291,6 @@ export default defineConfig({
         replacement: path.resolve(__dirname, "components/BookmarksPanel"),
       },
       {
-        find: /^\.\.\/DebugPanel$/,
-        replacement: path.resolve(__dirname, "components/DebugPanel"),
-      },
-      {
         find: /^\.\.\/EnhancedView$/,
         replacement: path.resolve(__dirname, "components/EnhancedView"),
       },
