@@ -151,8 +151,9 @@ fn psnr_rejects_bad_dimensions_and_lengths() {
     assert!(psnr(&p, &p, 4, 4).is_err(), "both shorter than w*h");
     let msg = psnr(&p, &p[..11], 4, 3).unwrap_err().to_string();
     assert!(msg.contains("expected 12, got 12 and 11"), "{msg}");
-    // The limit itself is accepted (an empty plane at the maximum width).
+    // The limit itself is accepted on either axis (an empty plane at the maximum size).
     assert!(psnr(&[], &[], MAX_DIMENSION, 0).is_ok());
+    assert!(psnr(&[], &[], 0, MAX_DIMENSION).is_ok());
 }
 
 #[test]
@@ -195,6 +196,8 @@ fn plane16_validation_errors() {
         assert!(f(&p, &p, 2, 3, 17).is_err());
         assert!(f(&p, &p, 2, 3, 16).is_ok());
         assert!(f(&p, &p, 2, 3, 1).is_ok());
+        assert!(f(&[], &[], MAX_DIMENSION, 0, 10).is_ok());
+        assert!(f(&[], &[], 0, MAX_DIMENSION, 10).is_ok());
     }
 }
 
@@ -260,6 +263,8 @@ fn ssim_rejects_bad_dimensions_and_lengths() {
     assert!(ssim(&p, &p[..11], 4, 3).is_err(), "short distorted");
     let msg = ssim(&p[..11], &p, 4, 3).unwrap_err().to_string();
     assert!(msg.contains("expected 12, got 11 and 12"), "{msg}");
+    assert!(ssim(&[], &[], MAX_DIMENSION, 0).is_ok());
+    assert!(ssim(&[], &[], 0, MAX_DIMENSION).is_ok());
 }
 
 #[test]
