@@ -809,3 +809,136 @@ mod edge_case_tests {
         assert_eq!(metadata.dependencies.len(), 1);
     }
 }
+
+// ============================================================================
+// Audit U02 (#776): lifecycle errors, load order, stats partition
+// ============================================================================
+
+#[cfg(test)]
+mod audit_plugin_registry_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn meta(id: &str) -> PluginMetadata {
+        PluginMetadata::new(id.to_string(), format!("{id} name"), "1.0.0".to_string())
+    }
+
+    #[test]
+    fn every_mark_on_an_unknown_id_fails_and_names_the_plugin() {
+        let mut r = PluginRegistry::new();
+        r.register(meta("known")).unwrap();
+        let results = [
+            r.mark_loaded("ghost"),
+            r.mark_active("ghost"),
+            r.mark_failed("ghost", "boom".into()),
+            r.mark_disabled("ghost"),
+        ];
+        for result in results {
+            let err = result.unwrap_err();
+            assert_eq!(err.to_string(), crate::BitvueError::Decode("Plugin 'ghost' not found".into()).to_string());
+        }
+        assert_eq!(r.get("known").unwrap().state, PluginState::Registered, "others untouched");
+    }
+
+    #[test]
+    fn a_duplicate_register_fails_and_keeps_the_first_entry() {
+        let mut r = PluginRegistry::new();
+        r.register(meta("p")).unwrap();
+        r.mark_active("p").unwrap();
+        let err = r.register(PluginMetadata::new("p".into(), "other".into(), "2.0.0".into())).unwrap_err();
+        assert!(err.to_string().contains("Plugin 'p' is already registered"), "{err}");
+        let entry = r.get("p").unwrap();
+        assert_eq!((entry.metadata.version.as_str(), entry.state), ("1.0.0", PluginState::Active));
+        assert_eq!(r.count(), 1);
+    }
+
+    #[test]
+    fn marks_set_the_state_and_clear_or_set_the_error() {
+        let mut r = PluginRegistry::new();
+        r.register(meta("p")).unwrap();
+        r.mark_failed("p", "boom".into()).unwrap();
+        assert_eq!(r.get("p").unwrap().error.as_deref(), Some("boom"));
+        type Mark = fn(&mut PluginRegistry) -> crate::Result<()>;
+        let marks: [(Mark, PluginState); 3] = [
+            (|r| r.mark_loaded("p"), PluginState::Loaded),
+            (|r| r.mark_active("p"), PluginState::Active),
+            (|r| r.mark_disabled("p"), PluginState::Disabled),
+        ];
+        for (mark, state) in marks {
+            r.mark_failed("p", "again".into()).unwrap();
+            mark(&mut r).unwrap();
+            let entry = r.get("p").unwrap();
+            assert_eq!((entry.state, entry.error.as_deref()), (state, None));
+        }
+    }
+
+    #[test]
+    fn load_order_keeps_rising_after_unregister() {
+        let mut r = PluginRegistry::new();
+        r.register(meta("a")).unwrap();
+        r.register(meta("b")).unwrap();
+        assert!(r.unregister("a"));
+        assert!(!r.unregister("a"), "second unregister finds nothing");
+        r.register(meta("a")).unwrap();
+        let order: Vec<(&str, u32)> =
+            r.all().iter().map(|e| (e.metadata.id.as_str(), e.load_order)).collect();
+        assert_eq!(order, [("b", 1), ("a", 2)]);
+    }
+
+    #[test]
+    fn get_mut_edits_in_place() {
+        let mut r = PluginRegistry::new();
+        r.register(meta("p")).unwrap();
+        r.get_mut("p").unwrap().metadata.author = "me".into();
+        assert_eq!(r.get("p").unwrap().metadata.author, "me");
+        assert!(r.get_mut("ghost").is_none());
+    }
+
+    proptest! {
+        #[test]
+        fn stats_and_by_state_partition_the_registry(
+            states in prop::collection::vec(0u8..5, 0..30),
+            caps in prop::collection::vec(any::<bool>(), 30),
+        ) {
+            let mut r = PluginRegistry::new();
+            for (i, s) in states.iter().enumerate() {
+                let id = format!("p{i}");
+                let mut m = meta(&id);
+                if caps[i] {
+                    m = m.with_capability(PluginCapability::CustomMetrics);
+                }
+                r.register(m).unwrap();
+                match s {
+                    0 => {}
+                    1 => r.mark_loaded(&id).unwrap(),
+                    2 => r.mark_active(&id).unwrap(),
+                    3 => r.mark_failed(&id, "e".into()).unwrap(),
+                    _ => r.mark_disabled(&id).unwrap(),
+                }
+            }
+            let stats = r.stats();
+            let by = |state| r.by_state(state).len();
+            prop_assert_eq!(stats.total, states.len());
+            prop_assert_eq!(stats.registered, by(PluginState::Registered));
+            prop_assert_eq!(stats.loaded, by(PluginState::Loaded));
+            prop_assert_eq!(stats.active, by(PluginState::Active));
+            prop_assert_eq!(stats.failed, by(PluginState::Failed));
+            prop_assert_eq!(stats.disabled, by(PluginState::Disabled));
+            prop_assert_eq!(
+                stats.registered + stats.loaded + stats.active + stats.failed + stats.disabled,
+                stats.total
+            );
+            for (i, s) in states.iter().enumerate() {
+                let want = [PluginState::Registered, PluginState::Loaded, PluginState::Active,
+                    PluginState::Failed, PluginState::Disabled][*s as usize];
+                prop_assert_eq!(r.get(&format!("p{i}")).unwrap().state, want);
+            }
+            prop_assert_eq!(
+                r.by_capability(PluginCapability::CustomMetrics).len(),
+                caps[..states.len()].iter().filter(|c| **c).count()
+            );
+            let orders: Vec<u32> = r.all().iter().map(|e| e.load_order).collect();
+            prop_assert_eq!(orders, (0..states.len() as u32).collect::<Vec<_>>());
+        }
+    }
+}

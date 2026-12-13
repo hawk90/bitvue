@@ -524,6 +524,5 @@ pub struct McpViolation {
 // ============================================================================
 // Tests
 // ============================================================================
-// TODO: mcp_test.rs API mismatch - actual McpSelectionState, McpDiagnostics, etc. have different fields than assumed
-// #[cfg(test)]
-// include!("mcp_test.rs");
+#[cfg(test)]
+include!("mcp_test.rs");
