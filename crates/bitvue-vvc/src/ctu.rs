@@ -1109,15 +1109,12 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    /// `coding_unit()` (7.3.11.5) up to the syntax this parser implements.
-    fn coding_unit(&mut self, n: &Node) -> R<()> {
+    /// The prediction mode of a coding unit (7.3.11.5): `cu_skip_flag`, `pred_mode_flag`,
+    /// `pred_mode_ibc_flag` and `pred_mode_plt_flag`, read or inferred (7.4.12.2); returns
+    /// `cu_skip_flag` and the mode.
+    fn cu_pred_mode(&mut self, n: &Node, is_i: bool, mode_type: ModeType) -> R<(bool, CuMode)> {
         let (w, h) = (n.w, n.h);
-        let is_i = self.is_i();
         let sps = self.sps();
-        let mut mode_type = n.mode_type;
-        if is_i && (w > 64 || h > 64) {
-            mode_type = ModeType::Intra;
-        }
         let ch = usize::from(n.tree == Tree::DualChroma);
         let is_4x4 = w == 4 && h == 4;
         let le64 = w <= 64 && h <= 64;
@@ -1178,6 +1175,18 @@ impl<'a> Parser<'a> {
         {
             mode = CuMode::Palette;
         }
+        Ok((skip, mode))
+    }
+
+    /// `coding_unit()` (7.3.11.5) up to the syntax this parser implements.
+    fn coding_unit(&mut self, n: &Node) -> R<()> {
+        let (w, h) = (n.w, n.h);
+        let is_i = self.is_i();
+        let mut mode_type = n.mode_type;
+        if is_i && (w > 64 || h > 64) {
+            mode_type = ModeType::Intra;
+        }
+        let (skip, mode) = self.cu_pred_mode(n, is_i, mode_type)?;
         let mut cu = ParsedCu {
             x: n.x0,
             y: n.y0,
@@ -1513,6 +1522,100 @@ struct Node {
     mode_type: ModeType,
 }
 
+/// The CTUs of a slice in a picture larger than the parser handles: none parsed.
+fn unparsed_picture(addrs: &[u32]) -> Vec<ParsedCtu> {
+    let stop = Some(Stop::UnknownParameter(
+        "picture larger than MaxLumaPs of the highest level",
+    ));
+    addrs
+        .iter()
+        .enumerate()
+        .map(|(k, &addr)| ParsedCtu {
+            addr,
+            cus: Vec::new(),
+            complete: false,
+            stop: if k == 0 { stop } else { None },
+        })
+        .collect()
+}
+
+/// Starts the arithmetic decoder of a substream at RBSP offset `sub_start` with the contexts
+/// `ctx`, or, for the first CTB of a WPP row (`wpp_row` = its address, row and the picture
+/// width in CTBs), with those stored after the CTU above when that is available (9.3.1).
+/// Returns why the substream cannot be parsed, if it cannot.
+fn start_substream<'a>(
+    p: &mut Parser<'a>,
+    rbsp: &'a [u8],
+    sub_start: Option<usize>,
+    ctx: Vec<Context>,
+    wpp_row: Option<(u32, u32, u32)>,
+    wpp_store: &HashMap<u32, Vec<Context>>,
+) -> Option<Stop> {
+    p.dec = sub_start
+        .and_then(|s| rbsp.get(s..))
+        .and_then(ArithDecoder::new);
+    p.ctx = ctx;
+    let mut start_stop = match (sub_start, &p.dec) {
+        (None, _) => Some(Stop::NoStart),
+        (Some(_), None) => Some(Stop::Data),
+        _ => None,
+    };
+    if let Some((addr, ry, width)) = wpp_row {
+        let above = (ry > 0).then(|| addr - width);
+        if p.ctb_available(above) {
+            match wpp_store.get(&(ry - 1)) {
+                Some(c) => p.ctx = c.clone(),
+                None => start_stop = start_stop.or(Some(Stop::UnknownNeighbour)),
+            }
+        }
+    }
+    start_stop
+}
+
+/// The CTU at `addr`, parsed when its substream's decoder is `alive` (which a stop ends);
+/// `stop` is why its substream could not start, for the first CTU of one.
+fn parse_ctu(p: &mut Parser, addr: u32, stop: Option<Stop>, alive: &mut bool) -> ParsedCtu {
+    let mut ctu = ParsedCtu {
+        addr,
+        cus: Vec::new(),
+        complete: false,
+        stop,
+    };
+    if *alive {
+        p.cus.clear();
+        let r = p.coding_tree_unit(addr);
+        ctu.cus = std::mem::take(&mut p.cus);
+        match r {
+            Ok(()) => ctu.complete = true,
+            Err(stop) => {
+                abseil::vlog!(2, "VVC CTU {}: parse stopped: {:?}", addr, stop);
+                ctu.stop = Some(stop);
+                *alive = false;
+            }
+        }
+    }
+    ctu
+}
+
+/// A substream that does not end with its terminating 1 bit lost sync with the data: its
+/// CTUs lose their CUs (and what was derived from them) and are marked [`Stop::Desync`].
+fn discard_substream(
+    p: &mut Parser,
+    ctus: &mut [ParsedCtu],
+    wpp_store: &mut HashMap<u32, Vec<Context>>,
+    width: u32,
+) {
+    for c in ctus {
+        for cu in std::mem::take(&mut c.cus) {
+            p.forget_cu(&cu);
+        }
+        c.complete = false;
+        c.stop = Some(Stop::Desync);
+        p.alf[c.addr as usize] = None;
+        wpp_store.remove(&(c.addr / width));
+    }
+}
+
 /// Parse `slice_data()` of one slice: `rbsp` is the slice NAL unit's RBSP and `starts` the RBSP
 /// offsets of its substreams (`slice_data()` and each entry point). Every CTB of the slice
 /// gets a [`ParsedCtu`], in decoding order.
@@ -1521,19 +1624,7 @@ pub(crate) fn parse_slice_data(inp: &SliceInput, rbsp: &[u8], starts: &[usize]) 
     let sh = inp.sh;
     let addrs = sh.ctb_addrs();
     let Some(mut p) = Parser::new(inp, &addrs) else {
-        let stop = Some(Stop::UnknownParameter(
-            "picture larger than MaxLumaPs of the highest level",
-        ));
-        return addrs
-            .iter()
-            .enumerate()
-            .map(|(k, &addr)| ParsedCtu {
-                addr,
-                cus: Vec::new(),
-                complete: false,
-                stop: if k == 0 { stop } else { None },
-            })
-            .collect();
+        return unparsed_picture(&addrs);
     };
     let pic_ctbs = p.in_slice.len();
     let init_type = ct::init_type(sh.sh_slice_type, sh.sh_cabac_init_flag);
@@ -1577,48 +1668,20 @@ pub(crate) fn parse_slice_data(inp: &SliceInput, rbsp: &[u8], starts: &[usize]) 
                 // No entry points: the substream follows the previous one's byte_alignment().
                 prev_end
             };
-            p.dec = sub_start
-                .and_then(|s| rbsp.get(s..))
-                .and_then(ArithDecoder::new);
-            p.ctx = ctx_init(init_type, qp);
-            let mut start_stop = match (sub_start, &p.dec) {
-                (None, _) => Some(Stop::NoStart),
-                (Some(_), None) => Some(Stop::Data),
-                _ => None,
-            };
-            // 9.3.1: a WPP row starts from the contexts after the CTU above when available.
-            if wpp && first_in_tile_row {
-                let above = (ry > 0).then(|| addr - width);
-                if p.ctb_available(above) {
-                    match wpp_store.get(&(ry - 1)) {
-                        Some(c) => p.ctx = c.clone(),
-                        None => start_stop = start_stop.or(Some(Stop::UnknownNeighbour)),
-                    }
-                }
-            }
+            let wpp_row = (wpp && first_in_tile_row).then_some((addr, ry, width));
+            let start_stop = start_substream(
+                &mut p,
+                rbsp,
+                sub_start,
+                ctx_init(init_type, qp),
+                wpp_row,
+                &wpp_store,
+            );
             alive = start_stop.is_none();
             first_stop = start_stop;
             prev_end = None;
         }
-        let mut ctu = ParsedCtu {
-            addr,
-            cus: Vec::new(),
-            complete: false,
-            stop: first_stop.take(),
-        };
-        if alive {
-            p.cus.clear();
-            let r = p.coding_tree_unit(addr);
-            ctu.cus = std::mem::take(&mut p.cus);
-            match r {
-                Ok(()) => ctu.complete = true,
-                Err(stop) => {
-                    abseil::vlog!(2, "VVC CTU {}: parse stopped: {:?}", addr, stop);
-                    ctu.stop = Some(stop);
-                    alive = false;
-                }
-            }
-        }
+        let ctu = parse_ctu(&mut p, addr, first_stop.take(), &mut alive);
         if ctu.complete && wpp && first_in_tile_row {
             wpp_store.insert(ry, p.ctx.clone());
         }
@@ -1641,15 +1704,7 @@ pub(crate) fn parse_slice_data(inp: &SliceInput, rbsp: &[u8], starts: &[usize]) 
                     "VVC slice: substream {} does not end with a 1 bit",
                     substream
                 );
-                for c in &mut out[sub_first..] {
-                    for cu in std::mem::take(&mut c.cus) {
-                        p.forget_cu(&cu);
-                    }
-                    c.complete = false;
-                    c.stop = Some(Stop::Desync);
-                    p.alf[c.addr as usize] = None;
-                    wpp_store.remove(&(c.addr / width));
-                }
+                discard_substream(&mut p, &mut out[sub_first..], &mut wpp_store, width);
             }
         }
         if ends_substream {

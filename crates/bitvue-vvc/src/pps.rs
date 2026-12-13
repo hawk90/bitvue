@@ -363,6 +363,47 @@ impl Pps {
                 sps.sps_seq_parameter_set_id
             )));
         }
+        self.check_pic_size_with_sps(sps)?;
+        self.check_scaling_window_with_sps(sps)?;
+        if let Some(l) = self.pps_log2_ctu_size_minus5 {
+            if l != sps.sps_log2_ctu_size_minus5 {
+                return Err(invalid(format!(
+                    "pps_log2_ctu_size_minus5 {l} differs from sps_log2_ctu_size_minus5 {}",
+                    sps.sps_log2_ctu_size_minus5
+                )));
+            }
+        }
+        self.check_subpics_with_sps(sps)?;
+        if self.pps_ref_wraparound_enabled_flag {
+            let w = self.pps_pic_width_in_luma_samples;
+            let min_cb = sps.min_cb_size();
+            // 7.4.3.5: CtbSizeY / MinCbSizeY + 1 <= pps_pic_width / MinCbSizeY - 1.
+            if !sps.sps_ref_wraparound_enabled_flag || sps.ctu_size() / min_cb + 1 > w / min_cb - 1
+            {
+                return Err(invalid(
+                    "pps_ref_wraparound_enabled_flag is 1 where wraparound is not allowed"
+                        .to_string(),
+                ));
+            }
+            check_range(
+                "pps_pic_width_minus_wraparound_offset",
+                self.pps_pic_width_minus_wraparound_offset.into(),
+                0,
+                i64::from(w / min_cb) - i64::from(sps.ctu_size() / min_cb) - 2,
+            )?;
+        }
+        check_range(
+            "pps_init_qp_minus26",
+            self.pps_init_qp_minus26.into(),
+            -26 - i64::from(sps.qp_bd_offset()),
+            37,
+        )?;
+        self.slices(sps).map(|_| ())
+    }
+
+    /// 7.4.3.5: the picture size against the SPS maximum and `MinCbSizeY`, and the
+    /// conformance window.
+    fn check_pic_size_with_sps(&self, sps: &Sps) -> Result<()> {
         let (w, h) = (
             self.pps_pic_width_in_luma_samples,
             self.pps_pic_height_in_luma_samples,
@@ -415,6 +456,12 @@ impl Pps {
                 self.pps_conf_win_bottom_offset
             )));
         }
+        Ok(())
+    }
+
+    /// 7.4.3.5: an explicit scaling window needs `sps_ref_pic_resampling_enabled_flag` and
+    /// offsets within the picture.
+    fn check_scaling_window_with_sps(&self, sps: &Sps) -> Result<()> {
         if self.pps_scaling_window_explicit_signalling_flag {
             if !sps.sps_ref_pic_resampling_enabled_flag {
                 return Err(invalid(
@@ -423,8 +470,12 @@ impl Pps {
                         .to_string(),
                 ));
             }
-            let (sw, sh) = (sw as i64, sh as i64);
-            let (w, h) = (i64::from(w), i64::from(h));
+            let (sw, sh) = sub_width_height_c(sps.sps_chroma_format_idc);
+            let (sw, sh) = (i64::from(sw), i64::from(sh));
+            let (w, h) = (
+                i64::from(self.pps_pic_width_in_luma_samples),
+                i64::from(self.pps_pic_height_in_luma_samples),
+            );
             let horiz = i64::from(self.pps_scaling_win_left_offset)
                 + i64::from(self.pps_scaling_win_right_offset);
             let vert = i64::from(self.pps_scaling_win_top_offset)
@@ -440,14 +491,12 @@ impl Pps {
                 )));
             }
         }
-        if let Some(l) = self.pps_log2_ctu_size_minus5 {
-            if l != sps.sps_log2_ctu_size_minus5 {
-                return Err(invalid(format!(
-                    "pps_log2_ctu_size_minus5 {l} differs from sps_log2_ctu_size_minus5 {}",
-                    sps.sps_log2_ctu_size_minus5
-                )));
-            }
-        }
+        Ok(())
+    }
+
+    /// 7.4.3.5: the subpicture id mapping signalled in the PPS where the SPS leaves it to the
+    /// PPS, unique `SubpicIdVal`, and one subpicture without picture partitioning.
+    fn check_subpics_with_sps(&self, sps: &Sps) -> Result<()> {
         if self.pps_subpic_id_mapping_present_flag {
             if !sps.sps_subpic_id_mapping_explicitly_signalled_flag
                 || sps.sps_subpic_id_mapping_present_flag
@@ -490,30 +539,7 @@ impl Pps {
                 "pps_no_pic_partition_flag is 1 with more than one subpicture".to_string(),
             ));
         }
-        if self.pps_ref_wraparound_enabled_flag {
-            let min_cb = sps.min_cb_size();
-            // 7.4.3.5: CtbSizeY / MinCbSizeY + 1 <= pps_pic_width / MinCbSizeY - 1.
-            if !sps.sps_ref_wraparound_enabled_flag || sps.ctu_size() / min_cb + 1 > w / min_cb - 1
-            {
-                return Err(invalid(
-                    "pps_ref_wraparound_enabled_flag is 1 where wraparound is not allowed"
-                        .to_string(),
-                ));
-            }
-            check_range(
-                "pps_pic_width_minus_wraparound_offset",
-                self.pps_pic_width_minus_wraparound_offset.into(),
-                0,
-                i64::from(w / min_cb) - i64::from(sps.ctu_size() / min_cb) - 2,
-            )?;
-        }
-        check_range(
-            "pps_init_qp_minus26",
-            self.pps_init_qp_minus26.into(),
-            -26 - i64::from(sps.qp_bd_offset()),
-            37,
-        )?;
-        self.slices(sps).map(|_| ())
+        Ok(())
     }
 
     /// `SubpicIdVal[i]` (7.4.3.5).

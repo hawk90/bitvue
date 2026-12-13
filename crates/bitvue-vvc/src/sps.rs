@@ -894,6 +894,200 @@ const MAX_REF_ENTRIES: u32 = MAX_DPB_SIZE + 13;
 /// Upper bound of `sps_num_subpics_minus1 + 1` (MaxSlicesPerAu of the highest level, A.4.1).
 const MAX_SLICES: u32 = 1000;
 
+/// The block partitioning constraints of the SPS (7.3.2.4, `sps_partition_constraints_override_enabled_flag`
+/// ... `sps_log2_diff_max_tt_min_qt_inter_slice`, ranges 7.4.3.4).
+fn parse_partition_constraints(
+    r: &mut BitReader,
+    sps: &mut Sps,
+    ctb_log2: u32,
+    min_cb_log2: u32,
+    chroma_present: bool,
+) -> Result<()> {
+    let max_6 = ctb_log2.min(6);
+    let p = &mut sps.partition;
+    p.sps_partition_constraints_override_enabled_flag = r.read_bit()?;
+    p.sps_log2_diff_min_qt_min_cb_intra_slice_luma = r.read_ue_in(
+        "sps_log2_diff_min_qt_min_cb_intra_slice_luma",
+        0,
+        max_6 - min_cb_log2,
+    )? as u8;
+    let min_qt_intra_y = u32::from(p.sps_log2_diff_min_qt_min_cb_intra_slice_luma) + min_cb_log2;
+    sps.dual_tree.max_mtt_hierarchy_depth_intra_slice_luma = r.read_ue_in(
+        "sps_max_mtt_hierarchy_depth_intra_slice_luma",
+        0,
+        2 * (ctb_log2 - min_cb_log2),
+    )? as u8;
+    if sps.dual_tree.max_mtt_hierarchy_depth_intra_slice_luma != 0 {
+        p.sps_log2_diff_max_bt_min_qt_intra_slice_luma = r.read_ue_in(
+            "sps_log2_diff_max_bt_min_qt_intra_slice_luma",
+            0,
+            ctb_log2 - min_qt_intra_y,
+        )? as u8;
+        p.sps_log2_diff_max_tt_min_qt_intra_slice_luma = r.read_ue_in(
+            "sps_log2_diff_max_tt_min_qt_intra_slice_luma",
+            0,
+            max_6 - min_qt_intra_y,
+        )? as u8;
+    }
+    if chroma_present {
+        sps.dual_tree.qtbtt_dual_tree_intra_flag = r.read_bit()?;
+    }
+    if sps.dual_tree.qtbtt_dual_tree_intra_flag {
+        p.sps_log2_diff_min_qt_min_cb_intra_slice_chroma = r.read_ue_in(
+            "sps_log2_diff_min_qt_min_cb_intra_slice_chroma",
+            0,
+            max_6 - min_cb_log2,
+        )? as u8;
+        sps.dual_tree.max_mtt_hierarchy_depth_intra_slice_chroma = r.read_ue_in(
+            "sps_max_mtt_hierarchy_depth_intra_slice_chroma",
+            0,
+            2 * (ctb_log2 - min_cb_log2),
+        )? as u8;
+        if sps.dual_tree.max_mtt_hierarchy_depth_intra_slice_chroma != 0 {
+            let min_qt_intra_c =
+                u32::from(p.sps_log2_diff_min_qt_min_cb_intra_slice_chroma) + min_cb_log2;
+            p.sps_log2_diff_max_bt_min_qt_intra_slice_chroma = r.read_ue_in(
+                "sps_log2_diff_max_bt_min_qt_intra_slice_chroma",
+                0,
+                max_6 - min_qt_intra_c,
+            )? as u8;
+            p.sps_log2_diff_max_tt_min_qt_intra_slice_chroma = r.read_ue_in(
+                "sps_log2_diff_max_tt_min_qt_intra_slice_chroma",
+                0,
+                max_6 - min_qt_intra_c,
+            )? as u8;
+        }
+    }
+    p.sps_log2_diff_min_qt_min_cb_inter_slice = r.read_ue_in(
+        "sps_log2_diff_min_qt_min_cb_inter_slice",
+        0,
+        max_6 - min_cb_log2,
+    )? as u8;
+    let min_qt_inter_y = u32::from(p.sps_log2_diff_min_qt_min_cb_inter_slice) + min_cb_log2;
+    sps.dual_tree.max_mtt_hierarchy_depth_inter_slice = r.read_ue_in(
+        "sps_max_mtt_hierarchy_depth_inter_slice",
+        0,
+        2 * (ctb_log2 - min_cb_log2),
+    )? as u8;
+    if sps.dual_tree.max_mtt_hierarchy_depth_inter_slice != 0 {
+        p.sps_log2_diff_max_bt_min_qt_inter_slice = r.read_ue_in(
+            "sps_log2_diff_max_bt_min_qt_inter_slice",
+            0,
+            ctb_log2 - min_qt_inter_y,
+        )? as u8;
+        p.sps_log2_diff_max_tt_min_qt_inter_slice = r.read_ue_in(
+            "sps_log2_diff_max_tt_min_qt_inter_slice",
+            0,
+            max_6 - min_qt_inter_y,
+        )? as u8;
+    }
+    Ok(())
+}
+
+/// The inter tools of the SPS (7.3.2.4, `sps_ref_wraparound_enabled_flag` ...
+/// `sps_log2_parallel_merge_level_minus2`, ranges 7.4.3.4).
+fn parse_inter_tools(r: &mut BitReader, sps: &mut Sps, ctb_log2: u32) -> Result<()> {
+    sps.sps_ref_wraparound_enabled_flag = r.read_bit()?;
+    sps.sps_temporal_mvp_enabled_flag = r.read_bit()?;
+    if sps.sps_temporal_mvp_enabled_flag {
+        sps.sps_sbtmvp_enabled_flag = r.read_bit()?;
+    }
+    sps.sps_amvr_enabled_flag = r.read_bit()?;
+    sps.sps_bdof_enabled_flag = r.read_bit()?;
+    if sps.sps_bdof_enabled_flag {
+        sps.sps_bdof_control_present_in_ph_flag = r.read_bit()?;
+    }
+    sps.sps_smvd_enabled_flag = r.read_bit()?;
+    sps.sps_dmvr_enabled_flag = r.read_bit()?;
+    if sps.sps_dmvr_enabled_flag {
+        sps.sps_dmvr_control_present_in_ph_flag = r.read_bit()?;
+    }
+    sps.sps_mmvd_enabled_flag = r.read_bit()?;
+    if sps.sps_mmvd_enabled_flag {
+        sps.sps_mmvd_fullpel_only_enabled_flag = r.read_bit()?;
+    }
+    sps.sps_six_minus_max_num_merge_cand =
+        r.read_ue_in("sps_six_minus_max_num_merge_cand", 0, 5)? as u8;
+    let max_num_merge_cand = sps.max_num_merge_cand();
+    sps.sps_sbt_enabled_flag = r.read_bit()?;
+    sps.sps_affine_enabled_flag = r.read_bit()?;
+    if sps.sps_affine_enabled_flag {
+        sps.sps_five_minus_max_num_subblock_merge_cand = r.read_ue_in(
+            "sps_five_minus_max_num_subblock_merge_cand",
+            0,
+            5 - u32::from(sps.sps_sbtmvp_enabled_flag),
+        )? as u8;
+        sps.sps_6param_affine_enabled_flag = r.read_bit()?;
+        if sps.sps_amvr_enabled_flag {
+            sps.sps_affine_amvr_enabled_flag = r.read_bit()?;
+        }
+        sps.sps_affine_prof_enabled_flag = r.read_bit()?;
+        if sps.sps_affine_prof_enabled_flag {
+            sps.sps_prof_control_present_in_ph_flag = r.read_bit()?;
+        }
+    }
+    sps.sps_bcw_enabled_flag = r.read_bit()?;
+    sps.sps_ciip_enabled_flag = r.read_bit()?;
+    if max_num_merge_cand >= 2 {
+        sps.sps_gpm_enabled_flag = r.read_bit()?;
+        if sps.sps_gpm_enabled_flag && max_num_merge_cand >= 3 {
+            sps.sps_max_num_merge_cand_minus_max_num_gpm_cand = r.read_ue_in(
+                "sps_max_num_merge_cand_minus_max_num_gpm_cand",
+                0,
+                max_num_merge_cand - 2,
+            )? as u8;
+        }
+    }
+    sps.sps_log2_parallel_merge_level_minus2 =
+        r.read_ue_in("sps_log2_parallel_merge_level_minus2", 0, ctb_log2 - 2)? as u8;
+    Ok(())
+}
+
+/// The luma-adaptive deblocking parameters of the SPS (7.3.2.4, `sps_num_ladf_intervals_minus2`
+/// ... `sps_ladf_delta_threshold_minus1`).
+fn parse_ladf_parameters(r: &mut BitReader, sps_bitdepth_minus8: u8) -> Result<LadfParameters> {
+    let mut ladf = LadfParameters {
+        sps_num_ladf_intervals_minus2: r.read_bits(2)? as u8,
+        sps_ladf_lowest_interval_qp_offset: r.read_se_in(
+            "sps_ladf_lowest_interval_qp_offset",
+            -63,
+            63,
+        )?,
+        ..LadfParameters::default()
+    };
+    // FFmpeg's bound 2^(BitDepth + 1) - 3: the loosest reading of 7.4.3.4.
+    let threshold_max = (2u32 << (8 + u32::from(sps_bitdepth_minus8))) - 3;
+    for _ in 0..=ladf.sps_num_ladf_intervals_minus2 {
+        ladf.sps_ladf_qp_offset
+            .push(r.read_se_in("sps_ladf_qp_offset", -63, 63)?);
+        ladf.sps_ladf_delta_threshold_minus1.push(r.read_ue_in(
+            "sps_ladf_delta_threshold_minus1",
+            0,
+            threshold_max,
+        )?);
+    }
+    Ok(ladf)
+}
+
+/// `sps_range_extension()` (7.3.2.22).
+fn parse_sps_range_extension(r: &mut BitReader, sps: &mut Sps) -> Result<()> {
+    // 7.4.3.4: the range extension is only for BitDepth > 10.
+    if sps.sps_bitdepth_minus8 <= 2 {
+        return Err(invalid(format!(
+            "sps_range_extension_flag is 1 with BitDepth {}",
+            sps.bit_depth()
+        )));
+    }
+    sps.sps_extended_precision_flag = r.read_bit()?;
+    if sps.sps_transform_skip_enabled_flag {
+        sps.sps_ts_residual_coding_rice_present_in_sh_flag = r.read_bit()?;
+    }
+    sps.sps_rrc_rice_extension_flag = r.read_bit()?;
+    sps.sps_persistent_rice_adaptation_enabled_flag = r.read_bit()?;
+    sps.sps_reverse_last_sig_coeff_enabled_flag = r.read_bit()?;
+    Ok(())
+}
+
 /// Parse SPS from RBSP data (the NAL unit payload after the 2-byte header).
 pub fn parse_sps(data: &[u8]) -> Result<Sps> {
     let mut r = BitReader::new(data);
@@ -1003,84 +1197,7 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
             "SPS picture size {width}x{height} is not a multiple of {unit}"
         )));
     }
-    let max_6 = ctb_log2.min(6);
-    let p = &mut sps.partition;
-    p.sps_partition_constraints_override_enabled_flag = r.read_bit()?;
-    p.sps_log2_diff_min_qt_min_cb_intra_slice_luma = r.read_ue_in(
-        "sps_log2_diff_min_qt_min_cb_intra_slice_luma",
-        0,
-        max_6 - min_cb_log2,
-    )? as u8;
-    let min_qt_intra_y = u32::from(p.sps_log2_diff_min_qt_min_cb_intra_slice_luma) + min_cb_log2;
-    sps.dual_tree.max_mtt_hierarchy_depth_intra_slice_luma = r.read_ue_in(
-        "sps_max_mtt_hierarchy_depth_intra_slice_luma",
-        0,
-        2 * (ctb_log2 - min_cb_log2),
-    )? as u8;
-    if sps.dual_tree.max_mtt_hierarchy_depth_intra_slice_luma != 0 {
-        p.sps_log2_diff_max_bt_min_qt_intra_slice_luma = r.read_ue_in(
-            "sps_log2_diff_max_bt_min_qt_intra_slice_luma",
-            0,
-            ctb_log2 - min_qt_intra_y,
-        )? as u8;
-        p.sps_log2_diff_max_tt_min_qt_intra_slice_luma = r.read_ue_in(
-            "sps_log2_diff_max_tt_min_qt_intra_slice_luma",
-            0,
-            max_6 - min_qt_intra_y,
-        )? as u8;
-    }
-    if chroma_present {
-        sps.dual_tree.qtbtt_dual_tree_intra_flag = r.read_bit()?;
-    }
-    if sps.dual_tree.qtbtt_dual_tree_intra_flag {
-        p.sps_log2_diff_min_qt_min_cb_intra_slice_chroma = r.read_ue_in(
-            "sps_log2_diff_min_qt_min_cb_intra_slice_chroma",
-            0,
-            max_6 - min_cb_log2,
-        )? as u8;
-        sps.dual_tree.max_mtt_hierarchy_depth_intra_slice_chroma = r.read_ue_in(
-            "sps_max_mtt_hierarchy_depth_intra_slice_chroma",
-            0,
-            2 * (ctb_log2 - min_cb_log2),
-        )? as u8;
-        if sps.dual_tree.max_mtt_hierarchy_depth_intra_slice_chroma != 0 {
-            let min_qt_intra_c =
-                u32::from(p.sps_log2_diff_min_qt_min_cb_intra_slice_chroma) + min_cb_log2;
-            p.sps_log2_diff_max_bt_min_qt_intra_slice_chroma = r.read_ue_in(
-                "sps_log2_diff_max_bt_min_qt_intra_slice_chroma",
-                0,
-                max_6 - min_qt_intra_c,
-            )? as u8;
-            p.sps_log2_diff_max_tt_min_qt_intra_slice_chroma = r.read_ue_in(
-                "sps_log2_diff_max_tt_min_qt_intra_slice_chroma",
-                0,
-                max_6 - min_qt_intra_c,
-            )? as u8;
-        }
-    }
-    p.sps_log2_diff_min_qt_min_cb_inter_slice = r.read_ue_in(
-        "sps_log2_diff_min_qt_min_cb_inter_slice",
-        0,
-        max_6 - min_cb_log2,
-    )? as u8;
-    let min_qt_inter_y = u32::from(p.sps_log2_diff_min_qt_min_cb_inter_slice) + min_cb_log2;
-    sps.dual_tree.max_mtt_hierarchy_depth_inter_slice = r.read_ue_in(
-        "sps_max_mtt_hierarchy_depth_inter_slice",
-        0,
-        2 * (ctb_log2 - min_cb_log2),
-    )? as u8;
-    if sps.dual_tree.max_mtt_hierarchy_depth_inter_slice != 0 {
-        p.sps_log2_diff_max_bt_min_qt_inter_slice = r.read_ue_in(
-            "sps_log2_diff_max_bt_min_qt_inter_slice",
-            0,
-            ctb_log2 - min_qt_inter_y,
-        )? as u8;
-        p.sps_log2_diff_max_tt_min_qt_inter_slice = r.read_ue_in(
-            "sps_log2_diff_max_tt_min_qt_inter_slice",
-            0,
-            max_6 - min_qt_inter_y,
-        )? as u8;
-    }
+    parse_partition_constraints(&mut r, &mut sps, ctb_log2, min_cb_log2, chroma_present)?;
     if ctb_size > 32 {
         sps.sps_max_luma_transform_size_64_flag = r.read_bit()?;
     }
@@ -1146,60 +1263,7 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
         sps.ref_pic_list_structs[1] = sps.ref_pic_list_structs[0].clone();
     }
 
-    // Inter tools.
-    sps.sps_ref_wraparound_enabled_flag = r.read_bit()?;
-    sps.sps_temporal_mvp_enabled_flag = r.read_bit()?;
-    if sps.sps_temporal_mvp_enabled_flag {
-        sps.sps_sbtmvp_enabled_flag = r.read_bit()?;
-    }
-    sps.sps_amvr_enabled_flag = r.read_bit()?;
-    sps.sps_bdof_enabled_flag = r.read_bit()?;
-    if sps.sps_bdof_enabled_flag {
-        sps.sps_bdof_control_present_in_ph_flag = r.read_bit()?;
-    }
-    sps.sps_smvd_enabled_flag = r.read_bit()?;
-    sps.sps_dmvr_enabled_flag = r.read_bit()?;
-    if sps.sps_dmvr_enabled_flag {
-        sps.sps_dmvr_control_present_in_ph_flag = r.read_bit()?;
-    }
-    sps.sps_mmvd_enabled_flag = r.read_bit()?;
-    if sps.sps_mmvd_enabled_flag {
-        sps.sps_mmvd_fullpel_only_enabled_flag = r.read_bit()?;
-    }
-    sps.sps_six_minus_max_num_merge_cand =
-        r.read_ue_in("sps_six_minus_max_num_merge_cand", 0, 5)? as u8;
-    let max_num_merge_cand = sps.max_num_merge_cand();
-    sps.sps_sbt_enabled_flag = r.read_bit()?;
-    sps.sps_affine_enabled_flag = r.read_bit()?;
-    if sps.sps_affine_enabled_flag {
-        sps.sps_five_minus_max_num_subblock_merge_cand = r.read_ue_in(
-            "sps_five_minus_max_num_subblock_merge_cand",
-            0,
-            5 - u32::from(sps.sps_sbtmvp_enabled_flag),
-        )? as u8;
-        sps.sps_6param_affine_enabled_flag = r.read_bit()?;
-        if sps.sps_amvr_enabled_flag {
-            sps.sps_affine_amvr_enabled_flag = r.read_bit()?;
-        }
-        sps.sps_affine_prof_enabled_flag = r.read_bit()?;
-        if sps.sps_affine_prof_enabled_flag {
-            sps.sps_prof_control_present_in_ph_flag = r.read_bit()?;
-        }
-    }
-    sps.sps_bcw_enabled_flag = r.read_bit()?;
-    sps.sps_ciip_enabled_flag = r.read_bit()?;
-    if max_num_merge_cand >= 2 {
-        sps.sps_gpm_enabled_flag = r.read_bit()?;
-        if sps.sps_gpm_enabled_flag && max_num_merge_cand >= 3 {
-            sps.sps_max_num_merge_cand_minus_max_num_gpm_cand = r.read_ue_in(
-                "sps_max_num_merge_cand_minus_max_num_gpm_cand",
-                0,
-                max_num_merge_cand - 2,
-            )? as u8;
-        }
-    }
-    sps.sps_log2_parallel_merge_level_minus2 =
-        r.read_ue_in("sps_log2_parallel_merge_level_minus2", 0, ctb_log2 - 2)? as u8;
+    parse_inter_tools(&mut r, &mut sps, ctb_log2)?;
 
     // Intra tools.
     sps.sps_isp_enabled_flag = r.read_bit()?;
@@ -1228,27 +1292,7 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
     }
     sps.sps_ladf_enabled_flag = r.read_bit()?;
     if sps.sps_ladf_enabled_flag {
-        let mut ladf = LadfParameters {
-            sps_num_ladf_intervals_minus2: r.read_bits(2)? as u8,
-            sps_ladf_lowest_interval_qp_offset: r.read_se_in(
-                "sps_ladf_lowest_interval_qp_offset",
-                -63,
-                63,
-            )?,
-            ..LadfParameters::default()
-        };
-        // FFmpeg's bound 2^(BitDepth + 1) - 3: the loosest reading of 7.4.3.4.
-        let threshold_max = (2u32 << (8 + u32::from(sps.sps_bitdepth_minus8))) - 3;
-        for _ in 0..=ladf.sps_num_ladf_intervals_minus2 {
-            ladf.sps_ladf_qp_offset
-                .push(r.read_se_in("sps_ladf_qp_offset", -63, 63)?);
-            ladf.sps_ladf_delta_threshold_minus1.push(r.read_ue_in(
-                "sps_ladf_delta_threshold_minus1",
-                0,
-                threshold_max,
-            )?);
-        }
-        sps.ladf = Some(ladf);
+        sps.ladf = Some(parse_ladf_parameters(&mut r, sps.sps_bitdepth_minus8)?);
     }
 
     sps.sps_explicit_scaling_list_enabled_flag = r.read_bit()?;
@@ -1321,20 +1365,7 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
         sps.sps_range_extension_flag = r.read_bit()?;
         sps.sps_extension_7bits = r.read_bits(7)? as u8;
         if sps.sps_range_extension_flag {
-            // 7.4.3.4: the range extension is only for BitDepth > 10.
-            if sps.sps_bitdepth_minus8 <= 2 {
-                return Err(invalid(format!(
-                    "sps_range_extension_flag is 1 with BitDepth {}",
-                    sps.bit_depth()
-                )));
-            }
-            sps.sps_extended_precision_flag = r.read_bit()?;
-            if sps.sps_transform_skip_enabled_flag {
-                sps.sps_ts_residual_coding_rice_present_in_sh_flag = r.read_bit()?;
-            }
-            sps.sps_rrc_rice_extension_flag = r.read_bit()?;
-            sps.sps_persistent_rice_adaptation_enabled_flag = r.read_bit()?;
-            sps.sps_reverse_last_sig_coeff_enabled_flag = r.read_bit()?;
+            parse_sps_range_extension(&mut r, &mut sps)?;
         }
         if sps.sps_extension_7bits != 0 {
             // sps_extension_data_flag: reserved, skipped up to the rbsp_trailing_bits().

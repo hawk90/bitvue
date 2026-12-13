@@ -44,6 +44,23 @@ const REQUESTS: &[&str] = &[
     r#"{"jsonrpc":"2.0","id":25,"method":"ping"}"#,
 ];
 
+/// Every outcome of `compare_streams` (#648): no stream, both frames, a frame in one stream
+/// only (either way round), in neither, and a missing `frame_index`.
+const COMPARE_REQUESTS: &[&str] = &[
+    r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"compare_streams","arguments":{"frame_index":0}}}"#,
+    r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"load_file","arguments":{"path":"test_data/vp9_test.ivf","stream":"A"}}}"#,
+    r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"load_file","arguments":{"path":"test_data/sample_vp9.ivf","stream":"B"}}}"#,
+    r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"compare_streams","arguments":{"frame_index":0}}}"#,
+    r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"compare_streams","arguments":{"frame_index":5}}}"#,
+    r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"compare_streams","arguments":{"frame_index":45}}}"#,
+    r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"compare_streams","arguments":{"frame_index":9999}}}"#,
+    r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"compare_streams","arguments":{}}}"#,
+    r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"load_file","arguments":{"path":"test_data/sample_vp9.ivf","stream":"A"}}}"#,
+    r#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"load_file","arguments":{"path":"test_data/vp9_test.ivf","stream":"B"}}}"#,
+    r#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"compare_streams","arguments":{"frame_index":45}}}"#,
+    r#"{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"compare_streams","arguments":{"frame_index":7}}}"#,
+];
+
 fn fnv1a(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in bytes {
@@ -61,8 +78,8 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// Runs the server on [`REQUESTS`]; returns everything it wrote to stdout.
-fn run_server() -> String {
+/// Runs the server on `requests`; returns everything it wrote to stdout.
+fn run_server(requests: &[&str]) -> String {
     let root = workspace_root();
     let mut child = Command::new(env!("CARGO_BIN_EXE_bitvue-mcp-server"))
         .current_dir(&root)
@@ -72,7 +89,7 @@ fn run_server() -> String {
         .spawn()
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
-    for r in REQUESTS {
+    for r in requests {
         writeln!(stdin, "{r}").unwrap();
     }
     drop(stdin);
@@ -82,10 +99,10 @@ fn run_server() -> String {
 }
 
 /// The normalised response lines.
-fn responses() -> Vec<String> {
+fn responses(requests: &[&str]) -> Vec<String> {
     let root = workspace_root();
     let root_str = root.to_str().unwrap();
-    run_server()
+    run_server(requests)
         .lines()
         .map(|l| normalise(serde_json::from_str(l).unwrap(), root_str).to_string())
         .collect()
@@ -157,20 +174,45 @@ const GOLDEN: &[u64] = &[
     0x293b76e9c5e461b5,
 ];
 
+/// Expected FNV-1a digest of each response to [`COMPARE_REQUESTS`].
+const COMPARE_GOLDEN: &[u64] = &[
+    0xb7ae509e0764cf5f,
+    0x48130f30cd1fa45c,
+    0xc2c12b1167edf1a7,
+    0x0173c9dc9da87cbf,
+    0x1c3d5819f960938d,
+    0x28ef10a6fe221cdf,
+    0xe1af1879403d3b55,
+    0xe5eb7f2002125995,
+    0x6bc005107f2bf6e6,
+    0xb473e0682fac7b90,
+    0xa571791133f5c8e2,
+    0xbf1f2f7957a6cac3,
+];
+
 #[test]
 fn every_request_gets_the_recorded_response() {
-    let got = responses();
+    // The malformed line gets no response, so there is one fewer response than requests.
+    check(REQUESTS, GOLDEN);
+}
+
+#[test]
+fn every_compare_outcome_gets_the_recorded_response() {
+    check(COMPARE_REQUESTS, COMPARE_GOLDEN);
+}
+
+fn check(requests: &[&str], golden: &[u64]) {
+    let got = responses(requests);
     if std::env::var_os("GOLDEN_PRINT").is_some() {
         for g in &got {
-            println!("GOLDEN 0x{:016x}", fnv1a(g.as_bytes()));
+            println!("GOLDEN 0x{:016x} {g}", fnv1a(g.as_bytes()));
         }
         return;
     }
-    // The malformed line gets no response, so there is one fewer response than requests.
-    assert_eq!(got.len(), GOLDEN.len(), "response count changed");
+    assert_eq!(got.len(), golden.len(), "response count changed");
     let bad: Vec<String> = got
         .iter()
-        .zip(GOLDEN)
+        .zip(golden)
         .enumerate()
         .filter(|(_, (line, want))| fnv1a(line.as_bytes()) != **want)
         .map(|(i, (line, _))| format!("#{i}: {line}"))
@@ -187,7 +229,7 @@ fn every_request_gets_the_recorded_response() {
 /// clients that parse every line as JSON-RPC.
 #[test]
 fn stdout_carries_only_json_rpc_messages() {
-    for line in run_server().lines() {
+    for line in run_server(REQUESTS).lines() {
         let v: Value = serde_json::from_str(line)
             .unwrap_or_else(|e| panic!("non-JSON line on stdout ({e}): {line:?}"));
         assert_eq!(v["jsonrpc"], "2.0", "not a JSON-RPC message: {line}");

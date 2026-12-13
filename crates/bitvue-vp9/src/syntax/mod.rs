@@ -178,87 +178,18 @@ fn build_frame_tree(index: usize, header: &FrameHeader) -> SyntaxNode {
         header.error_resilient_mode.to_string(),
     ));
 
-    // Size
-    let mut size_node = SyntaxNode::new("size", SyntaxNodeType::Structure);
-    size_node.add_child(SyntaxNode::field("width", header.width.to_string()));
-    size_node.add_child(SyntaxNode::field("height", header.height.to_string()));
-    if header.render_width != header.width || header.render_height != header.height {
-        size_node.add_child(SyntaxNode::field(
-            "render_width",
-            header.render_width.to_string(),
-        ));
-        size_node.add_child(SyntaxNode::field(
-            "render_height",
-            header.render_height.to_string(),
-        ));
-    }
-    node.add_child(size_node);
+    node.add_child(size_node(header));
 
     // Reference info for inter frames
     if !header.is_key_frame() && !header.intra_only {
-        let mut ref_node = SyntaxNode::new("references", SyntaxNodeType::Structure);
-        ref_node.add_child(SyntaxNode::field(
-            "ref_frame_idx[0] (LAST)",
-            header.ref_frame_idx[0].to_string(),
-        ));
-        ref_node.add_child(SyntaxNode::field(
-            "ref_frame_idx[1] (GOLDEN)",
-            header.ref_frame_idx[1].to_string(),
-        ));
-        ref_node.add_child(SyntaxNode::field(
-            "ref_frame_idx[2] (ALTREF)",
-            header.ref_frame_idx[2].to_string(),
-        ));
-        ref_node.add_child(SyntaxNode::field(
-            "interpolation_filter",
-            format!("{:?}", header.interpolation_filter),
-        ));
-        node.add_child(ref_node);
+        node.add_child(references_node(header));
     }
 
-    // Quantization
-    let mut quant_node = SyntaxNode::new("quantization", SyntaxNodeType::Structure);
-    quant_node.add_child(SyntaxNode::field(
-        "base_q_idx",
-        header.quantization.base_q_idx.to_string(),
-    ));
-    quant_node.add_child(SyntaxNode::field(
-        "lossless",
-        header.quantization.lossless.to_string(),
-    ));
-    if header.quantization.delta_q_y_dc != 0 {
-        quant_node.add_child(SyntaxNode::field(
-            "delta_q_y_dc",
-            header.quantization.delta_q_y_dc.to_string(),
-        ));
-    }
-    node.add_child(quant_node);
+    node.add_child(quantization_node(header));
+    node.add_child(loop_filter_node(header));
 
-    // Loop filter
-    let mut lf_node = SyntaxNode::new("loop_filter", SyntaxNodeType::Structure);
-    lf_node.add_child(SyntaxNode::field(
-        "level",
-        header.loop_filter.level.to_string(),
-    ));
-    lf_node.add_child(SyntaxNode::field(
-        "sharpness",
-        header.loop_filter.sharpness.to_string(),
-    ));
-    node.add_child(lf_node);
-
-    // Segmentation
     if header.segmentation.enabled {
-        let mut seg_node = SyntaxNode::new("segmentation", SyntaxNodeType::Structure);
-        seg_node.add_child(SyntaxNode::field("enabled", "true".to_string()));
-        seg_node.add_child(SyntaxNode::field(
-            "update_map",
-            header.segmentation.update_map.to_string(),
-        ));
-        seg_node.add_child(SyntaxNode::field(
-            "update_data",
-            header.segmentation.update_data.to_string(),
-        ));
-        node.add_child(seg_node);
+        node.add_child(segmentation_node(header));
     }
 
     // Tiles
@@ -276,7 +207,100 @@ fn build_frame_tree(index: usize, header: &FrameHeader) -> SyntaxNode {
         node.add_child(tile_node);
     }
 
-    // Color info
+    node.add_child(color_node(header));
+
+    node
+}
+
+/// Frame size, with the render size when it differs.
+fn size_node(header: &FrameHeader) -> SyntaxNode {
+    let mut size_node = SyntaxNode::new("size", SyntaxNodeType::Structure);
+    size_node.add_child(SyntaxNode::field("width", header.width.to_string()));
+    size_node.add_child(SyntaxNode::field("height", header.height.to_string()));
+    if header.render_width != header.width || header.render_height != header.height {
+        size_node.add_child(SyntaxNode::field(
+            "render_width",
+            header.render_width.to_string(),
+        ));
+        size_node.add_child(SyntaxNode::field(
+            "render_height",
+            header.render_height.to_string(),
+        ));
+    }
+    size_node
+}
+
+/// Reference slots and interpolation filter of an inter frame.
+fn references_node(header: &FrameHeader) -> SyntaxNode {
+    let mut ref_node = SyntaxNode::new("references", SyntaxNodeType::Structure);
+    ref_node.add_child(SyntaxNode::field(
+        "ref_frame_idx[0] (LAST)",
+        header.ref_frame_idx[0].to_string(),
+    ));
+    ref_node.add_child(SyntaxNode::field(
+        "ref_frame_idx[1] (GOLDEN)",
+        header.ref_frame_idx[1].to_string(),
+    ));
+    ref_node.add_child(SyntaxNode::field(
+        "ref_frame_idx[2] (ALTREF)",
+        header.ref_frame_idx[2].to_string(),
+    ));
+    ref_node.add_child(SyntaxNode::field(
+        "interpolation_filter",
+        format!("{:?}", header.interpolation_filter),
+    ));
+    ref_node
+}
+
+fn quantization_node(header: &FrameHeader) -> SyntaxNode {
+    let mut quant_node = SyntaxNode::new("quantization", SyntaxNodeType::Structure);
+    quant_node.add_child(SyntaxNode::field(
+        "base_q_idx",
+        header.quantization.base_q_idx.to_string(),
+    ));
+    quant_node.add_child(SyntaxNode::field(
+        "lossless",
+        header.quantization.lossless.to_string(),
+    ));
+    if header.quantization.delta_q_y_dc != 0 {
+        quant_node.add_child(SyntaxNode::field(
+            "delta_q_y_dc",
+            header.quantization.delta_q_y_dc.to_string(),
+        ));
+    }
+    quant_node
+}
+
+fn loop_filter_node(header: &FrameHeader) -> SyntaxNode {
+    let mut lf_node = SyntaxNode::new("loop_filter", SyntaxNodeType::Structure);
+    lf_node.add_child(SyntaxNode::field(
+        "level",
+        header.loop_filter.level.to_string(),
+    ));
+    lf_node.add_child(SyntaxNode::field(
+        "sharpness",
+        header.loop_filter.sharpness.to_string(),
+    ));
+    lf_node
+}
+
+/// Segmentation flags of a frame with segmentation enabled.
+fn segmentation_node(header: &FrameHeader) -> SyntaxNode {
+    let mut seg_node = SyntaxNode::new("segmentation", SyntaxNodeType::Structure);
+    seg_node.add_child(SyntaxNode::field("enabled", "true".to_string()));
+    seg_node.add_child(SyntaxNode::field(
+        "update_map",
+        header.segmentation.update_map.to_string(),
+    ));
+    seg_node.add_child(SyntaxNode::field(
+        "update_data",
+        header.segmentation.update_data.to_string(),
+    ));
+    seg_node
+}
+
+/// Bit depth, color space and chroma subsampling.
+fn color_node(header: &FrameHeader) -> SyntaxNode {
     let mut color_node = SyntaxNode::new("color", SyntaxNodeType::Structure);
     color_node.add_child(SyntaxNode::field("bit_depth", header.bit_depth.to_string()));
     color_node.add_child(SyntaxNode::field(
@@ -298,9 +322,7 @@ fn build_frame_tree(index: usize, header: &FrameHeader) -> SyntaxNode {
             }
         ),
     ));
-    node.add_child(color_node);
-
-    node
+    color_node
 }
 
 #[cfg(test)]
