@@ -1,7 +1,7 @@
-//! Benchmarks for frame parsing and PSNR calculation
+//! Benchmarks for frame parsing and PSNR/SSIM calculation
 
 use bitvue_av1_codec::ObuIterator;
-use bitvue_metrics::psnr;
+use bitvue_metrics::{psnr, psnr_u16, ssim, ssim_u16};
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use std::hint::black_box;
 
@@ -59,6 +59,36 @@ fn bench_psnr_calculation(c: &mut Criterion) {
     group.finish();
 }
 
+/// Benchmark SSIM (8-bit SIMD window sums and the 16-bit scalar path) and 16-bit PSNR
+fn bench_ssim_calculation(c: &mut Criterion) {
+    let mut group = c.benchmark_group("ssim");
+
+    for &(w, h, label) in &[
+        (640usize, 360usize, "360p"),
+        (1920usize, 1080usize, "1080p"),
+    ] {
+        let pixels = w * h;
+        let ref_frame: Vec<u8> = (0..pixels).map(|i| (i * 7 % 251) as u8).collect();
+        let dist_frame: Vec<u8> = (0..pixels)
+            .map(|i| ((i * 7 + i / 13) % 251) as u8)
+            .collect();
+        let ref16: Vec<u16> = ref_frame.iter().map(|&v| u16::from(v) << 2).collect();
+        let dist16: Vec<u16> = dist_frame.iter().map(|&v| u16::from(v) << 2).collect();
+
+        group.throughput(Throughput::Elements(pixels as u64));
+        group.bench_function(BenchmarkId::new("luma8", label), |b| {
+            b.iter(|| black_box(ssim(black_box(&ref_frame), black_box(&dist_frame), w, h)));
+        });
+        group.bench_function(BenchmarkId::new("luma10", label), |b| {
+            b.iter(|| black_box(ssim_u16(black_box(&ref16), black_box(&dist16), w, h, 10)));
+        });
+        group.bench_function(BenchmarkId::new("psnr10", label), |b| {
+            b.iter(|| black_box(psnr_u16(black_box(&ref16), black_box(&dist16), w, h, 10)));
+        });
+    }
+    group.finish();
+}
+
 /// Benchmark OBU iterator over a minimal synthetic OBU payload
 fn bench_av1_obu_iterator(c: &mut Criterion) {
     // Minimal sequence header OBU bytes (type=1, no extension, no size field).
@@ -86,6 +116,7 @@ criterion_group!(
     benches,
     bench_ivf_header_parse,
     bench_psnr_calculation,
+    bench_ssim_calculation,
     bench_av1_obu_iterator
 );
 criterion_main!(benches);
