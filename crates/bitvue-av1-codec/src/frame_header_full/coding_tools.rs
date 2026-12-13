@@ -3,7 +3,10 @@
 //! transform set, global motion and film grain. Split out of `parse_frame_header_full`.
 
 use super::film_grain::parse_film_grain_params;
+use super::frame_prelude::FramePrelude;
 use super::loop_filters::{parse_cdef_params, parse_loop_filter_params, parse_lr_params};
+use super::quantizer::QuantizerSection;
+use super::size_and_refs::SizeAndRefs;
 use super::*;
 
 /// What the earlier part of the header decided, which these parameters depend on.
@@ -20,6 +23,30 @@ pub(super) struct CodingToolsInput<'a> {
     pub(super) coded_lossless: bool,
     pub(super) all_lossless: bool,
     pub(super) primary_ref_frame: u32,
+}
+
+impl<'a> CodingToolsInput<'a> {
+    pub(super) fn new(
+        prelude: &FramePrelude,
+        refs: &'a SizeAndRefs,
+        quantizer: &QuantizerSection,
+    ) -> Self {
+        Self {
+            frame_type: prelude.frame_type,
+            frame_is_intra: prelude.frame_is_intra,
+            show_frame: prelude.show_frame,
+            showable_frame: prelude.showable_frame,
+            error_resilient_mode: prelude.error_resilient_mode,
+            allow_intrabc: refs.allow_intrabc,
+            allow_high_precision_mv: refs.allow_high_precision_mv,
+            order_hint: prelude.order_hint,
+            ref_frame_idx: &refs.ref_frame_idx,
+            coded_lossless: quantizer.coded_lossless,
+            // `AllLossless` (spec 5.9.2): coded lossless and not superres-scaled.
+            all_lossless: quantizer.coded_lossless && refs.size.width == refs.size.upscaled_width,
+            primary_ref_frame: prelude.primary_ref_frame,
+        }
+    }
 }
 
 pub(super) struct CodingTools {
@@ -50,12 +77,11 @@ pub(super) fn read_coding_tools(
         showable_frame,
         error_resilient_mode,
         allow_intrabc,
-        allow_high_precision_mv,
         order_hint,
         ref_frame_idx,
         coded_lossless,
         all_lossless,
-        primary_ref_frame,
+        ..
     } = *input;
     let loop_filter = parse_loop_filter_params(
         reader,
@@ -87,26 +113,7 @@ pub(super) fn read_coding_tools(
     };
     let reduced_tx_set = reader.read_bit()?;
 
-    // spec 5.9.2: `global_motion_params()` is only called when `!FrameIsIntra` -- a KEY_FRAME/
-    // INTRA_ONLY_FRAME has no reference frames to hold global motion against, so the encoder
-    // never emits this syntax for one at all. Previously called unconditionally here, which for
-    // a real key frame spuriously read `REFS_PER_FRAME` (7) `is_global` bits (plus whatever
-    // `is_rot_zoom`/`is_translation`/param bits those happened to gate on) that don't exist in
-    // the bitstream at that position -- found via a real dav1d oracle build (`DEBUG_BLOCK_INFO`)
-    // showing this crate's key-frame `header_size_bytes` (25) didn't match the oracle's
-    // independently-derived true tile-data offset (17) for the real fixture's frame 0, an 8-byte
-    // (64-bit) overshoot consistent with this exact miscount.
-    let (gm_type, gm_params) = if !frame_is_intra {
-        // `PrevGmParams` (spec `load_previous` / `setup_past_independence`).
-        let prev = if primary_ref_frame == PRIMARY_REF_NONE {
-            [GM_IDENTITY_PARAMS; 8]
-        } else {
-            ref_state.gm_params[ref_frame_idx[primary_ref_frame as usize] as usize % NUM_REF_FRAMES]
-        };
-        parse_global_motion_params(reader, allow_high_precision_mv, &prev)?
-    } else {
-        ([GM_TYPE_IDENTITY; 8], [GM_IDENTITY_PARAMS; 8])
-    };
+    let (gm_type, gm_params) = read_global_motion(reader, ref_state, input)?;
 
     let film_grain = parse_film_grain_params(
         reader,
@@ -131,4 +138,49 @@ pub(super) fn read_coding_tools(
         gm_params,
         film_grain,
     })
+}
+
+/// `global_motion_params()` with its `PrevGmParams` (spec `load_previous` /
+/// `setup_past_independence`).
+///
+/// spec 5.9.2: `global_motion_params()` is only called when `!FrameIsIntra` -- a KEY_FRAME/
+/// INTRA_ONLY_FRAME has no reference frames to hold global motion against, so the encoder never
+/// emits this syntax for one at all. Previously called unconditionally, which for a real key frame
+/// spuriously read `REFS_PER_FRAME` (7) `is_global` bits (plus whatever `is_rot_zoom`/
+/// `is_translation`/param bits those happened to gate on) that don't exist in the bitstream at
+/// that position -- found via a real dav1d oracle build (`DEBUG_BLOCK_INFO`) showing this crate's
+/// key-frame `header_size_bytes` (25) didn't match the oracle's independently-derived true
+/// tile-data offset (17) for the real fixture's frame 0, an 8-byte (64-bit) overshoot consistent
+/// with this exact miscount.
+fn read_global_motion(
+    reader: &mut BitReader,
+    ref_state: &RefFrameState,
+    input: &CodingToolsInput,
+) -> Result<([u8; 8], GmParams)> {
+    if input.frame_is_intra {
+        return Ok(([GM_TYPE_IDENTITY; 8], [GM_IDENTITY_PARAMS; 8]));
+    }
+    let prev = RefFrameState::primary_slot(input.primary_ref_frame, input.ref_frame_idx)
+        .map_or([GM_IDENTITY_PARAMS; 8], |slot| ref_state.gm_params[slot]);
+    parse_global_motion_params(reader, input.allow_high_precision_mv, &prev)
+}
+
+fn read_tx_mode(reader: &mut BitReader, coded_lossless: bool) -> Result<TxfmMode> {
+    if coded_lossless {
+        return Ok(TxfmMode::Only4x4);
+    }
+    let tx_mode_select = reader.read_bit()?;
+    Ok(if tx_mode_select {
+        TxfmMode::Switchable
+    } else {
+        TxfmMode::Largest
+    })
+}
+
+fn read_frame_reference_mode(reader: &mut BitReader, frame_is_intra: bool) -> Result<bool> {
+    if frame_is_intra {
+        Ok(false)
+    } else {
+        Ok(reader.read_bit()?)
+    }
 }

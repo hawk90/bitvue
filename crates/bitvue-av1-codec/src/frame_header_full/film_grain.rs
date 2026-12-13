@@ -43,19 +43,7 @@ pub(super) fn parse_film_grain_params(
     let ar = read_ar_coeffs(reader, ar_coeff_lag, &y_points, &chroma)?;
     let ar_coeff_shift = (reader.read_bits(2)? + 6) as u8;
     let grain_scale_shift = reader.read_bits(2)? as u8;
-    let mut uv_mult = [0i16; 2];
-    let mut uv_luma_mult = [0i16; 2];
-    let mut uv_offset = [0i16; 2];
-    for (plane, points) in [&chroma.cb_points, &chroma.cr_points]
-        .into_iter()
-        .enumerate()
-    {
-        if !points.is_empty() {
-            uv_mult[plane] = reader.read_bits(8)? as i16 - 128; // cb_mult / cr_mult
-            uv_luma_mult[plane] = reader.read_bits(8)? as i16 - 128; // cb_luma_mult / cr_luma_mult
-            uv_offset[plane] = reader.read_bits(9)? as i16 - 256; // cb_offset / cr_offset
-        }
-    }
+    let mults = read_chroma_mults(reader, &chroma)?;
     let overlap = reader.read_bit()?;
     let clip_to_restricted_range = reader.read_bit()?;
 
@@ -78,10 +66,37 @@ pub(super) fn parse_film_grain_params(
         cb_points: chroma.cb_points,
         cr_points: chroma.cr_points,
         ar_coeffs_cr: ar.cr,
-        uv_mult,
-        uv_luma_mult,
-        uv_offset,
+        uv_mult: mults.mult,
+        uv_luma_mult: mults.luma_mult,
+        uv_offset: mults.offset,
     })
+}
+
+/// `[cb, cr]` multipliers and offsets, bias removed; zero for a plane without scaling points.
+struct ChromaMults {
+    mult: [i16; 2],
+    luma_mult: [i16; 2],
+    offset: [i16; 2],
+}
+
+/// `cb_mult`, `cb_luma_mult`, `cb_offset` when Cb has scaling points, then the same for Cr.
+fn read_chroma_mults(reader: &mut BitReader, chroma: &ChromaScaling) -> Result<ChromaMults> {
+    let mut out = ChromaMults {
+        mult: [0; 2],
+        luma_mult: [0; 2],
+        offset: [0; 2],
+    };
+    for (plane, points) in [&chroma.cb_points, &chroma.cr_points]
+        .into_iter()
+        .enumerate()
+    {
+        if !points.is_empty() {
+            out.mult[plane] = reader.read_bits(8)? as i16 - 128;
+            out.luma_mult[plane] = reader.read_bits(8)? as i16 - 128;
+            out.offset[plane] = reader.read_bits(9)? as i16 - 256;
+        }
+    }
+    Ok(out)
 }
 
 /// A count (4 bits) and that many `(value, scaling)` pairs.

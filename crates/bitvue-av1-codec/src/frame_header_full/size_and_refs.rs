@@ -5,6 +5,7 @@
 //! `frame_size_with_refs()`, `allow_high_precision_mv`, `read_interpolation_filter()`,
 //! `is_motion_mode_switchable` and `use_ref_frame_mvs` (spec 5.9.5-5.9.10).
 
+use super::frame_prelude::FramePrelude;
 use super::frame_size::{read_frame_size, read_interpolation_filter, read_render_size, FrameSize};
 use super::*;
 
@@ -15,6 +16,18 @@ pub(super) struct SizeAndRefsInput {
     pub(super) allow_screen_content_tools: bool,
     pub(super) force_integer_mv: bool,
     pub(super) error_resilient_mode: bool,
+}
+
+impl SizeAndRefsInput {
+    pub(super) fn new(prelude: &FramePrelude) -> Self {
+        Self {
+            frame_is_intra: prelude.frame_is_intra,
+            frame_size_override_flag: prelude.frame_size_override_flag,
+            allow_screen_content_tools: prelude.allow_screen_content_tools,
+            force_integer_mv: prelude.force_integer_mv,
+            error_resilient_mode: prelude.error_resilient_mode,
+        }
+    }
 }
 
 /// Everything this part of the header yields. Intra frames leave the inter fields at their

@@ -30,20 +30,10 @@ pub(crate) const SEG_LVL_GLOBALMV: usize = 7;
 /// bitstream position -- verified against dav1d's `read_segment_id`, the symbol read itself is
 /// always a fixed 8-way alphabet regardless of this value).
 ///
-/// **Known gap, matching `RefFrameState`'s same class of limitation**: when
-/// `segmentation_update_data` is `false` (only possible when `primary_ref_frame !=
-/// PRIMARY_REF_NONE` and the encoder explicitly doesn't resend feature data that frame), the real
-/// `FeatureEnabled` state carries over from a previous frame -- this crate's production call
-/// sites parse each frame independently (`ParsedFrame::parse`, see its `reference_select` field's
-/// doc for the same architectural limitation), so there's no real state to carry over. Falls back
-/// to `seg_id_pre_skip = false` (matches the common case: QP-only segmentation, e.g. `SEG_LVL_ALT_
-/// Q`-based cyclic refresh, never sets a `SEG_LVL_REF_FRAME`+ feature) and `last_active_seg_id =
-/// MAX_SEGMENTS - 1` (the safe/permissive bound, doesn't affect bitstream position either way).
-/// `seg_id_pre_skip` genuinely gates real bitstream position, so a wrong fallback here is a real
-/// (if narrow and documented) desync risk -- not verified against a real `update_data == false`
-/// stream, since generating one needs a specific encoder cooperation this session didn't
-/// reach. `feature_enabled`/`feature_data` inherit the exact same `update_data == false` gap
-/// (all-disabled/all-zero fallback in that case, same as `seg_id_pre_skip`'s).
+/// When `segmentation_update_data` is `false` (only possible when `primary_ref_frame !=
+/// PRIMARY_REF_NONE`), the features come from the primary reference frame's slot of
+/// [`RefFrameState`] (spec `load_previous`), so the derived values follow from them as well --
+/// as long as the caller threads that state from the start of the stream.
 #[derive(Debug, Clone, Copy)]
 pub struct SegmentationInfo {
     pub enabled: bool,

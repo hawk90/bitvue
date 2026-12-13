@@ -35,12 +35,11 @@ pub(super) fn parse_delta_lf_params(
 /// coding-unit data, independent of these values).
 ///
 /// Note: the spec's `loop_filter_delta_update` only rewrites deltas that are explicitly signaled
-/// (`update_ref_delta`/`update_mode_delta`); un-signaled deltas keep their *previous frame's*
-/// value (`PrevRefDeltas`/`PrevModeDeltas`, spec 7.20). This parser has no cross-frame delta
-/// state (unlike `RefFrameState`'s order-hint tracking, which is required for correct bit
-/// alignment) -- un-signaled deltas here reset to 0 rather than carrying forward. This only
-/// affects the *reported* delta values, never bit consumption (every delta's presence bit is
-/// still read correctly either way).
+/// (`update_ref_delta`/`update_mode_delta`); un-signaled deltas keep the values the frame starts
+/// from (`setup_past_independence`'s defaults, or the primary reference frame's, spec 7.20). This
+/// parser starts from 0 instead (#1078). Bit consumption is unaffected (every delta's presence
+/// bit is still read), but the values are, and `overlay_extraction::deblocking` computes its
+/// filter levels from them.
 pub(super) fn parse_loop_filter_params(
     reader: &mut BitReader,
     num_planes: u8,
@@ -174,27 +173,11 @@ pub(super) fn parse_lr_params(
             }
         }
     }
-    let mut unit_size = RESTORATION_TILESIZE_MAX;
-    let mut uv_unit_size = unit_size;
-    if uses_lr {
-        let mut lr_unit_shift: u32 = if seq.use_128x128_superblock {
-            1 + u32::from(reader.read_bit()?)
-        } else {
-            let shift = reader.read_bit()?;
-            if shift {
-                1 + u32::from(reader.read_bit()?)
-            } else {
-                0
-            }
-        };
-        lr_unit_shift = lr_unit_shift.min(2);
-        unit_size = RESTORATION_TILESIZE_MAX >> (2 - lr_unit_shift);
-        uv_unit_size = unit_size;
-        if seq.color_config.subsampling_x && seq.color_config.subsampling_y && uses_chroma_lr {
-            // lr_uv_shift
-            uv_unit_size >>= u32::from(reader.read_bit()?);
-        }
-    }
+    let (unit_size, uv_unit_size) = if uses_lr {
+        read_lr_unit_sizes(reader, seq, uses_chroma_lr)?
+    } else {
+        (RESTORATION_TILESIZE_MAX, RESTORATION_TILESIZE_MAX)
+    };
     Ok(LoopRestorationInfo {
         enabled: uses_lr,
         unit_size,
@@ -211,6 +194,30 @@ pub(super) fn parse_lr_params(
             LoopRestorationType::None
         },
     })
+}
+
+/// `lr_unit_shift`, `lr_unit_extra_shift` and `lr_uv_shift` (spec 5.9.20) as
+/// `(LoopRestorationSize[0], LoopRestorationSize[1])`.
+fn read_lr_unit_sizes(
+    reader: &mut BitReader,
+    seq: &SequenceHeader,
+    uses_chroma_lr: bool,
+) -> Result<(u32, u32)> {
+    // 128x128 superblocks code only `lr_unit_extra_shift` on top of an implied shift of 1.
+    let shifted = seq.use_128x128_superblock || reader.read_bit()?;
+    let lr_unit_shift: u32 = if shifted {
+        1 + u32::from(reader.read_bit()?)
+    } else {
+        0
+    };
+    let unit_size = RESTORATION_TILESIZE_MAX >> (2 - lr_unit_shift.min(2));
+    let uv_shift =
+        if seq.color_config.subsampling_x && seq.color_config.subsampling_y && uses_chroma_lr {
+            u32::from(reader.read_bit()?) // lr_uv_shift
+        } else {
+            0
+        };
+    Ok((unit_size, unit_size >> uv_shift))
 }
 
 #[cfg(test)]

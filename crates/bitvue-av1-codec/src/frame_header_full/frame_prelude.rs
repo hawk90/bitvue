@@ -36,10 +36,7 @@ pub(super) fn read_frame_prelude(
     seq: &SequenceHeader,
     layer: Layer,
 ) -> Result<FramePrelude> {
-    let order_hint_bits = seq
-        .order_hint_bits_minus_1
-        .map(|v| v as u32 + 1)
-        .unwrap_or(0);
+    let order_hint_bits = order_hint_bits(seq);
 
     let (frame_type, show_frame, showable_frame, error_resilient_mode, frame_presentation_time) =
         read_frame_visibility(reader, seq)?;
@@ -201,10 +198,7 @@ fn read_frame_visibility(
 /// `current_frame_id`: consumed but not kept.
 fn skip_current_frame_id(reader: &mut BitReader, seq: &SequenceHeader) -> Result<()> {
     if seq.frame_id_numbers_present {
-        let id_len = seq.additional_frame_id_length_minus_1.unwrap_or(0) as u32
-            + seq.delta_frame_id_length_minus_2.unwrap_or(0) as u32
-            + 3;
-        reader.read_bits_u64(id_len as u8)?;
+        reader.read_bits_u64(frame_id_len(seq))?;
     }
     Ok(())
 }
