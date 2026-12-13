@@ -502,6 +502,23 @@ mod tests {
     }
 
     #[test]
+    fn a_ninth_size_byte_is_refused_with_the_exact_error_before_it_is_read() {
+        // Even a terminating ninth byte is refused; the error points just past the eighth byte
+        // (64 bits from the start of the reader) and names the 8-byte limit.
+        let mut nine = vec![0x80u8; 8];
+        nine.push(0x01);
+        for data in [vec![0x80u8; 8], nine] {
+            match leb(&data).0.unwrap_err() {
+                BitvueError::Parse { offset, message } => {
+                    assert_eq!(offset, 64, "{data:02X?}");
+                    assert_eq!(message, "LEB128 exceeded maximum 8 bytes");
+                }
+                other => panic!("unexpected error {other:?}"),
+            }
+        }
+    }
+
+    #[test]
     fn a_size_cut_short_is_an_error_at_every_length() {
         assert!(leb(&[]).0.is_err());
         for len in 1..8 {

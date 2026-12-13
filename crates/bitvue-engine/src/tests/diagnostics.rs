@@ -466,3 +466,47 @@ fn test_diagnostics_filter_combined() {
     assert!(view.iter().all(|d| d.stream_id == StreamId::A));
     assert!(view.iter().all(|d| d.severity >= DiagnosticSeverity::Error));
 }
+
+/// Pins the text-search filter on its edge cases: the search and the message are both lowercased
+/// with Unicode rules (`str::to_lowercase`) and compared as a substring.
+#[test]
+fn test_diagnostics_filter_text_search_edge_cases() {
+    let diag = |message: &str| {
+        Diagnostic::new(
+            1,
+            DiagnosticSeverity::Warn,
+            StreamId::A,
+            message.to_string(),
+            DiagnosticCategory::Bitstream,
+            0,
+        )
+    };
+    let matches = |search: Option<&str>, message: &str| {
+        let filter = DiagnosticsFilter {
+            text_search: search.map(str::to_string),
+            ..DiagnosticsFilter::default()
+        };
+        filter.matches(&diag(message))
+    };
+
+    // No search, or an empty one, keeps everything (the empty message included).
+    assert!(matches(None, ""));
+    assert!(matches(Some(""), ""));
+    assert!(matches(Some(""), "anything"));
+    // Case-insensitive in both directions, anywhere in the message.
+    assert!(matches(Some("tile"), "Bad TILE size"));
+    assert!(matches(Some("TILE SIZE"), "bad tile size"));
+    assert!(matches(Some("bad tile size"), "bad tile size"));
+    // A search longer than the message, or absent from it, drops it.
+    assert!(!matches(Some("bad tile sizes"), "bad tile size"));
+    assert!(!matches(Some("qp"), "bad tile size"));
+    assert!(!matches(Some("x"), ""));
+    // Whitespace is part of the search.
+    assert!(!matches(Some("tile  size"), "tile size"));
+    // Unicode lowercasing: capital sharp s and accented capitals.
+    assert!(matches(Some("STRAẞE"), "straße"));
+    assert!(matches(Some("ÉCHEC"), "échec de décodage"));
+    // Lowercasing U+0130 gives "i" + U+0307, so it matches that pair and not a plain "i".
+    assert!(matches(Some("\u{130}"), "i\u{307}"));
+    assert!(!matches(Some("\u{130}"), "i"));
+}
