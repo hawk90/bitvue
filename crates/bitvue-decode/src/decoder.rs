@@ -994,6 +994,7 @@ pub fn validate_frame(frame: &DecodedFrame) -> Result<()> {
 
 /// The chroma half of [`validate_frame`]: each of U and V holds the samples of a 4:2:0, 4:2:2
 /// or 4:4:4 plane of the frame's size, and both the same number.
+#[inline]
 fn validate_chroma_planes(
     frame: &DecodedFrame,
     u_plane: &[u8],
@@ -1039,6 +1040,7 @@ fn validate_chroma_planes(
 
 /// Chroma plane `name` ("U" or "V") of `len` bytes is one of `valid_sizes` (the 4:2:0, 4:2:2
 /// and 4:4:4 sizes, in that order).
+#[inline]
 fn check_chroma_plane_size(name: &str, len: usize, valid_sizes: [usize; 3]) -> Result<()> {
     if valid_sizes.contains(&len) {
         return Ok(());
