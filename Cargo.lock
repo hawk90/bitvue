@@ -406,6 +406,7 @@ dependencies = [
  "dav1d",
  "ffmpeg-next",
  "image",
+ "md5",
  "pkg-config",
  "proptest",
  "rayon",
