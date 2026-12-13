@@ -26,10 +26,32 @@ pub fn run(
     println!("Container: {:?}", container);
     println!("Frame:     {}", frame);
 
-    // Retrieve raw frame data
-    let frame_data: Vec<u8> = match container {
+    let frame_data = read_frame(container, &file_data, frame)?;
+    println!("Frame size: {} bytes", frame_data.len());
+
+    print_obu_summary(&frame_data);
+    if syntax {
+        print_syntax_elements(&frame_data);
+    }
+    if residual {
+        print_gui_only_note(
+            "Residual analysis",
+            "Residual coefficient extraction",
+            "residual",
+        );
+    }
+    if coding_flow {
+        print_gui_only_note("Coding flow", "Coding flow analysis", "coding flow");
+    }
+
+    Ok(())
+}
+
+/// The raw bytes of packet `frame` (0-based) of an IVF or MP4 (AV1) file.
+fn read_frame(container: ContainerFormat, file_data: &[u8], frame: usize) -> Result<Vec<u8>> {
+    match container {
         ContainerFormat::IVF => {
-            let (_header, frames, _) = super::read_ivf_packets(&file_data, "IVF")?;
+            let (_header, frames, _) = super::read_ivf_packets(file_data, "IVF")?;
             if frame >= frames.len() {
                 anyhow::bail!(
                     "Frame index {} is out of range (file has {} frames)",
@@ -37,14 +59,14 @@ pub fn run(
                     frames.len()
                 );
             }
-            frames[frame].data.clone()
+            Ok(frames[frame].data.clone())
         }
         ContainerFormat::MP4 => {
-            let samples = extract_av1_samples(&file_data)
+            let samples = extract_av1_samples(file_data)
                 .map_err(|e| anyhow::anyhow!("MP4 AV1 sample extraction error: {}", e))?;
             if frame >= samples.len() {
                 // Try to give a better error using MP4Info frame count
-                let total = parse_mp4(&file_data)
+                let total = parse_mp4(file_data)
                     .map(|i| i.sample_count)
                     .unwrap_or(samples.len());
                 anyhow::bail!(
@@ -53,7 +75,7 @@ pub fn run(
                     total
                 );
             }
-            samples[frame].to_vec()
+            Ok(samples[frame].to_vec())
         }
         _ => {
             anyhow::bail!(
@@ -61,15 +83,15 @@ pub fn run(
                 container
             );
         }
-    };
+    }
+}
 
-    println!("Frame size: {} bytes", frame_data.len());
-
-    // Print OBU summary
+/// One line per OBU of the frame: type, payload size, frame type and offset.
+fn print_obu_summary(frame_data: &[u8]) {
     println!("\nOBU summary:");
     let mut obu_count = 0usize;
     let mut obu_offset = 0usize;
-    for obu in ObuIterator::new(&frame_data) {
+    for obu in ObuIterator::new(frame_data) {
         match obu {
             Ok(obu) => {
                 let frame_type_str = obu
@@ -97,60 +119,47 @@ pub fn run(
     if obu_count == 0 {
         println!("  (no OBUs found — may not be AV1)");
     }
+}
 
-    // Syntax analysis
-    if syntax {
-        println!("\nSyntax elements:");
-        let mut iter = ObuIterator::new(&frame_data);
-        let mut obu_idx = 0usize;
-        while let Some(result) = iter.next_obu_with_offset() {
-            match result {
-                Ok(obu_with_offset) => {
-                    let offset = obu_with_offset.offset;
-                    let consumed = obu_with_offset.consumed;
-                    let obu_type = obu_with_offset.obu.header.obu_type;
-                    println!("  OBU[{}] {:?}:", obu_idx, obu_type);
-                    let obu_slice = &frame_data[offset..offset + consumed];
-                    match parse_obu_syntax(obu_slice, obu_idx, (offset * 8) as u64) {
-                        Ok(model) => {
-                            let root = model.nodes.get(&model.root_id).cloned();
-                            if let Some(root_node) = root {
-                                print_syntax_tree(&model, &root_node, 2);
-                            }
-                        }
-                        Err(e) => {
-                            println!("    (syntax parse error: {})", e);
+/// `--syntax`: each OBU's syntax tree.
+fn print_syntax_elements(frame_data: &[u8]) {
+    println!("\nSyntax elements:");
+    let mut iter = ObuIterator::new(frame_data);
+    let mut obu_idx = 0usize;
+    while let Some(result) = iter.next_obu_with_offset() {
+        match result {
+            Ok(obu_with_offset) => {
+                let offset = obu_with_offset.offset;
+                let consumed = obu_with_offset.consumed;
+                let obu_type = obu_with_offset.obu.header.obu_type;
+                println!("  OBU[{}] {:?}:", obu_idx, obu_type);
+                let obu_slice = &frame_data[offset..offset + consumed];
+                match parse_obu_syntax(obu_slice, obu_idx, (offset * 8) as u64) {
+                    Ok(model) => {
+                        let root = model.nodes.get(&model.root_id).cloned();
+                        if let Some(root_node) = root {
+                            print_syntax_tree(&model, &root_node, 2);
                         }
                     }
-                    obu_idx += 1;
+                    Err(e) => {
+                        println!("    (syntax parse error: {})", e);
+                    }
                 }
-                Err(e) => {
-                    println!("  OBU[{}] parse error: {}", obu_idx, e);
-                    obu_idx += 1;
-                }
+                obu_idx += 1;
+            }
+            Err(e) => {
+                println!("  OBU[{}] parse error: {}", obu_idx, e);
+                obu_idx += 1;
             }
         }
     }
+}
 
-    // Residual note
-    if residual {
-        println!("\nResidual analysis:");
-        println!("  (Residual coefficient extraction requires a full AV1 tile-group decoder.");
-        println!(
-            "   This is not yet implemented in the CLI. Use the Bitvue GUI for residual views.)"
-        );
-    }
-
-    // Coding flow note
-    if coding_flow {
-        println!("\nCoding flow:");
-        println!("  (Coding flow analysis requires a full AV1 tile-group decoder.");
-        println!(
-            "   This is not yet implemented in the CLI. Use the Bitvue GUI for coding flow views.)"
-        );
-    }
-
-    Ok(())
+/// `--residual` / `--coding-flow`: a note that the view needs a tile-group decoder the CLI lacks.
+fn print_gui_only_note(heading: &str, what: &str, view: &str) {
+    println!("\n{heading}:");
+    println!("  ({what} requires a full AV1 tile-group decoder.");
+    println!("   This is not yet implemented in the CLI. Use the Bitvue GUI for {view} views.)");
 }
 
 /// Recursively print a syntax tree node with indentation.
