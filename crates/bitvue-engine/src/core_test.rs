@@ -1176,7 +1176,8 @@ mod audit_concurrency_tests {
         core.get_stream(crate::StreamId::A).write().syntax = Some(create_test_syntax_model());
         let rounds = 50;
         let barrier = Arc::new(Barrier::new(3));
-        let spawn = |f: Box<dyn Fn(&Core, usize) + Send>| {
+        type Step = Box<dyn Fn(&Core, usize) + Send>;
+        let spawn = |f: Step| {
             let core = core.clone();
             let barrier = barrier.clone();
             std::thread::spawn(move || {
