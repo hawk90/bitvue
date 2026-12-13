@@ -95,38 +95,13 @@ impl YuvConversionStrategy for ScalarStrategy {
         rgb: &mut [u8],
         bit_depth: u8,
     ) -> ConversionResult<()> {
-        // Validate inputs - YUV422 has half horizontal chroma resolution
-        let y_expected = width * height;
-        let uv_expected = width.div_ceil(2) * height;
-        let rgb_expected = width * height * 3;
-
-        if y_plane.len() < y_expected {
-            return Err(ConversionError::PlaneSizeMismatch {
-                expected: y_expected,
-                actual: y_plane.len(),
-            });
-        }
-
-        if u_plane.len() < uv_expected {
-            return Err(ConversionError::PlaneSizeMismatch {
-                expected: uv_expected,
-                actual: u_plane.len(),
-            });
-        }
-
-        if v_plane.len() < uv_expected {
-            return Err(ConversionError::PlaneSizeMismatch {
-                expected: uv_expected,
-                actual: v_plane.len(),
-            });
-        }
-
-        if rgb.len() < rgb_expected {
-            return Err(ConversionError::PlaneSizeMismatch {
-                expected: rgb_expected,
-                actual: rgb.len(),
-            });
-        }
+        super::check_plane_sizes(
+            (y_plane, u_plane, v_plane),
+            width,
+            height,
+            (width.div_ceil(2), height),
+            rgb.len(),
+        )?;
 
         if !matches!(bit_depth, 8 | 10 | 12) {
             return Err(ConversionError::UnsupportedBitDepth(bit_depth));
@@ -164,37 +139,13 @@ impl YuvConversionStrategy for ScalarStrategy {
         rgb: &mut [u8],
         bit_depth: u8,
     ) -> ConversionResult<()> {
-        // Validate inputs - YUV444 has full chroma resolution
-        let y_expected = width * height;
-        let rgb_expected = width * height * 3;
-
-        if y_plane.len() < y_expected {
-            return Err(ConversionError::PlaneSizeMismatch {
-                expected: y_expected,
-                actual: y_plane.len(),
-            });
-        }
-
-        if u_plane.len() < y_expected {
-            return Err(ConversionError::PlaneSizeMismatch {
-                expected: y_expected,
-                actual: u_plane.len(),
-            });
-        }
-
-        if v_plane.len() < y_expected {
-            return Err(ConversionError::PlaneSizeMismatch {
-                expected: y_expected,
-                actual: v_plane.len(),
-            });
-        }
-
-        if rgb.len() < rgb_expected {
-            return Err(ConversionError::PlaneSizeMismatch {
-                expected: rgb_expected,
-                actual: rgb.len(),
-            });
-        }
+        super::check_plane_sizes(
+            (y_plane, u_plane, v_plane),
+            width,
+            height,
+            (width, height),
+            rgb.len(),
+        )?;
 
         if !matches!(bit_depth, 8 | 10 | 12) {
             return Err(ConversionError::UnsupportedBitDepth(bit_depth));

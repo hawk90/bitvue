@@ -225,48 +225,14 @@ pub trait YuvConversionStrategy: Send + Sync {
         rgb: &mut [u8],
         bit_depth: u8,
     ) -> ConversionResult<()> {
-        // Use checked arithmetic to prevent integer overflow
-        let y_expected = width
-            .checked_mul(height)
-            .ok_or(ConversionError::InvalidDimensions { width, height })?;
-
         // chroma rounds up: an odd last column/row has its own sample (#757)
-        let uv_expected = width
-            .div_ceil(2)
-            .checked_mul(height.div_ceil(2))
-            .ok_or(ConversionError::InvalidDimensions { width, height })?;
-
-        let rgb_expected = y_expected
-            .checked_mul(3)
-            .ok_or(ConversionError::InvalidDimensions { width, height })?;
-
-        if y_plane.len() < y_expected {
-            return Err(ConversionError::PlaneSizeMismatch {
-                expected: y_expected,
-                actual: y_plane.len(),
-            });
-        }
-
-        if u_plane.len() < uv_expected {
-            return Err(ConversionError::PlaneSizeMismatch {
-                expected: uv_expected,
-                actual: u_plane.len(),
-            });
-        }
-
-        if v_plane.len() < uv_expected {
-            return Err(ConversionError::PlaneSizeMismatch {
-                expected: uv_expected,
-                actual: v_plane.len(),
-            });
-        }
-
-        if rgb.len() < rgb_expected {
-            return Err(ConversionError::PlaneSizeMismatch {
-                expected: rgb_expected,
-                actual: rgb.len(),
-            });
-        }
+        check_plane_sizes(
+            (y_plane, u_plane, v_plane),
+            width,
+            height,
+            (width.div_ceil(2), height.div_ceil(2)),
+            rgb.len(),
+        )?;
 
         if !matches!(bit_depth, 8 | 10 | 12) {
             return Err(ConversionError::UnsupportedBitDepth(bit_depth));
@@ -280,9 +246,86 @@ pub trait YuvConversionStrategy: Send + Sync {
 // Tests
 // ============================================================================
 
+/// Checks that the planes and the RGB buffer hold a `width` x `height` picture whose chroma
+/// planes are `chroma.0` x `chroma.1`. Every size is computed with checked arithmetic: a size
+/// that does not fit in `usize` is `InvalidDimensions`, never a wrapped (too small) size that
+/// the later writes would trust.
+pub(crate) fn check_plane_sizes(
+    (y_plane, u_plane, v_plane): (&[u8], &[u8], &[u8]),
+    width: usize,
+    height: usize,
+    chroma: (usize, usize),
+    rgb_len: usize,
+) -> ConversionResult<()> {
+    let too_big = || ConversionError::InvalidDimensions { width, height };
+    let y_expected = width.checked_mul(height).ok_or_else(too_big)?;
+    let uv_expected = chroma.0.checked_mul(chroma.1).ok_or_else(too_big)?;
+    let rgb_expected = y_expected.checked_mul(3).ok_or_else(too_big)?;
+
+    for (expected, actual) in [
+        (y_expected, y_plane.len()),
+        (uv_expected, u_plane.len()),
+        (uv_expected, v_plane.len()),
+        (rgb_expected, rgb_len),
+    ] {
+        if actual < expected {
+            return Err(ConversionError::PlaneSizeMismatch { expected, actual });
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every strategy available on this machine, by name.
+    fn strategies() -> Vec<Box<dyn YuvConversionStrategy>> {
+        let mut all: Vec<Box<dyn YuvConversionStrategy>> = vec![Box::new(ScalarStrategy::new())];
+        #[cfg(target_arch = "aarch64")]
+        all.push(Box::new(NeonStrategy::new()));
+        #[cfg(target_arch = "x86_64")]
+        all.push(Box::new(Avx2Strategy::new()));
+        all
+    }
+
+    /// Dimensions whose luma or RGB size does not fit in `usize` are refused before any plane
+    /// is read or any RGB byte is written, for every layout and strategy. Without checked
+    /// arithmetic the products wrap to small values (0 here) and every size check passes.
+    #[test]
+    fn dimensions_whose_sizes_overflow_usize_are_refused_before_writing() {
+        let plane = vec![0x80u8; 16];
+        // (width, height): luma wraps to 0, luma * 3 wraps to 0, and 4:2:2 chroma wraps too.
+        let cases = [
+            (1usize << 33, 1usize << 31),
+            (1usize << 34, 1usize << 31),
+            (usize::MAX, 2),
+        ];
+        for strategy in strategies() {
+            for &(width, height) in &cases {
+                for layout in 0..3 {
+                    let mut rgb = vec![0xA5u8; 1];
+                    let result = match layout {
+                        0 => strategy.convert_yuv420_to_rgb(
+                            &plane, &plane, &plane, width, height, &mut rgb, 8,
+                        ),
+                        1 => strategy.convert_yuv422_to_rgb(
+                            &plane, &plane, &plane, width, height, &mut rgb, 8,
+                        ),
+                        _ => strategy.convert_yuv444_to_rgb(
+                            &plane, &plane, &plane, width, height, &mut rgb, 8,
+                        ),
+                    };
+                    assert!(
+                        matches!(result, Err(ConversionError::InvalidDimensions { .. })),
+                        "{} layout {layout} {width}x{height}: {result:?}",
+                        strategy.name()
+                    );
+                    assert_eq!(rgb, [0xA5], "{} wrote RGB", strategy.name());
+                }
+            }
+        }
+    }
 
     #[test]
     fn test_capabilities_display() {
