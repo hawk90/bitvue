@@ -241,6 +241,23 @@ mod tests {
         assert_eq!(f.y_plane.len(), 8 * 4 * 2);
     }
 
+    /// `MAX_FRAME_DIMENSION` itself is inside the range on either axis.
+    #[test]
+    fn a_picture_at_the_dimension_limit_converts() {
+        for (w, h) in [(MAX_FRAME_DIMENSION, 1), (1, MAX_FRAME_DIMENSION)] {
+            let (y, ys) = padded(w as usize, h as usize, 1, 0);
+            let pic = picture(
+                w,
+                h,
+                8,
+                ChromaFormat::Monochrome,
+                [Some(view(&y, w as usize, h as usize, ys, 1)), None, None],
+            );
+            let f = to_decoded_frame(&pic).unwrap();
+            assert_eq!((f.width, f.height), (w, h));
+        }
+    }
+
     #[test]
     fn monochrome_has_no_chroma_planes() {
         let (y, ys) = padded(8, 4, 1, 0);

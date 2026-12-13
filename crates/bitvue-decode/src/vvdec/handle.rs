@@ -371,6 +371,10 @@ mod tests {
                 format!("{} (vvdec error {})", e.message, code.0)
             );
         }
+        // the message is the library's text for the code: each code has its own
+        let input = error_message(C::VVDEC_ERR_DEC_INPUT.0);
+        assert_ne!(input, error_message(C::VVDEC_ERR_RESTART_REQUIRED.0));
+        assert_ne!(input, error_message(C::VVDEC_ERR_UNSPECIFIED.0));
         let init = VvdecError::init("no handle");
         assert_eq!(
             (init.code, init.kind, init.message.as_str()),

@@ -489,4 +489,29 @@ mod tests {
             assert!(err.to_string().contains(&codec.to_string()), "{err}");
         }
     }
+
+    /// The first use of the factory registers every built-in decoder of this build, so none of
+    /// them can be registered over afterwards and the registry lists exactly them. `create`
+    /// falls back to the same decoders, so only the registry shows whether this happened.
+    #[test]
+    fn the_first_use_registers_the_built_in_decoders() {
+        DecoderFactory::create(Codec::Av1).unwrap();
+        let mut registered = CodecRegistry::global().lock().unwrap().registered_codecs();
+        registered.sort_by_key(|c| c.to_string());
+        let mut built_in = DecoderFactory::available_codecs();
+        built_in.sort_by_key(|c| c.to_string());
+        assert_eq!(registered, built_in);
+        for codec in built_in {
+            let err = DecoderFactory::register_codec(
+                codec,
+                Box::new(|| Err(DecodeError::Init("replaced".into()))),
+            )
+            .unwrap_err();
+            assert_eq!(err, format!("Codec {codec:?} is already registered"));
+        }
+        assert_eq!(
+            DecoderFactory::create(Codec::Av1).unwrap().codec_type(),
+            Codec::Av1
+        );
+    }
 }
