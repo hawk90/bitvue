@@ -113,6 +113,38 @@ fn files_too_short_or_not_ivf_get_one_error_and_no_model() {
     assert_unindexed(&core);
 }
 
+/// Every diagnostic is stamped with the wall clock at the time it is made and gets an id no
+/// other diagnostic has.
+#[test]
+fn diagnostics_carry_the_current_time_and_distinct_ids() {
+    let ms = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+    };
+    let core = Core::new();
+    let before = ms();
+    let mut events = index_stream(&core, StreamId::A);
+    events.extend(index_stream(&core, StreamId::A));
+    let after = ms();
+    let mut ids = Vec::new();
+    for event in &events {
+        let Event::DiagnosticAdded { diagnostic: d } = event else {
+            panic!("{event:?}")
+        };
+        assert!(
+            (before..=after).contains(&d.timestamp_ms),
+            "{} not in {before}..={after}",
+            d.timestamp_ms
+        );
+        assert_eq!((d.count, d.impact_score, d.offset_bytes), (1, 60, 0));
+        ids.push(d.id);
+    }
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+}
+
 #[test]
 fn no_file_open_is_one_error_for_every_entry_point() {
     let core = Core::new();
