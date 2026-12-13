@@ -39,52 +39,19 @@ pub fn is_ts(data: &[u8]) -> bool {
     bitvue_formats::ts::is_ts(data)
 }
 
-/// Extract OBU data from MP4 container
+/// Extract OBU data from MP4 container: every AV1 sample, concatenated in order
 pub fn extract_obu_data_from_mp4(data: &[u8]) -> bitvue_engine::Result<Vec<u8>> {
-    use bitvue_formats::mp4;
-
-    // Extract AV1 samples from MP4
-    let samples = mp4::extract_av1_samples(data)?;
-
-    // Concatenate all samples into a single OBU stream
-    let mut obu_data = Vec::new();
-    for sample in samples {
-        obu_data.extend_from_slice(&sample);
-    }
-
-    Ok(obu_data)
+    Ok(bitvue_formats::mp4::extract_av1_samples(data)?.concat())
 }
 
-/// Extract OBU data from MKV container
+/// Extract OBU data from MKV container: every AV1 block, concatenated in order
 pub fn extract_obu_data_from_mkv(data: &[u8]) -> bitvue_engine::Result<Vec<u8>> {
-    use bitvue_formats::mkv;
-
-    // Extract AV1 samples from MKV
-    let samples = mkv::extract_av1_samples(data)?;
-
-    // Concatenate all samples into a single OBU stream
-    let mut obu_data = Vec::new();
-    for sample in samples {
-        obu_data.extend_from_slice(&sample);
-    }
-
-    Ok(obu_data)
+    Ok(bitvue_formats::mkv::extract_av1_samples(data)?.concat())
 }
 
-/// Extract OBU data from TS container
+/// Extract OBU data from TS container: every AV1 access unit, concatenated in order
 pub fn extract_obu_data_from_ts(data: &[u8]) -> bitvue_engine::Result<Vec<u8>> {
-    use bitvue_formats::ts;
-
-    // Extract AV1 samples from TS
-    let samples = ts::extract_av1_samples(data)?;
-
-    // Concatenate all samples into a single OBU stream
-    let mut obu_data = Vec::new();
-    for sample in samples {
-        obu_data.extend_from_slice(&sample);
-    }
-
-    Ok(obu_data)
+    Ok(bitvue_formats::ts::extract_av1_samples(data)?.concat())
 }
 
 /// The three `extract_obu_data_from_*` wrappers must return every AV1 sample of the container, concatenated in order.
