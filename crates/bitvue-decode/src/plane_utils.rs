@@ -107,19 +107,50 @@ impl PlaneConfig {
     }
 }
 
-/// Extract contiguous plane data (fast path)
+/// The plane's bytes when they are contiguous in `source` (stride == row bytes).
 #[inline]
-fn extract_contiguous(source: &[u8], expected_size: usize, bit_depth: u8) -> Result<Vec<u8>> {
-    if expected_size <= source.len() {
-        Ok(source[..expected_size].to_vec())
-    } else {
-        Err(DecodeError::Decode(format!(
+fn contiguous(source: &[u8], expected_size: usize, bit_depth: u8) -> Result<&[u8]> {
+    source.get(..expected_size).ok_or_else(|| {
+        DecodeError::Decode(format!(
             "Contiguous plane data exceeds bounds ({} > {}), bit_depth={}",
             expected_size,
             source.len(),
             bit_depth
-        )))
+        ))
+    })
+}
+
+/// Hands the rows of a strided plane to `copy`, in order: `config.height` rows of
+/// `config.row_bytes()` bytes, row `r` starting at `r * config.stride` in `source`. The first
+/// row whose offset overflows or that runs past `source` is the error.
+fn copy_rows(source: &[u8], config: &PlaneConfig, mut copy: impl FnMut(&[u8])) -> Result<()> {
+    let row_bytes = config.row_bytes();
+    for row in 0..config.height {
+        let start = row.checked_mul(config.stride).ok_or_else(|| {
+            DecodeError::Decode(format!(
+                "Row offset overflow at row {}: {} * {}",
+                row, row, config.stride
+            ))
+        })?;
+        let end = start.checked_add(row_bytes).ok_or_else(|| {
+            DecodeError::Decode(format!(
+                "Row end offset overflow at row {}: {} + {}",
+                row, start, row_bytes
+            ))
+        })?;
+        let Some(bytes) = source.get(start..end) else {
+            return Err(DecodeError::Decode(format!(
+                "Plane access out of bounds: row={}, start={}, end={}, source_len={}, bit_depth={}",
+                row,
+                start,
+                end,
+                source.len(),
+                config.bit_depth
+            )));
+        };
+        copy(bytes);
     }
+    Ok(())
 }
 
 /// Extract plane data into existing buffer (zero-allocation)
@@ -148,7 +179,6 @@ pub fn extract_plane_into(source: &[u8], config: PlaneConfig, dest: &mut [u8]) -
     config.validate_size()?;
 
     let expected_size = config.expected_size()?;
-    let row_bytes = config.row_bytes();
 
     // Validate destination buffer size
     if dest.len() < expected_size {
@@ -161,41 +191,16 @@ pub fn extract_plane_into(source: &[u8], config: PlaneConfig, dest: &mut [u8]) -
 
     // Fast path: contiguous data - single copy
     if config.is_contiguous() {
-        if expected_size > source.len() {
-            return Err(DecodeError::Decode(format!(
-                "Contiguous plane data exceeds bounds ({} > {}), bit_depth={}",
-                expected_size,
-                source.len(),
-                config.bit_depth
-            )));
-        }
-        dest[..expected_size].copy_from_slice(&source[..expected_size]);
+        dest[..expected_size].copy_from_slice(contiguous(source, expected_size, config.bit_depth)?);
         return Ok(expected_size);
     }
 
     // Slow path: strided data - copy row by row
     let mut offset = 0;
-    for row in 0..config.height {
-        let start = row
-            .checked_mul(config.stride)
-            .ok_or_else(|| DecodeError::Decode(format!("Row offset overflow at row {}", row)))?;
-
-        let end = start.checked_add(row_bytes).ok_or_else(|| {
-            DecodeError::Decode(format!("Row end offset overflow at row {}", row))
-        })?;
-
-        if end > source.len() {
-            return Err(DecodeError::Decode(format!(
-                "Plane access out of bounds: row={}, end={}, source_len={}",
-                row,
-                end,
-                source.len()
-            )));
-        }
-
-        dest[offset..offset + row_bytes].copy_from_slice(&source[start..end]);
-        offset += row_bytes;
-    }
+    copy_rows(source, &config, |row| {
+        dest[offset..offset + row.len()].copy_from_slice(row);
+        offset += row.len();
+    })?;
 
     Ok(expected_size)
 }
@@ -225,64 +230,15 @@ pub fn extract_plane(source: &[u8], config: PlaneConfig) -> Result<Vec<u8>> {
     config.validate_size()?;
 
     let expected_size = config.expected_size()?;
-    let row_bytes = config.row_bytes();
 
     // Fast path: contiguous data (stride == row_bytes) - single copy
     if config.is_contiguous() {
-        return extract_contiguous(source, expected_size, config.bit_depth);
+        return Ok(contiguous(source, expected_size, config.bit_depth)?.to_vec());
     }
 
-    // Slow path: strided data - copy row by row with pre-allocated buffer
-    // Pre-allocate full buffer without zero-initialization for better performance
-    //
-    // SAFETY: The loop below writes to every position in `data` before returning:
-    // - We iterate over exactly `config.height` rows
-    // - Each row writes exactly `row_bytes` bytes at `data[offset..offset + row_bytes]`
-    // - Total bytes written: config.height * row_bytes = expected_size
-    // - The final `offset` equals `expected_size`, confirming all bytes were written
-    // - We validate source bounds before each copy (lines 262-271)
-    // - We return early on any error, so partial writes never reach the caller
-    #[expect(clippy::uninit_vec)]
+    // Slow path: strided data - append row by row to a buffer of the plane's size (no zeroing)
     let mut data = Vec::with_capacity(expected_size);
-    unsafe {
-        data.set_len(expected_size);
-    }
-    let mut offset = 0;
-
-    for row in 0..config.height {
-        // Calculate row offset with overflow check
-        let start = row.checked_mul(config.stride).ok_or_else(|| {
-            DecodeError::Decode(format!(
-                "Row offset overflow at row {}: {} * {}",
-                row, row, config.stride
-            ))
-        })?;
-
-        // Calculate row end with overflow check
-        let end = start.checked_add(row_bytes).ok_or_else(|| {
-            DecodeError::Decode(format!(
-                "Row end offset overflow at row {}: {} + {}",
-                row, start, row_bytes
-            ))
-        })?;
-
-        // Validate bounds before accessing memory
-        if end > source.len() {
-            return Err(DecodeError::Decode(format!(
-                "Plane access out of bounds: row={}, start={}, end={}, source_len={}, bit_depth={}",
-                row,
-                start,
-                end,
-                source.len(),
-                config.bit_depth
-            )));
-        }
-
-        // Use copy_from_slice instead of extend_from_slice to avoid capacity checks
-        data[offset..offset + row_bytes].copy_from_slice(&source[start..end]);
-        offset += row_bytes;
-    }
-
+    copy_rows(source, &config, |row| data.extend_from_slice(row))?;
     Ok(data)
 }
 
