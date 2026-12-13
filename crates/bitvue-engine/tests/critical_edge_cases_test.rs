@@ -344,12 +344,9 @@ mod exp_golomb_edge_cases {
         let mut reader = BitReader::new(&data);
 
         // First bit after 31 zeros should be stop bit
-        // Then 31 info bits
-        let result = reader.read_ue();
-        assert!(
-            result.is_ok() || result.is_err(),
-            "Max leading zeros should be handled"
-        );
+        // Then 31 info bits, all ones: 2^31 - 1 + 2^31 - 1 = 2^32 - 2, the largest ue(v).
+        assert_eq!(reader.read_ue().unwrap(), u32::MAX - 1);
+        assert_eq!(reader.position(), 63);
     }
 
     /// Test Exp-Golomb exceeding maximum zeros
@@ -372,28 +369,31 @@ mod exp_golomb_edge_cases {
         let data = [0b10101010, 0b11001100];
         let mut reader = BitReader::new(&data);
 
-        // Skip 4 bits to be at byte boundary
-        let _ = reader.read_bits(4);
+        // Skip 4 bits: half way into the first byte
+        reader.read_bits(4).unwrap();
 
-        // Now read ue
-        // 1 stop bit = ue(0)
-        let result = reader.read_ue();
-        assert!(result.is_ok());
+        // Now read ue: bits 1 | 010 | 1100 1100
+        // 1 stop bit = ue(0), then 010 = ue(1), then the code 1 that starts the second byte
+        assert_eq!(reader.read_ue().unwrap(), 0);
+        assert_eq!(reader.read_ue().unwrap(), 1);
+        assert_eq!(reader.position(), 8);
+        assert_eq!(reader.read_ue().unwrap(), 0);
+        assert_eq!(reader.position(), 9);
     }
 
     /// Test Exp-Golomb at non-byte-aligned position
     #[test]
     fn test_exp_golomb_non_aligned() {
-        let data = [0b01011010, 0b10100101];
+        let data = [0b0000_0010, 0b1000_0000];
         let mut reader = BitReader::new(&data);
 
         // Skip 3 bits
-        let _ = reader.read_bits(3);
+        reader.read_bits(3).unwrap();
 
-        // Now at position 3, read ue
-        // Should handle non-aligned start
-        let result = reader.read_ue();
-        assert!(result.is_ok() || result.is_err());
+        // Now at position 3: 000 1 010, the suffix runs into the second byte.
+        // ue = 2^3 - 1 + 0b010 = 9
+        assert_eq!(reader.read_ue().unwrap(), 9);
+        assert_eq!(reader.position(), 10);
     }
 }
 
