@@ -58,9 +58,10 @@ int main(int argc, char **argv) {
   aom_image_t img;
   aom_img_alloc(&img, AOM_IMG_FMT_I420, w, h, 1);
   const int rows16 = (h + 15) / 16, cols16 = (w + 15) / 16;
-  unsigned char *active = malloc(rows16 * cols16);
+  unsigned char *active = malloc((size_t)rows16 * (size_t)cols16);
+  if (!active) return 8;
   for (int r = 0; r < rows16; r++)
-    for (int c = 0; c < cols16; c++) active[r * cols16 + c] = !(c < 3 && r >= 2 && r < 6);
+    for (int c = 0; c < cols16; c++) active[(size_t)r * (size_t)cols16 + (size_t)c] = !(c < 3 && r >= 2 && r < 6);
   aom_active_map_t map = {active, rows16, cols16};
 
   for (int f = 0; f < frames; f++) {
