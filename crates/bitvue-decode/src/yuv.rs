@@ -53,12 +53,35 @@ pub fn yuv_to_rgb(frame: &DecodedFrame) -> Vec<u8> {
     let width = frame.width as usize;
     let height = frame.height as usize;
 
-    // Validate frame size to prevent overflow/DoS
+    let required_size = match rgb_buffer_len(width, height) {
+        Ok(size) => size,
+        Err(zeroed) => return zeroed,
+    };
+
+    let mut rgb = vec![0u8; required_size];
+
+    abseil::vlog!(
+        2,
+        "Converting {:?} frame to RGB ({}x{}, {}bit, {} bytes)",
+        frame.chroma_format,
+        width,
+        height,
+        frame.bit_depth,
+        required_size
+    );
+
+    convert_frame(frame, width, height, &mut rgb);
+    rgb
+}
+
+/// The RGB24 size of a `width` x `height` picture, or, when that overflows or exceeds
+/// `MAX_FRAME_SIZE` (overflow/DoS guard), the zero-filled buffer `yuv_to_rgb` returns instead.
+fn rgb_buffer_len(width: usize, height: usize) -> Result<usize, Vec<u8>> {
     let required_size = match width.checked_mul(height) {
         Some(v) => v,
         None => {
             abseil::vlog!(1, "Frame dimensions overflow: {}x{}", width, height);
-            return vec![0; MAX_FRAME_SIZE.min(1920 * 1080 * 3)];
+            return Err(vec![0; MAX_FRAME_SIZE.min(1920 * 1080 * 3)]);
         }
     };
 
@@ -66,7 +89,7 @@ pub fn yuv_to_rgb(frame: &DecodedFrame) -> Vec<u8> {
         Some(v) => v,
         None => {
             abseil::vlog!(1, "Frame size overflow: {}x{}x3", width, height);
-            return vec![0; MAX_FRAME_SIZE.min(1920 * 1080 * 3)];
+            return Err(vec![0; MAX_FRAME_SIZE.min(1920 * 1080 * 3)]);
         }
     };
 
@@ -78,101 +101,71 @@ pub fn yuv_to_rgb(frame: &DecodedFrame) -> Vec<u8> {
             height,
             MAX_FRAME_SIZE / 3
         );
-        return vec![0; MAX_FRAME_SIZE];
+        return Err(vec![0; MAX_FRAME_SIZE]);
     }
+    Ok(required_size)
+}
 
-    let mut rgb = vec![0u8; required_size];
-    let chroma_format = frame.chroma_format;
+/// Converts `frame` into `rgb` by its chroma format; a missing chroma plane or a failed
+/// conversion gives grayscale from luma instead.
+fn convert_frame(frame: &DecodedFrame, width: usize, height: usize, rgb: &mut [u8]) {
     let bit_depth = frame.bit_depth;
-
-    abseil::vlog!(
-        2,
-        "Converting {:?} frame to RGB ({}x{}, {}bit, {} bytes)",
-        chroma_format,
-        width,
-        height,
-        bit_depth,
-        required_size
-    );
-
-    match chroma_format {
+    let y_plane = &frame.y_plane[..];
+    let (format, result) = match frame.chroma_format {
         ChromaFormat::Monochrome => {
-            convert_monochrome(&frame.y_plane, width, height, &mut rgb, bit_depth);
+            convert_monochrome(y_plane, width, height, rgb, bit_depth);
+            return;
         }
         ChromaFormat::Yuv420 => {
-            let u_plane = match frame.u_plane.as_ref() {
-                Some(plane) => plane,
-                None => {
-                    abseil::vlog!(1, "Yuv420 frame missing U plane, falling back to grayscale");
-                    convert_monochrome(&frame.y_plane, width, height, &mut rgb, bit_depth);
-                    return rgb;
-                }
+            let Some(u_plane) = frame.u_plane.as_deref() else {
+                abseil::vlog!(1, "Yuv420 frame missing U plane, falling back to grayscale");
+                convert_monochrome(y_plane, width, height, rgb, bit_depth);
+                return;
             };
-            let v_plane = match frame.v_plane.as_ref() {
-                Some(plane) => plane,
-                None => {
-                    abseil::vlog!(1, "Yuv420 frame missing V plane, falling back to grayscale");
-                    convert_monochrome(&frame.y_plane, width, height, &mut rgb, bit_depth);
-                    return rgb;
-                }
+            let Some(v_plane) = frame.v_plane.as_deref() else {
+                abseil::vlog!(1, "Yuv420 frame missing V plane, falling back to grayscale");
+                convert_monochrome(y_plane, width, height, rgb, bit_depth);
+                return;
             };
-
-            if let Err(e) = convert_yuv420(
-                &frame.y_plane,
-                u_plane,
-                v_plane,
-                width,
-                height,
-                &mut rgb,
-                bit_depth,
-            ) {
-                abseil::vlog!(
-                    1,
-                    "YUV420 conversion failed: {}, falling back to grayscale",
-                    e
-                );
-                convert_monochrome(&frame.y_plane, width, height, &mut rgb, bit_depth);
-            }
+            (
+                "YUV420",
+                convert_yuv420(y_plane, u_plane, v_plane, width, height, rgb, bit_depth),
+            )
         }
-        ChromaFormat::Yuv422 => {
-            if let Err(e) = convert_yuv422(
-                &frame.y_plane,
+        ChromaFormat::Yuv422 => (
+            "YUV422",
+            convert_yuv422(
+                y_plane,
                 frame.u_plane.as_deref(),
                 frame.v_plane.as_deref(),
                 width,
                 height,
-                &mut rgb,
+                rgb,
                 bit_depth,
-            ) {
-                abseil::vlog!(
-                    1,
-                    "YUV422 conversion failed: {}, falling back to grayscale",
-                    e
-                );
-                convert_monochrome(&frame.y_plane, width, height, &mut rgb, bit_depth);
-            }
-        }
-        ChromaFormat::Yuv444 => {
-            if let Err(e) = convert_yuv444(
-                &frame.y_plane,
+            ),
+        ),
+        ChromaFormat::Yuv444 => (
+            "YUV444",
+            convert_yuv444(
+                y_plane,
                 frame.u_plane.as_deref(),
                 frame.v_plane.as_deref(),
                 width,
                 height,
-                &mut rgb,
+                rgb,
                 bit_depth,
-            ) {
-                abseil::vlog!(
-                    1,
-                    "YUV444 conversion failed: {}, falling back to grayscale",
-                    e
-                );
-                convert_monochrome(&frame.y_plane, width, height, &mut rgb, bit_depth);
-            }
-        }
+            ),
+        ),
+    };
+    if let Err(e) = result {
+        abseil::vlog!(
+            1,
+            "{} conversion failed: {}, falling back to grayscale",
+            format,
+            e
+        );
+        convert_monochrome(y_plane, width, height, rgb, bit_depth);
     }
-
-    rgb
 }
 
 /// Convert monochrome (Y only) to grayscale RGB
