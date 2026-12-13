@@ -1,8 +1,9 @@
 //! NEON SIMD YUV to RGB conversion implementation for ARM/Apple Silicon
 //!
-//! This implementation uses ARM NEON instructions for 3-4x speedup
-//! compared to the scalar baseline.
+//! 8-bit pictures convert 8 pixels a step with NEON; 10- and 12-bit pictures convert pixel by
+//! pixel with the scalar formula (#1034). Every path gives the scalar strategy's bytes exactly.
 
+use super::scalar::yuv_to_rgb_pixel;
 use super::{ConversionError, ConversionResult, StrategyCapabilities, YuvConversionStrategy};
 use std::arch::aarch64::*;
 
@@ -46,22 +47,8 @@ impl YuvConversionStrategy for NeonStrategy {
         bit_depth: u8,
     ) -> ConversionResult<()> {
         self.validate_yuv420_params(y_plane, u_plane, v_plane, width, height, rgb, bit_depth)?;
-
-        match bit_depth {
-            8 => unsafe {
-                yuv420_to_rgb_neon_impl(y_plane, u_plane, v_plane, width, height, rgb);
-                Ok(())
-            },
-            10 => unsafe {
-                yuv420_to_rgb_neon_impl_10bit(y_plane, u_plane, v_plane, width, height, rgb);
-                Ok(())
-            },
-            12 => unsafe {
-                yuv420_to_rgb_neon_impl_12bit(y_plane, u_plane, v_plane, width, height, rgb);
-                Ok(())
-            },
-            _ => Err(ConversionError::UnsupportedBitDepth(bit_depth)),
-        }
+        let planes = (y_plane, u_plane, v_plane);
+        convert_validated(Layout::Yuv420, planes, width, height, rgb, bit_depth)
     }
 
     fn convert_yuv422_to_rgb(
@@ -107,25 +94,8 @@ impl YuvConversionStrategy for NeonStrategy {
             });
         }
 
-        if !matches!(bit_depth, 8 | 10 | 12) {
-            return Err(ConversionError::UnsupportedBitDepth(bit_depth));
-        }
-
-        match bit_depth {
-            8 => unsafe {
-                yuv422_to_rgb_neon_impl(y_plane, u_plane, v_plane, width, height, rgb);
-                Ok(())
-            },
-            10 => unsafe {
-                yuv422_to_rgb_neon_impl_10bit(y_plane, u_plane, v_plane, width, height, rgb);
-                Ok(())
-            },
-            12 => unsafe {
-                yuv422_to_rgb_neon_impl_12bit(y_plane, u_plane, v_plane, width, height, rgb);
-                Ok(())
-            },
-            _ => Err(ConversionError::UnsupportedBitDepth(bit_depth)),
-        }
+        let planes = (y_plane, u_plane, v_plane);
+        convert_validated(Layout::Yuv422, planes, width, height, rgb, bit_depth)
     }
 
     fn convert_yuv444_to_rgb(
@@ -170,25 +140,69 @@ impl YuvConversionStrategy for NeonStrategy {
             });
         }
 
-        if !matches!(bit_depth, 8 | 10 | 12) {
-            return Err(ConversionError::UnsupportedBitDepth(bit_depth));
-        }
+        let planes = (y_plane, u_plane, v_plane);
+        convert_validated(Layout::Yuv444, planes, width, height, rgb, bit_depth)
+    }
+}
 
-        match bit_depth {
-            8 => unsafe {
-                yuv444_to_rgb_neon_impl(y_plane, u_plane, v_plane, width, height, rgb);
-                Ok(())
-            },
-            10 => unsafe {
-                yuv444_to_rgb_neon_impl_10bit(y_plane, u_plane, v_plane, width, height, rgb);
-                Ok(())
-            },
-            12 => unsafe {
-                yuv444_to_rgb_neon_impl_12bit(y_plane, u_plane, v_plane, width, height, rgb);
-                Ok(())
-            },
-            _ => Err(ConversionError::UnsupportedBitDepth(bit_depth)),
+/// How the chroma planes relate to the luma plane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Layout {
+    /// 4:2:0 - one chroma sample per 2x2 luma samples
+    Yuv420,
+    /// 4:2:2 - one chroma sample per 2 luma samples of a row
+    Yuv422,
+    /// 4:4:4 - one chroma sample per luma sample
+    Yuv444,
+}
+
+impl Layout {
+    /// Index of the first chroma sample of luma row `y`, and the shift from a luma column to
+    /// its chroma column. Chroma rows and columns round up: an odd last column or row has its
+    /// own sample (#757).
+    #[inline(always)]
+    fn chroma_row(self, y: usize, width: usize) -> (usize, u32) {
+        match self {
+            Layout::Yuv420 => ((y / 2) * width.div_ceil(2), 1),
+            Layout::Yuv422 => (y * width.div_ceil(2), 1),
+            Layout::Yuv444 => (y * width, 0),
         }
+    }
+}
+
+/// Converts a call whose plane and output sizes were checked: 8 bits with the NEON kernels,
+/// 10 and 12 bits pixel by pixel; any other depth is refused.
+fn convert_validated(
+    layout: Layout,
+    planes: (&[u8], &[u8], &[u8]),
+    width: usize,
+    height: usize,
+    rgb: &mut [u8],
+    bit_depth: u8,
+) -> ConversionResult<()> {
+    match bit_depth {
+        8 => {
+            // SAFETY: NEON is part of every aarch64 target; the caller checked that `rgb` holds
+            // 3 bytes for every luma sample, and every vector load is checked against its plane.
+            unsafe {
+                match layout {
+                    Layout::Yuv420 => {
+                        yuv_subsampled_to_rgb_neon_impl::<true>(planes, width, height, rgb)
+                    }
+                    Layout::Yuv422 => {
+                        yuv_subsampled_to_rgb_neon_impl::<false>(planes, width, height, rgb)
+                    }
+                    Layout::Yuv444 => yuv444_to_rgb_neon_impl(planes, width, height, rgb),
+                }
+            }
+            Ok(())
+        }
+        10 | 12 => {
+            let shift = i32::from(bit_depth - 8);
+            convert_high_bit_depth(layout, planes, width, height, rgb, shift);
+            Ok(())
+        }
+        _ => Err(ConversionError::UnsupportedBitDepth(bit_depth)),
     }
 }
 
@@ -318,54 +332,24 @@ fn convert_8bit_pixels_scalar(
     }
 }
 
-/// NEON implementation of YUV420 to RGB conversion
+/// NEON conversion of an 8-bit 4:2:0 (`HALF_ROWS`) or 4:2:2 picture (chroma halved
+/// horizontally; 4:2:0 also vertically), row by row.
 ///
 /// # Safety
 /// Caller must ensure:
 /// - NEON is available on the CPU
-/// - All buffers are valid and properly sized
+/// - `rgb` holds 3 bytes for every luma sample of the picture
 #[target_feature(enable = "neon")]
-unsafe fn yuv420_to_rgb_neon_impl(
-    y_plane: &[u8],
-    u_plane: &[u8],
-    v_plane: &[u8],
+unsafe fn yuv_subsampled_to_rgb_neon_impl<const HALF_ROWS: bool>(
+    planes: (&[u8], &[u8], &[u8]),
     width: usize,
     height: usize,
     rgb: &mut [u8],
 ) {
     let uv_width = width.div_ceil(2); // an odd last column has its own chroma sample (#757)
-
     for y in 0..height {
-        let y_row_start = y * width;
-        let uv_row = (y / 2) * uv_width;
-        convert_subsampled_row_neon((y_plane, u_plane, v_plane), rgb, y_row_start, uv_row, width);
-    }
-}
-
-/// NEON implementation of YUV422 to RGB conversion
-///
-/// YUV422 has horizontal chroma subsampling (2:1).
-/// Each UV sample is shared by 2 horizontal Y samples.
-///
-/// # Safety
-/// Caller must ensure:
-/// - NEON is available on the CPU
-/// - All buffers are valid and properly sized
-#[target_feature(enable = "neon")]
-unsafe fn yuv422_to_rgb_neon_impl(
-    y_plane: &[u8],
-    u_plane: &[u8],
-    v_plane: &[u8],
-    width: usize,
-    height: usize,
-    rgb: &mut [u8],
-) {
-    let uv_width = width.div_ceil(2); // an odd last column has its own chroma sample (#757)
-
-    for y in 0..height {
-        let y_row_start = y * width;
-        let uv_row = y * uv_width;
-        convert_subsampled_row_neon((y_plane, u_plane, v_plane), rgb, y_row_start, uv_row, width);
+        let uv_row = if HALF_ROWS { y / 2 } else { y } * uv_width;
+        convert_subsampled_row_neon(planes, rgb, y * width, uv_row, width);
     }
 }
 
@@ -418,16 +402,15 @@ unsafe fn convert_subsampled_row_neon(
 /// # Safety
 /// Caller must ensure:
 /// - NEON is available on the CPU
-/// - All buffers are valid and properly sized
+/// - `rgb` holds 3 bytes for every luma sample of the picture
 #[target_feature(enable = "neon")]
 unsafe fn yuv444_to_rgb_neon_impl(
-    y_plane: &[u8],
-    u_plane: &[u8],
-    v_plane: &[u8],
+    planes: (&[u8], &[u8], &[u8]),
     width: usize,
     height: usize,
     rgb: &mut [u8],
 ) {
+    let (y_plane, u_plane, v_plane) = planes;
     for y in 0..height {
         let y_row_start = y * width;
 
@@ -449,346 +432,79 @@ unsafe fn yuv444_to_rgb_neon_impl(
                 store_rgb_interleaved_neon(rgb, y_idx * 3, r, g, b);
             } else {
                 // Fallback to scalar for remaining pixels
-                let planes = (y_plane, u_plane, v_plane);
                 convert_8bit_pixels_scalar(planes, rgb, (y_idx, y_idx, 8.min(width - x), 0));
             }
         }
     }
 }
 
-/// NEON implementation of YUV420 to RGB conversion for 10-bit video
-///
-/// 10-bit video is stored as 16-bit samples that need to be normalized to 8-bit.
-///
-/// # Safety
-/// Caller must ensure:
-/// - NEON is available on the CPU
-/// - All buffers are valid and properly sized
-#[target_feature(enable = "neon")]
-unsafe fn yuv420_to_rgb_neon_impl_10bit(
-    y_plane: &[u8],
-    u_plane: &[u8],
-    v_plane: &[u8],
-    width: usize,
-    height: usize,
-    rgb: &mut [u8],
-) {
-    yuv420_to_rgb_neon_impl_nbit(y_plane, u_plane, v_plane, width, height, rgb, 2);
-}
-
-/// NEON implementation of YUV420 to RGB conversion for 12-bit video
-///
-/// 12-bit video is stored as 16-bit samples that need to be normalized to 8-bit.
-///
-/// # Safety
-/// Caller must ensure:
-/// - NEON is available on the CPU
-/// - All buffers are valid and properly sized
-#[target_feature(enable = "neon")]
-unsafe fn yuv420_to_rgb_neon_impl_12bit(
-    y_plane: &[u8],
-    u_plane: &[u8],
-    v_plane: &[u8],
-    width: usize,
-    height: usize,
-    rgb: &mut [u8],
-) {
-    yuv420_to_rgb_neon_impl_nbit(y_plane, u_plane, v_plane, width, height, rgb, 4);
-}
-
-/// Generic NEON implementation of YUV420 to RGB conversion for n-bit video
-///
-/// Uses scalar fallback for the bit depth normalization since NEON shift
-/// intrinsics require compile-time constant shift values.
-#[target_feature(enable = "neon")]
-unsafe fn yuv420_to_rgb_neon_impl_nbit(
-    y_plane: &[u8],
-    u_plane: &[u8],
-    v_plane: &[u8],
+/// 10- and 12-bit pictures of any layout, pixel by pixel with the scalar formula: each sample
+/// is shifted down by `shift` and cut to 8 bits as the scalar code does. NEON is not used
+/// here yet (#1034).
+fn convert_high_bit_depth(
+    layout: Layout,
+    planes: (&[u8], &[u8], &[u8]),
     width: usize,
     height: usize,
     rgb: &mut [u8],
     shift: i32,
 ) {
-    let uv_width = width.div_ceil(2); // an odd last column has its own chroma sample (#757)
-
-    // Coefficients for BT.601 color space (fixed-point arithmetic with /128)
-    let _v_coeff: int16x8_t = vdupq_n_s16(181);
-    let _u_g_coeff: int16x8_t = vdupq_n_s16(44);
-    let _v_g_coeff: int16x8_t = vdupq_n_s16(91);
-    let _u_b_coeff: int16x8_t = vdupq_n_s16(227);
-    let _const_128: int16x8_t = vdupq_n_s16(128);
-
-    for y in 0..height {
-        let y_row_start = y * width;
-        let uv_row = (y / 2) * uv_width;
-
-        for x in (0..width).step_by(8) {
-            let y_idx = y_row_start + x;
-            let uv_idx = uv_row + (x / 2);
-
-            // Bounds check for 16-bit data (2 bytes per sample)
-            // Use checked arithmetic to prevent overflow and bypass bounds check
-            let y_safe = y_idx
-                .checked_mul(2)
-                .and_then(|v| v.checked_add(16))
-                .is_some_and(|offset| offset <= y_plane.len());
-            let uv_safe = uv_idx
-                .checked_mul(2)
-                .and_then(|v| v.checked_add(8))
-                .is_some_and(|offset| offset <= u_plane.len() && offset <= v_plane.len());
-
-            // Process 8 pixels at once with NEON (or scalar fallback)
-            if x + 8 <= width && y_safe && uv_safe {
-                // Use scalar for 10/12-bit since NEON shift requires compile-time constants
-                // This is still faster than processing the entire frame scalar
-                for i in 0..8 {
-                    let idx = y_idx + i;
-                    let uv_i = uv_idx + (i / 2);
-
-                    let y_val = read_sample_16bit_shifted(y_plane, idx, shift);
-                    let u_val = read_sample_16bit_shifted(u_plane, uv_i, shift) - 128;
-                    let v_val = read_sample_16bit_shifted(v_plane, uv_i, shift) - 128;
-
-                    let (r, g, b) = yuv_to_rgb_pixel(y_val, u_val, v_val);
-                    rgb[idx * 3] = r;
-                    rgb[idx * 3 + 1] = g;
-                    rgb[idx * 3 + 2] = b;
-                }
-            } else {
-                // Fallback to scalar for remaining pixels
-                for i in 0..8.min(width - x) {
-                    let idx = y_idx + i;
-                    let uv_i = uv_idx + (i / 2);
-
-                    let y_val = read_sample_16bit_shifted(y_plane, idx, shift);
-                    let u_val = read_sample_16bit_shifted(u_plane, uv_i, shift) - 128;
-                    let v_val = read_sample_16bit_shifted(v_plane, uv_i, shift) - 128;
-
-                    let (r, g, b) = yuv_to_rgb_pixel(y_val, u_val, v_val);
-                    rgb[idx * 3] = r;
-                    rgb[idx * 3 + 1] = g;
-                    rgb[idx * 3 + 2] = b;
-                }
-            }
+    match layout {
+        Layout::Yuv444 => {
+            convert_high_bit_depth_rows::<0>(layout, planes, width, height, rgb, shift)
         }
+        _ => convert_high_bit_depth_rows::<1>(layout, planes, width, height, rgb, shift),
     }
 }
 
-/// NEON implementation of YUV422 to RGB conversion for 10-bit video
-///
-/// YUV422 has horizontal chroma subsampling (2:1).
-/// Each UV sample is shared by 2 horizontal Y samples.
-///
-/// # Safety
-/// Caller must ensure:
-/// - NEON is available on the CPU
-/// - All buffers are valid and properly sized
-#[target_feature(enable = "neon")]
-unsafe fn yuv422_to_rgb_neon_impl_10bit(
-    y_plane: &[u8],
-    u_plane: &[u8],
-    v_plane: &[u8],
-    width: usize,
-    height: usize,
-    rgb: &mut [u8],
-) {
-    yuv422_to_rgb_neon_impl_nbit(y_plane, u_plane, v_plane, width, height, rgb, 2);
-}
-
-/// NEON implementation of YUV422 to RGB conversion for 12-bit video
-///
-/// YUV422 has horizontal chroma subsampling (2:1).
-/// Each UV sample is shared by 2 horizontal Y samples.
-///
-/// # Safety
-/// Caller must ensure:
-/// - NEON is available on the CPU
-/// - All buffers are valid and properly sized
-#[target_feature(enable = "neon")]
-unsafe fn yuv422_to_rgb_neon_impl_12bit(
-    y_plane: &[u8],
-    u_plane: &[u8],
-    v_plane: &[u8],
-    width: usize,
-    height: usize,
-    rgb: &mut [u8],
-) {
-    yuv422_to_rgb_neon_impl_nbit(y_plane, u_plane, v_plane, width, height, rgb, 4);
-}
-
-/// Generic NEON implementation of YUV422 to RGB conversion for n-bit video
-///
-/// Uses scalar fallback for the bit depth normalization since NEON shift
-/// intrinsics require compile-time constant shift values.
-#[target_feature(enable = "neon")]
-unsafe fn yuv422_to_rgb_neon_impl_nbit(
-    y_plane: &[u8],
-    u_plane: &[u8],
-    v_plane: &[u8],
+/// [`convert_high_bit_depth`] for a chroma column shift known at compile time. A row whose
+/// samples all lie in their planes is read from row slices; a row that runs past a plane
+/// (allowed: the size check counts samples, not bytes) reads each sample with its own check,
+/// a missing one as 0.
+#[inline(always)]
+fn convert_high_bit_depth_rows<const CHROMA_SHIFT: u32>(
+    layout: Layout,
+    planes: (&[u8], &[u8], &[u8]),
     width: usize,
     height: usize,
     rgb: &mut [u8],
     shift: i32,
 ) {
-    let uv_width = width.div_ceil(2); // an odd last column has its own chroma sample (#757)
-
+    if width == 0 {
+        return;
+    }
+    let (y_plane, u_plane, v_plane) = planes;
+    let chroma_width = ((width - 1) >> CHROMA_SHIFT) + 1;
+    let sample = |lo: u8, hi: u8| i32::from((u16::from_le_bytes([lo, hi]) >> shift) as u8);
     for y in 0..height {
-        let y_row_start = y * width;
-        let uv_row = y * uv_width;
-
-        for x in (0..width).step_by(8) {
-            let y_idx = y_row_start + x;
-            let uv_idx = uv_row + (x / 2);
-
-            // Bounds check for 16-bit data
-            // Use checked arithmetic to prevent overflow and bypass bounds check
-            let y_safe = y_idx
-                .checked_mul(2)
-                .and_then(|v| v.checked_add(16))
-                .is_some_and(|offset| offset <= y_plane.len());
-            let uv_safe = uv_idx
-                .checked_mul(2)
-                .and_then(|v| v.checked_add(8))
-                .is_some_and(|offset| offset <= u_plane.len() && offset <= v_plane.len());
-
-            // Process 8 pixels at once with NEON (or scalar fallback)
-            if x + 8 <= width && y_safe && uv_safe {
-                // Use scalar for 10/12-bit since NEON shift requires compile-time constants
-                for i in 0..8 {
-                    let idx = y_idx + i;
-                    let uv_i = uv_idx + (i / 2);
-
-                    let y_val = read_sample_16bit_shifted(y_plane, idx, shift);
-                    let u_val = read_sample_16bit_shifted(u_plane, uv_i, shift) - 128;
-                    let v_val = read_sample_16bit_shifted(v_plane, uv_i, shift) - 128;
-
-                    let (r, g, b) = yuv_to_rgb_pixel(y_val, u_val, v_val);
-                    rgb[idx * 3] = r;
-                    rgb[idx * 3 + 1] = g;
-                    rgb[idx * 3 + 2] = b;
-                }
-            } else {
-                // Fallback to scalar for remaining pixels
-                for i in 0..8.min(width - x) {
-                    let idx = y_idx + i;
-                    let uv_i = uv_idx + (i / 2);
-
-                    let y_val = read_sample_16bit_shifted(y_plane, idx, shift);
-                    let u_val = read_sample_16bit_shifted(u_plane, uv_i, shift) - 128;
-                    let v_val = read_sample_16bit_shifted(v_plane, uv_i, shift) - 128;
-
-                    let (r, g, b) = yuv_to_rgb_pixel(y_val, u_val, v_val);
-                    rgb[idx * 3] = r;
-                    rgb[idx * 3 + 1] = g;
-                    rgb[idx * 3 + 2] = b;
+        let row = y * width;
+        let (uv_row, _) = layout.chroma_row(y, width);
+        let out = &mut rgb[row * 3..(row + width) * 3];
+        let luma = y_plane.get(row * 2..(row + width) * 2);
+        let chroma = uv_row * 2..(uv_row + chroma_width) * 2;
+        match (luma, u_plane.get(chroma.clone()), v_plane.get(chroma)) {
+            (Some(luma), Some(u_row), Some(v_row)) => {
+                let (u_row, v_row) = (u_row.as_chunks::<2>().0, v_row.as_chunks::<2>().0);
+                let pixels = out.as_chunks_mut::<3>().0.iter_mut();
+                for (x, (px, l)) in pixels.zip(luma.as_chunks::<2>().0).enumerate() {
+                    let (u, v) = (u_row[x >> CHROMA_SHIFT], v_row[x >> CHROMA_SHIFT]);
+                    let (r, g, b) = yuv_to_rgb_pixel(
+                        sample(l[0], l[1]),
+                        sample(u[0], u[1]) - 128,
+                        sample(v[0], v[1]) - 128,
+                    );
+                    *px = [r, g, b];
                 }
             }
-        }
-    }
-}
-
-/// NEON implementation of YUV444 to RGB conversion for 10-bit video
-///
-/// YUV444 has no chroma subsampling (4:4:4).
-/// Each pixel has its own Y, U, and V sample.
-///
-/// # Safety
-/// Caller must ensure:
-/// - NEON is available on the CPU
-/// - All buffers are valid and properly sized
-#[target_feature(enable = "neon")]
-unsafe fn yuv444_to_rgb_neon_impl_10bit(
-    y_plane: &[u8],
-    u_plane: &[u8],
-    v_plane: &[u8],
-    width: usize,
-    height: usize,
-    rgb: &mut [u8],
-) {
-    yuv444_to_rgb_neon_impl_nbit(y_plane, u_plane, v_plane, width, height, rgb, 2);
-}
-
-/// NEON implementation of YUV444 to RGB conversion for 12-bit video
-///
-/// YUV444 has no chroma subsampling (4:4:4).
-/// Each pixel has its own Y, U, and V sample.
-///
-/// # Safety
-/// Caller must ensure:
-/// - NEON is available on the CPU
-/// - All buffers are valid and properly sized
-#[target_feature(enable = "neon")]
-unsafe fn yuv444_to_rgb_neon_impl_12bit(
-    y_plane: &[u8],
-    u_plane: &[u8],
-    v_plane: &[u8],
-    width: usize,
-    height: usize,
-    rgb: &mut [u8],
-) {
-    yuv444_to_rgb_neon_impl_nbit(y_plane, u_plane, v_plane, width, height, rgb, 4);
-}
-
-/// Generic NEON implementation of YUV444 to RGB conversion for n-bit video
-///
-/// Uses scalar fallback for the bit depth normalization since NEON shift
-/// intrinsics require compile-time constant shift values.
-#[target_feature(enable = "neon")]
-unsafe fn yuv444_to_rgb_neon_impl_nbit(
-    y_plane: &[u8],
-    u_plane: &[u8],
-    v_plane: &[u8],
-    width: usize,
-    height: usize,
-    rgb: &mut [u8],
-    shift: i32,
-) {
-    for y in 0..height {
-        let y_row_start = y * width;
-
-        for x in (0..width).step_by(8) {
-            let y_idx = y_row_start + x;
-
-            // Bounds check for 16-bit data (YUV444 has no chroma subsampling)
-            // Use checked arithmetic to prevent overflow and bypass bounds check
-            let y_safe = y_idx
-                .checked_mul(2)
-                .and_then(|v| v.checked_add(16))
-                .is_some_and(|offset| offset <= y_plane.len());
-            let uv_safe = y_idx
-                .checked_mul(2)
-                .and_then(|v| v.checked_add(16))
-                .is_some_and(|offset| offset <= u_plane.len() && offset <= v_plane.len());
-
-            // Process 8 pixels at once with NEON (or scalar fallback)
-            if x + 8 <= width && y_safe && uv_safe {
-                // Use scalar for 10/12-bit since NEON shift requires compile-time constants
-                for i in 0..8 {
-                    let idx = y_idx + i;
-
-                    let y_val = read_sample_16bit_shifted(y_plane, idx, shift);
-                    let u_val = read_sample_16bit_shifted(u_plane, idx, shift) - 128;
-                    let v_val = read_sample_16bit_shifted(v_plane, idx, shift) - 128;
-
-                    let (r, g, b) = yuv_to_rgb_pixel(y_val, u_val, v_val);
-                    rgb[idx * 3] = r;
-                    rgb[idx * 3 + 1] = g;
-                    rgb[idx * 3 + 2] = b;
-                }
-            } else {
-                // Fallback to scalar for remaining pixels
-                for i in 0..8.min(width - x) {
-                    let idx = y_idx + i;
-
-                    let y_val = read_sample_16bit_shifted(y_plane, idx, shift);
-                    let u_val = read_sample_16bit_shifted(u_plane, idx, shift) - 128;
-                    let v_val = read_sample_16bit_shifted(v_plane, idx, shift) - 128;
-
-                    let (r, g, b) = yuv_to_rgb_pixel(y_val, u_val, v_val);
-                    rgb[idx * 3] = r;
-                    rgb[idx * 3 + 1] = g;
-                    rgb[idx * 3 + 2] = b;
+            _ => {
+                for (x, px) in out.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                    let uv_i = uv_row + (x >> CHROMA_SHIFT);
+                    let (r, g, b) = yuv_to_rgb_pixel(
+                        read_sample_16bit_shifted(y_plane, row + x, shift),
+                        read_sample_16bit_shifted(u_plane, uv_i, shift) - 128,
+                        read_sample_16bit_shifted(v_plane, uv_i, shift) - 128,
+                    );
+                    *px = [r, g, b];
                 }
             }
         }
@@ -798,6 +514,9 @@ unsafe fn yuv444_to_rgb_neon_impl_nbit(
 /// Store RGB values interleaved (optimized NEON version with vector operations)
 ///
 /// Precondition: offset + 24 <= rgb.len() (caller must validate)
+///
+/// Kept as byte stores on purpose: one `vst3_u8` measured 13% faster for 4:4:4 but 2-4% slower
+/// for 4:2:0 at 1080p (#779), and no path may get slower.
 ///
 /// Uses NEON vector operations for efficient RGB interleaving:
 /// 1. vst1_u8 for fast vector stores to temp buffers
@@ -878,56 +597,14 @@ unsafe fn store_rgb_interleaved_neon(
     *dst.add(23) = rgb_part2[11];
 }
 
-/// Convert a single YUV pixel to RGB using BT.601 color space (scalar fallback)
-///
-/// Uses integer arithmetic for 20-30% speedup over floating-point.
-#[inline]
-fn yuv_to_rgb_pixel(y: i32, u: i32, v: i32) -> (u8, u8, u8) {
-    // BT.601 conversion with integer arithmetic
-    // Scale Y by 128 for fixed-point arithmetic
-    let y_scaled = y * 128;
-
-    // R = Y + 181/128 * V -> (Y * 128 + 181 * V) >> 7
-    let r = ((y_scaled + 181 * v) >> 7).clamp(0, 255) as u8;
-
-    // G = Y - 44/128 * U - 91/128 * V -> (Y * 128 - 44 * U - 91 * V) >> 7
-    let g = ((y_scaled - 44 * u - 91 * v) >> 7).clamp(0, 255) as u8;
-
-    // B = Y + 227/128 * U -> (Y * 128 + 227 * U) >> 7
-    let b = ((y_scaled + 227 * u) >> 7).clamp(0, 255) as u8;
-
-    (r, g, b)
-}
-
-/// Read a 16-bit sample and normalize to 8-bit
-///
-/// NOTE: Kept for future high bit-depth support (10-bit, 12-bit video).
-/// Currently unused but will be needed when processing >8-bit content.
-#[allow(dead_code)]
-#[inline]
-fn read_sample_16bit(plane: &[u8], idx: usize, bit_depth: u8) -> i32 {
-    let byte_idx = idx * 2;
-    if byte_idx + 1 < plane.len() {
-        let sample16 = u16::from_le_bytes([plane[byte_idx], plane[byte_idx + 1]]);
-        // Normalize to 8-bit by right-shifting
-        (sample16 >> (bit_depth - 8)) as i32
-    } else {
-        0
-    }
-}
-
-/// Read a 16-bit sample and normalize to 8-bit with given shift amount
-///
-/// NOTE: Kept for future high bit-depth support with custom shift amounts.
-/// Currently unused but provides flexibility for different bit-depth formats.
-#[allow(dead_code)]
+/// Read a 16-bit little-endian sample, shift it down by `shift` and cut it to 8 bits like the
+/// scalar code's `read_sample`, so a sample above the bit depth converts the same way (#841);
+/// a sample whose two bytes are not both in the plane reads as 0.
 #[inline]
 fn read_sample_16bit_shifted(plane: &[u8], idx: usize, shift: i32) -> i32 {
     let byte_idx = idx * 2;
     if byte_idx + 1 < plane.len() {
         let sample16 = u16::from_le_bytes([plane[byte_idx], plane[byte_idx + 1]]);
-        // Normalize to 8 bits by right-shifting, then cut to 8 bits like the scalar code's
-        // `read_sample`, so a sample above the bit depth converts the same way (#841)
         i32::from((sample16 >> shift) as u8)
     } else {
         0
@@ -1149,6 +826,107 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// NEON refuses exactly what the scalar code refuses, with the same error: every plane one
+    /// sample short, RGB one byte short, bit depths other than 8/10/12, in all three layouts.
+    #[test]
+    fn neon_refuses_what_scalar_refuses() {
+        let (neon, scalar) = (NeonStrategy::new(), ScalarStrategy::new());
+        let (w, h) = (9usize, 3usize);
+        for layout in 0..3u8 {
+            let chroma = chroma_len(layout, w, h);
+            let ok = (w * h, chroma, chroma, w * h * 3);
+            let cases = [
+                (ok, 8u8),
+                ((ok.0 - 1, ok.1, ok.2, ok.3), 8),
+                ((ok.0, ok.1 - 1, ok.2, ok.3), 8),
+                ((ok.0, ok.1, ok.2 - 1, ok.3), 8),
+                ((ok.0, ok.1, ok.2, ok.3 - 1), 8),
+                (ok, 9),
+                (ok, 16),
+                (ok, 0),
+            ];
+            for ((y, u, v, rgb), depth) in cases {
+                let call = |s: &dyn YuvConversionStrategy| {
+                    let (yp, up, vp) = (vec![1u8; y], vec![2u8; u], vec![3u8; v]);
+                    let mut out = vec![0u8; rgb];
+                    let r = match layout {
+                        0 => s.convert_yuv420_to_rgb(&yp, &up, &vp, w, h, &mut out, depth),
+                        1 => s.convert_yuv422_to_rgb(&yp, &up, &vp, w, h, &mut out, depth),
+                        _ => s.convert_yuv444_to_rgb(&yp, &up, &vp, w, h, &mut out, depth),
+                    };
+                    (format!("{r:?}"), out)
+                };
+                assert_eq!(
+                    call(&neon),
+                    call(&scalar),
+                    "layout {layout} sizes {:?} depth {depth}",
+                    (y, u, v, rgb)
+                );
+            }
+        }
+    }
+
+    /// 10- and 12-bit planes only `width * height` bytes long pass the size check (it counts
+    /// samples, not bytes): the scalar code reads 0 for the missing half, and NEON must give the
+    /// same without reading past the plane (its vector-width check fails and the tail path
+    /// reads with bounds checks).
+    #[test]
+    fn high_bit_depth_planes_of_one_byte_per_sample_convert_like_scalar() {
+        let (neon, scalar) = (NeonStrategy::new(), ScalarStrategy::new());
+        for depth in [10u8, 12] {
+            for layout in 0..3u8 {
+                for (width, height) in [(8usize, 1usize), (16, 3), (17, 2), (40, 4)] {
+                    let chroma = chroma_len(layout, width, height);
+                    let y = exact((0..width * height).map(|i| (i * 37 + 3) as u8).collect());
+                    let u = exact((0..chroma).map(|i| (i * 11 + 1) as u8).collect());
+                    let v = exact((0..chroma).map(|i| (i * 5 + 200) as u8).collect());
+                    let args = (&y[..], &u[..], &v[..]);
+                    let want = run(&scalar, layout, args, width, height, depth);
+                    let got = run(&neon, layout, args, width, height, depth);
+                    assert_eq!(
+                        first_difference(&got, &want),
+                        None,
+                        "layout {layout} {width}x{height} {depth}-bit"
+                    );
+                }
+            }
+        }
+    }
+
+    /// RGB longer than the picture: the bytes past `width * height * 3` are not written, also
+    /// when the last vector step ends exactly at the picture's end.
+    #[test]
+    fn neon_leaves_the_output_past_the_picture_alone() {
+        let neon = NeonStrategy::new();
+        for depth in [8u8, 10] {
+            for layout in 0..3u8 {
+                for (width, height) in [(8usize, 2usize), (16, 1), (13, 3)] {
+                    let n = width * height;
+                    let bytes = if depth > 8 { 2 } else { 1 };
+                    let chroma = chroma_len(layout, width, height);
+                    let y = vec![0x40u8; n * bytes];
+                    let c = vec![0x20u8; chroma * bytes];
+                    let mut out = vec![0xA5u8; n * 3 + 24];
+                    match layout {
+                        0 => neon.convert_yuv420_to_rgb(&y, &c, &c, width, height, &mut out, depth),
+                        1 => neon.convert_yuv422_to_rgb(&y, &c, &c, width, height, &mut out, depth),
+                        _ => neon.convert_yuv444_to_rgb(&y, &c, &c, width, height, &mut out, depth),
+                    }
+                    .unwrap();
+                    assert!(
+                        out[n * 3..].iter().all(|&b| b == 0xA5),
+                        "layout {layout} {width}x{height} {depth}-bit"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn neon_is_available_on_aarch64() {
+        assert!(NeonStrategy::new().is_available());
     }
 
     proptest::proptest! {

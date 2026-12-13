@@ -335,6 +335,7 @@ name = "bitvue-benchmarks"
 version = "0.1.0"
 dependencies = [
  "bitvue-av1-codec",
+ "bitvue-decode",
  "bitvue-engine",
  "bitvue-formats",
  "bitvue-metrics",

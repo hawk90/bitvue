@@ -93,30 +93,17 @@ impl StrategyRegistry {
                 let _ = self.current_strategy.set(detected);
                 abseil::LOG!(INFO, "Strategy set to Auto (selected: {})", detected.name());
             }
-            StrategyType::Scalar => {
-                self.current_strategy.set(StrategyType::Scalar).ok();
-                abseil::LOG!(INFO, "Strategy manually set to Scalar");
-            }
-            StrategyType::Avx2 => {
-                if !StrategyType::Avx2.is_available() {
-                    return Err("AVX2 not available on this CPU".to_string());
+            chosen => {
+                if !chosen.is_available() {
+                    return Err(match chosen {
+                        StrategyType::Metal => {
+                            "Metal not available or not implemented yet".to_string()
+                        }
+                        _ => format!("{} not available on this CPU", chosen.name()),
+                    });
                 }
-                self.current_strategy.set(StrategyType::Avx2).ok();
-                abseil::LOG!(INFO, "Strategy manually set to AVX2");
-            }
-            StrategyType::Neon => {
-                if !StrategyType::Neon.is_available() {
-                    return Err("NEON not available on this CPU".to_string());
-                }
-                self.current_strategy.set(StrategyType::Neon).ok();
-                abseil::LOG!(INFO, "Strategy manually set to NEON");
-            }
-            StrategyType::Metal => {
-                if !StrategyType::Metal.is_available() {
-                    return Err("Metal not available or not implemented yet".to_string());
-                }
-                self.current_strategy.set(StrategyType::Metal).ok();
-                abseil::LOG!(INFO, "Strategy manually set to Metal");
+                self.current_strategy.set(chosen).ok();
+                abseil::LOG!(INFO, "Strategy manually set to {}", chosen.name());
             }
         }
         Ok(())
@@ -302,26 +289,13 @@ mod tests {
 
     #[test]
     fn test_set_strategy_scalar() {
-        // Reset to auto first to ensure clean state
-        let _ = set_strategy(StrategyType::Auto);
-
-        // Get the current strategy after auto-detection
+        // The global registry has chosen by now (or chooses here); a later Scalar is accepted
+        // but changes nothing (#1057), and Auto does not re-detect either.
         let before = current_strategy_type();
-
-        let _ = set_strategy(StrategyType::Scalar);
-
-        // OnceLock doesn't allow overwriting, so the strategy won't change if already set
-        // The result will be Ok() only if the strategy was successfully set to Scalar
-        // On platforms with better strategies (NEON/AVX2), the strategy remains unchanged
-        assert!(matches!(
-            current_strategy_type(),
-            StrategyType::Neon | StrategyType::Avx2 | StrategyType::Scalar
-        ));
-
-        // Reset to auto
-        let _ = set_strategy(StrategyType::Auto);
-
-        // Verify we're back to auto-detected strategy
+        assert_ne!(before, StrategyType::Auto);
+        assert_eq!(set_strategy(StrategyType::Scalar), Ok(()));
+        assert_eq!(current_strategy_type(), before);
+        assert_eq!(set_strategy(StrategyType::Auto), Ok(()));
         assert_eq!(current_strategy_type(), before);
     }
 
@@ -364,5 +338,123 @@ mod tests {
     fn test_strategy_type_is_available() {
         // Scalar should always be available
         assert!(StrategyType::Scalar.is_available());
+    }
+    #[test]
+    fn a_fresh_registry_takes_the_first_strategy_it_is_given() {
+        let registry = StrategyRegistry::new();
+        assert_eq!(registry.set_strategy(StrategyType::Scalar), Ok(()));
+        assert_eq!(registry.get_type(), StrategyType::Scalar);
+        assert_eq!(registry.current_type(), StrategyType::Scalar);
+    }
+
+    /// Once a strategy is chosen a later `set_strategy` still answers `Ok` but changes nothing
+    /// (`OnceLock` cannot be set twice): the "force a strategy" contract only holds before the
+    /// first conversion (#1057). This pins today's behaviour.
+    #[test]
+    fn a_second_choice_is_accepted_but_ignored_today() {
+        let registry = StrategyRegistry::new();
+        let best = registry.get_type();
+        assert_eq!(registry.set_strategy(StrategyType::Scalar), Ok(()));
+        assert_eq!(registry.get_type(), best);
+        assert_eq!(registry.set_strategy(StrategyType::Auto), Ok(()));
+        assert_eq!(registry.get_type(), best);
+    }
+
+    #[test]
+    fn auto_on_a_fresh_registry_is_the_detected_best() {
+        let registry = StrategyRegistry::new();
+        assert_eq!(registry.set_strategy(StrategyType::Auto), Ok(()));
+        assert_eq!(
+            registry.get_type(),
+            StrategyRegistry::detect_best_strategy_type()
+        );
+        assert_ne!(registry.get_type(), StrategyType::Auto);
+    }
+
+    #[test]
+    fn strategies_this_platform_lacks_are_refused_and_leave_the_registry_unset() {
+        let refused: &[(StrategyType, &str)] = &[
+            (
+                StrategyType::Metal,
+                "Metal not available or not implemented yet",
+            ),
+            #[cfg(not(target_arch = "x86_64"))]
+            (StrategyType::Avx2, "AVX2 not available on this CPU"),
+            #[cfg(not(target_arch = "aarch64"))]
+            (StrategyType::Neon, "NEON not available on this CPU"),
+        ];
+        for &(t, message) in refused {
+            let registry = StrategyRegistry::new();
+            assert!(!t.is_available(), "{t}");
+            assert_eq!(registry.set_strategy(t), Err(message.to_string()), "{t}");
+            // nothing was stored: the next choice still takes
+            assert_eq!(registry.set_strategy(StrategyType::Scalar), Ok(()));
+            assert_eq!(registry.get_type(), StrategyType::Scalar, "{t}");
+        }
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn on_aarch64_neon_is_available_chosen_by_default_and_settable() {
+        assert!(StrategyType::Neon.is_available());
+        assert!(!StrategyType::Avx2.is_available());
+        assert!(!StrategyType::Metal.is_available());
+        assert!(StrategyType::Auto.is_available());
+        assert_eq!(
+            StrategyRegistry::detect_best_strategy_type(),
+            StrategyType::Neon
+        );
+        let registry = StrategyRegistry::new();
+        assert_eq!(registry.set_strategy(StrategyType::Neon), Ok(()));
+        assert_eq!(registry.get_type(), StrategyType::Neon);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn on_x86_64_avx2_is_chosen_when_the_cpu_has_it() {
+        assert!(!StrategyType::Neon.is_available());
+        let want = if StrategyType::Avx2.is_available() {
+            StrategyType::Avx2
+        } else {
+            StrategyType::Scalar
+        };
+        assert_eq!(StrategyRegistry::detect_best_strategy_type(), want);
+        let registry = StrategyRegistry::new();
+        let set = registry.set_strategy(StrategyType::Avx2);
+        assert_eq!(set.is_ok(), StrategyType::Avx2.is_available());
+    }
+
+    #[test]
+    fn the_strategy_list_names_every_strategy_built_for_this_platform() {
+        let list = StrategyRegistry::new().available_strategies();
+        assert_eq!(
+            list[0],
+            (StrategyType::Scalar, true, "Baseline (1.0x)".to_string())
+        );
+        #[cfg(target_arch = "aarch64")]
+        assert!(list.contains(&(StrategyType::Neon, true, "~3.5x speedup".to_string())));
+        #[cfg(target_arch = "x86_64")]
+        assert!(list
+            .iter()
+            .any(|(t, available, text)| *t == StrategyType::Avx2
+                && *available == StrategyType::Avx2.is_available()
+                && text.starts_with("scalar code for now")));
+        #[cfg(target_os = "macos")]
+        assert!(list.contains(&(
+            StrategyType::Metal,
+            false,
+            "~9.0x speedup (GPU) (not implemented)".to_string()
+        )));
+        // each type at most once, and never Auto
+        for t in [
+            StrategyType::Scalar,
+            StrategyType::Avx2,
+            StrategyType::Neon,
+            StrategyType::Metal,
+            StrategyType::Auto,
+        ] {
+            let n = list.iter().filter(|(x, _, _)| *x == t).count();
+            assert!(n <= 1 && (t != StrategyType::Auto || n == 0), "{t}: {n}");
+        }
     }
 }

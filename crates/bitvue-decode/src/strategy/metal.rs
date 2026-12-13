@@ -266,4 +266,22 @@ mod tests {
         // Should return an error since it's not implemented
         assert!(result.is_err());
     }
+    #[test]
+    fn every_metal_conversion_is_refused_and_writes_nothing() {
+        let strategy = MetalStrategy::new();
+        let plane = vec![128u8; 16];
+        for layout in 0..3 {
+            let mut rgb = vec![7u8; 48];
+            let r = match layout {
+                0 => strategy.convert_yuv420_to_rgb(&plane, &plane, &plane, 4, 4, &mut rgb, 8),
+                1 => strategy.convert_yuv422_to_rgb(&plane, &plane, &plane, 4, 4, &mut rgb, 8),
+                _ => strategy.convert_yuv444_to_rgb(&plane, &plane, &plane, 4, 4, &mut rgb, 8),
+            };
+            assert!(
+                matches!(r, Err(ConversionError::UnsupportedBitDepth(0))),
+                "layout {layout}: {r:?}"
+            );
+            assert!(rgb.iter().all(|&b| b == 7), "layout {layout}");
+        }
+    }
 }

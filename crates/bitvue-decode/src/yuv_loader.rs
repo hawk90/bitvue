@@ -250,35 +250,11 @@ impl YuvLoader {
                     YuvLoaderError::InvalidY4mHeader(format!("Invalid height: {}", value))
                 })?;
             } else if let Some(value) = part.strip_prefix('F') {
-                // Frame rate (e.g., "F25:1")
-                let parts: Vec<&str> = value.split(':').collect();
-                if parts.len() == 2 {
-                    frame_rate = (
-                        parts[0].parse().unwrap_or(25),
-                        parts[1].parse().unwrap_or(1),
-                    );
-                }
+                frame_rate = Self::parse_y4m_frame_rate(value).unwrap_or(frame_rate);
             } else if let Some(value) = part.strip_prefix('C') {
-                // Chroma subsampling (e.g., "C420", "C422", "C444")
-                chroma_subsampling = match value {
-                    "420" | "420jpeg" | "420mpeg2" | "420paldv" => ChromaSubsampling::Yuv420,
-                    "422" => ChromaSubsampling::Yuv422,
-                    "444" => ChromaSubsampling::Yuv444,
-                    "mono" => ChromaSubsampling::Mono,
-                    "420p10" => {
-                        bit_depth = BitDepth::Bit10;
-                        ChromaSubsampling::Yuv420
-                    }
-                    "420p12" => {
-                        bit_depth = BitDepth::Bit12;
-                        ChromaSubsampling::Yuv420
-                    }
-                    _ => {
-                        return Err(YuvLoaderError::UnsupportedChromaSubsampling(
-                            value.to_string(),
-                        ))
-                    }
-                };
+                let (chroma, depth) = Self::parse_y4m_colourspace(value)?;
+                chroma_subsampling = chroma;
+                bit_depth = depth.unwrap_or(bit_depth);
             }
         }
 
@@ -294,6 +270,37 @@ impl YuvLoader {
             chroma_subsampling,
             bit_depth,
             frame_rate,
+        })
+    }
+
+    /// A Y4M `F` value ("30000:1001"): a part that does not parse falls back to 25 or 1 on its
+    /// own; a value without exactly one ':' is ignored (`None`).
+    fn parse_y4m_frame_rate(value: &str) -> Option<(u32, u32)> {
+        let parts: Vec<&str> = value.split(':').collect();
+        if parts.len() != 2 {
+            return None;
+        }
+        Some((
+            parts[0].parse().unwrap_or(25),
+            parts[1].parse().unwrap_or(1),
+        ))
+    }
+
+    /// A Y4M `C` value ("420jpeg", "422", "420p10", ...): the chroma subsampling, and the bit
+    /// depth when the tag names one.
+    fn parse_y4m_colourspace(value: &str) -> Result<(ChromaSubsampling, Option<BitDepth>)> {
+        Ok(match value {
+            "420" | "420jpeg" | "420mpeg2" | "420paldv" => (ChromaSubsampling::Yuv420, None),
+            "422" => (ChromaSubsampling::Yuv422, None),
+            "444" => (ChromaSubsampling::Yuv444, None),
+            "mono" => (ChromaSubsampling::Mono, None),
+            "420p10" => (ChromaSubsampling::Yuv420, Some(BitDepth::Bit10)),
+            "420p12" => (ChromaSubsampling::Yuv420, Some(BitDepth::Bit12)),
+            _ => {
+                return Err(YuvLoaderError::UnsupportedChromaSubsampling(
+                    value.to_string(),
+                ))
+            }
         })
     }
 
