@@ -1071,6 +1071,40 @@ mod tests {
         }
     }
 
+    /// The VP9 wrapper passes flush and reset through: a flush ends the stream (libavcodec takes
+    /// no packet after it) and a reset drops what was sent and starts a fresh decoder.
+    #[test]
+    fn the_vp9_wrapper_ends_the_stream_on_flush_and_starts_over_on_reset() {
+        let data = std::fs::read(format!(
+            "{}/../../test_data/vp9_test.ivf",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let (_, mut packets) = bitvue_av1_codec::parse_ivf_frames(&data).unwrap();
+        // fewer pictures than the output queue holds, so none is dropped
+        packets.truncate(MAX_FRAME_BUFFER_SIZE / 2);
+        assert_eq!(packets.len(), MAX_FRAME_BUFFER_SIZE / 2);
+        let mut decoder = Vp9Decoder::new().unwrap();
+        // a key frame and its picture left in the decoder: the reset must drop them
+        decoder.send_data(&packets[0].data, Some(7)).unwrap();
+        decoder.reset().unwrap();
+        for _ in 0..2 {
+            for (i, packet) in packets.iter().enumerate() {
+                decoder
+                    .send_data(&packet.data, Some(100 + i as i64))
+                    .unwrap();
+            }
+            decoder.flush();
+            let stamps: Vec<i64> = std::iter::from_fn(|| decoder.get_frame().ok())
+                .map(|f| f.timestamp)
+                .collect();
+            let expected: Vec<i64> = (100..100 + packets.len() as i64).collect();
+            assert_eq!(stamps, expected);
+            assert!(decoder.send_data(&packets[0].data, Some(0)).is_err());
+            decoder.reset().unwrap();
+        }
+    }
+
     /// A receive error is the error of a whole-stream decode (all or nothing, #843).
     #[test]
     fn a_receive_error_is_the_error_of_a_whole_stream_decode() {
