@@ -64,7 +64,8 @@ pub fn parse_all_obus_resilient(
                 // Skip 1 byte at a time looking for next valid OBU header
                 offset += 1;
 
-                // After 10 consecutive errors, give up
+                // Give up once there are 10 errors in all (not necessarily in a row) and more
+                // errors than OBUs parsed so far.
                 if diagnostics.len() >= 10 && diagnostics.len() > obus.len() {
                     let fatal_diagnostic = Diagnostic {
                         id: diagnostic_id,

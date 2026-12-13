@@ -312,7 +312,8 @@ mod edge_cases {
         let (obu, len) = parse_obu(&data, 0).unwrap();
         assert_eq!((obu.header.temporal_id, obu.header.spatial_id), (7, 3));
         assert_eq!((obu.header.header_size, len), (2, 3));
-        // Any reserved bit set is refused.
+        // Any reserved bit set is refused. Current behaviour, not the spec's: 6.2.3 says the
+        // decoder ignores these bits (#1068, `extension_reserved_bits_are_ignored_not_refused`).
         for reserved in 1..8u8 {
             assert!(parse_obu(&[0x36, 0xF8 | reserved, 0x00], 0).is_err());
         }

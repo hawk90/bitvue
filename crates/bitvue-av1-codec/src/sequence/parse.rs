@@ -128,7 +128,6 @@ fn read_operating_section(
     let mut timing_info = None;
     let mut decoder_model_info = None;
     let mut operating_points = Vec::new();
-    let initial_display_delay_present;
 
     if reduced_still_picture_header {
         // Simplified header for still pictures
@@ -155,66 +154,75 @@ fn read_operating_section(
         }
 
         // initial_display_delay_present_flag (1 bit)
-        initial_display_delay_present = reader.read_bit()?;
+        let initial_display_delay_present = reader.read_bit()?;
 
         // operating_points_cnt_minus_1 (5 bits)
         let operating_points_cnt = reader.read_bits(5)? as usize + 1;
 
         for _ in 0..operating_points_cnt {
-            let idc = reader.read_bits(12)? as u16;
-            let seq_level_idx = reader.read_bits(5)? as u8;
-            let seq_tier = if seq_level_idx > 7 {
-                reader.read_bit()?
-            } else {
-                false
-            };
-
-            let decoder_model_present = if decoder_model_info.is_some() {
-                reader.read_bit()?
-            } else {
-                false
-            };
-
-            // operating_parameters_info( i ) (spec 5.5.5)
-            let operating_parameters = if decoder_model_present {
-                let n = decoder_model_info
-                    .as_ref()
-                    .map(|d| d.buffer_delay_length_minus_1 + 1)
-                    .unwrap_or(0);
-                Some(OperatingParameters {
-                    decoder_buffer_delay: reader.read_bits_u64(n)? as u32,
-                    encoder_buffer_delay: reader.read_bits_u64(n)? as u32,
-                    low_delay_mode: reader.read_bit()?,
-                })
-            } else {
-                None
-            };
-
-            let initial_display_delay = if initial_display_delay_present {
-                if reader.read_bit()? {
-                    // initial_display_delay_present_for_this_op
-                    Some(reader.read_bits(4)? as u8 + 1)
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-
-            operating_points.push(OperatingPoint {
-                idc,
-                seq_level_idx,
-                seq_tier,
-                decoder_model_present,
-                operating_parameters,
-                initial_display_delay,
-            });
+            operating_points.push(read_operating_point(
+                reader,
+                decoder_model_info.as_ref(),
+                initial_display_delay_present,
+            )?);
         }
     }
     Ok(OperatingSection {
         timing_info,
         decoder_model_info,
         operating_points,
+    })
+}
+
+/// One iteration of the `operating_points_cnt_minus_1` loop (spec 5.5.1): `operating_point_idc`,
+/// level and tier, `operating_parameters_info()` (5.5.5) when the operating point has a decoder
+/// model, and its initial display delay.
+fn read_operating_point(
+    reader: &mut BitReader,
+    decoder_model_info: Option<&DecoderModelInfo>,
+    initial_display_delay_present: bool,
+) -> Result<OperatingPoint> {
+    let idc = reader.read_bits(12)? as u16;
+    let seq_level_idx = reader.read_bits(5)? as u8;
+    let seq_tier = if seq_level_idx > 7 {
+        reader.read_bit()?
+    } else {
+        false
+    };
+
+    let decoder_model_present = if decoder_model_info.is_some() {
+        reader.read_bit()?
+    } else {
+        false
+    };
+
+    // operating_parameters_info( i ) (spec 5.5.5)
+    let operating_parameters = match decoder_model_info {
+        Some(d) if decoder_model_present => {
+            let n = d.buffer_delay_length_minus_1 + 1;
+            Some(OperatingParameters {
+                decoder_buffer_delay: reader.read_bits_u64(n)? as u32,
+                encoder_buffer_delay: reader.read_bits_u64(n)? as u32,
+                low_delay_mode: reader.read_bit()?,
+            })
+        }
+        _ => None,
+    };
+
+    // initial_display_delay_present_for_this_op, initial_display_delay_minus_1
+    let initial_display_delay = if initial_display_delay_present && reader.read_bit()? {
+        Some(reader.read_bits(4)? as u8 + 1)
+    } else {
+        None
+    };
+
+    Ok(OperatingPoint {
+        idc,
+        seq_level_idx,
+        seq_tier,
+        decoder_model_present,
+        operating_parameters,
+        initial_display_delay,
     })
 }
 
