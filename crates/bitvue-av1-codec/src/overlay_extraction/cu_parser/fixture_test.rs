@@ -30,6 +30,60 @@ fn real_fixture_every_frame_parses_coding_units_without_panicking_or_erroring() 
     }
 }
 
+/// Regression test: the cache key also left out what `tile_context_for` reads besides
+/// `coding_params` -- the references' sign biases and order distances, which steer the MV
+/// candidate list. A frame parsed on its own (`ParsedFrame::parse`, no reference state) and the
+/// same frame parsed with the stream's reference state have the same tile bytes and coding
+/// parameters but different MVs, and got each other's cached units: the overlay grid golden
+/// test failed in some runs and not others, depending on which test filled the cache first.
+/// Every such pair of the fixture must read back its own fresh parse, in either order.
+#[test]
+fn a_frame_parsed_with_and_without_reference_state_does_not_share_a_cache_entry() {
+    let (_hdr, frames) = crate::ivf::parse_ivf_frames(AV1_IVF_FIXTURE).unwrap();
+    let seq_bytes = find_seq_header_bytes(&frames).expect("fixture has a sequence header");
+    let render = |p: &super::super::parser::ParsedFrame| {
+        format!("{:?}", parse_all_coding_units_with_temporal(p, None))
+    };
+
+    let mut state = crate::frame_header_full::RefFrameState::new();
+    let mut differing = 0;
+    for frame in frames.iter() {
+        let obu_data: Vec<u8> = [seq_bytes.as_slice(), frame.data.as_slice()].concat();
+        let Ok(mut stateful) =
+            super::super::parser::ParsedFrame::parse_with_ref_state(&obu_data, &mut state)
+        else {
+            continue;
+        };
+        stateful.decoded = None; // through the cache, like a frame decoded on its own
+        let Ok(alone) = super::super::parser::ParsedFrame::parse(&obu_data) else {
+            continue;
+        };
+        if !alone.has_tile_data() {
+            continue;
+        }
+        let (fresh_stateful, fresh_alone) = (render(&stateful), render(&alone));
+        if fresh_stateful == fresh_alone {
+            continue;
+        }
+        for pair in [[&stateful, &alone], [&alone, &stateful]] {
+            for p in pair {
+                let want = if std::ptr::eq(p, &stateful) {
+                    &fresh_stateful
+                } else {
+                    &fresh_alone
+                };
+                let got = format!("{:?}", parse_all_coding_units(p));
+                assert_eq!(&got, want, "cached parse differs from a fresh parse");
+            }
+        }
+        differing += 1;
+    }
+    assert!(
+        differing > 0,
+        "no frame parsed differently with and without reference state; test is vacuous"
+    );
+}
+
 /// Regression test: the coding-unit cache used to key on `(tile_data, base_qp)` only, so two
 /// frames with identical tile bytes but different header flags got each other's cached result
 /// (which one depended on cache eviction order, i.e. on the run). Builds such pairs from real
