@@ -141,7 +141,8 @@ fn test_cdf_context_block_sizes() {
 /// where the spec puts their padding. The clip is kept out of `test_data/` (whose clips every
 /// oracle table lists) and was made with FFmpeg 9.1 + aomenc 3.15.3:
 /// `ffmpeg -f lavfi -i testsrc2=size=64x64:rate=10 -frames:v 2 -pix_fmt yuv420p s.y4m`,
-/// `aomenc --ivf --limit=2 --cdf-update-mode=0 --cpu-used=6 -o av1_aomenc_no_cdf_update.ivf s.y4m`.
+/// `aomenc --ivf --limit=2 --cdf-update-mode=0 --cpu-used=6 -o av1_aomenc_no_cdf_update.ivf s.y4m`
+/// (SHA-256 `8cc8b8252afbafb2b7f6149c67a494db15e07fd0c2d0c600187e4cff3f4b65dc`).
 #[test]
 #[ignore = "#1085"]
 fn frames_with_disable_cdf_update_decode_to_the_end_of_their_tiles() {
