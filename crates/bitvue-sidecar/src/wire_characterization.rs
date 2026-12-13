@@ -143,13 +143,72 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     })
 }
 
-/// One reply, every frame: a control frame up to 400 bytes verbatim, anything larger (and every
-/// data frame) as kind/length/hash.
+/// Replaces the OS-specific tail of an io error message (`Not a directory (os error 20)` on Unix,
+/// a different text and code on Windows) with `<os error>`.
+fn mask_os_error(line: &mut String) {
+    const PREFIX: &str = "Failed to create bundle directory: ";
+    let start = line
+        .find(PREFIX)
+        .expect("bad-dir reply is the directory error")
+        + PREFIX.len();
+    let end = start + line[start..].find('"').unwrap();
+    line.replace_range(start..end, "<os error>");
+}
+
+/// The verbatim control frame text with every non-integer number rounded to 12 significant
+/// digits (other bytes untouched, so key order stays pinned): the last digits of `log10`-based
+/// metrics (PSNR) differ between libm implementations (macOS vs Linux glibc).
+fn verbatim(bytes: &[u8]) -> String {
+    let text = std::str::from_utf8(bytes).unwrap();
+    let mut out = String::with_capacity(text.len());
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if in_string {
+            out.push(c);
+            match (escaped, c) {
+                (true, _) => escaped = false,
+                (false, '\\') => escaped = true,
+                (false, '"') => in_string = false,
+                _ => {}
+            }
+        } else if c == '"' {
+            in_string = true;
+            out.push(c);
+        } else if c == '-' || c.is_ascii_digit() {
+            let mut end = i + c.len_utf8();
+            while let Some(&(j, d)) = chars.peek() {
+                if d.is_ascii_digit() || matches!(d, '.' | 'e' | 'E' | '+' | '-') {
+                    end = j + 1;
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            let token = &text[i..end];
+            if token.contains(['.', 'e', 'E']) {
+                let rounded: f64 = format!("{:.11e}", token.parse::<f64>().unwrap())
+                    .parse()
+                    .unwrap();
+                out.push_str(&rounded.to_string());
+            } else {
+                out.push_str(token);
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// One reply, every frame: a control frame up to 400 bytes verbatim (floats rounded), anything
+/// larger (and every data frame) as kind/length/hash.
 fn describe(frames: &[(FrameKind, Vec<u8>)]) -> String {
     frames
         .iter()
         .map(|(kind, bytes)| match kind {
-            FrameKind::Control if bytes.len() <= 400 => String::from_utf8(bytes.clone()).unwrap(),
+            FrameKind::Control if bytes.len() <= 400 => verbatim(bytes),
             _ => format!("{kind:?}:{}:{:016x}", bytes.len(), fnv1a(bytes)),
         })
         .collect::<Vec<_>>()
@@ -252,11 +311,15 @@ fn path_lines() -> Vec<String> {
         "get_frames_chunk",
         json!({"stream": "A", "offset": 0, "limit": 2}),
     );
+    // A regular file as the parent: directory creation fails on every OS (`/dev/null/..` does not
+    // fail on Windows). The OS error text differs per platform, so it is masked.
+    let not_a_dir = tempfile::NamedTempFile::new().unwrap();
     s.ok(
         "bad-dir",
         "export_evidence_bundle",
-        json!({"output_dir": "/dev/null/bitvue-not-a-dir"}),
+        json!({"output_dir": not_a_dir.path().join("bitvue-not-a-dir")}),
     );
+    mask_os_error(s.lines.last_mut().unwrap());
     s.ok(
         "missing-file",
         "load_debug_yuv",

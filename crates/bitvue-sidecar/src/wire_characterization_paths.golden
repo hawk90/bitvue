@@ -17,7 +17,7 @@ get_frame_syntax|not-open|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","
 get_timeline|not-open|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","message":"No units indexed for this stream -- has index_stream run?"}}
 get_stream_info|not-open|{"id":9,"ok":true,"result":{"container":null,"indexed":false}}
 get_frames_chunk|not-open|{"id":9,"ok":true,"result":{"indexed":false,"total_count":0,"units":[]}}
-export_evidence_bundle|bad-dir|{"id":9,"ok":false,"error":{"code":"INTERNAL","message":"Failed to create bundle directory: Not a directory (os error 20)"}}
+export_evidence_bundle|bad-dir|{"id":9,"ok":false,"error":{"code":"INTERNAL","message":"Failed to create bundle directory: <os error>"}}
 load_debug_yuv|missing-file|{"id":9,"ok":true,"result":{"error":"cannot open /nonexistent/bitvue.yuv: No such file or directory (os error 2)","frame_count":0,"frame_size":0,"success":false}}
 hello|ok|{"id":9,"ok":true,"result":{"capabilities":[],"protocol_version":"0.1.0"}}
 load_debug_yuv|ok|{"id":9,"ok":true,"result":{"error":null,"frame_count":3,"frame_size":115200,"success":true}}
@@ -60,7 +60,7 @@ index_stream|cancelled|{"id":9,"ok":false,"error":{"code":"CANCELLED","message":
 index_stream|ok|{"id":9,"ok":true,"result":{"events":[{"kind":"Container","stream":"A","type":"ModelUpdated"},{"kind":"Units","stream":"A","type":"ModelUpdated"}]}}
 select_frame|ok|{"id":9,"ok":true,"result":{"events":[{"bit_range":null,"stream":"A","syntax_node":null,"type":"SelectionUpdated"}]}}
 get_context_menu_items|ok|Control:455:8fa2b99e626956ec
-get_yuv_diff_metrics|ok|{"id":9,"ok":true,"result":{"frame_index":0,"has_mismatch":true,"max_diff_y":239,"psnr_avg":8.045565999458486,"psnr_u":7.126483973682042,"psnr_v":7.1211925598124095,"psnr_y":8.352808577028906,"ssim_y":0.4974078660762468}}
+get_yuv_diff_metrics|ok|{"id":9,"ok":true,"result":{"frame_index":0,"has_mismatch":true,"max_diff_y":239,"psnr_avg":8.04556599946,"psnr_u":7.12648397368,"psnr_v":7.12119255981,"psnr_y":8.35280857703,"ssim_y":0.497407866076}}
 get_yuv_diff_metrics|far-frame|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","message":"frame_index 100000 out of range (stream has 250 frames)"}}
 get_debug_yuv_frame|ok|{"id":9,"ok":true,"result":{"bit_depth":8,"chroma_subsampling":"420","height":240,"u_len":19200,"u_stride":160,"v_len":19200,"v_stride":160,"width":320,"y_len":76800,"y_stride":320}} + Data:115200:dd3e5f19f293ce2a
 get_debug_yuv_frame|bad-mode|{"id":9,"ok":false,"error":{"code":"FRAME_NOT_FOUND","message":"unknown debug YUV display mode: nope"}}
