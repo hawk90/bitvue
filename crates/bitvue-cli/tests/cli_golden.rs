@@ -60,8 +60,23 @@ impl Scratch {
             .to_str()
             .unwrap()
             .to_owned();
-        text.replace(&canon, "<tmp>").replace(&raw, "<tmp>")
+        let mut text = text.to_owned();
+        for path in [&canon, &raw] {
+            // A JSON output escapes Windows backslashes, so mask that spelling too.
+            text = text
+                .replace(&path.replace('\\', "\\\\"), "<tmp>")
+                .replace(path.as_str(), "<tmp>");
+        }
+        portable(&text)
     }
+}
+
+/// Makes a transcript the same on every OS: CRLF line ends, the `.exe` suffix clap puts in
+/// usage lines, and Windows path separators.
+fn portable(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace("bitvue.exe", "bitvue")
+        .replace('\\', "/")
 }
 
 /// Runs `bitvue <args>` and renders what it did: exit code, stdout, stderr, then each of
@@ -70,6 +85,10 @@ impl Scratch {
 fn transcript(scratch: &Scratch, args: &[&str], outputs: &[&str]) -> String {
     let o = Command::new(env!("CARGO_BIN_EXE_bitvue"))
         .current_dir(workspace_root())
+        // CI sets RUST_BACKTRACE=1, which makes anyhow append a backtrace to every error.
+        .env("RUST_BACKTRACE", "0")
+        .env("RUST_LIB_BACKTRACE", "0")
+        .env_remove("RUST_LOG")
         .args(args)
         .output()
         .unwrap();
