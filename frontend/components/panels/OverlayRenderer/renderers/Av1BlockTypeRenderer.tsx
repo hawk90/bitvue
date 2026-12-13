@@ -21,6 +21,7 @@
  */
 
 import type { OverlayRendererProps } from "../types";
+import { drawListLegend } from "../utils/drawing";
 
 // BlockMode values -- must match bitvue_engine::mv_overlay::BlockMode's real #[repr(u8)]
 // discriminants exactly (see this file's doc comment for why that's worth calling out).
@@ -75,24 +76,5 @@ export function Av1BlockTypeOverlay({
   }
 
   // ── Legend ────────────────────────────────────────────────────────────────
-  const swatchSize = 10;
-  const itemH = 16;
-  const padX = 8;
-  const padY = 8;
-  const boxW = 105;
-  const boxH = padY * 2 + LEGEND_ITEMS.length * itemH;
-  const boxX = 10;
-  const boxY = 10;
-
-  ctx.fillStyle = "rgba(0,0,0,0.65)";
-  ctx.fillRect(boxX, boxY, boxW, boxH);
-  ctx.font = "10px sans-serif";
-
-  LEGEND_ITEMS.forEach((item, i) => {
-    const y = boxY + padY + i * itemH;
-    ctx.fillStyle = item.color;
-    ctx.fillRect(boxX + padX, y, swatchSize, swatchSize);
-    ctx.fillStyle = "#ffffff";
-    ctx.fillText(item.label, boxX + padX + swatchSize + 5, y + 9);
-  });
+  drawListLegend(ctx, LEGEND_ITEMS, { boxW: 105, bg: "rgba(0,0,0,0.65)" });
 }

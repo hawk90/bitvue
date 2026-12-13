@@ -7,23 +7,11 @@
  */
 
 import type { OverlayRendererProps } from "../types";
-import { drawNoDataNotice } from "../utils/drawing";
-import { getFrameExtra } from "../utils/helpers";
-
-interface SubbandNode {
-  name: string;
-  x: number; // [0,1]
-  y: number; // [0,1]
-  w: number; // [0,1]
-  h: number; // [0,1]
-  level: number;
-}
-
-interface TransformMap {
-  decomp_h: number;
-  decomp_v: number;
-  nodes: SubbandNode[];
-}
+import {
+  drawListLegend,
+  drawNoDataNotice,
+  type ListLegendItem,
+} from "../utils/drawing";
 
 /** Level colours: deepest (finest detail) → brightest */
 const LEVEL_COLORS = [
@@ -42,7 +30,7 @@ export function JpegXsTransformRenderer({
   height,
   frame,
 }: OverlayRendererProps): void {
-  const map = getFrameExtra<TransformMap>(frame, "transform_map");
+  const map = frame.transform_map;
 
   if (!map?.nodes?.length) {
     const msg = "Transform: no decomp data";
@@ -80,30 +68,12 @@ export function JpegXsTransformRenderer({
   }
 
   // ── Legend ─────────────────────────────────────────────────────────────────
-  const padX = 8;
-  const padY = 8;
-  const swatchSize = 10;
-  const itemH = 16;
   const levels = Math.min(decomp_h, LEVEL_COLORS.length);
-  const boxH = padY * 2 + (levels + 1) * itemH;
-  const boxW = 110;
-  const boxX = 10;
-  const boxY = 10;
-
-  ctx.fillStyle = "rgba(0,0,0,0.68)";
-  ctx.fillRect(boxX, boxY, boxW, boxH);
-  ctx.font = "10px sans-serif";
-
-  ctx.fillStyle = LL_COLOR;
-  ctx.fillRect(boxX + padX, boxY + padY, swatchSize, swatchSize);
-  ctx.fillStyle = "#ffffff";
-  ctx.fillText("LL (coarse)", boxX + padX + swatchSize + 4, boxY + padY + 9);
-
+  const legendItems: ListLegendItem[] = [
+    { color: LL_COLOR, label: "LL (coarse)" },
+  ];
   for (let l = 0; l < levels; l++) {
-    const y = boxY + padY + (l + 1) * itemH;
-    ctx.fillStyle = LEVEL_COLORS[l];
-    ctx.fillRect(boxX + padX, y, swatchSize, swatchSize);
-    ctx.fillStyle = "#ffffff";
-    ctx.fillText(`Level ${l + 1}`, boxX + padX + swatchSize + 4, y + 9);
+    legendItems.push({ color: LEVEL_COLORS[l], label: `Level ${l + 1}` });
   }
+  drawListLegend(ctx, legendItems, { boxW: 110, textGap: 4 });
 }

@@ -12,18 +12,10 @@
 import type { OverlayRendererProps } from "../types";
 import {
   drawCellGrid,
+  drawFooterNote,
   drawGridLines,
   drawNoDataNotice,
 } from "../utils/drawing";
-import { getFrameExtra } from "../utils/helpers";
-
-interface PrecinctMap {
-  cols: number;
-  rows: number;
-  precinct_w: number;
-  precinct_h: number;
-  bits: number[];
-}
 
 /** Jet colormap: maps [0,1] to rgba. */
 function jetColor(t: number, alpha = 0.65): string {
@@ -45,7 +37,7 @@ export function JpegXsPrecinctRenderer({
   height,
   frame,
 }: OverlayRendererProps): void {
-  const map = getFrameExtra<PrecinctMap>(frame, "precinct_map");
+  const map = frame.precinct_map;
 
   if (!map?.bits?.length || map.cols === 0 || map.rows === 0) {
     const msg = "Precinct: no data";
@@ -82,9 +74,10 @@ export function JpegXsPrecinctRenderer({
   ctx.fillText("Lo", barX + barW + 3, barY + barH);
 
   // ── Footer ─────────────────────────────────────────────────────────────────
-  ctx.fillStyle = "rgba(0,0,0,0.60)";
-  ctx.fillRect(10, height - 22, 210, 16);
-  ctx.fillStyle = "#aaddff";
-  ctx.font = "9px sans-serif";
-  ctx.fillText(`⚠ precinct proxy — ${cols}×${rows} precincts`, 14, height - 9);
+  drawFooterNote(
+    ctx,
+    height,
+    `⚠ precinct proxy — ${cols}×${rows} precincts`,
+    210,
+  );
 }

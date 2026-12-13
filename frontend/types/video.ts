@@ -161,6 +161,20 @@ export interface FrameInfo {
   mb_type_grid?: MbTypeGrid; // AVC macroblock type grid for MB Type overlay
   ref_idx_grid?: RefIdxGrid; // AVC reference frame index grid
 
+  // Codec-specific overlay data (only frames of that codec carry it; renderers guard on absence)
+  esao_map?: Avs3EsaoMap; // AVS3 ESAO per-CTU type map
+  ccsao_map?: Avs3CcsaoMap; // AVS3 CCSAO per-CTU map
+  precinct_map?: JpegXsPrecinctMap; // JPEG XS per-precinct coded bits
+  dequant_map?: JpegXsDequantMap; // JPEG XS per-sub-band energy
+  transform_map?: JpegXsTransformMap; // JPEG XS wavelet decomposition layout
+  mct_info?: JpegXsMctInfo; // JPEG XS multi-component transform
+  nlt_info?: JpegXsNltInfo; // JPEG XS non-linear transform
+  mb_grid?: Vc3MbGrid; // VC-3 per-macroblock bit estimate
+  comp_id?: string; // VC-3 compression ID name
+  chroma_sampling?: number; // VC-3 chroma sampling (422, 444)
+  bits_per_component?: number; // VC-3 bit depth
+  is_dnxhr?: boolean; // VC-3: DNxHR (true) or DNxHD
+
   // Frame dimensions
   width?: number; // Frame width in pixels
   height?: number; // Frame height in pixels
@@ -540,6 +554,80 @@ export interface RefIdxGrid {
   grid_h: number;
   ref_idx_l0: (number | null)[]; // L0 reference index per macroblock
   ref_idx_l1: (number | null)[]; // L1 reference index per macroblock
+}
+
+/** AVS3 ESAO map (`bitvue_avs3::overlay_extraction::EsaoMap`). */
+export interface Avs3EsaoMap {
+  grid_w: number;
+  grid_h: number;
+  ctu_size: number;
+  esao_type: number[]; // 0 = OFF, 1-4 = EO classes, 5 = BO (row-major)
+  esao_class: number[];
+}
+
+/** AVS3 CCSAO map (`bitvue_avs3::overlay_extraction::CcsaoMap`). */
+export interface Avs3CcsaoMap {
+  grid_w: number;
+  grid_h: number;
+  ctu_size: number;
+  ccsao_applied: boolean[];
+  luma_code: number[]; // 0-4
+}
+
+/** JPEG XS precinct map (`bitvue_jpegxs::overlay_extraction::PrecinctMap`). */
+export interface JpegXsPrecinctMap {
+  cols: number;
+  rows: number;
+  precinct_w: number;
+  precinct_h: number;
+  bits: number[];
+}
+
+/** JPEG XS dequantisation map (`bitvue_jpegxs::overlay_extraction::DequantMap`). */
+export interface JpegXsDequantMap {
+  grid_w: number;
+  grid_h: number;
+  energy: number[]; // normalised [0,1]
+  labels: string[];
+}
+
+/** One JPEG XS wavelet sub-band; position and size are fractions of the picture ([0,1]). */
+export interface JpegXsSubbandNode {
+  name: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  level: number;
+}
+
+/** JPEG XS wavelet decomposition (`bitvue_jpegxs::overlay_extraction::TransformMap`). */
+export interface JpegXsTransformMap {
+  decomp_h: number;
+  decomp_v: number;
+  nodes: JpegXsSubbandNode[];
+}
+
+/** JPEG XS multi-component transform (`bitvue_jpegxs::overlay_extraction::MctInfo`). */
+export interface JpegXsMctInfo {
+  mct_type: string;
+  num_comps: number;
+  comp_labels: string[];
+  reversible: boolean;
+}
+
+/** JPEG XS non-linear transform (`bitvue_jpegxs::overlay_extraction::NltInfo`). */
+export interface JpegXsNltInfo {
+  present: boolean;
+  num_comps: number;
+  comp_types: string[];
+}
+
+/** VC-3 per-macroblock bit estimate grid. */
+export interface Vc3MbGrid {
+  cols: number;
+  rows: number;
+  bits: number[];
 }
 
 /**

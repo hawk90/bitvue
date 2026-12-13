@@ -13,14 +13,6 @@
 
 import type { OverlayRendererProps } from "../types";
 import { drawNoDataNotice } from "../utils/drawing";
-import { getFrameExtra } from "../utils/helpers";
-
-interface MctInfo {
-  mct_type: string;
-  num_comps: number;
-  comp_labels: string[];
-  reversible: boolean;
-}
 
 const MCT_TYPE_COLORS: Record<string, string> = {
   None: "rgba(120,120,120,0.55)",
@@ -42,7 +34,7 @@ export function JpegXsMctRenderer({
   height,
   frame,
 }: OverlayRendererProps): void {
-  const mct = getFrameExtra<MctInfo>(frame, "mct_info");
+  const mct = frame.mct_info;
 
   if (!mct) {
     const msg = "MCT: no data";

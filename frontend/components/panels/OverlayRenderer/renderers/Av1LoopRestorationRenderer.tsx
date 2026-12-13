@@ -10,7 +10,7 @@
  */
 
 import type { FrameInfo } from "../../../../types/video";
-import { drawNoDataNotice } from "../utils/drawing";
+import { drawListLegend, drawNoDataNotice } from "../utils/drawing";
 import type { Av1LoopRestorationData } from "../types";
 
 interface Av1LoopRestorationRendererProps {
@@ -74,25 +74,16 @@ export function Av1LoopRestorationRenderer({
   }
 
   // ── Legend box ────────────────────────────────────────────────────────────
-  const swatchSize = 12;
-  const itemH = 18;
-  const boxPad = 10;
-  const boxW = 130;
-  const boxH = boxPad * 2 + LEGEND_ITEMS.length * itemH;
-  const boxX = 10;
-  const boxY = 10;
-
-  ctx.fillStyle = "rgba(0, 0, 0, 0.72)";
-  ctx.fillRect(boxX, boxY, boxW, boxH);
-
-  ctx.font = "11px monospace";
-
-  LEGEND_ITEMS.forEach((item, i) => {
-    const y = boxY + boxPad + i * itemH;
-    ctx.fillStyle = item.color;
-    ctx.fillRect(boxX + boxPad, y, swatchSize, swatchSize);
-    ctx.fillStyle = "#ffffff";
-    ctx.fillText(item.label, boxX + boxPad + swatchSize + 6, y + 10);
+  drawListLegend(ctx, LEGEND_ITEMS, {
+    boxW: 130,
+    padX: 10,
+    padY: 10,
+    swatch: 12,
+    itemH: 18,
+    textGap: 6,
+    textDy: 10,
+    bg: "rgba(0, 0, 0, 0.72)",
+    font: "11px monospace",
   });
 
   ctx.restore();

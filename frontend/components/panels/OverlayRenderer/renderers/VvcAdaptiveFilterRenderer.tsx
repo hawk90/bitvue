@@ -17,6 +17,11 @@
  */
 
 import type { OverlayRendererProps } from "../types";
+import {
+  drawCornerNotice,
+  drawFooterNote,
+  drawSwatchRow,
+} from "../utils/drawing";
 
 export function VvcAdaptiveFilterRenderer({
   ctx,
@@ -26,14 +31,10 @@ export function VvcAdaptiveFilterRenderer({
 }: OverlayRendererProps) {
   const qpGrid = frame.qp_grid;
   if (!qpGrid) {
-    ctx.fillStyle = "rgba(0,0,0,0.7)";
-    ctx.fillRect(10, 10, 310, 30);
-    ctx.fillStyle = "#fff";
-    ctx.font = "12px sans-serif";
-    ctx.fillText(
+    drawCornerNotice(
+      ctx,
       "ALF data requires QP grid — not available for this frame",
-      20,
-      30,
+      310,
     );
     return;
   }
@@ -80,31 +81,28 @@ export function VvcAdaptiveFilterRenderer({
   }
 
   // Legend
-  const legendY = 12;
-  ctx.font = "11px sans-serif";
-  const items: Array<{ color: string; label: string }> = [
-    { color: "rgba(68,136,255,0.7)", label: "ALF applied (est.)" },
-    { color: "rgba(136,136,136,0.5)", label: "No ALF" },
-  ];
-  let lx = 10;
-  for (const item of items) {
-    ctx.fillStyle = "rgba(0,0,0,0.6)";
-    ctx.fillRect(lx, legendY, 10, 10);
-    ctx.fillStyle = item.color;
-    ctx.fillRect(lx, legendY, 10, 10);
-    ctx.fillStyle = "#fff";
-    ctx.fillText(item.label, lx + 14, legendY + 9);
-    lx += 130;
-  }
+  drawSwatchRow(
+    ctx,
+    [
+      { color: "rgba(68,136,255,0.7)", label: "ALF applied (est.)" },
+      { color: "rgba(136,136,136,0.5)", label: "No ALF" },
+    ],
+    130,
+  );
 
   // Note about estimation
-  ctx.fillStyle = "rgba(0,0,0,0.55)";
-  ctx.fillRect(10, height - 26, 295, 18);
-  ctx.fillStyle = "#ffdd88";
-  ctx.font = "10px sans-serif";
-  ctx.fillText(
+  drawFooterNote(
+    ctx,
+    height,
     "⚠ ALF per-CTU estimation (full parsing pending)",
-    14,
-    height - 13,
+    295,
+    {
+      bottom: 26,
+      boxH: 18,
+      textBottom: 13,
+      bg: "rgba(0,0,0,0.55)",
+      color: "#ffdd88",
+      font: "10px sans-serif",
+    },
   );
 }

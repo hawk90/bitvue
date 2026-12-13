@@ -12,6 +12,7 @@
  */
 
 import type { OverlayRendererProps } from "../types";
+import { drawCornerNotice, drawSwatchRow } from "../utils/drawing";
 
 export function VvcDualTreeRenderer({
   ctx,
@@ -21,11 +22,7 @@ export function VvcDualTreeRenderer({
 }: OverlayRendererProps) {
   const grid = frame.partition_grid;
   if (!grid) {
-    ctx.fillStyle = "rgba(0,0,0,0.7)";
-    ctx.fillRect(10, 10, 280, 30);
-    ctx.fillStyle = "#fff";
-    ctx.font = "12px sans-serif";
-    ctx.fillText("Partition data not available for this frame", 20, 30);
+    drawCornerNotice(ctx, "Partition data not available for this frame", 280);
     return;
   }
 
@@ -69,21 +66,13 @@ export function VvcDualTreeRenderer({
 
   // Legend
   if (hasDualTree) {
-    const legendY = 12;
-    const items: Array<{ color: string; label: string }> = [
-      { color: "rgba(68,136,255,0.8)", label: "Luma tree" },
-      { color: "rgba(255,68,68,0.8)", label: "Chroma tree" },
-    ];
-    let lx = 10;
-    ctx.font = "11px sans-serif";
-    for (const item of items) {
-      ctx.fillStyle = "rgba(0,0,0,0.6)";
-      ctx.fillRect(lx, legendY, 10, 10);
-      ctx.fillStyle = item.color;
-      ctx.fillRect(lx, legendY, 10, 10);
-      ctx.fillStyle = "#fff";
-      ctx.fillText(item.label, lx + 14, legendY + 9);
-      lx += 90;
-    }
+    drawSwatchRow(
+      ctx,
+      [
+        { color: "rgba(68,136,255,0.8)", label: "Luma tree" },
+        { color: "rgba(255,68,68,0.8)", label: "Chroma tree" },
+      ],
+      90,
+    );
   }
 }
