@@ -38,51 +38,44 @@ fn test_symbol_decoder_creation() {
     );
 }
 
+/// Partition reads of every block size inside the frame are adaptive reads of that size's CDF:
+/// the same symbols, decoder state and adapted CDFs as reading the CDFs directly.
 #[test]
 fn test_symbol_decoder_read_partition() {
-    // Create test data - enough bytes for multiple symbol reads
     let data = vec![0x80, 0x00, 0xFF, 0xFF, 0xAA, 0xBB, 0xCC, 0xDD];
     let mut decoder = SymbolDecoder::new(&data).expect("Failed to create decoder");
-
-    // Read partition symbol for 64x64 block (2^6)
-    let result = decoder.read_partition(6, 0, true, true);
-
-    // Should succeed (even though data is synthetic)
-    assert!(result.is_ok(), "Should read partition symbol");
-
-    let symbol = result.unwrap();
-
-    // Symbol should be valid partition type (0-9)
-    assert!(
-        symbol <= 9,
-        "Partition symbol should be 0-9, got {}",
-        symbol
-    );
-
-    println!("✅ Read partition symbol: {}", symbol);
+    let mut reference = SymbolDecoder::new(&data).expect("Failed to create decoder");
+    for (i, log2) in [6u8, 5, 4, 3, 7, 6].into_iter().enumerate() {
+        let ctx = (i % 4) as u8;
+        let got = decoder.read_partition(log2, ctx, true, true).unwrap();
+        let cdf = reference.cdf_context.get_partition_cdf_mut(log2, ctx);
+        let n_symbols = cdf.len() - 1;
+        let want = reference.decoder.read_symbol_adaptive(cdf).unwrap();
+        assert_eq!(got, want, "read {i}, 2^{log2}");
+        assert!(usize::from(got) < n_symbols);
+        assert_eq!(decoder.decoder.range, reference.decoder.range);
+        assert_eq!(decoder.decoder.value, reference.decoder.value);
+        assert_eq!(
+            decoder.cdf_context.get_partition_cdf_mut(log2, ctx),
+            reference.cdf_context.get_partition_cdf_mut(log2, ctx)
+        );
+    }
 }
 
+/// Three reads of a uniform 4-symbol CDF (descending layout: `[24576, 16384, 8192, 0]` then the
+/// count) give the symbols dav1d's decoder gives for these bytes (`tests/msac_differential.rs`
+/// checks the decoder against dav1d's on any input; these values pin one case).
 #[test]
 fn test_arithmetic_decoder_read_symbol() {
-    // Create test data
     let data = vec![0x80, 0x00, 0x12, 0x34, 0x56, 0x78];
     let mut decoder = ArithmeticDecoder::new(&data).expect("Failed to create decoder");
-
-    // Create uniform CDF for 4 symbols
-    let cdf = vec![0u16, 8192, 16384, 24576, 32768];
-
-    // Read multiple symbols
-    for i in 0..3 {
-        let result = decoder.read_symbol(&cdf);
-        assert!(result.is_ok(), "Failed to read symbol {}", i);
-
-        let symbol = result.unwrap();
-        assert!(symbol < 4, "Symbol {} out of range: {}", i, symbol);
-
-        println!("  Symbol {}: {}", i, symbol);
-    }
-
-    println!("✅ Successfully read 3 symbols from decoder");
+    let cdf = vec![24576u16, 16384, 8192, 0, 0];
+    let got: Vec<u8> = (0..3).map(|_| decoder.read_symbol(&cdf).unwrap()).collect();
+    assert_eq!(got, [2, 0, 0]);
+    assert_eq!(
+        (decoder.range, decoder.cnt, decoder.value as u64),
+        (32784, 27, 0x7e0d_b975_30ff_ffc0)
+    );
 }
 
 #[test]
@@ -143,104 +136,24 @@ fn test_cdf_context_block_sizes() {
     }
 }
 
+/// #1085: aomenc `--cdf-update-mode=0` sets `disable_cdf_update` on every frame, so no symbol
+/// read may adapt a CDF (spec 8.2.6). The decoder adapts anyway, and both tiles end away from
+/// where the spec puts their padding. The clip is kept out of `test_data/` (whose clips every
+/// oracle table lists) and was made with FFmpeg 9.1 + aomenc 3.15.3:
+/// `ffmpeg -f lavfi -i testsrc2=size=64x64:rate=10 -frames:v 2 -pix_fmt yuv420p s.y4m`,
+/// `aomenc --ivf --limit=2 --cdf-update-mode=0 --cpu-used=6 -o av1_aomenc_no_cdf_update.ivf s.y4m`
+/// (SHA-256 `8cc8b8252afbafb2b7f6149c67a494db15e07fd0c2d0c600187e4cff3f4b65dc`).
 #[test]
-fn test_symbol_decoder_with_real_file() {
-    // Load real test file (relative to workspace root)
-    let test_file = "../../test_data/av1_test.ivf";
-
-    // Skip test if file doesn't exist
-    if !std::path::Path::new(test_file).exists() {
-        println!("⚠️  Skipping test: {} not found", test_file);
-        return;
+#[ignore = "#1085"]
+fn frames_with_disable_cdf_update_decode_to_the_end_of_their_tiles() {
+    use bitvue_av1_codec::overlay_extraction::{frame_provenance, Provenance, StreamAnalyzer};
+    let clip = include_bytes!("fixtures/av1_aomenc_no_cdf_update.ivf");
+    let mut analyzer = StreamAnalyzer::new(clip).unwrap();
+    assert_eq!(analyzer.frame_count(), 2);
+    for i in 0..2 {
+        let frame = analyzer.analyze(i).unwrap();
+        assert_eq!(frame_provenance(&frame), Provenance::Verified, "frame {i}");
     }
-
-    use std::fs;
-    let data = fs::read(test_file).expect("Failed to read test file");
-
-    // Extract OBU data from IVF
-    let obu_data = bitvue_av1_codec::extract_obu_data(&data).expect("Failed to extract OBU data");
-
-    // Parse OBUs
-    let obus = bitvue_av1_codec::parse_all_obus(&obu_data).expect("Failed to parse OBUs");
-
-    println!("Found {} OBUs in test file", obus.len());
-
-    // Find FRAME OBU (type 6)
-    let frame_obu = obus
-        .iter()
-        .find(|obu| obu.header.obu_type == bitvue_av1_codec::ObuType::Frame);
-
-    if let Some(obu) = frame_obu {
-        println!(
-            "✅ Found FRAME OBU with {} bytes of payload",
-            obu.payload.len()
-        );
-
-        // Try to create symbol decoder with frame payload
-        // Note: This is simplified - in real usage, we'd need to:
-        // 1. Parse frame header
-        // 2. Extract tile group data
-        // 3. Extract individual tile data
-        // 4. Initialize decoder with tile data
-
-        // For now, just verify we can create a decoder without crashing
-        if obu.payload.len() >= 16 {
-            let result = SymbolDecoder::new(&obu.payload);
-
-            // May or may not succeed depending on payload structure
-            // But it shouldn't panic
-            match result {
-                Ok(mut decoder) => {
-                    println!("  Created symbol decoder from FRAME payload");
-
-                    // Try reading a partition symbol (may fail due to wrong context)
-                    if let Ok(symbol) = decoder.read_partition(6, 0, true, true) {
-                        println!("  Read partition symbol: {} (may be incorrect without proper tile data)", symbol);
-                    }
-                }
-                Err(e) => {
-                    println!(
-                        "  Could not create decoder (expected without tile extraction): {:?}",
-                        e
-                    );
-                }
-            }
-        }
-    } else {
-        println!("⚠️  No FRAME OBU found in test file");
-    }
-
-    println!("\n🎉 Symbol Decoder Real File Test PASSED!");
-}
-
-#[test]
-fn test_symbol_decoder_multiple_reads() {
-    // Create decoder with enough data
-    let data = vec![
-        0x80, 0x00, 0xFF, 0xFF, 0xAA, 0xBB, 0xCC, 0xDD, 0x11, 0x22, 0x33, 0x44,
-    ];
-    let mut decoder = SymbolDecoder::new(&data).expect("Failed to create decoder");
-
-    // Read multiple partition symbols for different block sizes
-    let block_sizes = [6, 5, 4, 3]; // 64x64, 32x32, 16x16, 8x8
-
-    for (i, &block_size_log2) in block_sizes.iter().enumerate() {
-        let result = decoder.read_partition(block_size_log2, 0, true, true);
-
-        if let Ok(symbol) = result {
-            assert!(symbol <= 9, "Symbol {} out of range", symbol);
-            println!(
-                "  Read {}: Block size 2^{} -> partition {}",
-                i, block_size_log2, symbol
-            );
-        } else {
-            // May fail if we exhaust the decoder - that's OK for this test
-            println!("  Read {}: Decoder exhausted (expected)", i);
-            break;
-        }
-    }
-
-    println!("✅ Successfully read multiple partition symbols");
 }
 
 bitvue_test_alloc::install!();
