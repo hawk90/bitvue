@@ -33,17 +33,7 @@ impl<'a> SymbolDecoder<'a> {
     pub fn read_delta_q(&mut self) -> Result<i16> {
         let cdf = self.cdf_context.get_delta_q_cdf_mut();
         let base = self.decoder.read_symbol_adaptive(cdf)?;
-        let abs: i32 = if base < 3 {
-            base as i32
-        } else {
-            let n_bits = 1 + self.read_bools_n(3)?;
-            self.read_bools_n(n_bits)? as i32 + 1 + (1i32 << n_bits)
-        };
-        if abs == 0 {
-            return Ok(0);
-        }
-        let negative = self.read_bool_equi()?;
-        let delta_q = if negative { -abs } else { abs } as i16;
+        let delta_q = self.read_delta_rest(base)?;
         tracing::debug!("Delta Q: {}", delta_q);
         Ok(delta_q)
     }
@@ -56,6 +46,14 @@ impl<'a> SymbolDecoder<'a> {
     pub fn read_delta_lf(&mut self, cdf_index: usize) -> Result<i16> {
         let cdf = self.cdf_context.get_delta_lf_cdf_mut(cdf_index);
         let base = self.decoder.read_symbol_adaptive(cdf)?;
+        self.read_delta_rest(base)
+    }
+
+    /// What follows the `delta_q_abs` / `delta_lf_abs` symbol `base` (0..=3): for 3
+    /// (`DELTA_Q_SMALL`/`DELTA_LF_SMALL`) the `*_rem_bits` (3 bits, plus 1) and that many
+    /// `*_abs_bits`, giving `abs_bits + (1 << rem_bits) + 1`; then, for a non-zero magnitude, the
+    /// equiprobable sign bit. Returns the signed delta.
+    fn read_delta_rest(&mut self, base: u8) -> Result<i16> {
         let abs: i32 = if base < 3 {
             base as i32
         } else {

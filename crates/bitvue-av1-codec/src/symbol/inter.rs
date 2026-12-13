@@ -138,6 +138,21 @@ impl<'a> SymbolDecoder<'a> {
         Ok(self.decoder.read_symbol_adaptive(cdf)? == 1)
     }
 
+    /// [`Self::read_ref_bit`], naming the outcome: `one` when the bit is 1, `zero` otherwise.
+    fn read_ref_choice(
+        &mut self,
+        ctx: u8,
+        cdf_of: fn(&mut CdfContext, u8) -> &mut [u16],
+        one: crate::tile::RefFrame,
+        zero: crate::tile::RefFrame,
+    ) -> Result<crate::tile::RefFrame> {
+        Ok(if self.read_ref_bit(ctx, cdf_of)? {
+            one
+        } else {
+            zero
+        })
+    }
+
     /// The reference of a block that does not use compound prediction.
     fn read_single_ref_frame(
         &mut self,
@@ -152,53 +167,40 @@ impl<'a> SymbolDecoder<'a> {
             CdfContext::get_single_ref_p1_cdf_mut,
         )?;
 
-        let ref0 = if backward {
+        if backward {
             let is_altref = self.read_ref_bit(
                 tile_ctx.single_ref_p2_context(x4, y4),
                 CdfContext::get_single_ref_p2_cdf_mut,
             )?;
             if is_altref {
-                RefFrame::AltRef
-            } else {
-                let is_altref2 = self.read_ref_bit(
-                    tile_ctx.single_ref_p6_context(x4, y4),
-                    CdfContext::get_single_ref_p6_cdf_mut,
-                )?;
-                if is_altref2 {
-                    RefFrame::AltRef2
-                } else {
-                    RefFrame::BwdRef
-                }
+                return Ok(RefFrame::AltRef);
             }
+            return self.read_ref_choice(
+                tile_ctx.single_ref_p6_context(x4, y4),
+                CdfContext::get_single_ref_p6_cdf_mut,
+                RefFrame::AltRef2,
+                RefFrame::BwdRef,
+            );
+        }
+        let last3_or_golden = self.read_ref_bit(
+            tile_ctx.single_ref_p3_context(x4, y4),
+            CdfContext::get_single_ref_p3_cdf_mut,
+        )?;
+        if last3_or_golden {
+            self.read_ref_choice(
+                tile_ctx.single_ref_p5_context(x4, y4),
+                CdfContext::get_single_ref_p5_cdf_mut,
+                RefFrame::Golden,
+                RefFrame::Last3,
+            )
         } else {
-            let last3_or_golden = self.read_ref_bit(
-                tile_ctx.single_ref_p3_context(x4, y4),
-                CdfContext::get_single_ref_p3_cdf_mut,
-            )?;
-            if last3_or_golden {
-                let is_golden = self.read_ref_bit(
-                    tile_ctx.single_ref_p5_context(x4, y4),
-                    CdfContext::get_single_ref_p5_cdf_mut,
-                )?;
-                if is_golden {
-                    RefFrame::Golden
-                } else {
-                    RefFrame::Last3
-                }
-            } else {
-                let is_last2 = self.read_ref_bit(
-                    tile_ctx.single_ref_p4_context(x4, y4),
-                    CdfContext::get_single_ref_p4_cdf_mut,
-                )?;
-                if is_last2 {
-                    RefFrame::Last2
-                } else {
-                    RefFrame::Last
-                }
-            }
-        };
-
-        Ok(ref0)
+            self.read_ref_choice(
+                tile_ctx.single_ref_p4_context(x4, y4),
+                CdfContext::get_single_ref_p4_cdf_mut,
+                RefFrame::Last2,
+                RefFrame::Last,
+            )
+        }
     }
 
     /// The reference pair of a unidirectional compound block.
@@ -228,18 +230,13 @@ impl<'a> SymbolDecoder<'a> {
         if !p1 {
             return Ok([RefFrame::Last, RefFrame::Last2]);
         }
-        let is_golden = self.read_ref_bit(
+        let ref1 = self.read_ref_choice(
             tile_ctx.single_ref_p5_context(x4, y4),
             CdfContext::get_uni_comp_ref_p2_cdf_mut,
+            RefFrame::Golden,
+            RefFrame::Last3,
         )?;
-        Ok([
-            RefFrame::Last,
-            if is_golden {
-                RefFrame::Golden
-            } else {
-                RefFrame::Last3
-            },
-        ])
+        Ok([RefFrame::Last, ref1])
     }
 
     /// The reference pair of a bidirectional compound block.
@@ -259,44 +256,35 @@ impl<'a> SymbolDecoder<'a> {
             tile_ctx.single_ref_p3_context(x4, y4),
             CdfContext::get_comp_ref_cdf_mut,
         )?;
-        let ref0 = if !fwd_group_b {
-            let is_last2 = self.read_ref_bit(
-                tile_ctx.single_ref_p4_context(x4, y4),
-                CdfContext::get_comp_ref_p1_cdf_mut,
-            )?;
-            if is_last2 {
-                RefFrame::Last2
-            } else {
-                RefFrame::Last
-            }
-        } else {
-            let is_golden = self.read_ref_bit(
+        let ref0 = if fwd_group_b {
+            self.read_ref_choice(
                 tile_ctx.single_ref_p5_context(x4, y4),
                 CdfContext::get_comp_ref_p2_cdf_mut,
-            )?;
-            if is_golden {
-                RefFrame::Golden
-            } else {
-                RefFrame::Last3
-            }
+                RefFrame::Golden,
+                RefFrame::Last3,
+            )?
+        } else {
+            self.read_ref_choice(
+                tile_ctx.single_ref_p4_context(x4, y4),
+                CdfContext::get_comp_ref_p1_cdf_mut,
+                RefFrame::Last2,
+                RefFrame::Last,
+            )?
         };
 
         let bwd_group_b = self.read_ref_bit(
             tile_ctx.single_ref_p2_context(x4, y4),
             CdfContext::get_comp_bwdref_cdf_mut,
         )?;
-        let ref1 = if !bwd_group_b {
-            let is_altref2 = self.read_ref_bit(
+        let ref1 = if bwd_group_b {
+            RefFrame::AltRef
+        } else {
+            self.read_ref_choice(
                 tile_ctx.single_ref_p6_context(x4, y4),
                 CdfContext::get_comp_bwdref_p1_cdf_mut,
-            )?;
-            if is_altref2 {
-                RefFrame::AltRef2
-            } else {
-                RefFrame::BwdRef
-            }
-        } else {
-            RefFrame::AltRef
+                RefFrame::AltRef2,
+                RefFrame::BwdRef,
+            )?
         };
 
         Ok([ref0, ref1])

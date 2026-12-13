@@ -56,9 +56,10 @@ impl<'a> SymbolDecoder<'a> {
     /// `LosslessArray` entry). `reduced_tx_set`: frame header flag (see `ParsedFrame`'s doc).
     /// `qidx_is_zero`: the block segment's `get_qindex(1, segment_id) == 0` (spec 5.11.47, a
     /// shortcut distinct from `lossless`, which additionally requires zero delta-Q).
-    /// `tx_width_px`/`tx_height_px`: transform block size in pixels. `y_mode_raw`: the intra prediction mode symbol
-    /// (0..=12, only meaningful when `is_intra`) -- spec's `FILTER_PRED` substitution never
-    /// applies since this crate's `PredictionMode` has no such variant.
+    /// `tx_width_px`/`tx_height_px`: transform block size in pixels. `y_mode_raw`: the intra
+    /// prediction mode (0..=12, only meaningful when `is_intra`); for a filter-intra block the
+    /// caller passes the mode its filter maps to (spec `Filter_Intra_Mode_To_Intra_Dir`, see
+    /// `tile::coding_unit::intra::read_intra_mode_info`).
     ///
     /// Five CDF families cover the real decision tree (`CdfContext`'s `txtp_*_cdf` doc); which
     /// tx-size classes reach which family is a direct consequence of the branch conditions below,
