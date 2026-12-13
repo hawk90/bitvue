@@ -76,6 +76,31 @@ pub struct Macroblock {
     pub ref_idx_l1: Option<i8>,
 }
 
+impl Macroblock {
+    /// Macroblock `mb_addr` of a picture `pic_width_in_mbs` macroblocks wide, at its pixel
+    /// position, with no motion vector or reference index.
+    pub(super) fn at(
+        mb_addr: u32,
+        pic_width_in_mbs: u32,
+        mb_type: MbType,
+        skip: bool,
+        qp: i16,
+    ) -> Self {
+        Self {
+            mb_addr,
+            x: (mb_addr % pic_width_in_mbs) * 16,
+            y: (mb_addr / pic_width_in_mbs) * 16,
+            mb_type,
+            skip,
+            qp,
+            mv_l0: None,
+            mv_l1: None,
+            ref_idx_l0: None,
+            ref_idx_l1: None,
+        }
+    }
+}
+
 /// Motion vector for H.264 (quarter-pel precision)
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct MotionVector {
