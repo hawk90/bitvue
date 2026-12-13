@@ -93,30 +93,17 @@ impl StrategyRegistry {
                 let _ = self.current_strategy.set(detected);
                 abseil::LOG!(INFO, "Strategy set to Auto (selected: {})", detected.name());
             }
-            StrategyType::Scalar => {
-                self.current_strategy.set(StrategyType::Scalar).ok();
-                abseil::LOG!(INFO, "Strategy manually set to Scalar");
-            }
-            StrategyType::Avx2 => {
-                if !StrategyType::Avx2.is_available() {
-                    return Err("AVX2 not available on this CPU".to_string());
+            chosen => {
+                if !chosen.is_available() {
+                    return Err(match chosen {
+                        StrategyType::Metal => {
+                            "Metal not available or not implemented yet".to_string()
+                        }
+                        _ => format!("{} not available on this CPU", chosen.name()),
+                    });
                 }
-                self.current_strategy.set(StrategyType::Avx2).ok();
-                abseil::LOG!(INFO, "Strategy manually set to AVX2");
-            }
-            StrategyType::Neon => {
-                if !StrategyType::Neon.is_available() {
-                    return Err("NEON not available on this CPU".to_string());
-                }
-                self.current_strategy.set(StrategyType::Neon).ok();
-                abseil::LOG!(INFO, "Strategy manually set to NEON");
-            }
-            StrategyType::Metal => {
-                if !StrategyType::Metal.is_available() {
-                    return Err("Metal not available or not implemented yet".to_string());
-                }
-                self.current_strategy.set(StrategyType::Metal).ok();
-                abseil::LOG!(INFO, "Strategy manually set to Metal");
+                self.current_strategy.set(chosen).ok();
+                abseil::LOG!(INFO, "Strategy manually set to {}", chosen.name());
             }
         }
         Ok(())
