@@ -599,4 +599,15 @@ mod tests {
         let err = validate_dimensions(1, 7681).unwrap_err().to_string();
         assert!(err.contains("Height 7681"), "{err}");
     }
+    #[test]
+    fn a_stride_whose_row_end_overflows_is_an_error() {
+        // row 1 starts at usize::MAX: its end overflows before any bounds check
+        let c = PlaneConfig::new(1, 2, usize::MAX, 8).unwrap();
+        let err = extract_plane(&[7; 4], c).unwrap_err().to_string();
+        assert!(err.contains("Row end offset overflow at row 1"), "{err}");
+        let err = extract_plane_into(&[7; 4], c, &mut [0; 2])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Row end offset overflow at row 1"), "{err}");
+    }
 }

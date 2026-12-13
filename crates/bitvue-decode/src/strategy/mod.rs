@@ -497,4 +497,14 @@ mod tests {
             assert!(caps.supports_10bit && caps.supports_12bit);
         }
     }
+    /// The public `Default` impls build the same strategies as `new()`.
+    #[test]
+    #[allow(clippy::default_constructed_unit_structs)]
+    fn default_strategies_are_the_named_ones() {
+        assert_eq!(ScalarStrategy::default().name(), "Scalar");
+        #[cfg(target_arch = "aarch64")]
+        assert_eq!(NeonStrategy::default().name(), "NEON");
+        #[cfg(target_os = "macos")]
+        assert_eq!(metal::MetalStrategy::default().name(), "Metal");
+    }
 }
