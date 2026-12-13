@@ -1,8 +1,8 @@
 //! Clusters: `SimpleBlock`/`BlockGroup`, block headers and Xiph/EBML/fixed lacing.
 
 use super::ebml::{
-    element_id, is_segment_child, read_element_id, read_element_size, read_uint, read_vint,
-    read_vint_with_len,
+    element_id, is_segment_child, read_element_header, read_element_id, read_element_size,
+    read_uint, read_vint, read_vint_with_len, ChildCount,
 };
 use super::{MkvInfo, MKV_VIDEO};
 use crate::push_sample;
@@ -19,16 +19,10 @@ pub(super) fn parse_cluster(
 ) -> Result<(), BitvueError> {
     let mut cluster_timecode = 0u64;
 
-    const MAX_ELEMENTS_PER_LEVEL: usize = 10_000;
-    let mut element_count = 0;
+    let mut children = ChildCount::new("Cluster");
 
     while cursor.position() < cluster_end {
-        if element_count >= MAX_ELEMENTS_PER_LEVEL {
-            return Err(BitvueError::InvalidData(
-                "Cluster element count exceeded maximum".to_string(),
-            ));
-        }
-        element_count += 1;
+        children.next()?;
         let id_start = cursor.position();
         let id = read_element_id(cursor)?;
         if unknown_size && is_segment_child(id) {
@@ -145,10 +139,31 @@ pub(super) fn parse_block(
     // (a block before 0 is 0) instead of going through `i64`, which overflowed and wrapped timecodes
     // of 2^63 and up (#887).
     let timestamp = cluster_timecode.saturating_add_signed(relative_timecode);
-    // The frames of a lace share the block's duration (ffmpeg's matroskadec): frame i starts
-    // `duration * i / laces` ticks after the block; without a duration only the first frame has
-    // a timestamp. The duration is the BlockDuration, else the track's DefaultDuration times the
-    // frame count.
+    push_frames(
+        cursor,
+        &frame_sizes,
+        timestamp,
+        block_duration,
+        is_keyframe,
+        info,
+    )
+}
+
+/// Read the frames of one block (`frame_sizes` from its lace header) into `info`: one sample per
+/// frame, with its timestamp and key-frame state.
+///
+/// The frames of a lace share the block's duration (ffmpeg's matroskadec): frame i starts
+/// `duration * i / laces` ticks after the block at `timestamp`; without a duration only the first
+/// frame has a timestamp. The duration is `block_duration` (the BlockDuration), else the track's
+/// DefaultDuration times the frame count.
+pub(super) fn push_frames(
+    cursor: &mut Cursor<&[u8]>,
+    frame_sizes: &[u64],
+    timestamp: u64,
+    block_duration: Option<u64>,
+    is_keyframe: bool,
+    info: &mut MkvInfo,
+) -> Result<(), BitvueError> {
     let laces = frame_sizes.len() as u128;
     let duration = block_duration.filter(|&d| d > 0).map_or_else(
         || {
@@ -159,7 +174,7 @@ pub(super) fn parse_block(
         u128::from,
     );
 
-    for (i, frame_size) in frame_sizes.into_iter().enumerate() {
+    for (i, &frame_size) in frame_sizes.iter().enumerate() {
         let mut frame_data = vec![0u8; frame_size as usize];
         cursor
             .read_exact(&mut frame_data)
@@ -216,41 +231,8 @@ pub(super) fn lace_frame_sizes(
             sizes.resize(frames, left / frames as u64);
             return Ok(sizes);
         }
-        LACING_XIPH => {
-            for _ in 1..frames {
-                let mut size = 0u64;
-                loop {
-                    let mut byte = [0u8; 1];
-                    cursor
-                        .read_exact(&mut byte)
-                        .map_err(|_| BitvueError::UnexpectedEof(cursor.position()))?;
-                    size += u64::from(byte[0]);
-                    if byte[0] != 255 {
-                        break;
-                    }
-                }
-                sizes.push(size);
-            }
-        }
-        _ => {
-            // EBML: the first size as a VINT, each next one as a signed difference from the
-            // one before (the VINT value minus 2^(7n-1) - 1 for an n-byte VINT). The first size
-            // is read even for a lace of one frame, whose size is still what is left, as
-            // ffmpeg's matroskadec does.
-            let first = read_vint(cursor)?;
-            if frames > 1 {
-                sizes.push(first);
-            }
-            for _ in 2..frames {
-                let (raw, length) = read_vint_with_len(cursor, 8)?;
-                let bias = (1i128 << (7 * length - 1)) - 1;
-                let previous = *sizes.last().expect("the first size was pushed") as i128;
-                let size = previous + (i128::from(raw) - bias);
-                sizes.push(u64::try_from(size).map_err(|_| {
-                    BitvueError::InvalidData(format!("MKV EBML lace frame size {size}"))
-                })?);
-            }
-        }
+        LACING_XIPH => read_xiph_lace_sizes(cursor, frames, &mut sizes)?,
+        _ => read_ebml_lace_sizes(cursor, frames, &mut sizes)?,
     }
     let header = cursor.position() - data_start;
     let listed = sizes
@@ -260,6 +242,56 @@ pub(super) fn lace_frame_sizes(
         .ok_or_else(lace_overrun)?;
     sizes.push(data_size - listed);
     Ok(sizes)
+}
+
+/// Xiph lacing: the size of each frame but the last, each as a run of 255s plus a final byte
+/// below 255 that are added up.
+pub(super) fn read_xiph_lace_sizes(
+    cursor: &mut Cursor<&[u8]>,
+    frames: usize,
+    sizes: &mut Vec<u64>,
+) -> Result<(), BitvueError> {
+    for _ in 1..frames {
+        let mut size = 0u64;
+        loop {
+            let mut byte = [0u8; 1];
+            cursor
+                .read_exact(&mut byte)
+                .map_err(|_| BitvueError::UnexpectedEof(cursor.position()))?;
+            size += u64::from(byte[0]);
+            if byte[0] != 255 {
+                break;
+            }
+        }
+        sizes.push(size);
+    }
+    Ok(())
+}
+
+/// EBML lacing: the first size as a VINT, each next one as a signed difference from the one
+/// before (the VINT value minus 2^(7n-1) - 1 for an n-byte VINT). The first size is read even for
+/// a lace of one frame, whose size is still what is left, as ffmpeg's matroskadec does.
+pub(super) fn read_ebml_lace_sizes(
+    cursor: &mut Cursor<&[u8]>,
+    frames: usize,
+    sizes: &mut Vec<u64>,
+) -> Result<(), BitvueError> {
+    let first = read_vint(cursor)?;
+    if frames > 1 {
+        sizes.push(first);
+    }
+    for _ in 2..frames {
+        let (raw, length) = read_vint_with_len(cursor, 8)?;
+        let bias = (1i128 << (7 * length - 1)) - 1;
+        let previous = *sizes.last().expect("the first size was pushed") as i128;
+        let size = previous + (i128::from(raw) - bias);
+        sizes.push(
+            u64::try_from(size).map_err(|_| {
+                BitvueError::InvalidData(format!("MKV EBML lace frame size {size}"))
+            })?,
+        );
+    }
+    Ok(())
 }
 
 pub(super) fn lace_overrun() -> BitvueError {
@@ -274,22 +306,14 @@ pub(super) fn parse_block_group(
     cluster_timecode: u64,
     info: &mut MkvInfo,
 ) -> Result<(), BitvueError> {
-    const MAX_ELEMENTS_PER_LEVEL: usize = 10_000;
-    let mut element_count = 0;
+    let mut children = ChildCount::new("BlockGroup");
     let mut block = None;
     let mut has_reference = false;
     let mut duration = None;
 
     while cursor.position() < group_end {
-        if element_count >= MAX_ELEMENTS_PER_LEVEL {
-            return Err(BitvueError::InvalidData(
-                "BlockGroup element count exceeded maximum".to_string(),
-            ));
-        }
-        element_count += 1;
-        let id = read_element_id(cursor)?;
-        let size = read_element_size(cursor)?;
-        let element_end = cursor.position() + size;
+        children.next()?;
+        let (id, size, element_end) = read_element_header(cursor)?;
 
         match id {
             element_id::BLOCK if block.is_none() => block = Some((cursor.position(), size)),

@@ -1,42 +1,37 @@
 //! Box header and the big-endian field readers every box parser uses.
 
+use super::MAX_BOX_DEPTH;
 use bitvue_engine::BitvueError;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::ops::ControlFlow;
 
-/// Read a single byte
-pub(super) fn read_u8(cursor: &mut Cursor<&[u8]>) -> Result<u8, BitvueError> {
-    let mut buf = [0u8; 1];
-    cursor
-        .read_exact(&mut buf)
-        .map_err(|_| BitvueError::UnexpectedEof(cursor.position()))?;
-    Ok(buf[0])
-}
-
-/// Read a 32-bit big-endian integer
-pub(super) fn read_u32(cursor: &mut Cursor<&[u8]>) -> Result<u32, BitvueError> {
-    let mut buf = [0u8; 4];
-    cursor
-        .read_exact(&mut buf)
-        .map_err(|_| BitvueError::UnexpectedEof(cursor.position()))?;
-    Ok(u32::from_be_bytes(buf))
-}
-
-/// Read a 64-bit big-endian integer
-pub(super) fn read_u64(cursor: &mut Cursor<&[u8]>) -> Result<u64, BitvueError> {
-    let mut buf = [0u8; 8];
-    cursor
-        .read_exact(&mut buf)
-        .map_err(|_| BitvueError::UnexpectedEof(cursor.position()))?;
-    Ok(u64::from_be_bytes(buf))
-}
-
-/// Read a 4-character box type
-pub(super) fn read_box_type(cursor: &mut Cursor<&[u8]>) -> Result<[u8; 4], BitvueError> {
-    let mut buf = [0u8; 4];
+/// Read `N` bytes, or fail with the position where the data ran out
+fn read_array<const N: usize>(cursor: &mut Cursor<&[u8]>) -> Result<[u8; N], BitvueError> {
+    let mut buf = [0u8; N];
     cursor
         .read_exact(&mut buf)
         .map_err(|_| BitvueError::UnexpectedEof(cursor.position()))?;
     Ok(buf)
+}
+
+/// Read a single byte
+pub(super) fn read_u8(cursor: &mut Cursor<&[u8]>) -> Result<u8, BitvueError> {
+    Ok(read_array::<1>(cursor)?[0])
+}
+
+/// Read a 32-bit big-endian integer
+pub(super) fn read_u32(cursor: &mut Cursor<&[u8]>) -> Result<u32, BitvueError> {
+    read_array(cursor).map(u32::from_be_bytes)
+}
+
+/// Read a 64-bit big-endian integer
+pub(super) fn read_u64(cursor: &mut Cursor<&[u8]>) -> Result<u64, BitvueError> {
+    read_array(cursor).map(u64::from_be_bytes)
+}
+
+/// Read a 4-character box type
+pub(super) fn read_box_type(cursor: &mut Cursor<&[u8]>) -> Result<[u8; 4], BitvueError> {
+    read_array(cursor)
 }
 
 /// ISO BMFF Box header
@@ -107,4 +102,57 @@ impl BoxHeader {
     pub fn data_size(&self) -> u64 {
         self.size.saturating_sub(self.header_size)
     }
+
+    /// Offset just past the box (`data_offset + data_size()`); an error when that overflows `u64`
+    /// (a 64-bit `largesize` near `u64::MAX`).
+    pub(super) fn end(&self) -> Result<u64, BitvueError> {
+        self.data_offset
+            .checked_add(self.data_size())
+            .ok_or_else(|| {
+                BitvueError::InvalidData("MP4 child box end offset overflow".to_string())
+            })
+    }
+}
+
+/// The depth of the children of a container box at `depth`; an error at [`MAX_BOX_DEPTH`] and
+/// beyond, so that nesting cannot exhaust the stack.
+pub(super) fn check_depth(depth: u8) -> Result<u8, BitvueError> {
+    if depth >= MAX_BOX_DEPTH {
+        return Err(BitvueError::InvalidData(format!(
+            "MP4 box depth {} exceeds maximum {}",
+            depth, MAX_BOX_DEPTH
+        )));
+    }
+    Ok(depth + 1)
+}
+
+/// Walks the child boxes of a container box that ends at `end`: reads each child's header, checks
+/// its end offset, calls `visit` with the cursor just past that header, then moves to the child's
+/// end. A `Break` from `visit` stops the walk where it is and is returned.
+pub(super) fn walk_children(
+    cursor: &mut Cursor<&[u8]>,
+    end: u64,
+    mut visit: impl FnMut(&mut Cursor<&[u8]>, &BoxHeader) -> Result<ControlFlow<()>, BitvueError>,
+) -> Result<ControlFlow<()>, BitvueError> {
+    while cursor.position() < end {
+        let child = BoxHeader::parse(cursor)?;
+        let child_end = child.end()?;
+        if visit(cursor, &child)?.is_break() {
+            return Ok(ControlFlow::Break(()));
+        }
+        cursor.seek(SeekFrom::Start(child_end))?;
+    }
+    Ok(ControlFlow::Continue(()))
+}
+
+/// [`walk_children`] for a `visit` that never stops the walk.
+pub(super) fn for_each_child(
+    cursor: &mut Cursor<&[u8]>,
+    end: u64,
+    mut visit: impl FnMut(&mut Cursor<&[u8]>, &BoxHeader) -> Result<(), BitvueError>,
+) -> Result<(), BitvueError> {
+    walk_children(cursor, end, |cursor, child| {
+        visit(cursor, child).map(|()| ControlFlow::Continue(()))
+    })
+    .map(|_| ())
 }
