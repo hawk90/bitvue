@@ -83,7 +83,7 @@ pub(super) fn parse_traf(
     // Where the next trun without a data_offset starts: right after the previous trun's data.
     let mut running: Option<u64> = None;
 
-    let walk = walk_children(cursor, header.end()?, |cursor, child| {
+    let _stopped_at_another_track = walk_children(cursor, header.end()?, |cursor, child| {
         match &child.box_type {
             b"tfhd" => match parse_tfhd(cursor, trex, info.track_id)? {
                 Some(t) => tfhd = Some(t),
@@ -104,7 +104,9 @@ pub(super) fn parse_traf(
         }
         Ok(ControlFlow::Continue(()))
     })?;
-    if walk.is_continue() && info.track_id.is_none() {
+    // A walk stopped at another track's tfhd only happens with the track already known, so this
+    // names the track only from a traf that was read to its end.
+    if info.track_id.is_none() {
         if let Some(t) = &tfhd {
             info.track_id = Some(t.track_id);
         }
