@@ -571,4 +571,11 @@ mod tests {
         padded.v_stride = 32;
         assert_eq!(yuv_to_rgb(&padded), yuv_to_rgb(&packed));
     }
+    #[test]
+    fn set_strategy_passes_the_registry_s_refusal_on() {
+        assert_eq!(
+            set_strategy(StrategyType::Metal),
+            Err("Metal not available or not implemented yet".to_string())
+        );
+    }
 }
