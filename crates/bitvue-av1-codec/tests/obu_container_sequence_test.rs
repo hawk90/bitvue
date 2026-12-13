@@ -16,6 +16,7 @@ use bitvue_av1_codec::{
     parse_ivf_header, parse_obu, parse_sequence_header, DependencyGraph, ExtractionRequest,
     ObuIterator, ObuType, PacketHeaders,
 };
+use bitvue_engine::event::Severity;
 use bitvue_engine::{BitvueError, StreamId};
 use proptest::prelude::*;
 
@@ -197,6 +198,44 @@ fn obu_whose_size_field_is_cut_off_is_an_error() {
         assert!(parse_obu(&data, 0).is_err(), "{data:02x?}");
         assert!(parse_all_obus(&data).is_err());
     }
+}
+
+/// Where each OBU-layer error points: the forbidden bit at bit 0 of the OBU, a payload that runs
+/// past the data at the stream byte where the OBU would end.
+#[test]
+fn obu_errors_carry_the_position_of_the_fault() {
+    match parse_obu(&[0x92, 0x00], 0) {
+        Err(BitvueError::Parse { offset, message }) => {
+            assert_eq!(offset, 0);
+            assert!(message.contains("forbidden"), "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // A 5-byte payload with 1 byte present, after a 2-byte temporal delimiter: the OBU would
+    // end at 2 + 1 (header) + 1 (size) + 5.
+    let data = [obu(2, None, true, &[]), vec![0x12, 0x05, 0xAA]].concat();
+    match parse_obu(&data, 2) {
+        Err(BitvueError::UnexpectedEof(end)) => assert_eq!(end, 9),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The resilient parser grades a format error (`Parse`) at 85 with its own message, a cut at
+/// 100 as fatal.
+#[test]
+fn resilient_diagnostics_grade_format_errors_and_cuts_differently() {
+    let (_, diags) = parse_all_obus_resilient(&[0x92, 0x00], StreamId::A);
+    assert_eq!(diags[0].message, "obu_forbidden_bit is not 0");
+    assert_eq!(
+        (diags[0].impact_score, diags[0].severity),
+        (85, Severity::Error)
+    );
+    let (_, diags) = parse_all_obus_resilient(&[0x12, 0x05, 0xAA], StreamId::A);
+    assert_eq!(diags[0].message, "Unexpected end of file");
+    assert_eq!(
+        (diags[0].impact_score, diags[0].severity),
+        (100, Severity::Fatal)
+    );
 }
 
 #[test]
@@ -670,6 +709,44 @@ fn real_clips_walk_end_to_end() {
             assert!(headers.read(&frame.data).is_some(), "{name} packet {i}");
         }
     }
+}
+
+/// `Av1Info`'s accessors read the stream's sequence header, and are all `None` without one.
+#[test]
+fn av1_info_accessors_report_the_sequence_header() {
+    for (name, (w, h, depth, profile)) in [
+        (
+            "av1_aomenc_33x17_420_10bit.ivf",
+            (33, 17, 10, Av1Profile::Main),
+        ),
+        ("av1_aomenc_98x50_444.ivf", (98, 50, 8, Av1Profile::High)),
+        (
+            "av1_aomenc_98x50_422.ivf",
+            (98, 50, 8, Av1Profile::Professional),
+        ),
+    ] {
+        let info = parse_av1(&test_clip(name)).unwrap();
+        assert_eq!(
+            (
+                info.width(),
+                info.height(),
+                info.bit_depth(),
+                info.profile()
+            ),
+            (Some(w), Some(h), Some(depth), Some(&profile)),
+            "{name}"
+        );
+    }
+    let info = parse_av1(&obu(2, None, true, &[])).unwrap();
+    assert_eq!(
+        (
+            info.width(),
+            info.height(),
+            info.bit_depth(),
+            info.profile()
+        ),
+        (None, None, None, None)
+    );
 }
 
 // ---------------------------------------------------------------------------------------------

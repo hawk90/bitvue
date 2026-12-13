@@ -431,6 +431,14 @@ mod quarter_pel_tests {
     use super::*;
 
     #[test]
+    fn an_i32_converts_to_and_from_quarter_pel_units_unchanged() {
+        for v in [-7, 0, 9, i32::MAX] {
+            assert_eq!(QuarterPel::from(v).qpel(), v);
+            assert_eq!(i32::from(QuarterPel::from(v)), v);
+        }
+    }
+
+    #[test]
     fn test_quarter_pel_from_qpel() {
         let mv = QuarterPel::from_qpel(8);
         assert_eq!(mv.qpel(), 8);

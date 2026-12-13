@@ -501,6 +501,13 @@ mod tests {
         assert!(cdef_blocks(65536, 65536, &units).is_empty());
         let side = (crate::overlay_extraction::MAX_FRAME_LUMA_SAMPLES as f64).sqrt() as u32;
         assert!(!cdef_blocks(side, side, &units).is_empty());
+        // Exactly the limit (level 6.x MaxPicSize, 8192x4352) is decoded; one row more is not.
+        assert_eq!(
+            8192 * 4352,
+            crate::overlay_extraction::MAX_FRAME_LUMA_SAMPLES
+        );
+        assert_eq!(cdef_blocks(8192, 4352, &units).len(), 64);
+        assert!(cdef_blocks(8192, 4353, &units).is_empty());
         assert!(cdef_blocks(0, 0, &units).is_empty());
     }
 
