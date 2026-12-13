@@ -70,4 +70,35 @@ pub mod prelude {
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[cfg(test)]
+mod tests {
+    /// The facade's paths name the same items as the crates behind them: a type mismatch here is
+    /// a compile error, so the asserts only check the values.
+    #[test]
+    fn facade_paths_are_the_underlying_items() {
+        assert_eq!(super::VERSION, env!("CARGO_PKG_VERSION"));
+        assert!(!super::VERSION.is_empty());
+        // `integration` speaks the engine's `Codec`, not a copy of it
+        let codec: super::core::Codec = super::core::Codec::Av1;
+        assert!(super::integration::parser_strategy::ParserFactory::is_supported(codec));
+        // `integration` re-exports the AV1 crate, the same one `codecs::av1` names
+        let parse: fn(&[u8]) -> Result<super::codecs::av1::ivf::IvfHeader, _> =
+            super::integration::ivf::parse_ivf_header;
+        let fixture = include_bytes!("../../../test_data/av1_test.ivf");
+        assert_eq!(&parse(fixture).unwrap().fourcc, b"AV01");
+        // The prelude's modules are the top-level ones
+        use super::prelude::*;
+        assert_eq!(
+            core::Codec::Vp9.to_string(),
+            integration::parser_strategy::Codec::Vp9.to_string()
+        );
+        let _ = (
+            formats::detect_container_format,
+            decode::yuv_to_rgb,
+            metrics::psnr,
+            codecs::avc::remove_emulation_prevention_bytes,
+        );
+    }
+}
+
+#[cfg(test)]
 bitvue_test_alloc::install!();
