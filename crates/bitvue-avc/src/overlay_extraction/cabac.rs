@@ -205,18 +205,7 @@ pub(super) fn parse_cabac_slice_mbs(
     // I slices have no skip flags.
     if is_intra {
         return (first_mb..total_mbs)
-            .map(|mb_addr| Macroblock {
-                mb_addr,
-                x: (mb_addr % pic_width) * 16,
-                y: (mb_addr / pic_width) * 16,
-                mb_type: MbType::I16x16,
-                skip: false,
-                qp: slice_qp,
-                mv_l0: None,
-                mv_l1: None,
-                ref_idx_l0: None,
-                ref_idx_l1: None,
-            })
+            .map(|mb_addr| Macroblock::at(mb_addr, pic_width, MbType::I16x16, false, slice_qp))
             .collect();
     }
 
@@ -227,93 +216,28 @@ pub(super) fn parse_cabac_slice_mbs(
         Some(c) => c,
         None => {
             return (first_mb..total_mbs)
-                .map(|mb_addr| Macroblock {
-                    mb_addr,
-                    x: (mb_addr % pic_width) * 16,
-                    y: (mb_addr / pic_width) * 16,
-                    mb_type: mb_type_non_skip,
-                    skip: false,
-                    qp: slice_qp,
-                    mv_l0: None,
-                    mv_l1: None,
-                    ref_idx_l0: None,
-                    ref_idx_l1: None,
+                .map(|mb_addr| {
+                    Macroblock::at(mb_addr, pic_width, mb_type_non_skip, false, slice_qp)
                 })
                 .collect();
         }
     };
 
-    let qp = slice_qp as i32;
-
-    // Initialize CABAC contexts ONCE at slice start (spec 9.3.2).
-    // P-slice mb_skip_flag: ctxIdx 11–13 (Table 9-12, init_idc=0)
-    // B-slice mb_skip_flag: ctxIdx 24–26
-    let mut skip_ctx: [(u8, u8); 3] = if is_b {
-        [
-            cabac_init_ctx(-3, 71, qp),
-            cabac_init_ctx(-3, 70, qp),
-            cabac_init_ctx(-3, 70, qp),
-        ]
-    } else {
-        [
-            cabac_init_ctx(0, 26, qp),
-            cabac_init_ctx(0, 31, qp),
-            cabac_init_ctx(0, 28, qp),
-        ]
-    };
-
-    // P-slice mb_type first bin: ctxIdx 14 (Table 9-12, init_idc=0: m=25, n=34).
-    // 1 → P_L0_16x16; 0 → other type.
-    let mut mb_type_ctx: (u8, u8) = cabac_init_ctx(25, 34, qp);
-
-    // B-slice mb_type: ctxIdx 27 bin0 (m=-3, n=68), ctxIdx 28 bin1 (m=0, n=60).
-    // bin0=0 → B_Direct_16x16; bin0=1,bin1=0 → B_L0_16x16; bin0=1,bin1=1 → other.
-    let mut b_mb_ctx_b0: (u8, u8) = cabac_init_ctx(-3, 68, qp);
-    let mut b_mb_ctx_b1: (u8, u8) = cabac_init_ctx(0, 60, qp);
-
-    // ref_idx_l0: ctxIdx 54 (P-slice, simplified ctxIdxInc=0, init_idc=0: m=5, n=10).
-    let mut ref_idx_ctx: (u8, u8) = cabac_init_ctx(5, 10, qp);
-
-    // abs_mvd_greater0_flag[x]: ctxIdx 40 (init_idc=0: m=26, n=13); [y]: ctxIdx 45 (same).
-    // abs_mvd_greater1_flag[x]: ctxIdx 42 (m=28, n=13);             [y]: ctxIdx 47 (same).
-    let mut mvd_g0: [(u8, u8); 2] = [cabac_init_ctx(26, 13, qp), cabac_init_ctx(26, 13, qp)];
-    let mut mvd_g1: [(u8, u8); 2] = [cabac_init_ctx(28, 13, qp), cabac_init_ctx(28, 13, qp)];
-
+    let mut ctx = InterSliceContexts::new(is_b, slice_qp as i32);
     let mut mbs = Vec::with_capacity((total_mbs - first_mb) as usize);
     let mut was_skipped = vec![false; total_mbs as usize];
     let mut failed = false;
 
     for mb_addr in first_mb..total_mbs {
+        let mb = Macroblock::at(mb_addr, pic_width, mb_type_non_skip, false, slice_qp);
         if failed {
-            mbs.push(Macroblock {
-                mb_addr,
-                x: (mb_addr % pic_width) * 16,
-                y: (mb_addr / pic_width) * 16,
-                mb_type: mb_type_non_skip,
-                skip: false,
-                qp: slice_qp,
-                mv_l0: None,
-                mv_l1: None,
-                ref_idx_l0: None,
-                ref_idx_l1: None,
-            });
+            mbs.push(mb);
             continue;
         }
 
-        // condTermFlag: 1 when neighbor exists AND was NOT skip.
-        let cond_a = if mb_addr % pic_width > 0 && !was_skipped[(mb_addr - 1) as usize] {
-            1usize
-        } else {
-            0
-        };
-        let cond_b = if mb_addr >= pic_width && !was_skipped[(mb_addr - pic_width) as usize] {
-            1usize
-        } else {
-            0
-        };
-        let ctx_idx = (cond_a + cond_b).min(2);
-
-        let skip = match cabac.decode_bin(&mut skip_ctx[ctx_idx].0, &mut skip_ctx[ctx_idx].1) {
+        let ctx_idx = mb_skip_flag_ctx_idx_inc(mb_addr, pic_width, &was_skipped);
+        let skip = match cabac.decode_bin(&mut ctx.mb_skip[ctx_idx].0, &mut ctx.mb_skip[ctx_idx].1)
+        {
             Some(1) => true,
             Some(_) => false,
             None => {
@@ -324,116 +248,158 @@ pub(super) fn parse_cabac_slice_mbs(
 
         was_skipped[mb_addr as usize] = skip;
 
+        // After a failed mb_skip_flag every outcome of the mb_type decode below was
+        // (mb_type_non_skip, None): its bins were read but every path checked `failed`
+        // before the MVD or gave B16x16 = mb_type_non_skip of a B slice.
         let (final_mb_type, mv) = if skip {
             (skip_type, None)
-        } else if is_b {
-            // B-slice: decode first two bins of mb_type (spec 9.3.2.5, Table 9-36).
-            // bin0=0 → B_Direct_16x16 (no explicit MV); bin0=1,bin1=0 → B_L0_16x16.
-            // bin0=1,bin1=1 → other types (B_L1, B_Bi, B8x8) — stop to avoid divergence.
-            match cabac.decode_bin(&mut b_mb_ctx_b0.0, &mut b_mb_ctx_b0.1) {
-                Some(0) => {
-                    // B_Direct_16x16: spatial/temporal derived MV — no explicit MVD
-                    (MbType::B16x16, None)
-                }
-                Some(1) => {
-                    match cabac.decode_bin(&mut b_mb_ctx_b1.0, &mut b_mb_ctx_b1.1) {
-                        Some(0) => {
-                            // B_L0_16x16: decode ref_idx_l0 + MVD
-                            let _ref_bit =
-                                match cabac.decode_bin(&mut ref_idx_ctx.0, &mut ref_idx_ctx.1) {
-                                    Some(v) => v,
-                                    None => {
-                                        failed = true;
-                                        0
-                                    }
-                                };
-                            if failed {
-                                (mb_type_non_skip, None)
-                            } else {
-                                let mvd_x =
-                                    cabac.decode_mvd_component(&mut mvd_g0[0], &mut mvd_g1[0]);
-                                let mvd_y =
-                                    cabac.decode_mvd_component(&mut mvd_g0[1], &mut mvd_g1[1]);
-                                match (mvd_x, mvd_y) {
-                                    (Some(dx), Some(dy)) => {
-                                        (MbType::B16x16, Some(MotionVector::new(dx, dy)))
-                                    }
-                                    _ => {
-                                        failed = true;
-                                        (mb_type_non_skip, None)
-                                    }
-                                }
-                            }
-                        }
-                        _ => {
-                            // B_L1/B_Bi/B8x8 or decode failure: stop CABAC
-                            failed = true;
-                            (mb_type_non_skip, None)
-                        }
-                    }
-                }
-                _ => {
-                    failed = true;
-                    (mb_type_non_skip, None)
-                }
-            }
+        } else if failed {
+            (mb_type_non_skip, None)
         } else {
-            // P-slice: decode mb_type first bin to distinguish P_L0_16x16 from rest.
-            // For P_L0_16x16 (first bin = 1 in H.264 binarization), decode ref_idx + MVD.
-            // Note: H.264 P-slice mb_type binarization — bin=1 means P_L0_16x16.
-            match cabac.decode_bin(&mut mb_type_ctx.0, &mut mb_type_ctx.1) {
-                Some(1) => {
-                    // P_L0_16x16: decode ref_idx then MVD.
-                    // ref_idx: unary via CABAC — single bin (ctxIdx 54, assume ref_idx<2)
-                    let _ref_bit = match cabac.decode_bin(&mut ref_idx_ctx.0, &mut ref_idx_ctx.1) {
-                        Some(v) => v,
-                        None => {
-                            failed = true;
-                            0
-                        }
-                    };
-                    if failed {
-                        (mb_type_non_skip, None)
-                    } else {
-                        let mvd_x = cabac.decode_mvd_component(&mut mvd_g0[0], &mut mvd_g1[0]);
-                        let mvd_y = cabac.decode_mvd_component(&mut mvd_g0[1], &mut mvd_g1[1]);
-                        match (mvd_x, mvd_y) {
-                            (Some(dx), Some(dy)) => {
-                                (MbType::PLuma, Some(MotionVector::new(dx, dy)))
-                            }
-                            _ => {
-                                failed = true;
-                                (mb_type_non_skip, None)
-                            }
-                        }
-                    }
-                }
-                Some(_) => {
-                    // Non-P16x16 mb_type: stop CABAC to avoid context divergence.
-                    // Remaining MBs get Inter with no MV.
-                    failed = true;
-                    (mb_type_non_skip, None)
-                }
-                None => {
-                    failed = true;
-                    (mb_type_non_skip, None)
-                }
-            }
+            let decoded = if is_b {
+                decode_b_mb_pred(&mut cabac, &mut ctx)
+            } else {
+                decode_p_mb_pred(&mut cabac, &mut ctx)
+            };
+            decoded.unwrap_or_else(|| {
+                failed = true;
+                (mb_type_non_skip, None)
+            })
         };
 
         mbs.push(Macroblock {
-            mb_addr,
-            x: (mb_addr % pic_width) * 16,
-            y: (mb_addr / pic_width) * 16,
             mb_type: final_mb_type,
             skip,
-            qp: slice_qp,
             mv_l0: mv,
-            mv_l1: None,
-            ref_idx_l0: None,
-            ref_idx_l1: None,
+            ..mb
         });
     }
 
     mbs
+}
+
+/// The context variables of the syntax elements the walk decodes, initialised once at the
+/// start of the slice (9.3.1.1) as (pStateIdx, valMPS).
+struct InterSliceContexts {
+    /// mb_skip_flag: P ctxIdx 11–13, B ctxIdx 24–26.
+    mb_skip: [(u8, u8); 3],
+    /// P-slice mb_type first bin: ctxIdx 14.
+    p_mb_type: (u8, u8),
+    /// B-slice mb_type bin 0 (ctxIdx 27) and bin 1 (ctxIdx 28).
+    b_mb_type: [(u8, u8); 2],
+    /// ref_idx_l0: ctxIdx 54.
+    ref_idx: (u8, u8),
+    /// abs_mvd_greater0_flag [x, y]: ctxIdx 40, 45.
+    mvd_g0: [(u8, u8); 2],
+    /// abs_mvd_greater1_flag [x, y]: ctxIdx 42, 47.
+    mvd_g1: [(u8, u8); 2],
+}
+
+impl InterSliceContexts {
+    fn new(is_b: bool, qp: i32) -> Self {
+        Self {
+            // Initialize CABAC contexts ONCE at slice start (spec 9.3.2).
+            // P-slice mb_skip_flag: ctxIdx 11–13 (Table 9-12, init_idc=0)
+            // B-slice mb_skip_flag: ctxIdx 24–26
+            mb_skip: if is_b {
+                [
+                    cabac_init_ctx(-3, 71, qp),
+                    cabac_init_ctx(-3, 70, qp),
+                    cabac_init_ctx(-3, 70, qp),
+                ]
+            } else {
+                [
+                    cabac_init_ctx(0, 26, qp),
+                    cabac_init_ctx(0, 31, qp),
+                    cabac_init_ctx(0, 28, qp),
+                ]
+            },
+            // P-slice mb_type first bin: ctxIdx 14 (Table 9-12, init_idc=0: m=25, n=34).
+            // 1 → P_L0_16x16; 0 → other type.
+            p_mb_type: cabac_init_ctx(25, 34, qp),
+            // B-slice mb_type: ctxIdx 27 bin0 (m=-3, n=68), ctxIdx 28 bin1 (m=0, n=60).
+            // bin0=0 → B_Direct_16x16; bin0=1,bin1=0 → B_L0_16x16; bin0=1,bin1=1 → other.
+            b_mb_type: [cabac_init_ctx(-3, 68, qp), cabac_init_ctx(0, 60, qp)],
+            // ref_idx_l0: ctxIdx 54 (P-slice, simplified ctxIdxInc=0, init_idc=0: m=5, n=10).
+            ref_idx: cabac_init_ctx(5, 10, qp),
+            // abs_mvd_greater0_flag[x]: ctxIdx 40 (init_idc=0: m=26, n=13); [y]: ctxIdx 45 (same).
+            // abs_mvd_greater1_flag[x]: ctxIdx 42 (m=28, n=13);             [y]: ctxIdx 47 (same).
+            mvd_g0: [cabac_init_ctx(26, 13, qp), cabac_init_ctx(26, 13, qp)],
+            mvd_g1: [cabac_init_ctx(28, 13, qp), cabac_init_ctx(28, 13, qp)],
+        }
+    }
+}
+
+/// ctxIdxInc of mb_skip_flag (9.3.3.1.1.1): condTermFlagA + condTermFlagB, where a
+/// condTermFlag is 1 when the left (A) or upper (B) neighbour exists and was not skipped.
+fn mb_skip_flag_ctx_idx_inc(mb_addr: u32, pic_width: u32, was_skipped: &[bool]) -> usize {
+    // condTermFlag: 1 when neighbor exists AND was NOT skip.
+    let cond_a = if !mb_addr.is_multiple_of(pic_width) && !was_skipped[(mb_addr - 1) as usize] {
+        1usize
+    } else {
+        0
+    };
+    let cond_b = if mb_addr >= pic_width && !was_skipped[(mb_addr - pic_width) as usize] {
+        1usize
+    } else {
+        0
+    };
+    (cond_a + cond_b).min(2)
+}
+
+/// ref_idx_l0 (one bin) and mvd_l0 of a 16x16 L0 macroblock: the MVD, or `None` when a bin
+/// does not decode.
+fn decode_l0_16x16_motion(
+    cabac: &mut CabacDecoder,
+    ctx: &mut InterSliceContexts,
+) -> Option<MotionVector> {
+    // ref_idx: unary via CABAC — single bin (ctxIdx 54, assume ref_idx<2)
+    let _ref_bit = cabac.decode_bin(&mut ctx.ref_idx.0, &mut ctx.ref_idx.1)?;
+    let mvd_x = cabac.decode_mvd_component(&mut ctx.mvd_g0[0], &mut ctx.mvd_g1[0]);
+    let mvd_y = cabac.decode_mvd_component(&mut ctx.mvd_g0[1], &mut ctx.mvd_g1[1]);
+    match (mvd_x, mvd_y) {
+        (Some(dx), Some(dy)) => Some(MotionVector::new(dx, dy)),
+        _ => None,
+    }
+}
+
+/// P-slice mb_type first bin, then for P_L0_16x16 its ref_idx_l0 and MVD. `None` stops the
+/// walk: another mb_type (its syntax is not followed, so the contexts would diverge) or a bin
+/// that does not decode.
+fn decode_p_mb_pred(
+    cabac: &mut CabacDecoder,
+    ctx: &mut InterSliceContexts,
+) -> Option<(MbType, Option<MotionVector>)> {
+    // P-slice: decode mb_type first bin to distinguish P_L0_16x16 from rest.
+    // For P_L0_16x16 (first bin = 1 in H.264 binarization), decode ref_idx + MVD.
+    // Note: H.264 P-slice mb_type binarization — bin=1 means P_L0_16x16.
+    if cabac.decode_bin(&mut ctx.p_mb_type.0, &mut ctx.p_mb_type.1)? != 1 {
+        // Non-P16x16 mb_type: stop CABAC to avoid context divergence.
+        return None;
+    }
+    let mv = decode_l0_16x16_motion(cabac, ctx)?;
+    Some((MbType::PLuma, Some(mv)))
+}
+
+/// B-slice mb_type first two bins (9.3.2.5): B_Direct_16x16 (no explicit MVD), or
+/// B_L0_16x16 with its ref_idx_l0 and MVD. `None` stops the walk: B_L1/B_Bi/B8x8 and the rest,
+/// or a bin that does not decode.
+fn decode_b_mb_pred(
+    cabac: &mut CabacDecoder,
+    ctx: &mut InterSliceContexts,
+) -> Option<(MbType, Option<MotionVector>)> {
+    let [b0, b1] = &mut ctx.b_mb_type;
+    match cabac.decode_bin(&mut b0.0, &mut b0.1)? {
+        // B_Direct_16x16: spatial/temporal derived MV — no explicit MVD
+        0 => Some((MbType::B16x16, None)),
+        1 => {
+            if cabac.decode_bin(&mut b1.0, &mut b1.1)? != 0 {
+                // B_L1/B_Bi/B8x8: stop CABAC
+                return None;
+            }
+            let mv = decode_l0_16x16_motion(cabac, ctx)?;
+            Some((MbType::B16x16, Some(mv)))
+        }
+        _ => None,
+    }
 }
