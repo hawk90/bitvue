@@ -1,7 +1,7 @@
 /**
  * Syntax/hex domain IPC handlers — raw byte ranges, lazy per-unit syntax trees, and the four
  * structural (multi-sync) selection commands. Mirrors `frontend/services/bridge/syntaxHex.ts`
- * channel-for-channel (2026-08-20 axis-1 split — see `main.ts`'s `registerIpcHandlers` doc for
+ * channel-for-channel (2026-08-20 axis-1 split — see `bootstrap.ts`'s `registerIpcHandlers` doc for
  * why this got split out).
  */
 

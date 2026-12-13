@@ -1,7 +1,7 @@
 /**
  * Evidence/export domain IPC handlers — diagnostic evidence bundle export and the context-menu
  * guard catalog. Mirrors `frontend/services/bridge/evidenceExport.ts` channel-for-channel
- * (2026-08-20 axis-1 split — see `main.ts`'s `registerIpcHandlers` doc for why this got split
+ * (2026-08-20 axis-1 split — see `bootstrap.ts`'s `registerIpcHandlers` doc for why this got split
  * out).
  */
 

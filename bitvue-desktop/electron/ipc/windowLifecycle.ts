@@ -1,7 +1,7 @@
 /**
  * Window lifecycle domain IPC handlers — native "open file" dialog and app-window chrome (quit,
  * minimize, maximize). Mirrors `frontend/services/bridge/windowLifecycle.ts` channel-for-channel
- * (2026-08-20 axis-1 split — see `main.ts`'s `registerIpcHandlers` doc for why this got split
+ * (2026-08-20 axis-1 split — see `bootstrap.ts`'s `registerIpcHandlers` doc for why this got split
  * out). No sidecar involvement at all here, unlike every other domain module.
  */
 
@@ -51,7 +51,7 @@ export function registerWindowLifecycleIpcHandlers(samplesDir: string): void {
 
   // Welcome screen's "Samples" quick-open list (frontend/components/welcome/sampleCatalog.ts) --
   // resolves a bundled sample's filename to its real absolute path. Doesn't check existence
-  // itself (see samplesDir's doc in main.ts); the renderer already has bitvue:pathExists for
+  // itself (see samplesDir's doc in paths.ts); the renderer already has bitvue:pathExists for
   // that, matching the Recent Files split of concerns.
   ipcMain.handle("bitvue:getSamplePath", (_event, filename: string) => {
     return path.join(samplesDir, filename);

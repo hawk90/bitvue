@@ -23,7 +23,7 @@ You are an expert in the Bitvue video bitstream analyzer. Bitvue is an Electron 
 
 ### Directory Structure
 
-- `bitvue-desktop/electron/main.ts`: spawns `bitvue-sidecar`; `electron/ipc/*.ts` IPC handlers; `electron/preload.cjs` exposes `window.bitvue.*`
+- `bitvue-desktop/electron/main.ts` (entry) → `bootstrap.ts`: spawns `bitvue-sidecar`; `mainWindow.ts` window; `selfTest.ts`/`screenshot.ts` test modes; `electron/ipc/*.ts` IPC handlers; `electron/preload.cjs` exposes `window.bitvue.*`
 - `bitvue-desktop/src/{sidecarClient.ts,protocol.ts}`: framed protocol over sidecar stdin/stdout (stderr = logs)
 - `frontend/`: flat (no `src/`) — `components/`, `contexts/`, `hooks/`, `services/`, `utils/`, `workers/`, `theme/`
 - `frontend/services/electronBridgeService.ts`: barrel over `services/bridge/*.ts`

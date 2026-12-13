@@ -5,7 +5,7 @@
  * `app.quit()` directly, so a real open bitstream always gets a confirmation dialog first
  * (previously `app.quit()` was called unconditionally, discarding in-progress work with zero
  * confirmation, and the OS-native close button didn't go through any of this at all). See
- * `main.ts`'s `createWindow()` ('close' listener), `before-quit` handler, and the
+ * `mainWindow.ts`'s `createWindow()` ('close' listener), `main.ts`'s `before-quit` handler, and the
  * `bitvue:closeWindow` IPC handler for the three call sites that wire into this module.
  */
 
@@ -18,7 +18,7 @@ let mainWindow: BrowserWindow | undefined;
 let quitConfirmed = false;
 let quitPending: Promise<void> | null = null;
 
-/** Called once, right after the main window is created (`main.ts`'s `createWindow()`). */
+/** Called once, right after the main window is created (`mainWindow.ts`'s `createWindow()`). */
 export function setMainWindow(win: BrowserWindow | undefined): void {
   mainWindow = win;
 }
