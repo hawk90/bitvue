@@ -186,8 +186,13 @@ fn convert_validated(
             // 3 bytes for every luma sample, and every vector load is checked against its plane.
             unsafe {
                 match layout {
+                    Layout::Yuv420 => {
+                        yuv_subsampled_to_rgb_neon_impl::<true>(planes, width, height, rgb)
+                    }
+                    Layout::Yuv422 => {
+                        yuv_subsampled_to_rgb_neon_impl::<false>(planes, width, height, rgb)
+                    }
                     Layout::Yuv444 => yuv444_to_rgb_neon_impl(planes, width, height, rgb),
-                    _ => yuv_subsampled_to_rgb_neon_impl(layout, planes, width, height, rgb),
                 }
             }
             Ok(())
@@ -327,23 +332,23 @@ fn convert_8bit_pixels_scalar(
     }
 }
 
-/// NEON conversion of an 8-bit 4:2:0 or 4:2:2 picture (chroma halved horizontally; 4:2:0
-/// also vertically), row by row.
+/// NEON conversion of an 8-bit 4:2:0 (`HALF_ROWS`) or 4:2:2 picture (chroma halved
+/// horizontally; 4:2:0 also vertically), row by row.
 ///
 /// # Safety
 /// Caller must ensure:
 /// - NEON is available on the CPU
 /// - `rgb` holds 3 bytes for every luma sample of the picture
 #[target_feature(enable = "neon")]
-unsafe fn yuv_subsampled_to_rgb_neon_impl(
-    layout: Layout,
+unsafe fn yuv_subsampled_to_rgb_neon_impl<const HALF_ROWS: bool>(
     planes: (&[u8], &[u8], &[u8]),
     width: usize,
     height: usize,
     rgb: &mut [u8],
 ) {
+    let uv_width = width.div_ceil(2); // an odd last column has its own chroma sample (#757)
     for y in 0..height {
-        let (uv_row, _) = layout.chroma_row(y, width);
+        let uv_row = if HALF_ROWS { y / 2 } else { y } * uv_width;
         convert_subsampled_row_neon(planes, rgb, y * width, uv_row, width);
     }
 }
@@ -444,31 +449,80 @@ fn convert_high_bit_depth(
     rgb: &mut [u8],
     shift: i32,
 ) {
+    match layout {
+        Layout::Yuv444 => {
+            convert_high_bit_depth_rows::<0>(layout, planes, width, height, rgb, shift)
+        }
+        _ => convert_high_bit_depth_rows::<1>(layout, planes, width, height, rgb, shift),
+    }
+}
+
+/// [`convert_high_bit_depth`] for a chroma column shift known at compile time. A row whose
+/// samples all lie in their planes is read from row slices; a row that runs past a plane
+/// (allowed: the size check counts samples, not bytes) reads each sample with its own check,
+/// a missing one as 0.
+#[inline(always)]
+fn convert_high_bit_depth_rows<const CHROMA_SHIFT: u32>(
+    layout: Layout,
+    planes: (&[u8], &[u8], &[u8]),
+    width: usize,
+    height: usize,
+    rgb: &mut [u8],
+    shift: i32,
+) {
+    if width == 0 {
+        return;
+    }
     let (y_plane, u_plane, v_plane) = planes;
+    let chroma_width = ((width - 1) >> CHROMA_SHIFT) + 1;
+    let sample = |lo: u8, hi: u8| i32::from((u16::from_le_bytes([lo, hi]) >> shift) as u8);
     for y in 0..height {
         let row = y * width;
-        let (uv_row, chroma_shift) = layout.chroma_row(y, width);
-        for x in 0..width {
-            let idx = row + x;
-            let uv_i = uv_row + (x >> chroma_shift);
-
-            let y_val = read_sample_16bit_shifted(y_plane, idx, shift);
-            let u_val = read_sample_16bit_shifted(u_plane, uv_i, shift) - 128;
-            let v_val = read_sample_16bit_shifted(v_plane, uv_i, shift) - 128;
-
-            let (r, g, b) = yuv_to_rgb_pixel(y_val, u_val, v_val);
-            rgb[idx * 3] = r;
-            rgb[idx * 3 + 1] = g;
-            rgb[idx * 3 + 2] = b;
+        let (uv_row, _) = layout.chroma_row(y, width);
+        let out = &mut rgb[row * 3..(row + width) * 3];
+        let luma = y_plane.get(row * 2..(row + width) * 2);
+        let chroma = uv_row * 2..(uv_row + chroma_width) * 2;
+        match (luma, u_plane.get(chroma.clone()), v_plane.get(chroma)) {
+            (Some(luma), Some(u_row), Some(v_row)) => {
+                let (u_row, v_row) = (u_row.as_chunks::<2>().0, v_row.as_chunks::<2>().0);
+                let pixels = out.as_chunks_mut::<3>().0.iter_mut();
+                for (x, (px, l)) in pixels.zip(luma.as_chunks::<2>().0).enumerate() {
+                    let (u, v) = (u_row[x >> CHROMA_SHIFT], v_row[x >> CHROMA_SHIFT]);
+                    let (r, g, b) = yuv_to_rgb_pixel(
+                        sample(l[0], l[1]),
+                        sample(u[0], u[1]) - 128,
+                        sample(v[0], v[1]) - 128,
+                    );
+                    *px = [r, g, b];
+                }
+            }
+            _ => {
+                for (x, px) in out.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                    let uv_i = uv_row + (x >> CHROMA_SHIFT);
+                    let (r, g, b) = yuv_to_rgb_pixel(
+                        read_sample_16bit_shifted(y_plane, row + x, shift),
+                        read_sample_16bit_shifted(u_plane, uv_i, shift) - 128,
+                        read_sample_16bit_shifted(v_plane, uv_i, shift) - 128,
+                    );
+                    *px = [r, g, b];
+                }
+            }
         }
     }
 }
 
-/// Stores 8 pixels as interleaved R, G, B bytes at `rgb[offset..offset + 24]`.
+/// Store RGB values interleaved (optimized NEON version with vector operations)
 ///
-/// # Safety
-/// NEON must be available and `offset + 24 <= rgb.len()` (the caller checks it).
-#[inline(always)]
+/// Precondition: offset + 24 <= rgb.len() (caller must validate)
+///
+/// Kept as byte stores on purpose: one `vst3_u8` measured 13% faster for 4:4:4 but 2-4% slower
+/// for 4:2:0 at 1080p (#779), and no path may get slower.
+///
+/// Uses NEON vector operations for efficient RGB interleaving:
+/// 1. vst1_u8 for fast vector stores to temp buffers
+/// 2. Structured arrays for cache-friendly access
+/// 3. Direct pointer writes (no bounds check - caller validated)
+#[inline]
 unsafe fn store_rgb_interleaved_neon(
     rgb: &mut [u8],
     offset: usize,
@@ -476,8 +530,71 @@ unsafe fn store_rgb_interleaved_neon(
     g: uint8x8_t,
     b: uint8x8_t,
 ) {
-    debug_assert!(offset + 24 <= rgb.len());
-    vst3_u8(rgb.as_mut_ptr().add(offset), uint8x8x3_t(r, g, b));
+    // Extract to temporary buffers using fast NEON vector stores
+    let r_buf = {
+        let mut tmp = [0u8; 8];
+        vst1_u8(tmp.as_mut_ptr(), r);
+        tmp
+    };
+    let g_buf = {
+        let mut tmp = [0u8; 8];
+        vst1_u8(tmp.as_mut_ptr(), g);
+        tmp
+    };
+    let b_buf = {
+        let mut tmp = [0u8; 8];
+        vst1_u8(tmp.as_mut_ptr(), b);
+        tmp
+    };
+
+    // Build RGB triplets in arrays for cache-friendly access
+    // Pixels 0-3: R0,G0,B0,R1,G1,B1,R2,G2,B2,R3,G3,B3 (12 bytes)
+    let rgb_part1 = [
+        r_buf[0], g_buf[0], b_buf[0], // Pixel 0
+        r_buf[1], g_buf[1], b_buf[1], // Pixel 1
+        r_buf[2], g_buf[2], b_buf[2], // Pixel 2
+        r_buf[3], g_buf[3], b_buf[3], // Pixel 3
+    ];
+
+    // Pixels 4-7: R4,G4,B4,R5,G5,B5,R6,G6,B6,R7,G7,B7 (12 bytes)
+    let rgb_part2 = [
+        r_buf[4], g_buf[4], b_buf[4], // Pixel 4
+        r_buf[5], g_buf[5], b_buf[5], // Pixel 5
+        r_buf[6], g_buf[6], b_buf[6], // Pixel 6
+        r_buf[7], g_buf[7], b_buf[7], // Pixel 7
+    ];
+
+    // Copy to output using pointer arithmetic
+    // No bounds check needed - caller validated offset + 24 <= rgb.len()
+    let dst = rgb.as_mut_ptr().add(offset);
+
+    // First 12 bytes (pixels 0-3)
+    *dst.add(0) = rgb_part1[0];
+    *dst.add(1) = rgb_part1[1];
+    *dst.add(2) = rgb_part1[2];
+    *dst.add(3) = rgb_part1[3];
+    *dst.add(4) = rgb_part1[4];
+    *dst.add(5) = rgb_part1[5];
+    *dst.add(6) = rgb_part1[6];
+    *dst.add(7) = rgb_part1[7];
+    *dst.add(8) = rgb_part1[8];
+    *dst.add(9) = rgb_part1[9];
+    *dst.add(10) = rgb_part1[10];
+    *dst.add(11) = rgb_part1[11];
+
+    // Last 12 bytes (pixels 4-7)
+    *dst.add(12) = rgb_part2[0];
+    *dst.add(13) = rgb_part2[1];
+    *dst.add(14) = rgb_part2[2];
+    *dst.add(15) = rgb_part2[3];
+    *dst.add(16) = rgb_part2[4];
+    *dst.add(17) = rgb_part2[5];
+    *dst.add(18) = rgb_part2[6];
+    *dst.add(19) = rgb_part2[7];
+    *dst.add(20) = rgb_part2[8];
+    *dst.add(21) = rgb_part2[9];
+    *dst.add(22) = rgb_part2[10];
+    *dst.add(23) = rgb_part2[11];
 }
 
 /// Read a 16-bit little-endian sample, shift it down by `shift` and cut it to 8 bits like the
