@@ -41,12 +41,7 @@ pub fn extract_mv_grid(obu_data: &[u8], _frame_index: usize) -> Result<MVGrid, B
 ///   point where decoding stopped are `BlockMode::None`
 /// - Uses quarter-pel precision motion vectors from AV1 bitstream
 pub fn extract_mv_grid_from_parsed(parsed: &ParsedFrame) -> Result<MVGrid, BitvueError> {
-    let spec = GridSpec::new(
-        parsed.dimensions.width,
-        parsed.dimensions.height,
-        OVERLAY_BLOCK_SIZE,
-        OVERLAY_BLOCK_SIZE,
-    )?;
+    let spec = GridSpec::for_frame(parsed, OVERLAY_BLOCK_SIZE)?;
 
     let coding_units = decode_units_strict(parsed)?;
     tracing::debug!("Extracting MV from {} coding units", coding_units.len());

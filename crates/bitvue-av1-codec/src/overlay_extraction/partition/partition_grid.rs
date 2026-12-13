@@ -1,6 +1,6 @@
 //! The partition grid: the coding-unit rectangles of a frame, as `PartitionGrid` blocks.
 
-use super::super::cu_parser::parse_all_coding_units;
+use super::super::grid_spec::decode_units_strict;
 use super::super::parser::ParsedFrame;
 use crate::tile::PartitionType as Av1Partition;
 use bitvue_engine::{partition_grid::PartitionGrid, partition_grid::PartitionType, BitvueError};
@@ -34,9 +34,6 @@ pub fn extract_partition_grid(
 pub fn extract_partition_grid_from_parsed(
     parsed: &ParsedFrame,
 ) -> Result<PartitionGrid, BitvueError> {
-    if !super::super::provenance::has_decodable_tile(parsed) {
-        return Err(super::super::provenance::no_decodable_tile());
-    }
     parse_partition_trees_from_tile_data(parsed)
 }
 
@@ -56,7 +53,7 @@ pub fn extract_partition_grid_from_parsed(
 fn parse_partition_trees_from_tile_data(
     parsed: &ParsedFrame,
 ) -> Result<PartitionGrid, BitvueError> {
-    let units = parse_all_coding_units(parsed)?;
+    let units = decode_units_strict(parsed)?;
     let mut grid = PartitionGrid::new(
         parsed.dimensions.width,
         parsed.dimensions.height,

@@ -58,12 +58,7 @@ fn extract_qp_grid_from_parsed_typed(
     base_qp: Qp,
 ) -> Result<QPGrid, BitvueError> {
     let cell = qp_cell_size(parsed.dimensions.width, parsed.dimensions.height);
-    let spec = GridSpec::new(
-        parsed.dimensions.width,
-        parsed.dimensions.height,
-        cell,
-        cell,
-    )?;
+    let spec = GridSpec::for_frame(parsed, cell)?;
     // The frame's own base_q_idx; the caller's value only when the header was not parsed.
     let base_q_idx = parsed
         .frame_type

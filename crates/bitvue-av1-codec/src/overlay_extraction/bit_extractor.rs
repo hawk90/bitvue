@@ -12,8 +12,7 @@
 //! Unit note: `symbols` counts arithmetic-decoder symbol reads (a multi-symbol read is one), not
 //! libaom's binarized bools, so "symbols per bit" is comparable within this app only.
 
-use super::cu_parser::parse_all_coding_units;
-use super::grid_spec::GridSpec;
+use super::grid_spec::{decode_units_or_zero, GridSpec};
 use super::parser::ParsedFrame;
 use super::OVERLAY_BLOCK_SIZE;
 use crate::tile::CodingUnit;
@@ -36,18 +35,12 @@ pub struct BitGrid {
 /// Extract the bit grid from an already-parsed frame. Falls back to all-zero cells when tile data
 /// is absent or coding-unit parsing fails, like `extract_energy_grid_from_parsed`.
 pub fn extract_bit_grid_from_parsed(parsed: &ParsedFrame) -> Result<BitGrid, BitvueError> {
-    let (width, height) = (parsed.dimensions.width, parsed.dimensions.height);
-    let empty = || bit_grid_from_units(width, height, &[]);
-    if !parsed.has_tile_data() {
-        return empty();
-    }
-    match parse_all_coding_units(parsed) {
-        Ok(units) => bit_grid_from_units(width, height, &units),
-        Err(e) => {
-            tracing::warn!("Failed to parse coding units for bit grid: {e}, using zeros");
-            empty()
-        }
-    }
+    let units = decode_units_or_zero(parsed, "bit grid");
+    bit_grid_from_units(
+        parsed.dimensions.width,
+        parsed.dimensions.height,
+        units.as_deref().map_or(&[], Vec::as_slice),
+    )
 }
 
 /// Spread every coding unit's cost over the cells it overlaps. A unit is clipped to the 8-aligned

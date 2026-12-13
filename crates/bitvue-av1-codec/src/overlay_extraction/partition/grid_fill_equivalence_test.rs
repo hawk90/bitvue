@@ -1,5 +1,6 @@
 //! #621: the overlay grids fill their cells with two mechanisms, `CuSpatialIndex` (via `map_cells`,
-//! QP/MV/energy/bit) and `build_grid_from_coding_units_spatial` (prediction mode/transform). They
+//! QP/MV/energy) and `map_cells_by_superblock` (prediction mode/transform; until #557 part 2
+//! `partition/grid_build.rs::build_grid_from_coding_units_spatial`, `grid_build` below). They
 //! read as different on the page; this file measures where they actually differ.
 //!
 //! Both answer "which coding unit covers this cell" (the value taken from that unit differs per
@@ -12,21 +13,18 @@
 //!   differences that exist, so a change to either mechanism shows up here.
 
 use crate::overlay_extraction::cu_spatial_index::CuSpatialIndex;
-use crate::overlay_extraction::grid_spec::GridSpec;
+use crate::overlay_extraction::grid_spec::{map_cells_by_superblock, GridSpec};
 use crate::overlay_extraction::{parse_all_coding_units, ParsedFrame};
 use crate::tile::CodingUnit;
 
-use super::grid_build::build_grid_from_coding_units_spatial;
-
-/// Index of the unit each cell takes, by `build_grid_from_coding_units_spatial`.
+/// Index of the unit each cell takes, by `map_cells_by_superblock` (formerly
+/// `build_grid_from_coding_units_spatial`).
 fn grid_build_cells(parsed: &ParsedFrame, units: &[CodingUnit], block: u32) -> Vec<Option<usize>> {
     let base = units.as_ptr() as usize;
-    let mut out = Vec::new();
-    build_grid_from_coding_units_spatial(units, parsed, block, block, &mut out, |cu| {
+    let spec = GridSpec::for_frame(parsed, block).unwrap();
+    map_cells_by_superblock(&spec, parsed.dimensions.sb_size, units, |cu| {
         (cu as *const CodingUnit as usize - base) / std::mem::size_of::<CodingUnit>()
     })
-    .unwrap();
-    out
 }
 
 /// Index of the unit each cell takes, by `CuSpatialIndex`.

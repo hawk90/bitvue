@@ -83,9 +83,54 @@ impl Fnv {
 
 fn err_text<T: std::fmt::Debug>(r: Result<T, bitvue_engine::BitvueError>) -> String {
     match r {
-        Ok(v) => format!("Ok({v:?})"),
+        Ok(v) => rounded_floats(&format!("Ok({v:?})")),
         Err(e) => format!("Err({e})"),
     }
+}
+
+/// `text` with every non-integer number rounded to 10 significant digits. The bit grid's costs
+/// come from `f64::log2`, whose last bits differ between the macOS and the Linux libm, so the
+/// digest of the full-precision text was not the same on every CI runner.
+fn rounded_floats(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut token = String::new();
+    let flush = |token: &mut String, out: &mut String| {
+        match token.parse::<f64>() {
+            Ok(v) if token.contains('.') => {
+                let r: f64 = format!("{v:.9e}").parse().unwrap();
+                out.push_str(&format!("{r:?}"));
+            }
+            _ => out.push_str(token),
+        }
+        token.clear();
+    };
+    for c in text.chars() {
+        let continues = c.is_ascii_digit()
+            || c == '.'
+            || (!token.is_empty() && (c == 'e' || c == 'E'))
+            || ((c == '-' || c == '+') && (token.is_empty() || token.ends_with(['e', 'E'])));
+        if continues {
+            token.push(c);
+        } else {
+            flush(&mut token, &mut out);
+            out.push(c);
+        }
+    }
+    flush(&mut token, &mut out);
+    out
+}
+
+#[test]
+fn rounded_floats_keeps_integers_and_rounds_only_the_fraction_digits() {
+    assert_eq!(
+        rounded_floats("Ok(G { bits: [0.30000000000000004, 12, -1.5e-7, 2.0], w: 4 })"),
+        "Ok(G { bits: [0.3, 12, -1.5e-7, 2.0], w: 4 })"
+    );
+    assert_eq!(rounded_floats("x1-2 e9"), "x1-2 e9");
+    assert_eq!(
+        rounded_floats("1.0000000001234"),
+        rounded_floats("1.0000000001235")
+    );
 }
 
 /// The Debug text of what each extractor returns for `parsed`, in `KINDS` order.
@@ -353,13 +398,14 @@ fn synthetic_frames_give_the_same_grids_and_errors() {
 // Recorded with `GOLDEN_PRINT=1` on the code before the #557 refactor.
 // Order: qp, mv, energy, bit, prediction mode, transform.
 const REAL_GOLDEN: [(u64, usize); 6] = [
+    // energy/bit: the digests of the text with floats rounded to 10 digits (`rounded_floats`).
     // #1008: the QP grid has a cell per 4x4 pixels (it was 64x64); only the qp digests changed.
     (3900436016417185197, 1451224),
     (9462468701204883848, 184123),
-    (5844071075137566189, 19914),
+    (14362221005215623322, 19835),
     // #866: frames 1-2 of `av1_aomenc_lossless_tiled.ivf` read `use_obmc` (integer MVs), not
     // `motion_mode`, and now spend dav1d's bits.
-    (7547416494628858888, 49682),
+    (4254854049979266597, 40484),
     (555716188603119127, 240749),
     (13465840930249902657, 228365),
 ];
@@ -372,8 +418,8 @@ const SYNTH_GOLDEN: [(u64, usize); 6] = [
     // negative ones included), which only counts with delta-Q. #1008: a cell per 4x4 pixels.
     (3193110817148303927, 15585536),
     (17170702697539259885, 106847907),
-    (10232343661937863865, 7097220),
-    (15616482689352703705, 14214236),
+    (7358536000265302249, 7097170),
+    (12545324383889886566, 14190428),
     (777749414567615704, 7103305),
     (14333610733932936203, 7131009),
 ];
@@ -381,3 +427,190 @@ const SYNTH_TOTAL: usize = 192;
 // energy/bit only error on cell-count overflow; the others also on missing tile bytes, an
 // unparseable tile, and (prediction mode/transform) more than MAX_GRID_BLOCKS cells.
 const SYNTH_ERR: [usize; 6] = [54, 54, 3, 3, 58, 58];
+
+// ---- Whole corpus: every frame of every AV1 clip, the partition grid included -----------------
+
+/// The seven grid extractors (the six above plus the partition grid), in this order.
+const ALL_KINDS: usize = 7;
+
+fn all_seven_grids(parsed: &ParsedFrame) -> [String; ALL_KINDS] {
+    let [qp, mv, energy, bit, pred, tx] = all_grids(parsed);
+    [
+        qp,
+        mv,
+        energy,
+        bit,
+        pred,
+        tx,
+        err_text(extract_partition_grid_from_parsed(parsed)),
+    ]
+}
+
+/// Every AV1 IVF clip in `test_data/` (the same set `grid_fill_equivalence_test` sweeps).
+fn corpus_paths() -> Vec<std::path::PathBuf> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test_data");
+    let mut paths: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            let name = p.file_name().unwrap().to_string_lossy();
+            name.ends_with(".ivf") && (name.starts_with("av1_") || name == "sample_av1.ivf")
+        })
+        .collect();
+    paths.sort();
+    paths
+}
+
+/// `(packet bytes with the clip's sequence header prepended, parse with the carried reference
+/// state)` for every packet of `ivf`.
+fn corpus_frames(ivf: &[u8]) -> Vec<(Vec<u8>, Result<ParsedFrame, String>)> {
+    let Ok((_h, packets)) = crate::parse_ivf_frames(ivf) else {
+        return Vec::new();
+    };
+    let Some(seq) = packets.iter().find_map(|p| {
+        let mut obus = ObuIterator::new(&p.data);
+        while let Some(Ok(f)) = obus.next_obu_with_offset() {
+            if f.obu.header.obu_type == ObuType::SequenceHeader {
+                return Some(p.data[f.offset..f.offset + f.consumed].to_vec());
+            }
+        }
+        None
+    }) else {
+        return Vec::new();
+    };
+    let mut state = RefFrameState::new();
+    packets
+        .iter()
+        .map(|p| {
+            let bytes = [seq.as_slice(), p.data.as_slice()].concat();
+            let parsed =
+                ParsedFrame::parse_with_ref_state(&bytes, &mut state).map_err(|e| e.to_string());
+            (bytes, parsed)
+        })
+        .collect()
+}
+
+struct Corpus {
+    acc: [Fnv; ALL_KINDS],
+    errs: [usize; ALL_KINDS],
+    total: usize,
+}
+
+impl Corpus {
+    fn new() -> Self {
+        Corpus {
+            acc: std::array::from_fn(|_| Fnv::new()),
+            errs: [0; ALL_KINDS],
+            total: 0,
+        }
+    }
+    fn add(&mut self, label: &str, parsed: &ParsedFrame) {
+        let texts = all_seven_grids(parsed);
+        self.total += 1;
+        for ((a, c), t) in self.acc.iter_mut().zip(&mut self.errs).zip(&texts) {
+            a.feed(label);
+            a.feed(t);
+            if t.starts_with("Err(") {
+                *c += 1;
+            }
+        }
+    }
+    fn summary(&self) -> ([(u64, usize); ALL_KINDS], usize, [usize; ALL_KINDS]) {
+        (
+            std::array::from_fn(|i| (self.acc[i].hash, self.acc[i].len)),
+            self.total,
+            self.errs,
+        )
+    }
+}
+
+/// Every frame of every AV1 clip as decoded (`intact`), and two broken copies of each frame for
+/// the failure/fallback paths (`broken`): the tile bytes re-decoded from the default state with
+/// one byte flipped in the middle, and the packet cut to 3/4 of its length and parsed on its own.
+#[test]
+fn every_frame_of_every_clip_gives_the_same_grids() {
+    let mut intact = Corpus::new();
+    let mut broken = Corpus::new();
+    let mut clips = 0;
+    let mut unparsed = 0;
+    for path in corpus_paths() {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let ivf = std::fs::read(&path).unwrap();
+        clips += 1;
+        for (i, (bytes, parsed)) in corpus_frames(&ivf).into_iter().enumerate() {
+            let Ok(parsed) = parsed else {
+                unparsed += 1;
+                continue;
+            };
+            intact.add(&format!("{name}#{i}:"), &parsed);
+
+            let mut flipped = parsed.clone();
+            flipped.decoded = None;
+            let mut tile = flipped.tile_data.to_vec();
+            if let Some(mid) = tile.len().checked_sub(1).map(|last| last / 2) {
+                tile[mid] ^= 0xA5;
+            }
+            flipped.tile_data = std::sync::Arc::from(tile);
+            broken.add(&format!("{name}#{i}/flip:"), &flipped);
+
+            match ParsedFrame::parse(&bytes[..bytes.len() * 3 / 4]) {
+                Ok(cut) => broken.add(&format!("{name}#{i}/cut:"), &cut),
+                Err(e) => {
+                    for a in &mut broken.acc {
+                        a.feed(&format!("{name}#{i}/cut:Err({e})"));
+                    }
+                }
+            }
+        }
+    }
+    let (intact_digest, intact_total, intact_errs) = intact.summary();
+    let (broken_digest, broken_total, broken_errs) = broken.summary();
+    if printing() {
+        println!("GOLDEN corpus clips {clips} unparsed {unparsed}");
+        println!("GOLDEN intact {intact_total} {intact_errs:?} {intact_digest:?}");
+        println!("GOLDEN broken {broken_total} {broken_errs:?} {broken_digest:?}");
+        return;
+    }
+    assert_eq!((clips, unparsed), CORPUS_CLIPS_UNPARSED);
+    assert_eq!(
+        (intact_total, intact_errs),
+        CORPUS_INTACT_COUNTS,
+        "frames / errors"
+    );
+    assert_eq!(
+        (broken_total, broken_errs),
+        CORPUS_BROKEN_COUNTS,
+        "broken frames / errors"
+    );
+    for (k, (got, want)) in intact_digest.iter().zip(CORPUS_INTACT).enumerate() {
+        assert_eq!(*got, want, "intact corpus: grid {k} changed");
+    }
+    for (k, (got, want)) in broken_digest.iter().zip(CORPUS_BROKEN).enumerate() {
+        assert_eq!(*got, want, "broken corpus: grid {k} changed");
+    }
+}
+
+// Recorded with `GOLDEN_PRINT=1` before the second #557 refactor (fallback policy, shared
+// superblock cell fill). Order: qp, mv, energy, bit, prediction mode, transform, partition.
+const CORPUS_CLIPS_UNPARSED: (usize, usize) = (63, 0);
+// Frames without decodable tile data: qp/mv/pred/tx/partition error, energy/bit give zero grids.
+const CORPUS_INTACT_COUNTS: (usize, [usize; ALL_KINDS]) = (725, [113, 113, 0, 0, 113, 113, 113]);
+const CORPUS_BROKEN_COUNTS: (usize, [usize; ALL_KINDS]) = (1450, [744, 744, 0, 0, 744, 744, 744]);
+const CORPUS_INTACT: [(u64, usize); ALL_KINDS] = [
+    (8621261861760306135, 10520686),
+    (16214013084838628161, 1343476),
+    (18110541410066324643, 10648129),
+    (18337791873468973507, 21282907),
+    (13354146097101453821, 1783078),
+    (8038507493685932925, 1656196),
+    (541430346038777768, 3625601),
+];
+const CORPUS_BROKEN: [(u64, usize); ALL_KINDS] = [
+    (821916876143618265, 12457787),
+    (8317613532762520097, 1620758),
+    (13558707115787973196, 21292125),
+    (15510452754432359405, 42504566),
+    (3796045629149742466, 2172806),
+    (8927478535437049162, 2016068),
+    (10075309492902962443, 4376283),
+];
