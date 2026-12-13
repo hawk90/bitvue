@@ -26,6 +26,28 @@
 use bitvue_metrics::psnr;
 use bitvue_metrics::simd::psnr_simd;
 
+/// Independent PSNR (exact integer SSE). `psnr` itself dispatches to `psnr_simd`, so comparing
+/// the two is not a differential check; this is.
+fn reference_psnr(reference: &[u8], distorted: &[u8]) -> f64 {
+    let sse: u64 = reference
+        .iter()
+        .zip(distorted)
+        .map(|(&a, &b)| (a as i64 - b as i64).pow(2) as u64)
+        .sum();
+    if sse == 0 {
+        return f64::INFINITY;
+    }
+    10.0 * (255.0f64 * 255.0 / (sse as f64 / reference.len() as f64)).log10()
+}
+
+fn assert_matches_reference(got: f64, reference: &[u8], distorted: &[u8]) {
+    let want = reference_psnr(reference, distorted);
+    assert!(
+        got == want || (got - want).abs() < 1e-12,
+        "PSNR {got} vs reference {want}"
+    );
+}
+
 // ============================================================================
 // Category 1: Empty/Null Inputs
 // ============================================================================
@@ -39,11 +61,8 @@ fn test_empty_buffers() {
 
     let result = psnr_simd(&reference, &distorted, 0, 0);
 
-    // Empty buffers might cause division by zero, should handle
-    assert!(
-        result.is_err() || result.is_ok(),
-        "Should handle empty buffers"
-    );
+    // Current behaviour (#1060): 0/0 MSE comes out as Ok(NaN), not an error or +inf.
+    assert!(result.unwrap().is_nan(), "empty buffers give NaN today");
 }
 
 #[test]
@@ -53,17 +72,17 @@ fn test_zero_length_dimension() {
     let reference = vec![128u8; 1920 * 1080];
     let distorted = vec![128u8; 1920 * 1080];
 
-    // Width = 0
-    let result = psnr_simd(&reference, &distorted, 0, 1080);
-    // Should likely fail due to division by zero or invalid dimensions
-
-    // Height = 0
-    let result = psnr_simd(&reference, &distorted, 1920, 0);
-    // Should likely fail
+    // `psnr_simd` never reads width/height (it compares `reference.len()` samples), so a zero
+    // dimension is not noticed there; `psnr` validates w*h against the buffers and rejects it.
+    for (w, h) in [(0, 1080), (1920, 0)] {
+        assert!(psnr_simd(&reference, &distorted, w, h)
+            .unwrap()
+            .is_infinite());
+        assert!(psnr(&reference, &distorted, w, h).is_err(), "{w}x{h}");
+    }
 }
 
 #[test]
-#[ignore = "SIMD edge case needs investigation - TODO fix NEON path for small images"]
 fn test_single_pixel() {
     /// Test PSNR with 1x1 image (smallest valid size)
     /// Expected: Should calculate correctly for single pixel
@@ -76,10 +95,11 @@ fn test_single_pixel() {
     let psnr_value = result.unwrap();
 
     // MSE = (128-130)^2 = 4
-    // PSNR = 10 * log10(255^2 / 4) ≈ 48.13 dB
+    // PSNR = 10 * log10(255^2 / 4) ≈ 42.11 dB (the old expectation, 48.13, was 20*log10(255)
+    // -- the PSNR for MSE 1 -- and is why this test used to be ignored)
     assert!(
-        (psnr_value - 48.13).abs() < 0.5,
-        "PSNR should be approximately 48.13 dB"
+        (psnr_value - 42.11).abs() < 0.01,
+        "PSNR should be approximately 42.11 dB, got {psnr_value}"
     );
 }
 
@@ -200,10 +220,11 @@ fn test_buffer_size_mismatch() {
     // The implementation should use the minimum size or error
     let result = std::panic::catch_unwind(|| psnr_simd(&reference, &distorted, 10, 100));
 
-    // Should either error or handle gracefully (not crash)
+    // No panic, and the short `distorted` is reported as an error before any vector load
+    // past its end.
     assert!(
-        result.is_ok() || result.is_err(),
-        "Should not crash on size mismatch"
+        result.expect("must not panic").is_err(),
+        "short distorted buffer must be an error"
     );
 }
 
@@ -217,11 +238,10 @@ fn test_dimension_vs_buffer_mismatch() {
     // Provide incorrect dimensions
     let result = psnr_simd(&reference, &distorted, 1920, 1079);
 
-    // May produce incorrect results or error, but should not crash
-    assert!(
-        result.is_ok() || result.is_err(),
-        "Should handle dimension mismatch"
-    );
+    // `psnr_simd` ignores the dimensions and compares the whole buffers (#1062);
+    // `psnr` is the entry point that rejects the mismatch.
+    assert!(result.unwrap().is_infinite());
+    assert!(psnr(&reference, &distorted, 1920, 1079).is_err());
 }
 
 #[test]
@@ -278,6 +298,8 @@ fn test_accumulator_overflow() {
         psnr.is_finite() && psnr > 0.0,
         "PSNR should be finite and positive"
     );
+    // Every sample is off by exactly 1: MSE 1, PSNR = 20*log10(255).
+    assert_matches_reference(psnr, &reference, &distorted);
 }
 
 #[test]
@@ -296,6 +318,9 @@ fn test_wrapping_arithmetic() {
         (simd_result - scalar_result).abs() < 0.5,
         "SIMD should handle signed subtraction correctly"
     );
+    // ... and both must be exactly 0 dB (MSE = 255^2): an unsigned wrap would not be.
+    assert_matches_reference(simd_result, &reference, &distorted);
+    assert_eq!(simd_result, 0.0);
 }
 
 #[test]
@@ -448,6 +473,9 @@ fn test_simd_scalar_consistency() {
             "SIMD and scalar should agree on infinity"
         );
 
+        // `psnr` dispatches to `psnr_simd`, so also check an independent reference.
+        assert_matches_reference(simd_psnr, &reference, &distorted);
+
         // If both finite, should be close
         if simd_psnr.is_finite() && scalar_psnr.is_finite() {
             assert!(
@@ -492,7 +520,6 @@ fn test_checkerboard_pattern() {
 }
 
 #[test]
-#[ignore = "SIMD edge case needs investigation - TODO fix NEON path for pattern tests"]
 fn test_gradient_pattern() {
     /// Test PSNR with gradient (tests all pixel values)
     /// Expected: Should handle full range of values
@@ -503,14 +530,17 @@ fn test_gradient_pattern() {
 
     assert!(result.is_ok(), "Should handle gradient pattern");
     let psnr = result.unwrap();
+    // `wrapping_sub(10)` sends 0..=9 to 246..=255, a 246-code error on 10 of every 256
+    // samples, so MSE ~ 2460 and PSNR ~ 14.2 dB. The old expectation (> 20 dB) ignored the
+    // wrap, which is why this test used to be ignored.
     assert!(
-        psnr.is_finite() && psnr > 20.0,
-        "Gradient shift should give reasonable PSNR"
+        psnr.is_finite() && (psnr - 14.2).abs() < 0.1,
+        "Gradient shift PSNR should be ~14.2 dB, got {psnr}"
     );
+    assert_matches_reference(psnr, &reference, &distorted);
 }
 
 #[test]
-#[ignore = "SIMD edge case needs investigation - TODO fix NEON path for pattern tests"]
 fn test_single_bit_difference() {
     /// Test PSNR with minimal quantifiable difference
     /// Expected: Should detect single-bit differences
@@ -521,10 +551,11 @@ fn test_single_bit_difference() {
     let result = psnr_simd(&reference, &distorted, 10, 100).unwrap();
 
     // MSE = 1 / 1000 = 0.001
-    // PSNR = 10 * log10(255^2 / 0.001) ≈ 87 dB
+    // PSNR = 10 * log10(255^2 / 0.001) ≈ 78.13 dB (the old "≈ 87 dB, > 80" was an arithmetic
+    // slip and is why this test used to be ignored)
     assert!(
-        result > 80.0,
-        "Single-bit difference should give very high PSNR (>80 dB)"
+        (result - 78.13).abs() < 0.01,
+        "Single-bit difference should give ~78.13 dB, got {result}"
     );
 }
 
@@ -598,6 +629,7 @@ fn test_cross_platform_consistency() {
         (simd_psnr - scalar_psnr).abs() < 0.5,
         "Cross-platform results should match"
     );
+    assert_matches_reference(simd_psnr, &reference, &distorted);
 }
 
 #[test]
