@@ -11,6 +11,7 @@
 
 use super::grids::*;
 use super::slice_mbs::parse_slice_macroblocks;
+use super::types::MbType;
 use crate::nal::{NalUnit, NalUnitType};
 use crate::{parse_avc, parse_pps, parse_slice_header, parse_sps};
 use std::collections::{BTreeMap, HashMap};
@@ -241,4 +242,108 @@ fn golden_parse_output_of_every_h264_clip() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Bits of a hand-written RBSP, for the macroblock layers no clip reaches.
+#[derive(Default)]
+struct Bits(Vec<bool>);
+
+impl Bits {
+    fn u(&mut self, n: u32, v: u64) -> &mut Self {
+        self.0.extend((0..n).rev().map(|i| (v >> i) & 1 == 1));
+        self
+    }
+
+    fn ue(&mut self, v: u64) -> &mut Self {
+        let len = 64 - (v + 1).leading_zeros();
+        self.u(len - 1, 0).u(len, v + 1)
+    }
+
+    fn se(&mut self, v: i64) -> &mut Self {
+        self.ue(if v > 0 {
+            2 * v as u64 - 1
+        } else {
+            (-2 * v) as u64
+        })
+    }
+
+    fn finish(&mut self) -> Vec<u8> {
+        self.0.push(true);
+        while !self.0.len().is_multiple_of(8) {
+            self.0.push(false);
+        }
+        self.0
+            .chunks(8)
+            .map(|c| c.iter().fold(0, |acc, &b| (acc << 1) | u8::from(b)))
+            .collect()
+    }
+}
+
+/// A CAVLC P_8x8 macroblock whose first sub-macroblock is P_L0_4x4 (four MVD pairs, Table
+/// 7-17) and the rest P_L0_8x8, then a skipped macroblock: the MV is the mean of all 7 MVDs,
+/// and the walk stays aligned to read the mb_skip_run after the coded_block_pattern.
+#[test]
+fn cavlc_p_8x8_reads_every_sub_macroblock_partition_mvd() {
+    // Baseline, 2x1 macroblocks, POC type 2, one reference frame.
+    let mut sps = Bits::default();
+    sps.u(8, 66)
+        .u(8, 0)
+        .u(8, 30)
+        .ue(0)
+        .ue(0)
+        .ue(2)
+        .ue(1)
+        .u(1, 0);
+    sps.ue(1).ue(0).u(1, 1).u(1, 1).u(1, 0).u(1, 0);
+    let sps = parse_sps(&sps.finish()).unwrap();
+    // CAVLC, one slice group, num_ref_idx_l0_default_active_minus1 0.
+    let mut pps = Bits::default();
+    pps.ue(0)
+        .ue(0)
+        .u(1, 0)
+        .u(1, 0)
+        .ue(0)
+        .ue(0)
+        .ue(0)
+        .u(1, 0)
+        .u(2, 0);
+    pps.se(0).se(0).se(0).u(1, 0).u(1, 0).u(1, 0);
+    let pps = parse_pps(&pps.finish()).unwrap();
+    // P slice, nal_ref_idc 0: header, then mb_skip_run 0, mb_type 3 (P_8x8),
+    // sub_mb_type 3 0 0 0, the MVDs, coded_block_pattern 0, mb_skip_run 1.
+    let mut slice = Bits::default();
+    slice.ue(0).ue(0).ue(0).u(4, 0).u(1, 0).u(1, 0).se(0);
+    slice.ue(0).ue(3).ue(3).ue(0).ue(0).ue(0);
+    for _ in 0..4 {
+        slice.se(4).se(0);
+    }
+    for _ in 0..3 {
+        slice.se(0).se(8);
+    }
+    slice.ue(0).ue(1);
+    let nal = NalUnit {
+        header: crate::nal::NalUnitHeader {
+            forbidden_zero_bit: false,
+            nal_ref_idc: 0,
+            nal_unit_type: NalUnitType::NonIdrSlice,
+        },
+        offset: 0,
+        size: 0,
+        payload: slice.finish(),
+        raw_payload: Vec::new(),
+    };
+    let sps_map = HashMap::from([(0, sps.clone())]);
+    let pps_map = HashMap::from([(0, pps)]);
+    let mbs = parse_slice_macroblocks(&nal, &sps_map, &pps_map, &sps, 26).unwrap();
+    let got: Vec<_> = mbs
+        .iter()
+        .map(|m| (m.mb_type, m.skip, m.mv_l0.map(|v| (v.x, v.y)), m.ref_idx_l0))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (MbType::P8x8, false, Some((16 / 7, 24 / 7)), Some(0)),
+            (MbType::PSkip, true, None, None),
+        ]
+    );
 }

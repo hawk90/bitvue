@@ -2,6 +2,7 @@
 //!
 //! - `log2_max_frame_num_minus4`, `log2_max_pic_order_cnt_lsb_minus4`: 0..=12 (7.4.2.1.1).
 //! - scaling list `delta_scale`: -128..=127 (7.4.2.1.1.1).
+//! - the slice group map of a PPS is read to its end (7.3.2.2, #648).
 //!
 //! Streams are built bit by bit so every test controls exactly which value reaches the parser.
 
@@ -913,6 +914,63 @@ proptest! {
         })).unwrap();
         prop_assert_eq!(sps.log2_max_frame_num_minus4 as u64, frame);
         prop_assert_eq!(sps.pic_width_in_mbs_minus1, 1);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Slice group map (7.3.2.2): every map type is read to its end, so the fields after it line up
+// ---------------------------------------------------------------------------
+
+/// A PPS with two slice groups and `map` written after slice_group_map_type, then
+/// num_ref_idx_l0_default_active_minus1 5, pic_init_qp_minus26 -3 and the flags all set.
+/// Writes the slice group map syntax after slice_group_map_type.
+type MapWriter = fn(&mut BitWriter);
+
+fn pps_with_slice_group_map(map_type: u64, map: MapWriter) -> Vec<u8> {
+    let mut w = BitWriter::default();
+    w.ue(0).ue(0).flag(false).flag(false).ue(1).ue(map_type);
+    map(&mut w);
+    w.ue(5).ue(2).flag(true).u(2, 1); // ref idx defaults, weights
+    w.se(-3).se(0).se(0);
+    w.flag(true).flag(true).flag(true); // deblock ctrl, constrained intra, redundant
+    w.finish()
+}
+
+#[test]
+fn pps_slice_group_maps_keep_later_fields_aligned() {
+    let maps: [(u64, MapWriter); 5] = [
+        // run_length_minus1 for each of the 2 groups
+        (0, |w| {
+            w.ue(3).ue(4);
+        }),
+        (1, |_| {}),
+        // top_left, bottom_right for the 1 foreground group
+        (2, |w| {
+            w.ue(0).ue(2);
+        }),
+        // slice_group_change_direction_flag, slice_group_change_rate_minus1
+        (4, |w| {
+            w.flag(true).ue(6);
+        }),
+        // pic_size_in_map_units_minus1 3, then 4 slice_group_id of Ceil(Log2(2)) = 1 bit
+        (6, |w| {
+            w.ue(3).u(4, 0b1010);
+        }),
+    ];
+    for (map_type, map) in maps {
+        let pps = parse_pps(&pps_with_slice_group_map(map_type, map)).unwrap();
+        assert_eq!(pps.slice_group_map_type, map_type as u32, "type {map_type}");
+        assert_eq!(
+            pps.num_ref_idx_l0_default_active_minus1, 5,
+            "type {map_type}"
+        );
+        assert_eq!(
+            pps.num_ref_idx_l1_default_active_minus1, 2,
+            "type {map_type}"
+        );
+        assert_eq!(pps.weighted_bipred_idc, 1, "type {map_type}");
+        assert_eq!(pps.pic_init_qp_minus26, -3, "type {map_type}");
+        assert!(pps.redundant_pic_cnt_present_flag, "type {map_type}");
     }
 }
 
