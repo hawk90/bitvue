@@ -14,6 +14,7 @@ import {
 import Timeline from "@/components/Timeline";
 import { useSelection } from "@/contexts/SelectionContext";
 import type { FrameInfo } from "@/types/video";
+import { trackListeners } from "@/test/listenerTracker";
 
 // Mock SelectionContext
 vi.mock("@/contexts/SelectionContext", () => ({
@@ -1424,5 +1425,61 @@ describe("Timeline shift-drag range select", () => {
     expect(document.querySelector('[data-frame-index="4"]')).not.toHaveClass(
       "in-range",
     );
+  });
+});
+
+// #560: the window resize listener that drops the cached timeline rect.
+describe("Timeline window resize listener", () => {
+  beforeEach(() => {
+    vi.mocked(useSelection).mockReturnValue(createMockSelectionContext());
+  });
+
+  function setup(strict: boolean) {
+    const r = render(<Timeline {...defaultProps} />, {
+      reactStrictMode: strict,
+    });
+    const content = r.container.querySelector(".timeline-content")!;
+    const rectSpy = vi.spyOn(content, "getBoundingClientRect");
+    const move = () =>
+      fireEvent.mouseMove(
+        r.container.querySelector(".timeline-thumbnails") as Element,
+        { clientX: 10 },
+      );
+    return { ...r, rectSpy, move };
+  }
+  const resize = () =>
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+
+  it.each([false, true])(
+    "caches the rect until a resize, one listener (strict=%s)",
+    (strict) => {
+      const t = trackListeners();
+      try {
+        const { rectSpy, move } = setup(strict);
+        expect(t.live("window", "resize")).toBe(1);
+        move();
+        move();
+        expect(rectSpy).toHaveBeenCalledTimes(1);
+        resize();
+        move();
+        expect(rectSpy).toHaveBeenCalledTimes(2);
+      } finally {
+        t.restore();
+      }
+    },
+  );
+
+  it("removes the same listener on unmount", () => {
+    const t = trackListeners();
+    try {
+      const { unmount } = setup(false);
+      unmount();
+      t.expectAllRemoved("window", ["resize"]);
+      expect(() => resize()).not.toThrow();
+    } finally {
+      t.restore();
+    }
   });
 });

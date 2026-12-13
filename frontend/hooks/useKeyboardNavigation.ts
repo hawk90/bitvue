@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useRef } from "react";
+import { useWindowEvent } from "./useWindowEvent";
 import {
   globalShortcutHandler,
   isMac,
@@ -332,16 +333,14 @@ export function useKeyboardNavigation({
       });
     }
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      globalShortcutHandler.handle(e);
-    };
-    window.addEventListener("keydown", handleKeyDown);
-
     return () => {
-      window.removeEventListener("keydown", handleKeyDown);
       unregs.forEach((fn) => fn());
     };
   }, []); // stable: registers once, reads current values via refs
+
+  useWindowEvent("keydown", (e) => {
+    globalShortcutHandler.handle(e);
+  });
 }
 
 export default useKeyboardNavigation;

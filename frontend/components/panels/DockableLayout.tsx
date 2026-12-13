@@ -21,6 +21,7 @@
 
 import React, { memo, useState, useCallback, useRef, useEffect } from "react";
 import { Group, Panel, Separator } from "react-resizable-panels";
+import { useDocumentEvent } from "../../hooks/useWindowEvent";
 import "./DockableLayout.css";
 
 /**
@@ -171,19 +172,16 @@ const TabbedPanelContainer = memo(function TabbedPanelContainer({
     setActiveTab(panelId);
   }, []);
 
-  useEffect(() => {
-    if (variant !== "dropdown" || !dropdownOpen) return;
-
-    const handleClickOutside = (e: MouseEvent) => {
+  useDocumentEvent(
+    "click",
+    (e) => {
       const target = e.target as HTMLElement;
       if (dropdownRef.current && !dropdownRef.current.contains(target)) {
         setDropdownOpen(false);
       }
-    };
-
-    document.addEventListener("click", handleClickOutside);
-    return () => document.removeEventListener("click", handleClickOutside);
-  }, [variant, dropdownOpen]);
+    },
+    { enabled: variant === "dropdown" && dropdownOpen },
+  );
 
   const handleTabKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLButtonElement>) => {

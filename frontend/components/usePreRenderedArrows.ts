@@ -7,6 +7,7 @@
  */
 
 import { useRef, useEffect, useState, useCallback } from "react";
+import { useWindowEvent } from "../hooks/useWindowEvent";
 import { type ArrowLanes, laneOffset } from "./arrowLanes";
 
 export interface ArrowData {
@@ -382,18 +383,14 @@ export function usePreRenderedArrows({
   /**
    * Update SVG width on resize
    */
-  useEffect(() => {
-    const updateSvgWidth = () => {
-      const container = containerRef.current;
-      if (container && allArrowData.length > 0) {
-        setSvgWidth(container.scrollWidth);
-      }
-    };
-
-    updateSvgWidth();
-    window.addEventListener("resize", updateSvgWidth);
-    return () => window.removeEventListener("resize", updateSvgWidth);
+  const updateSvgWidth = useCallback(() => {
+    const container = containerRef.current;
+    if (container && allArrowData.length > 0) {
+      setSvgWidth(container.scrollWidth);
+    }
   }, [allArrowData.length, containerRef]);
+  useEffect(() => updateSvgWidth(), [updateSvgWidth]);
+  useWindowEvent("resize", updateSvgWidth);
 
   return {
     allArrowData,

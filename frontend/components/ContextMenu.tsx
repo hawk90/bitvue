@@ -6,7 +6,8 @@
  * disabled+tooltip state for guard-failed items. Closes on outside click, Escape, or item select.
  */
 
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
+import { useDocumentEvent } from "../hooks/useWindowEvent";
 import type { ContextMenuItemWire } from "../services/electronBridgeService";
 import "./ContextMenu.css";
 
@@ -27,22 +28,14 @@ export function ContextMenu({
 }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    const handlePointerDown = (event: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        onClose();
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [onClose]);
+  useDocumentEvent("mousedown", (event) => {
+    if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+      onClose();
+    }
+  });
+  useDocumentEvent("keydown", (event) => {
+    if (event.key === "Escape") onClose();
+  });
 
   if (items.length === 0) return null;
 

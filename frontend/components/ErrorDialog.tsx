@@ -5,6 +5,7 @@
  */
 
 import { useEffect, memo } from "react";
+import { useWindowEvent } from "../hooks/useWindowEvent";
 import "./ErrorDialog.css";
 
 interface ErrorDialogProps {
@@ -29,18 +30,15 @@ export const ErrorDialog = memo(function ErrorDialog({
   showViewDetails = true,
 }: ErrorDialogProps) {
   // Handle ESC key to close
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const handleEscape = (e: KeyboardEvent) => {
+  useWindowEvent(
+    "keydown",
+    (e) => {
       if (e.key === "Escape") {
         onClose();
       }
-    };
-
-    window.addEventListener("keydown", handleEscape);
-    return () => window.removeEventListener("keydown", handleEscape);
-  }, [isOpen, onClose]);
+    },
+    { enabled: isOpen },
+  );
 
   if (!isOpen) return null;
 

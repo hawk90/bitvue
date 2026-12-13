@@ -16,6 +16,7 @@ import {
 } from "../services/electronBridgeService";
 import { useExportEvidenceBundle } from "../hooks/useExportEvidenceBundle";
 import { ContextMenu } from "./ContextMenu";
+import { useWindowEvent } from "../hooks/useWindowEvent";
 import type { FrameInfo } from "../types/video";
 import "./Timeline.css";
 
@@ -163,13 +164,9 @@ function Timeline({ frames, className = "" }: TimelineProps) {
   }, []);
 
   // Invalidate rect cache on window resize
-  useEffect(() => {
-    const handleResize = () => {
-      rectCache.current = null;
-    };
-    window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
-  }, []);
+  useWindowEvent("resize", () => {
+    rectCache.current = null;
+  });
 
   // Real DOM hit-testing (`document.elementFromPoint`) accounts for `.timeline-thumbnails`'
   // current horizontal scroll position automatically -- unlike the plain `(clientX -
