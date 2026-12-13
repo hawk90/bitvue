@@ -1,7 +1,7 @@
 /**
  * Frame analysis domain IPC handlers — per-frame QP/MV/partition grids and codec-feature
  * breakdowns. Mirrors `frontend/services/bridge/frameAnalysis.ts` channel-for-channel
- * (2026-08-20 axis-1 split — see `main.ts`'s `registerIpcHandlers` doc for why this got split
+ * (2026-08-20 axis-1 split — see `bootstrap.ts`'s `registerIpcHandlers` doc for why this got split
  * out).
  */
 

@@ -68,7 +68,7 @@ Planned automation per tier (names from the original plan): Tier 1 `cargo test -
 Tier 2 `scripts/parity_screenshot_compare.py`, Tier 3 manual/scripted, Tier 4 Playwright E2E. Status: `QA-009`
 (on 2026-10-05 none of these existed and Playwright was not a dependency). UX
 behaviour is verified today with vitest component tests, plus real-Electron screenshot runs driven by the
-`BITVUE_ELECTRON_SCREENSHOT*` env hooks in `bitvue-desktop/electron/main.ts` (CLICK_TAB, CLICK_SELECTOR, KEY,
+`BITVUE_ELECTRON_SCREENSHOT*` env hooks in `bitvue-desktop/electron/screenshot.ts` (CLICK_TAB, CLICK_SELECTOR, KEY,
 MOUSEMOVE, CTRL_WHEEL, CONTEXT_MENU, WINDOW_SIZE, OPEN_DEPENDENT). Known harness limit: CLICK_SELECTOR sends
 `mousedown` + `.click()` but no real `mouseup`/`mouseenter` sequence, so you can't screenshot-verify drag
 interactions. Cover those with component tests instead.

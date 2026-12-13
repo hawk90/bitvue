@@ -1,6 +1,6 @@
 /**
  * Frame decode domain IPC handler — real decoded YUV pixel planes for one frame. Mirrors
- * `frontend/services/bridge/frameDecode.ts` (2026-08-20 axis-1 split — see `main.ts`'s
+ * `frontend/services/bridge/frameDecode.ts` (2026-08-20 axis-1 split — see `bootstrap.ts`'s
  * `registerIpcHandlers` doc for why this got split out).
  */
 

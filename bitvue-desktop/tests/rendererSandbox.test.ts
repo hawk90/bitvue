@@ -8,8 +8,8 @@ import { describe, expect, it } from "vitest";
 const electronDir = path.join(__dirname, "..", "electron");
 
 describe("renderer sandbox", () => {
-  it("main.ts enables sandbox and does not re-enable nodeIntegration", () => {
-    const main = readFileSync(path.join(electronDir, "main.ts"), "utf8");
+  it("mainWindow.ts enables sandbox and does not re-enable nodeIntegration", () => {
+    const main = readFileSync(path.join(electronDir, "mainWindow.ts"), "utf8");
     expect(main).toMatch(/sandbox:\s*true/);
     expect(main).not.toMatch(/sandbox:\s*false/);
     expect(main).toMatch(/nodeIntegration:\s*false/);

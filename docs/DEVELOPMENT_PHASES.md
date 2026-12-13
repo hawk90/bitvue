@@ -323,7 +323,7 @@ Parity 검증: `VQA_PARITY_SPEC_V3.md` §4.9. Items: features.yaml `phase: "7.5"
 - Evidence bundle: `export_evidence_bundle`, 진입점 4종(MainMenu / ContextMenu / 패널 / CompareWorkspace "Export Diff Bundle").
   `workspace`/`mode`는 자유 문자열이므로 Compare 진입점에 새 백엔드 스코프가 필요 없음. diff/ABI 검사는 CLI `bitvue evidence-diff A B [--strict]`.
 - `parity_harness::context`는 사용되지 않는 중복 구현 — 코드에 문서화만, 제거는 별도 결정.
-- 스크린샷 하네스는 `window.alert`를 스텁해야 클릭 시퀀스가 멈추지 않음(`bitvue-desktop/electron/main.ts`).
+- 스크린샷 하네스는 `window.alert`를 스텁해야 클릭 시퀀스가 멈추지 않음(`bitvue-desktop/electron/screenshot.ts`).
 
 Items: features.yaml `phase: "7.6"` (legacy CTX-01, EVB-01).
 

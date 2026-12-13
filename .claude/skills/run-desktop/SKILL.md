@@ -6,7 +6,7 @@ allowed-tools: Read, Grep, Bash
 
 # Run the desktop app and look at it
 
-Tests do not show what is on screen. The app has a built-in screenshot mode (`bitvue-desktop/electron/main.ts`,
+Tests do not show what is on screen. The app has a built-in screenshot mode (`bitvue-desktop/electron/screenshot.ts`,
 `runScreenshotAndExit`): it opens a fixture through the real open-file path, applies the hooks below, saves a PNG
 and exits. **Read the PNG** (Read tool) -- a blank or wrong frame is a failure.
 

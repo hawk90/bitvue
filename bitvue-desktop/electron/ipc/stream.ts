@@ -2,7 +2,7 @@
  * Stream domain IPC handlers — connection handshake, open/close/select a stream, metadata
  * indexing, the display-order timeline, and filmstrip thumbnails. Mirrors
  * `frontend/services/bridge/stream.ts` channel-for-channel (2026-08-20 axis-1 split — see
- * `main.ts`'s `registerIpcHandlers` doc for why this got split out).
+ * `bootstrap.ts`'s `registerIpcHandlers` doc for why this got split out).
  */
 
 import { ipcMain } from "electron";
