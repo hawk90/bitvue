@@ -249,7 +249,7 @@ pub(crate) fn read_sample(plane: &[u8], idx: usize, bit_depth: u8) -> u8 {
 /// - G = Y - 44/128 * U - 91/128 * V
 /// - B = Y + 227/128 * U
 #[inline]
-fn yuv_to_rgb_pixel(y: i32, u: i32, v: i32) -> (u8, u8, u8) {
+pub(super) fn yuv_to_rgb_pixel(y: i32, u: i32, v: i32) -> (u8, u8, u8) {
     // BT.601 conversion with integer arithmetic
     // Scale Y by 128 for fixed-point arithmetic
     let y_scaled = y * 128;
