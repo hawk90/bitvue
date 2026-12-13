@@ -335,6 +335,14 @@ mod tests {
     /// A decoder whose worker runs `steps`, with `queued` frames already waiting; the counter
     /// counts the scripted engine's calls.
     fn scripted(steps: &[Step], queued: &[i64]) -> (VvcDecoder, Arc<AtomicUsize>) {
+        scripted_with_timeout(steps, queued, TIMEOUT)
+    }
+
+    fn scripted_with_timeout(
+        steps: &[Step],
+        queued: &[i64],
+        timeout: Duration,
+    ) -> (VvcDecoder, Arc<AtomicUsize>) {
         let calls = Arc::new(AtomicUsize::new(0));
         let (steps, counter) = (steps.to_vec(), Arc::clone(&calls));
         let worker = Worker::spawn(
@@ -344,7 +352,7 @@ mod tests {
                     calls: counter,
                 })
             },
-            TIMEOUT,
+            timeout,
         )
         .unwrap();
         let decoder = VvcDecoder {
@@ -412,7 +420,9 @@ mod tests {
 
     #[test]
     fn a_panicking_engine_drops_the_queue_and_is_replaced() {
-        let (mut decoder, _) = scripted(&[Step::Panic], &[1]);
+        // A long timeout: the panic must be seen as a dropped reply, not lose a race with the
+        // 60 ms one (unwinding with RUST_BACKTRACE=1 took longer than that on Windows CI).
+        let (mut decoder, _) = scripted_with_timeout(&[Step::Panic], &[1], Duration::from_secs(30));
         decoder.consecutive_timeouts = 1;
         let err = decoder.send_data(JUNK, None).unwrap_err();
         assert_eq!(
