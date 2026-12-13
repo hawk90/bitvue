@@ -11,6 +11,7 @@ import {
   type ContextMenuItemWire,
 } from "../../../services/electronBridgeService";
 import { useBridgeQuery } from "../../../hooks/useBridgeQuery";
+import { useWindowEvent } from "../../../hooks/useWindowEvent";
 import { useExportEvidenceBundle } from "../../../hooks/useExportEvidenceBundle";
 import { ContextMenu } from "../../ContextMenu";
 import { createLogger } from "../../../utils/logger";
@@ -208,26 +209,22 @@ export const HexViewTab = memo(function HexViewTab({
     setSelectionEnd(Math.max(dragStartByteRef.current, byteOffset));
   }, []);
 
-  useEffect(() => {
-    const handleGlobalMouseUp = () => {
-      if (!isDraggingRef.current || dragStartByteRef.current === null) return;
-      isDraggingRef.current = false;
-      const start = dragStartByteRef.current;
-      const end = dragCurrentByteRef.current ?? start;
-      dragStartByteRef.current = null;
-      dragCurrentByteRef.current = null;
-      const finalStart = Math.min(start, end);
-      const finalEnd = Math.max(start, end);
-      // Hex -> Syntax: drives the real select_bit_range round trip so FrameSyntaxTab can
-      // expand/scroll to whatever syntax node(s) this byte range overlaps.
-      setBitRangeSelection(
-        { startBit: finalStart * 8, endBit: (finalEnd + 1) * 8 },
-        "hex",
-      );
-    };
-    window.addEventListener("mouseup", handleGlobalMouseUp);
-    return () => window.removeEventListener("mouseup", handleGlobalMouseUp);
-  }, [setBitRangeSelection]);
+  useWindowEvent("mouseup", () => {
+    if (!isDraggingRef.current || dragStartByteRef.current === null) return;
+    isDraggingRef.current = false;
+    const start = dragStartByteRef.current;
+    const end = dragCurrentByteRef.current ?? start;
+    dragStartByteRef.current = null;
+    dragCurrentByteRef.current = null;
+    const finalStart = Math.min(start, end);
+    const finalEnd = Math.max(start, end);
+    // Hex -> Syntax: drives the real select_bit_range round trip so FrameSyntaxTab can
+    // expand/scroll to whatever syntax node(s) this byte range overlaps.
+    setBitRangeSelection(
+      { startBit: finalStart * 8, endBit: (finalEnd + 1) * 8 },
+      "hex",
+    );
+  });
 
   // Convert byte to ASCII character
   const byteToAscii = useCallback((byte: number): string => {

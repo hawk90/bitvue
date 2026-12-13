@@ -4,7 +4,8 @@
  * Shows all available keyboard shortcuts
  */
 
-import { useEffect, memo } from "react";
+import { memo } from "react";
+import { useWindowEvent } from "../hooks/useWindowEvent";
 import {
   KEYBOARD_SHORTCUTS,
   getShortcutDisplay,
@@ -21,16 +22,11 @@ export const KeyboardShortcutsDialog = memo(function KeyboardShortcutsDialog({
   isOpen,
   onClose,
 }: KeyboardShortcutsDialogProps) {
-  useEffect(() => {
-    const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && isOpen) {
-        onClose();
-      }
-    };
-
-    window.addEventListener("keydown", handleEscape);
-    return () => window.removeEventListener("keydown", handleEscape);
-  }, [isOpen, onClose]);
+  useWindowEvent("keydown", (e) => {
+    if (e.key === "Escape" && isOpen) {
+      onClose();
+    }
+  });
 
   if (!isOpen) return null;
 

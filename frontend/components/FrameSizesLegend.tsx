@@ -13,6 +13,7 @@ import {
   type RefObject,
 } from "react";
 import type { SizeMetrics } from "./Filmstrip/views/FrameSizesView";
+import { useDocumentEvent } from "../hooks/useWindowEvent";
 
 interface FrameSizesLegendProps {
   sizeMetrics: SizeMetrics;
@@ -120,10 +121,9 @@ export const FrameSizesLegend = memo(function FrameSizesLegend({
     [position],
   );
 
-  useEffect(() => {
-    if (!isDragging) return;
-
-    const handleMouseMove = (e: MouseEvent) => {
+  useDocumentEvent(
+    "mousemove",
+    (e) => {
       const newX = e.clientX - dragOffset.current.x;
       const newY = e.clientY - dragOffset.current.y;
 
@@ -131,20 +131,12 @@ export const FrameSizesLegend = memo(function FrameSizesLegend({
         x: Math.max(0, Math.min(newX, window.innerWidth - 200)),
         y: Math.max(0, Math.min(newY, window.innerHeight - 400)),
       });
-    };
-
-    const handleMouseUp = () => {
-      setIsDragging(false);
-    };
-
-    document.addEventListener("mousemove", handleMouseMove);
-    document.addEventListener("mouseup", handleMouseUp);
-
-    return () => {
-      document.removeEventListener("mousemove", handleMouseMove);
-      document.removeEventListener("mouseup", handleMouseUp);
-    };
-  }, [isDragging]);
+    },
+    { enabled: isDragging },
+  );
+  useDocumentEvent("mouseup", () => setIsDragging(false), {
+    enabled: isDragging,
+  });
 
   return (
     <div

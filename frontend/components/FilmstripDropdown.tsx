@@ -6,6 +6,7 @@
 
 import { useState, useEffect, useRef, memo, useCallback } from "react";
 import { createPortal } from "react-dom";
+import { useDocumentEvent } from "../hooks/useWindowEvent";
 import "./FilmstripDropdown.css";
 
 export type DisplayView =
@@ -44,8 +45,11 @@ export const FilmstripDropdown = memo(function FilmstripDropdown({
         right: window.innerWidth - rect.right,
       });
     }
+  }, [dropdownOpen]);
 
-    const handleClickOutside = (e: MouseEvent) => {
+  useDocumentEvent(
+    "click",
+    (e) => {
       const target = e.target as HTMLElement;
       if (
         dropdownRef.current &&
@@ -55,13 +59,9 @@ export const FilmstripDropdown = memo(function FilmstripDropdown({
       ) {
         setDropdownOpen(false);
       }
-    };
-
-    document.addEventListener("click", handleClickOutside);
-    return () => {
-      document.removeEventListener("click", handleClickOutside);
-    };
-  }, [dropdownOpen]);
+    },
+    { enabled: dropdownOpen },
+  );
 
   const handleSelectView = useCallback(
     (view: DisplayView) => {

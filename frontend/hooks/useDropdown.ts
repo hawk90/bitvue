@@ -5,7 +5,14 @@
  * Provides consistent behavior for dropdown menus across the application
  */
 
-import { useState, useCallback, useRef, useEffect } from "react";
+import {
+  useState,
+  useCallback,
+  useRef,
+  useEffect,
+  type RefObject,
+} from "react";
+import { useDocumentEvent } from "./useWindowEvent";
 
 export interface UseDropdownOptions {
   /** Initial open state */
@@ -94,39 +101,14 @@ export function useDropdown(
     });
   }, [onOpen, onClose]);
 
-  // Handle click outside
-  useEffect(() => {
-    if (!isOpen || !closeOnClickOutside) return;
-
-    const handleClickOutside = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (
-        dropdownRef.current &&
-        !dropdownRef.current.contains(target) &&
-        triggerRef.current &&
-        !triggerRef.current.contains(target)
-      ) {
-        close();
-      }
-    };
-
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, [isOpen, closeOnClickOutside, close]);
-
-  // Handle escape key
-  useEffect(() => {
-    if (!isOpen || !closeOnEscape) return;
-
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        close();
-      }
-    };
-
-    document.addEventListener("keydown", handleEscape);
-    return () => document.removeEventListener("keydown", handleEscape);
-  }, [isOpen, closeOnEscape, close]);
+  useDropdownDismiss(
+    isOpen,
+    closeOnClickOutside,
+    closeOnEscape,
+    dropdownRef,
+    triggerRef,
+    close,
+  );
 
   // Focus trap when open
   useEffect(() => {
@@ -173,39 +155,14 @@ export function useControlledDropdown(
     onClose();
   }, [onClose]);
 
-  // Handle click outside
-  useEffect(() => {
-    if (!isOpen || !closeOnClickOutside) return;
-
-    const handleClickOutside = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (
-        dropdownRef.current &&
-        !dropdownRef.current.contains(target) &&
-        triggerRef.current &&
-        !triggerRef.current.contains(target)
-      ) {
-        close();
-      }
-    };
-
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, [isOpen, closeOnClickOutside, close]);
-
-  // Handle escape key
-  useEffect(() => {
-    if (!isOpen || !closeOnEscape) return;
-
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        close();
-      }
-    };
-
-    document.addEventListener("keydown", handleEscape);
-    return () => document.removeEventListener("keydown", handleEscape);
-  }, [isOpen, closeOnEscape, close]);
+  useDropdownDismiss(
+    isOpen,
+    closeOnClickOutside,
+    closeOnEscape,
+    dropdownRef,
+    triggerRef,
+    close,
+  );
 
   return {
     isOpen,
@@ -215,4 +172,39 @@ export function useControlledDropdown(
     dropdownRef,
     triggerRef,
   };
+}
+
+/** Close on a mousedown outside both the dropdown and its trigger, and on Escape (document-level). */
+function useDropdownDismiss(
+  isOpen: boolean,
+  closeOnClickOutside: boolean,
+  closeOnEscape: boolean,
+  dropdownRef: RefObject<HTMLElement | null>,
+  triggerRef: RefObject<HTMLElement | null>,
+  close: () => void,
+): void {
+  useDocumentEvent(
+    "mousedown",
+    (event) => {
+      const target = event.target as Node;
+      if (
+        dropdownRef.current &&
+        !dropdownRef.current.contains(target) &&
+        triggerRef.current &&
+        !triggerRef.current.contains(target)
+      ) {
+        close();
+      }
+    },
+    { enabled: isOpen && closeOnClickOutside },
+  );
+  useDocumentEvent(
+    "keydown",
+    (event) => {
+      if (event.key === "Escape") {
+        close();
+      }
+    },
+    { enabled: isOpen && closeOnEscape },
+  );
 }

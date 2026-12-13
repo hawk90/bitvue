@@ -1,49 +1,118 @@
 /**
- * useWindowEvent Hook
+ * useWindowEvent / useDocumentEvent
  *
- * Custom hook for subscribing to window events with automatic cleanup.
+ * The one place a component subscribes to a `window` or `document` event (#560). Every
+ * hand-rolled `addEventListener` in an effect needs a matching `removeEventListener` with the same
+ * function and the same `capture` flag; getting either wrong leaks a listener. These hooks own
+ * that pairing.
  *
- * Usage:
+ * - The handler is read through a ref, so passing a new closure every render neither
+ *   re-subscribes nor calls a stale one.
+ * - Re-subscription happens only when the event name, `enabled`, or an option value
+ *   (`capture`/`passive`/`once`/`signal`) changes -- an options object literal is fine.
+ * - `enabled: false` keeps no listener at all (for "only while open/dragging" subscriptions).
+ * - A name not in `WindowEventMap`/`DocumentEventMap` (e.g. the `menu-*` CustomEvents) types the
+ *   event as `CustomEvent<D>`.
+ *
  * ```tsx
- * useWindowEvent('keydown', (e) => {
- *   if (e.key === 'Escape') handleClose();
- * });
- *
- * // With options
- * useWindowEvent('resize', handleResize, { passive: true });
+ * useWindowEvent("keydown", (e) => { if (e.key === "Escape") onClose(); }, { enabled: isOpen });
+ * useWindowEvent<string>("menu-open-recent-file", (e) => open(e.detail));
+ * useDocumentEvent("mousedown", onOutside, { enabled: isOpen });
  * ```
  */
 
 import { useEffect, useRef } from "react";
 
+export interface UseEventOptions extends AddEventListenerOptions {
+  /** When false no listener is attached. Default true. */
+  enabled?: boolean;
+}
+
+function useEventListener(
+  targetKind: "window" | "document",
+  type: string,
+  handler: (event: Event) => void,
+  options: UseEventOptions | undefined,
+): void {
+  const handlerRef = useRef(handler);
+  handlerRef.current = handler;
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
+
+  const enabled = options?.enabled ?? true;
+  const capture = options?.capture;
+  const passive = options?.passive;
+  const once = options?.once;
+  const signal = options?.signal;
+
+  useEffect(() => {
+    if (!enabled) return;
+    const target: EventTarget = targetKind === "window" ? window : document;
+    const listener = (event: Event) => {
+      handlerRef.current(event);
+    };
+    let listenerOptions: AddEventListenerOptions | undefined;
+    if (optionsRef.current) {
+      const { enabled: _enabled, ...rest } = optionsRef.current;
+      if (Object.keys(rest).length > 0) listenerOptions = rest;
+    }
+    target.addEventListener(type, listener, listenerOptions);
+    return () => {
+      // removeEventListener matches on (type, listener, capture): a capture listener removed
+      // without `true` would stay attached.
+      if (capture) target.removeEventListener(type, listener, true);
+      else target.removeEventListener(type, listener);
+    };
+  }, [targetKind, type, enabled, capture, passive, once, signal]);
+}
+
 /**
- * Subscribe to a window event with automatic cleanup on unmount
+ * Subscribe to a window event for the component's lifetime (or while `options.enabled`).
  *
  * @param type - The event type to listen for
- * @param handler - The event handler function
- * @param options - Optional event listener options
+ * @param handler - The event handler; the latest one is always called
+ * @param options - addEventListener options plus `enabled`
  */
 export function useWindowEvent<K extends keyof WindowEventMap>(
   type: K,
   handler: (event: WindowEventMap[K]) => void,
-  options?: AddEventListenerOptions,
+  options?: UseEventOptions,
+): void;
+export function useWindowEvent<D = unknown>(
+  type: string,
+  handler: (event: CustomEvent<D>) => void,
+  options?: UseEventOptions,
+): void;
+export function useWindowEvent(
+  type: string,
+  handler: (event: never) => void,
+  options?: UseEventOptions,
 ): void {
-  // Keep track of the latest handler using ref to avoid re-adding listener
-  const handlerRef = useRef(handler);
-  handlerRef.current = handler;
+  useEventListener("window", type, handler as (event: Event) => void, options);
+}
 
-  useEffect(() => {
-    // Create a wrapper that calls the latest handler from ref
-    const eventListener = (event: Event) => {
-      handlerRef.current(event as WindowEventMap[K]);
-    };
-
-    window.addEventListener(type, eventListener, options);
-
-    return () => {
-      window.removeEventListener(type, eventListener);
-    };
-  }, [type, options]);
+/** `useWindowEvent` for `document` (click-outside, document-level keydown, drag tracking). */
+export function useDocumentEvent<K extends keyof DocumentEventMap>(
+  type: K,
+  handler: (event: DocumentEventMap[K]) => void,
+  options?: UseEventOptions,
+): void;
+export function useDocumentEvent<D = unknown>(
+  type: string,
+  handler: (event: CustomEvent<D>) => void,
+  options?: UseEventOptions,
+): void;
+export function useDocumentEvent(
+  type: string,
+  handler: (event: never) => void,
+  options?: UseEventOptions,
+): void {
+  useEventListener(
+    "document",
+    type,
+    handler as (event: Event) => void,
+    options,
+  );
 }
 
 /**

@@ -37,6 +37,10 @@ import { useAv1Features } from "../../../hooks/useAv1Features";
 import { ZOOM, TIMING } from "../../../constants/ui";
 import { useFitZoom } from "../../../hooks/useFitZoom";
 import { MENU_EVENTS } from "../../../../bitvue-desktop/electron/menuEvents";
+import {
+  useWindowEvent,
+  useWindowEventMap,
+} from "../../../hooks/useWindowEvent";
 import { VideoCanvas } from "./VideoCanvas";
 import type { SpatialBlockRect } from "../../../utils/spatialBlockHitTest";
 import {
@@ -452,138 +456,97 @@ export const YuvViewerPanel = memo(function YuvViewerPanel({
   }, []);
 
   // Color space, channel mode, and loop events from menus/keyboard
-  useEffect(() => {
-    const onColorBT601 = () => setColorspace(Colorspace.BT601);
-    const onColorBT709 = () => setColorspace(Colorspace.BT709);
-    const onColorBT2020 = () => setColorspace(Colorspace.BT2020);
-    const onColorYuvRgb = () => setColorspace(Colorspace.BT709); // YUV-as-RGB: same matrix but skip offset
-    const onColorYuvGbr = () => setColorspace(Colorspace.BT709); // placeholder
-    const onChannelY = () => setChannelMode((m) => (m === "Y" ? "all" : "Y"));
-    const onChannelU = () => setChannelMode((m) => (m === "U" ? "all" : "U"));
-    const onChannelV = () => setChannelMode((m) => (m === "V" ? "all" : "V"));
-    const onChannelAll = () => setChannelMode("all");
-    const onLoopPlayback = () => setIsLooping((v) => !v);
-
-    window.addEventListener(MENU_EVENTS.colorBt601, onColorBT601);
-    window.addEventListener(MENU_EVENTS.colorBt709, onColorBT709);
-    window.addEventListener(MENU_EVENTS.colorBt2020, onColorBT2020);
-    window.addEventListener(MENU_EVENTS.colorYuvAsRgb, onColorYuvRgb);
-    window.addEventListener(MENU_EVENTS.colorYuvAsGbr, onColorYuvGbr);
-    window.addEventListener("viewer-channel-y", onChannelY);
-    window.addEventListener("viewer-channel-u", onChannelU);
-    window.addEventListener("viewer-channel-v", onChannelV);
-    window.addEventListener("viewer-channel-all", onChannelAll);
-    window.addEventListener("menu-loop-playback", onLoopPlayback);
-    return () => {
-      window.removeEventListener(MENU_EVENTS.colorBt601, onColorBT601);
-      window.removeEventListener(MENU_EVENTS.colorBt709, onColorBT709);
-      window.removeEventListener(MENU_EVENTS.colorBt2020, onColorBT2020);
-      window.removeEventListener(MENU_EVENTS.colorYuvAsRgb, onColorYuvRgb);
-      window.removeEventListener(MENU_EVENTS.colorYuvAsGbr, onColorYuvGbr);
-      window.removeEventListener("viewer-channel-y", onChannelY);
-      window.removeEventListener("viewer-channel-u", onChannelU);
-      window.removeEventListener("viewer-channel-v", onChannelV);
-      window.removeEventListener("viewer-channel-all", onChannelAll);
-      window.removeEventListener("menu-loop-playback", onLoopPlayback);
-    };
-  }, []);
+  useWindowEventMap({
+    [MENU_EVENTS.colorBt601]: () => setColorspace(Colorspace.BT601),
+    [MENU_EVENTS.colorBt709]: () => setColorspace(Colorspace.BT709),
+    [MENU_EVENTS.colorBt2020]: () => setColorspace(Colorspace.BT2020),
+    [MENU_EVENTS.colorYuvAsRgb]: () => setColorspace(Colorspace.BT709), // YUV-as-RGB: same matrix but skip offset
+    [MENU_EVENTS.colorYuvAsGbr]: () => setColorspace(Colorspace.BT709), // placeholder
+    "viewer-channel-y": () => setChannelMode((m) => (m === "Y" ? "all" : "Y")),
+    "viewer-channel-u": () => setChannelMode((m) => (m === "U" ? "all" : "U")),
+    "viewer-channel-v": () => setChannelMode((m) => (m === "V" ? "all" : "V")),
+    "viewer-channel-all": () => setChannelMode("all"),
+    "menu-loop-playback": () => setIsLooping((v) => !v),
+  });
 
   // Keyboard shortcuts
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement;
-      if (["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName)) return;
-      switch (e.key) {
-        case " ":
-          if (!e.ctrlKey && !e.metaKey && !e.shiftKey) {
-            e.preventDefault();
-            togglePlay();
-          }
-          break;
-        case "ArrowLeft":
+  useWindowEvent("keydown", (e) => {
+    const target = e.target as HTMLElement;
+    if (["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName)) return;
+    switch (e.key) {
+      case " ":
+        if (!e.ctrlKey && !e.metaKey && !e.shiftKey) {
           e.preventDefault();
-          goToPrevFrame();
-          break;
-        case "ArrowRight":
-          e.preventDefault();
-          goToNextFrame();
-          break;
-        case "Home":
-          e.preventDefault();
-          goToFirstFrame();
-          break;
-        case "End":
-          e.preventDefault();
-          goToLastFrame();
-          break;
-        case "+":
-        case "=":
-          e.preventDefault();
-          zoomIn();
-          break;
-        case "-":
-          e.preventDefault();
-          zoomOut();
-          break;
-        case "0":
-          if (e.ctrlKey || e.metaKey) {
-            e.preventDefault();
-            resetZoom();
-          }
-          break;
-        case "1":
-          if (!e.ctrlKey && !e.metaKey && !e.altKey) {
-            e.preventDefault();
-            zoomToFit();
-          }
-          break;
-        case "2":
-          if (!e.ctrlKey && !e.metaKey && !e.altKey) {
-            e.preventDefault();
-            zoomTo100();
-          }
-          break;
-        case "3":
-          if (!e.ctrlKey && !e.metaKey && !e.altKey) {
-            e.preventDefault();
-            zoomTo200();
-          }
-          break;
-        case "F1":
-        case "F2":
-        case "F3":
-        case "F4":
-        case "F5":
-        case "F6":
-        case "F7":
-        case "F8":
-        case "F9":
-        case "F10":
-        case "F11":
-        case "F12": {
-          const fNum = parseInt(e.key.slice(1), 10);
-          if (handleFKey(fNum)) e.preventDefault();
-          break;
+          togglePlay();
         }
+        break;
+      case "ArrowLeft":
+        e.preventDefault();
+        goToPrevFrame();
+        break;
+      case "ArrowRight":
+        e.preventDefault();
+        goToNextFrame();
+        break;
+      case "Home":
+        e.preventDefault();
+        goToFirstFrame();
+        break;
+      case "End":
+        e.preventDefault();
+        goToLastFrame();
+        break;
+      case "+":
+      case "=":
+        e.preventDefault();
+        zoomIn();
+        break;
+      case "-":
+        e.preventDefault();
+        zoomOut();
+        break;
+      case "0":
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          resetZoom();
+        }
+        break;
+      case "1":
+        if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          zoomToFit();
+        }
+        break;
+      case "2":
+        if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          zoomTo100();
+        }
+        break;
+      case "3":
+        if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          zoomTo200();
+        }
+        break;
+      case "F1":
+      case "F2":
+      case "F3":
+      case "F4":
+      case "F5":
+      case "F6":
+      case "F7":
+      case "F8":
+      case "F9":
+      case "F10":
+      case "F11":
+      case "F12": {
+        const fNum = parseInt(e.key.slice(1), 10);
+        if (handleFKey(fNum)) e.preventDefault();
+        break;
       }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [
-    togglePlay,
-    goToPrevFrame,
-    goToNextFrame,
-    goToFirstFrame,
-    goToLastFrame,
-    zoomIn,
-    zoomOut,
-    resetZoom,
-    zoomToFit,
-    zoomTo100,
-    zoomTo200,
-    handleFKey,
-  ]);
+    }
+  });
 
   const currentFrame = frames[currentFrameIndex] || null;
 
