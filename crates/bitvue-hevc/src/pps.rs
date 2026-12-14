@@ -549,43 +549,10 @@ fn parse_pps_extensions(reader: &mut BitReader, pps: &mut Pps) -> Result<()> {
 /// (0..=PaletteMaxPredictorSize of the SPS, unknown here) is too.
 const MAX_PPS_PALETTE_PREDICTOR_INITIALIZERS: u32 = 128;
 
-fn read_se_in(reader: &mut BitReader, name: &str, min: i32, max: i32) -> Result<i32> {
-    let v = reader.read_se()?;
-    if v < min || v > max {
-        return Err(HevcError::InvalidData(format!(
-            "{} {} outside {}..={}",
-            name, v, min, max
-        )));
-    }
-    Ok(v)
-}
-
-fn read_ue_at_most(reader: &mut BitReader, name: &str, max: u32) -> Result<u32> {
-    let v = reader.read_ue()?;
-    if v > max {
-        return Err(HevcError::InvalidData(format!(
-            "{} {} exceeds maximum {}",
-            name, v, max
-        )));
-    }
-    Ok(v)
-}
-
 /// Layer ids that a PPS can name: nuh_layer_id 63 is reserved and MaxLayersMinus1 is at most
 /// 62 (F.7.4.3.1), so num_ref_loc_offsets (0..=vps_max_layers_minus1, F.7.4.3.3.4; the VPS is
 /// not known here) and the layer ids are at most 62.
 const MAX_LAYER_ID: u32 = 62;
-
-fn read_u_at_most(reader: &mut BitReader, bits: u8, name: &str, max: u32) -> Result<u32> {
-    let v = reader.read_bits(bits)?;
-    if v > max {
-        return Err(HevcError::InvalidData(format!(
-            "{} {} exceeds maximum {}",
-            name, v, max
-        )));
-    }
-    Ok(v)
-}
 
 /// pps_multilayer_extension() (F.7.3.2.3.4), ranges from F.7.4.3.3.4.
 fn parse_pps_multilayer_extension(reader: &mut BitReader) -> Result<PpsMultilayerExtension> {
@@ -596,20 +563,19 @@ fn parse_pps_multilayer_extension(reader: &mut BitReader) -> Result<PpsMultilaye
     };
     if e.pps_infer_scaling_list_flag {
         e.pps_scaling_list_ref_layer_id =
-            read_u_at_most(reader, 6, "pps_scaling_list_ref_layer_id", MAX_LAYER_ID)? as u8;
+            reader.read_u_at_most(6, "pps_scaling_list_ref_layer_id", MAX_LAYER_ID)? as u8;
     }
-    let num_ref_loc_offsets = read_ue_at_most(reader, "num_ref_loc_offsets", MAX_LAYER_ID)?;
+    let num_ref_loc_offsets = reader.read_ue_at_most("num_ref_loc_offsets", MAX_LAYER_ID)?;
     let offsets = |reader: &mut BitReader, name: &str| -> Result<[i32; 4]> {
         let mut v = [0; 4];
         for x in &mut v {
-            *x = read_se_in(reader, name, -(1 << 14), (1 << 14) - 1)?;
+            *x = reader.read_se_in(name, -(1 << 14), (1 << 14) - 1)?;
         }
         Ok(v)
     };
     for _ in 0..num_ref_loc_offsets {
         let mut o = RefLocOffset {
-            ref_loc_offset_layer_id: read_u_at_most(
-                reader,
+            ref_loc_offset_layer_id: reader.read_u_at_most(
                 6,
                 "ref_loc_offset_layer_id",
                 MAX_LAYER_ID,
@@ -624,10 +590,10 @@ fn parse_pps_multilayer_extension(reader: &mut BitReader) -> Result<PpsMultilaye
         }
         if reader.read_bit()? {
             o.resample_phase_set = Some([
-                read_ue_at_most(reader, "phase_hor_luma", 31)?,
-                read_ue_at_most(reader, "phase_ver_luma", 31)?,
-                read_ue_at_most(reader, "phase_hor_chroma_plus8", 63)?,
-                read_ue_at_most(reader, "phase_ver_chroma_plus8", 63)?,
+                reader.read_ue_at_most("phase_hor_luma", 31)?,
+                reader.read_ue_at_most("phase_ver_luma", 31)?,
+                reader.read_ue_at_most("phase_hor_chroma_plus8", 63)?,
+                reader.read_ue_at_most("phase_ver_chroma_plus8", 63)?,
             ]);
         }
         e.ref_loc_offsets.push(o);
@@ -640,35 +606,31 @@ fn parse_pps_multilayer_extension(reader: &mut BitReader) -> Result<PpsMultilaye
 
 /// colour_mapping_table() (F.7.3.2.3.5), ranges from F.7.4.3.3.5.
 fn parse_colour_mapping_table(reader: &mut BitReader) -> Result<ColourMappingTable> {
-    let num_cm_ref_layers_minus1 = read_ue_at_most(reader, "num_cm_ref_layers_minus1", 61)?;
+    let num_cm_ref_layers_minus1 = reader.read_ue_at_most("num_cm_ref_layers_minus1", 61)?;
     let mut t = ColourMappingTable {
         cm_ref_layer_id: (0..=num_cm_ref_layers_minus1)
             .map(|_| Ok(reader.read_bits(6)? as u8))
             .collect::<Result<_>>()?,
         ..ColourMappingTable::default()
     };
-    t.cm_octant_depth = read_u_at_most(reader, 2, "cm_octant_depth", 1)? as u8;
-    t.cm_y_part_num_log2 = read_u_at_most(
-        reader,
-        2,
-        "cm_y_part_num_log2",
-        3 - u32::from(t.cm_octant_depth),
-    )? as u8;
+    t.cm_octant_depth = reader.read_u_at_most(2, "cm_octant_depth", 1)? as u8;
+    t.cm_y_part_num_log2 =
+        reader.read_u_at_most(2, "cm_y_part_num_log2", 3 - u32::from(t.cm_octant_depth))? as u8;
     t.luma_bit_depth_cm_input_minus8 =
-        read_ue_at_most(reader, "luma_bit_depth_cm_input_minus8", 8)? as u8;
+        reader.read_ue_at_most("luma_bit_depth_cm_input_minus8", 8)? as u8;
     t.chroma_bit_depth_cm_input_minus8 =
-        read_ue_at_most(reader, "chroma_bit_depth_cm_input_minus8", 8)? as u8;
+        reader.read_ue_at_most("chroma_bit_depth_cm_input_minus8", 8)? as u8;
     t.luma_bit_depth_cm_output_minus8 =
-        read_ue_at_most(reader, "luma_bit_depth_cm_output_minus8", 8)? as u8;
+        reader.read_ue_at_most("luma_bit_depth_cm_output_minus8", 8)? as u8;
     t.chroma_bit_depth_cm_output_minus8 =
-        read_ue_at_most(reader, "chroma_bit_depth_cm_output_minus8", 8)? as u8;
+        reader.read_ue_at_most("chroma_bit_depth_cm_output_minus8", 8)? as u8;
     t.cm_res_quant_bits = reader.read_bits(2)? as u8;
     t.cm_delta_flc_bits_minus1 = reader.read_bits(2)? as u8;
     if t.cm_octant_depth == 1 {
         t.cm_adapt_threshold_u_delta =
-            read_se_in(reader, "cm_adapt_threshold_u_delta", -32768, 32767)?;
+            reader.read_se_in("cm_adapt_threshold_u_delta", -32768, 32767)?;
         t.cm_adapt_threshold_v_delta =
-            read_se_in(reader, "cm_adapt_threshold_v_delta", -32768, 32767)?;
+            reader.read_se_in("cm_adapt_threshold_v_delta", -32768, 32767)?;
     }
     // colour_mapping_octants(0, 0, 0, 0, 1 << cm_octant_depth). cm_octant_depth <= 1, so only
     // the top octant can be split, into eight octants of length 1 at depth 1.
@@ -717,7 +679,7 @@ fn parse_colour_mapping_leaf(
                 ..ColourMappingResidual::default()
             };
             for c in 0..3 {
-                r.res_coeff_q[c] = read_ue_at_most(reader, "res_coeff_q", 3)?;
+                r.res_coeff_q[c] = reader.read_ue_at_most("res_coeff_q", 3)?;
                 r.res_coeff_r[c] = reader.read_bits(res_ls_bits)?;
                 if r.res_coeff_q[c] != 0 || r.res_coeff_r[c] != 0 {
                     r.res_coeff_s[c] = reader.read_bit()?;
@@ -739,9 +701,9 @@ fn parse_pps_3d_extension(reader: &mut BitReader) -> Result<Pps3dExtension> {
         return Ok(e);
     }
     e.pps_depth_layers_minus1 =
-        read_u_at_most(reader, 6, "pps_depth_layers_minus1", MAX_LAYER_ID)? as u8;
+        reader.read_u_at_most(6, "pps_depth_layers_minus1", MAX_LAYER_ID)? as u8;
     e.pps_bit_depth_for_depth_layers_minus8 =
-        read_u_at_most(reader, 4, "pps_bit_depth_for_depth_layers_minus8", 8)? as u8;
+        reader.read_u_at_most(4, "pps_bit_depth_for_depth_layers_minus8", 8)? as u8;
     let bit_depth = e.pps_bit_depth_for_depth_layers_minus8 + 8;
     let depth_max_value = (1u32 << bit_depth) - 1;
     for _ in 0..=e.pps_depth_layers_minus1 {
@@ -824,14 +786,13 @@ fn parse_pps_scc_extension(reader: &mut BitReader) -> Result<PpsSccExtension> {
     if e.residual_adaptive_colour_transform_enabled_flag {
         e.pps_slice_act_qp_offsets_present_flag = reader.read_bit()?;
         // PpsActQpOffsetY / Cb / Cr: -12..=12
-        e.pps_act_y_qp_offset_plus5 = read_se_in(reader, "pps_act_y_qp_offset_plus5", -7, 17)?;
-        e.pps_act_cb_qp_offset_plus5 = read_se_in(reader, "pps_act_cb_qp_offset_plus5", -7, 17)?;
-        e.pps_act_cr_qp_offset_plus3 = read_se_in(reader, "pps_act_cr_qp_offset_plus3", -9, 15)?;
+        e.pps_act_y_qp_offset_plus5 = reader.read_se_in("pps_act_y_qp_offset_plus5", -7, 17)?;
+        e.pps_act_cb_qp_offset_plus5 = reader.read_se_in("pps_act_cb_qp_offset_plus5", -7, 17)?;
+        e.pps_act_cr_qp_offset_plus3 = reader.read_se_in("pps_act_cr_qp_offset_plus3", -9, 15)?;
     }
     e.pps_palette_predictor_initializers_present_flag = reader.read_bit()?;
     if e.pps_palette_predictor_initializers_present_flag {
-        e.pps_num_palette_predictor_initializers = read_ue_at_most(
-            reader,
+        e.pps_num_palette_predictor_initializers = reader.read_ue_at_most(
             "pps_num_palette_predictor_initializers",
             MAX_PPS_PALETTE_PREDICTOR_INITIALIZERS,
         )?;
@@ -839,10 +800,10 @@ fn parse_pps_scc_extension(reader: &mut BitReader) -> Result<PpsSccExtension> {
             e.monochrome_palette_flag = reader.read_bit()?;
             // equal to bit_depth_luma_minus8 / bit_depth_chroma_minus8: 0..=8
             e.luma_bit_depth_entry_minus8 =
-                read_ue_at_most(reader, "luma_bit_depth_entry_minus8", 8)? as u8;
+                reader.read_ue_at_most("luma_bit_depth_entry_minus8", 8)? as u8;
             if !e.monochrome_palette_flag {
                 e.chroma_bit_depth_entry_minus8 =
-                    read_ue_at_most(reader, "chroma_bit_depth_entry_minus8", 8)? as u8;
+                    reader.read_ue_at_most("chroma_bit_depth_entry_minus8", 8)? as u8;
             }
             let comps = if e.monochrome_palette_flag { 1 } else { 3 };
             for comp in 0..comps {

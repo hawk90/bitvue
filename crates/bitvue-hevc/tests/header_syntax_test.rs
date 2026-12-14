@@ -251,6 +251,14 @@ struct PpsCfg {
     /// Some(chroma_qp_offset_list_len_minus1): pps_range_extension() with
     /// chroma_qp_offset_list_enabled_flag set.
     chroma_qp_offset_list: Option<u64>,
+    /// Some((num_tile_columns_minus1, num_tile_rows_minus1)): uniformly spaced tiles.
+    tiles: Option<(u64, u64)>,
+    /// pps_deblocking_filter_disabled_flag (deblocking_filter_control_present_flag set).
+    deblocking_disabled: bool,
+    /// transform_skip_enabled_flag; with `chroma_qp_offset_list` the range extension then has
+    /// log2_max_transform_skip_block_size_minus2.
+    transform_skip: bool,
+    init_qp_minus26: i64,
 }
 
 fn pps_rbsp(p: &PpsCfg) -> Vec<u8> {
@@ -262,17 +270,27 @@ fn pps_rbsp(p: &PpsCfg) -> Vec<u8> {
     w.flag(false).flag(p.cabac_init_present); // sign data hiding, cabac init present
     w.ue(p.num_ref_idx_l0_default_minus1)
         .ue(p.num_ref_idx_l1_default_minus1);
-    w.se(0); // init_qp_minus26
-    w.flag(false).flag(false).flag(false); // constrained intra, transform skip, cu qp delta
+    w.se(p.init_qp_minus26);
+    // constrained intra, transform skip, cu qp delta
+    w.flag(false).flag(p.transform_skip).flag(false);
     w.se(0).se(0); // cb/cr qp offset
     w.flag(p.slice_chroma_qp_offsets)
         .flag(p.weighted_pred)
         .flag(p.weighted_bipred);
-    w.flag(false).flag(false).flag(p.entropy_sync); // transquant bypass, tiles, entropy sync
+    // transquant bypass, tiles, entropy sync
+    w.flag(false).flag(p.tiles.is_some()).flag(p.entropy_sync);
+    if let Some((columns_minus1, rows_minus1)) = p.tiles {
+        // uniform_spacing_flag 1, loop_filter_across_tiles_enabled_flag 0
+        w.ue(columns_minus1).ue(rows_minus1).flag(true).flag(false);
+    }
     w.flag(p.loop_filter_across_slices);
-    w.flag(p.deblocking_override_enabled);
-    if p.deblocking_override_enabled {
-        w.flag(true).flag(false).se(0).se(0); // override enabled, not disabled, beta/tc 0
+    w.flag(p.deblocking_override_enabled || p.deblocking_disabled);
+    if p.deblocking_override_enabled || p.deblocking_disabled {
+        w.flag(p.deblocking_override_enabled)
+            .flag(p.deblocking_disabled);
+        if !p.deblocking_disabled {
+            w.se(0).se(0); // beta/tc 0
+        }
     }
     match &p.scaling_list_data {
         Some(bits) => {
@@ -288,7 +306,10 @@ fn pps_rbsp(p: &PpsCfg) -> Vec<u8> {
         Some(len_minus1) => {
             w.flag(true); // pps_extension_present_flag
             w.flag(true).flag(false).flag(false).flag(false).u(4, 0);
-            // pps_range_extension(): transform skip is off, so no log2_max_transform_skip size
+            // pps_range_extension(): log2_max_transform_skip_block_size_minus2 with transform skip
+            if p.transform_skip {
+                w.ue(1);
+            }
             w.flag(false).flag(true); // cross component prediction, chroma qp offset list
             w.ue(0).ue(len_minus1);
             for _ in 0..=len_minus1 {
@@ -1490,6 +1511,22 @@ fn slice_segment_header_extension_is_skipped() {
     assert!(header(&sps_sets(1), &pps, NalUnitType::TrailR, &mut short).is_err());
 }
 
+/// num_entry_point_offsets 0: no offset_len_minus1, the extension length comes next.
+#[test]
+fn zero_entry_points_have_no_offset_length() {
+    let pps = PpsCfg {
+        header_extension: true,
+        entropy_sync: true,
+        ..PpsCfg::default()
+    };
+    let mut w = BitWriter::default();
+    w.flag(true).flag(false).ue(0).ue(2).se(0); // IDR I slice, slice_qp_delta 0
+    w.ue(0).ue(2).u(8, 0x11).u(8, 0x22); // no entry points, 2 extension bytes
+    let h = header(&SpsCfg::default(), &pps, NalUnitType::IdrNLp, &mut w).unwrap();
+    assert_eq!(h.num_entry_point_offsets, 0);
+    assert_eq!(h.slice_segment_header_extension_length, 2);
+}
+
 /// ref_pic_lists_modification() is only present when NumPicTotalCurr > 1: here the RPS has one
 /// picture used by the current one and one that is not (NumPicTotalCurr 1, not NumDeltaPocs 2).
 #[test]
@@ -1812,6 +1849,445 @@ fn frame_grouping_splits_at_an_idr_change_without_first_slice_flag() {
     let frames = extract_annex_b_frames(&data).expect("frames");
     let idr: Vec<bool> = frames.iter().map(|f| f.is_idr).collect();
     assert_eq!(idr, [false, true, false]);
+}
+
+// ---------------------------------------------------------------------------
+// U18 (#792, #911): header branches no clip reaches
+// ---------------------------------------------------------------------------
+
+/// IDR I slice of PPS 0 with the given entry points (tiles or WPP), offsets 1 bit wide.
+fn idr_slice_with_entry_points(n: u64) -> BitWriter {
+    let mut w = BitWriter::default();
+    w.flag(true).flag(false).ue(0).ue(2).se(0); // first, no_output, pps, I, qp delta
+    w.flag(true); // slice_loop_filter_across_slices_enabled_flag
+    w.ue(n);
+    if n > 0 {
+        w.ue(0); // offset_len_minus1: 1 bit
+        for i in 0..n {
+            w.flag(i % 2 == 1);
+        }
+    }
+    w
+}
+
+/// Uniformly spaced tiles have no column / row sizes, and a slice of a tiled picture reads
+/// entry points like one with WPP; at most 1000 of them.
+#[test]
+fn tiled_pictures_read_entry_points_and_uniform_tiles_have_no_sizes() {
+    let pps = PpsCfg {
+        tiles: Some((1, 2)),
+        loop_filter_across_slices: true,
+        ..PpsCfg::default()
+    };
+    let parsed = parse_pps(&pps_rbsp(&pps)).unwrap();
+    let tiles = parsed.tile_config.as_ref().unwrap();
+    assert!(tiles.uniform_spacing_flag);
+    assert_eq!(
+        (tiles.num_tile_columns_minus1, tiles.num_tile_rows_minus1),
+        (1, 2)
+    );
+    assert!(tiles.column_width_minus1.is_empty() && tiles.row_height_minus1.is_empty());
+    assert!(!parsed.loop_filter_across_tiles_enabled_flag);
+    assert!(parsed.pps_loop_filter_across_slices_enabled_flag);
+
+    let s = SpsCfg::default();
+    let h = header(
+        &s,
+        &pps,
+        NalUnitType::IdrNLp,
+        &mut idr_slice_with_entry_points(3),
+    )
+    .unwrap();
+    assert!(h.slice_loop_filter_across_slices_enabled_flag);
+    assert_eq!(h.num_entry_point_offsets, 3);
+    assert_eq!(h.entry_point_offset_minus1, [0, 1, 0]);
+    let h = header(
+        &s,
+        &pps,
+        NalUnitType::IdrNLp,
+        &mut idr_slice_with_entry_points(0),
+    )
+    .unwrap();
+    assert!(h.entry_point_offset_minus1.is_empty());
+    let h = header(
+        &s,
+        &pps,
+        NalUnitType::IdrNLp,
+        &mut idr_slice_with_entry_points(1000),
+    )
+    .unwrap();
+    assert_eq!(h.entry_point_offset_minus1.len(), 1000);
+    rejects(
+        header(
+            &s,
+            &pps,
+            NalUnitType::IdrNLp,
+            &mut idr_slice_with_entry_points(1001),
+        ),
+        "Entry point offsets",
+        "1001",
+    );
+}
+
+/// pps_deblocking_filter_disabled_flag 1: no pps_beta / pps_tc offsets (7.3.2.3.1). A slice
+/// without deblocking_filter_override_flag takes the PPS values; one with it and
+/// slice_deblocking_filter_disabled_flag 1 has no offsets either. Without SAO and with
+/// deblocking off, slice_loop_filter_across_slices_enabled_flag is not coded; SAO chroma alone
+/// is enough to code it.
+#[test]
+fn disabled_deblocking_has_no_offsets_in_the_pps_or_the_slice() {
+    let pps = PpsCfg {
+        deblocking_override_enabled: true,
+        deblocking_disabled: true,
+        loop_filter_across_slices: true,
+        lists_modification: true,
+        ..PpsCfg::default()
+    };
+    let parsed = parse_pps(&pps_rbsp(&pps)).unwrap();
+    assert!(parsed.deblocking_filter_override_enabled_flag);
+    assert!(parsed.pps_deblocking_filter_disabled_flag);
+    assert_eq!(
+        (parsed.pps_beta_offset_div2, parsed.pps_tc_offset_div2),
+        (0, 0)
+    );
+    assert!(
+        parsed.lists_modification_present_flag,
+        "the fields after line up"
+    );
+
+    let s = SpsCfg {
+        sao: true,
+        ..SpsCfg::default()
+    };
+    let idr = |sao: (bool, bool), override_flag: Option<bool>| {
+        let mut w = BitWriter::default();
+        w.flag(true).flag(false).ue(0).ue(2); // first, no_output, pps, I
+        w.flag(sao.0).flag(sao.1).se(3);
+        match override_flag {
+            Some(disabled) => {
+                w.flag(true).flag(disabled);
+                if !disabled {
+                    w.se(-2).se(4);
+                }
+            }
+            None => {
+                w.flag(false);
+            }
+        }
+        w.flag(true); // slice_loop_filter_across_slices_enabled_flag, if coded
+        w
+    };
+    // Inherited from the PPS: disabled, so without SAO the loop filter flag is not coded and the
+    // header ends one bit earlier (the 1 written for it is the stop bit instead).
+    let h = header(
+        &s,
+        &pps,
+        NalUnitType::IdrNLp,
+        &mut idr((false, false), None),
+    )
+    .unwrap();
+    assert!(h.slice_deblocking_filter_disabled_flag && !h.deblocking_filter_override_flag);
+    assert!(!h.slice_loop_filter_across_slices_enabled_flag);
+    // Overridden, still disabled: no beta / tc.
+    let h = header(
+        &s,
+        &pps,
+        NalUnitType::IdrNLp,
+        &mut idr((false, false), Some(true)),
+    )
+    .unwrap();
+    assert!(h.deblocking_filter_override_flag && h.slice_deblocking_filter_disabled_flag);
+    assert_eq!((h.slice_beta_offset_div2, h.slice_tc_offset_div2), (0, 0));
+    assert!(!h.slice_loop_filter_across_slices_enabled_flag);
+    // Overridden and enabled: beta / tc, and the loop filter flag.
+    let h = header(
+        &s,
+        &pps,
+        NalUnitType::IdrNLp,
+        &mut idr((false, false), Some(false)),
+    )
+    .unwrap();
+    assert_eq!((h.slice_beta_offset_div2, h.slice_tc_offset_div2), (-2, 4));
+    assert!(h.slice_loop_filter_across_slices_enabled_flag);
+    // SAO chroma only, deblocking disabled: the loop filter flag is coded.
+    for sao in [(false, true), (true, false)] {
+        let h = header(&s, &pps, NalUnitType::IdrNLp, &mut idr(sao, Some(true))).unwrap();
+        assert_eq!((h.slice_sao_luma_flag, h.slice_sao_chroma_flag), sao);
+        assert!(h.slice_loop_filter_across_slices_enabled_flag, "{sao:?}");
+    }
+}
+
+/// num_extra_slice_header_bits come before slice_type and pic_output_flag after it
+/// (output_flag_present_flag).
+#[test]
+fn extra_slice_header_bits_and_pic_output_flag_are_read_in_place() {
+    let pps = PpsCfg {
+        num_extra_slice_header_bits: 3,
+        output_flag_present: true,
+        ..PpsCfg::default()
+    };
+    for output in [false, true] {
+        let mut w = BitWriter::default();
+        w.flag(true).flag(false).ue(0); // first, no_output, pps
+        w.u(3, 0b101).ue(2).flag(output).se(-4); // extra bits, I, pic_output_flag, qp delta
+        let h = header(&SpsCfg::default(), &pps, NalUnitType::IdrNLp, &mut w).unwrap();
+        assert_eq!(h.slice_type, SliceType::I);
+        assert_eq!(h.pic_output_flag, output);
+        assert_eq!(h.slice_qp_delta, -4);
+    }
+    // Without the flag pic_output_flag is inferred to be 1.
+    let mut w = BitWriter::default();
+    w.flag(true).flag(false).ue(0).ue(2).se(0);
+    let h = header(
+        &SpsCfg::default(),
+        &PpsCfg::default(),
+        NalUnitType::IdrNLp,
+        &mut w,
+    )
+    .unwrap();
+    assert!(h.pic_output_flag);
+}
+
+/// slice_type is 0..=2 (Table 7-7).
+#[test]
+fn slice_type_above_2_is_rejected() {
+    for (slice_type, ok) in [(2u64, true), (3, false), (9, false)] {
+        let mut w = BitWriter::default();
+        w.flag(true).flag(false).ue(0).ue(slice_type).se(0);
+        let r = header(
+            &SpsCfg::default(),
+            &PpsCfg::default(),
+            NalUnitType::IdrNLp,
+            &mut w,
+        );
+        if ok {
+            assert!(r.is_ok(), "{slice_type}");
+        } else {
+            rejects(r, "Invalid slice type", &slice_type.to_string());
+        }
+    }
+}
+
+/// pred_weight_table() is in a P slice with weighted_pred_flag and in a B slice with
+/// weighted_bipred_flag, never the other way round.
+#[test]
+fn weighted_prediction_flags_apply_to_their_own_slice_type() {
+    let s = SpsCfg {
+        st_rps: vec![explicit(&[(0, true)], &[(0, true)])],
+        ..SpsCfg::default()
+    };
+    for (weighted_pred, weighted_bipred) in [(true, false), (false, true)] {
+        let pps = PpsCfg {
+            weighted_pred,
+            weighted_bipred,
+            ..PpsCfg::default()
+        };
+        for (slice_type, b) in [(0u64, true), (1, false)] {
+            let mut w = trail_slice(slice_type, 1);
+            w.flag(true).flag(false); // RPS from the SPS, no override
+            if b {
+                w.flag(false); // mvd_l1_zero_flag
+            }
+            let table = (b && weighted_bipred) || (!b && weighted_pred);
+            if table {
+                w.ue(0).se(0); // denominators
+                w.flag(false).flag(false); // l0 luma, chroma flags
+                if b {
+                    w.flag(false).flag(false);
+                }
+            }
+            w.ue(3).se(5); // five_minus_max_num_merge_cand, slice_qp_delta
+            let h = header(&s, &pps, NalUnitType::TrailR, &mut w).unwrap();
+            assert_eq!(h.pred_weight_table.is_some(), table, "{weighted_pred} {b}");
+            assert_eq!((h.five_minus_max_num_merge_cand, h.slice_qp_delta), (3, 5));
+        }
+    }
+}
+
+/// pic_width / pic_height_in_luma_samples up to 16384 (the parser's cap; the levels go up to
+/// 8192 x 4320).
+#[test]
+fn sps_picture_size_is_capped_at_16384() {
+    for (width, height, field) in [
+        (16384, 64, None),
+        (64, 16384, None),
+        (16385, 64, Some("pic_width_in_luma_samples")),
+        (64, 16385, Some("pic_height_in_luma_samples")),
+    ] {
+        let r = parse_sps(&sps_rbsp(&SpsCfg {
+            width,
+            height,
+            ..SpsCfg::default()
+        }));
+        match field {
+            None => {
+                let sps = r.unwrap();
+                assert_eq!(
+                    (
+                        sps.pic_width_in_luma_samples,
+                        sps.pic_height_in_luma_samples
+                    ),
+                    (width as u32, height as u32)
+                );
+            }
+            Some(f) => rejects(r, f, "16385"),
+        }
+    }
+}
+
+/// pps_range_extension() reads log2_max_transform_skip_block_size_minus2 only when
+/// transform_skip_enabled_flag is set (7.3.2.3.2).
+#[test]
+fn range_extension_reads_the_transform_skip_size_only_with_transform_skip() {
+    for transform_skip in [false, true] {
+        for len_minus1 in [0u64, 5] {
+            let pps = PpsCfg {
+                transform_skip,
+                chroma_qp_offset_list: Some(len_minus1),
+                ..PpsCfg::default()
+            };
+            let parsed = parse_pps(&pps_rbsp(&pps))
+                .unwrap_or_else(|e| panic!("{transform_skip} {len_minus1}: {e}"));
+            assert_eq!(parsed.transform_skip_enabled_flag, transform_skip);
+            assert!(parsed.chroma_qp_offset_list_enabled_flag);
+        }
+        let pps = PpsCfg {
+            transform_skip,
+            chroma_qp_offset_list: Some(6),
+            ..PpsCfg::default()
+        };
+        rejects(
+            parse_pps(&pps_rbsp(&pps)),
+            "chroma_qp_offset_list_len_minus1",
+            "6",
+        );
+    }
+}
+
+/// 7-61: a predicted S1 picture that lands before the current one (dPoc < 0) goes to S0 only
+/// when its use_delta_flag is 1.
+#[test]
+fn predicted_rps_drops_s1_pictures_moved_into_s0_without_use_delta() {
+    for use_delta in [false, true] {
+        let sps = SpsCfg {
+            st_rps: vec![
+                explicit(&[], &[(1, true)]), // S1 {+2}
+                RpsSyntax::Inter {
+                    delta_idx_minus1: 0,
+                    negative: true,
+                    abs_delta_rps_minus1: 2, // deltaRps -3
+                    flags: vec![(false, use_delta), (true, true)],
+                },
+            ],
+            ..SpsCfg::default()
+        };
+        let parsed = parse_sps(&sps_rbsp(&sps)).unwrap();
+        let s0: &[(i32, bool)] = if use_delta {
+            &[(-1, false), (-3, true)]
+        } else {
+            &[(-3, true)]
+        };
+        assert_eq!(parsed.st_ref_pic_sets[1], set(s0, &[], true), "{use_delta}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Overlay grids of a picture with two slices
+// ---------------------------------------------------------------------------
+
+/// A 64x64 IDR picture of 32x32 CTBs in two I slices: CTBs 0-1 with SliceQpY 26, CTBs 2-3
+/// (slice_segment_address 2) with SliceQpY 31.
+fn two_slice_idr_picture() -> (Sps, Vec<bitvue_hevc::NalUnit>) {
+    two_slice_idr_picture_with_init_qp(0)
+}
+
+/// [`two_slice_idr_picture`] with a PPS init_qp_minus26 (SliceQpY 26 / 31 move by as much).
+fn two_slice_idr_picture_with_init_qp(init_qp_minus26: i64) -> (Sps, Vec<bitvue_hevc::NalUnit>) {
+    let s = SpsCfg {
+        log2_ctb: 5,
+        ..SpsCfg::default()
+    };
+    let mut first = BitWriter::default();
+    first.flag(true).flag(false).ue(0).ue(2).se(0);
+    let mut second = BitWriter::default();
+    second.flag(false).flag(false).ue(0).u(2, 2).ue(2).se(5);
+    let mut data = annexb_nal(33, 0, &sps_rbsp(&s));
+    let pps = PpsCfg {
+        init_qp_minus26,
+        ..PpsCfg::default()
+    };
+    data.extend(annexb_nal(34, 0, &pps_rbsp(&pps)));
+    data.extend(annexb_nal(20, 0, &first.finish()));
+    data.extend(annexb_nal(20, 0, &second.finish()));
+    let sps = parse_sps(&sps_rbsp(&s)).unwrap();
+    (sps, bitvue_hevc::parse_nal_units(&data).unwrap())
+}
+
+/// Today the first I slice claims every CTB from its address to the end of the picture and the
+/// second one's CTBs are appended after them (#1111 places them by address).
+#[test]
+fn second_slice_ctbs_are_appended_after_the_first_slice_claims_them_as_read_today() {
+    let (sps, nals) = two_slice_idr_picture();
+    let qp = bitvue_hevc::extract_qp_grid(&nals, &sps, 26).unwrap();
+    assert_eq!((qp.grid_w, qp.grid_h), (2, 2));
+    assert_eq!(qp.qp, [26, 26, 26, 26, 31, 31]);
+    let part = bitvue_hevc::extract_partition_grid(&nals, &sps).unwrap();
+    assert_eq!(part.blocks.len(), 6);
+    let (_, _, _, _, modes) = bitvue_hevc::extract_prediction_mode_grid(&nals, &sps).unwrap();
+    assert_eq!(modes, [Some(0); 4]);
+    // SliceQpY = 26 + init_qp_minus26 + slice_qp_delta
+    for init_qp in [-4i64, 3] {
+        let (sps, nals) = two_slice_idr_picture_with_init_qp(init_qp);
+        let qp = bitvue_hevc::extract_qp_grid(&nals, &sps, 26).unwrap();
+        let (a, b) = (26 + init_qp as i16, 31 + init_qp as i16);
+        assert_eq!(qp.qp, [a, a, a, a, b, b], "{init_qp}");
+    }
+}
+
+#[test]
+#[ignore = "#1111: overlay grids append each slice's CTBs instead of placing them at slice_segment_address"]
+fn second_slice_ctbs_take_their_own_qp_1111() {
+    let (sps, nals) = two_slice_idr_picture();
+    let qp = bitvue_hevc::extract_qp_grid(&nals, &sps, 26).unwrap();
+    assert_eq!(qp.qp, [26, 26, 31, 31]);
+    let part = bitvue_hevc::extract_partition_grid(&nals, &sps).unwrap();
+    assert_eq!(part.blocks.len(), 4);
+}
+
+// ---------------------------------------------------------------------------
+// A CRA picture in two slices
+// ---------------------------------------------------------------------------
+
+/// The first picture of the stream is a CRA in two I slices (64x64, CTB 32, slice 2 at
+/// address 2): NoRaslOutputFlag 1 and the POC are those of the picture, taken by both slices
+/// (8.1.3, 8.3.1 run once per picture).
+#[test]
+fn every_slice_of_a_cra_picture_has_its_poc_and_no_rasl_output_flag() {
+    let s = SpsCfg {
+        log2_ctb: 5,
+        ..SpsCfg::default()
+    };
+    let cra_slice = |first: bool| {
+        let mut w = BitWriter::default();
+        w.flag(first).flag(false).ue(0); // no_output_of_prior_pics_flag, PPS 0
+        if !first {
+            w.u(2, 2);
+        }
+        w.ue(2).u(8, 40); // I, slice_pic_order_cnt_lsb 40
+        w.flag(false).ue(0).ue(0); // st_ref_pic_set(0): no pictures
+        w.se(0);
+        w.finish()
+    };
+    let mut data = annexb_nal(33, 0, &sps_rbsp(&s));
+    data.extend(annexb_nal(34, 0, &pps_rbsp(&PpsCfg::default())));
+    data.extend(annexb_nal(21, 0, &cra_slice(true)));
+    data.extend(annexb_nal(21, 0, &cra_slice(false)));
+    let stream = bitvue_hevc::parse_hevc(&data).unwrap();
+    assert_eq!(stream.slices.len(), 2);
+    for p in &stream.slices {
+        assert_eq!((p.poc, p.no_rasl_output_flag), (40, true));
+    }
+    assert_eq!(stream.slices[1].header.slice_segment_address, 2);
 }
 
 bitvue_test_alloc::install!();

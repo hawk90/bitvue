@@ -616,3 +616,7 @@ pub fn scan_slice(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "ctu_scan_tests.rs"]
+mod tests;

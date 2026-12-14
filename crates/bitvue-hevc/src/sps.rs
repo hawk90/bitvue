@@ -380,65 +380,33 @@ impl Sps {
     }
 }
 
-/// Parse profile_tier_level structure.
+/// profile_tier_level( 1, sps_max_sub_layers_minus1 ) (7.3.3): the general part as in the VPS,
+/// the sub-layer profiles and levels skipped.
 fn parse_profile_tier_level(
     reader: &mut BitReader,
-    profile_present_flag: bool,
     max_num_sub_layers_minus1: u8,
 ) -> Result<ProfileTierLevel> {
-    let mut ptl = ProfileTierLevel {
-        general_profile_space: 0,
-        general_tier_flag: false,
-        general_profile_idc: Profile::Main,
-        general_profile_compatibility_flags: 0,
-        general_progressive_source_flag: false,
-        general_interlaced_source_flag: false,
-        general_non_packed_constraint_flag: false,
-        general_frame_only_constraint_flag: false,
-        general_level_idc: 0,
-    };
-
-    if profile_present_flag {
-        ptl.general_profile_space = reader.read_bits(2)? as u8;
-        ptl.general_tier_flag = reader.read_bit()?;
-        ptl.general_profile_idc = Profile::from(reader.read_bits(5)? as u8);
-        ptl.general_profile_compatibility_flags = reader.read_bits(32)?;
-        ptl.general_progressive_source_flag = reader.read_bit()?;
-        ptl.general_interlaced_source_flag = reader.read_bit()?;
-        ptl.general_non_packed_constraint_flag = reader.read_bit()?;
-        ptl.general_frame_only_constraint_flag = reader.read_bit()?;
-        // Skip reserved bits (43 or 44 bits depending on profile)
-        reader.skip_bits(44)?;
-    }
-
-    ptl.general_level_idc = reader.read_bits(8)? as u8;
-
-    // Skip sub-layer flags
-    let mut sub_layer_profile_present = vec![false; max_num_sub_layers_minus1 as usize];
-    let mut sub_layer_level_present = vec![false; max_num_sub_layers_minus1 as usize];
-
-    for i in 0..max_num_sub_layers_minus1 as usize {
-        sub_layer_profile_present[i] = reader.read_bit()?;
-        sub_layer_level_present[i] = reader.read_bit()?;
-    }
-
-    if max_num_sub_layers_minus1 > 0 {
-        for _ in max_num_sub_layers_minus1..8 {
-            reader.skip_bits(2)?;
-        }
-    }
-
-    // Skip sub-layer profile_tier_level (simplified)
-    for i in 0..max_num_sub_layers_minus1 as usize {
-        if sub_layer_profile_present[i] {
+    let (general, sub_layers) =
+        crate::vps::parse_general_profile_tier_level(reader, max_num_sub_layers_minus1)?;
+    for (profile_present, level_present) in sub_layers {
+        if profile_present {
             reader.skip_bits(88)?;
         }
-        if sub_layer_level_present[i] {
+        if level_present {
             reader.skip_bits(8)?;
         }
     }
-
-    Ok(ptl)
+    Ok(ProfileTierLevel {
+        general_profile_space: general.general_profile_space,
+        general_tier_flag: general.general_tier_flag,
+        general_profile_idc: Profile::from(general.general_profile_idc),
+        general_profile_compatibility_flags: general.general_profile_compatibility_flag,
+        general_progressive_source_flag: general.general_progressive_source_flag,
+        general_interlaced_source_flag: general.general_interlaced_source_flag,
+        general_non_packed_constraint_flag: general.general_non_packed_constraint_flag,
+        general_frame_only_constraint_flag: general.general_frame_only_constraint_flag,
+        general_level_idc: general.general_level_idc,
+    })
 }
 
 /// Parse SPS from RBSP data.
@@ -459,8 +427,7 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
 
     let sps_temporal_id_nesting_flag = reader.read_bit()?;
 
-    let profile_tier_level =
-        parse_profile_tier_level(&mut reader, true, sps_max_sub_layers_minus1)?;
+    let profile_tier_level = parse_profile_tier_level(&mut reader, sps_max_sub_layers_minus1)?;
 
     let sps_seq_parameter_set_id = reader.read_ue()? as u8;
     let chroma_format_idc = ChromaFormat::from(reader.read_ue()? as u8);
@@ -473,20 +440,10 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
 
     // SECURITY: Validate picture dimensions to prevent excessive allocation
     const MAX_PIC_DIMENSION: u32 = 16384; // 16K maximum per HEVC spec
-    let pic_width_in_luma_samples = reader.read_ue()?;
-    if pic_width_in_luma_samples > MAX_PIC_DIMENSION {
-        return Err(HevcError::InvalidData(format!(
-            "pic_width_in_luma_samples {} exceeds maximum {}",
-            pic_width_in_luma_samples, MAX_PIC_DIMENSION
-        )));
-    }
-    let pic_height_in_luma_samples = reader.read_ue()?;
-    if pic_height_in_luma_samples > MAX_PIC_DIMENSION {
-        return Err(HevcError::InvalidData(format!(
-            "pic_height_in_luma_samples {} exceeds maximum {}",
-            pic_height_in_luma_samples, MAX_PIC_DIMENSION
-        )));
-    }
+    let pic_width_in_luma_samples =
+        reader.read_ue_at_most("pic_width_in_luma_samples", MAX_PIC_DIMENSION)?;
+    let pic_height_in_luma_samples =
+        reader.read_ue_at_most("pic_height_in_luma_samples", MAX_PIC_DIMENSION)?;
 
     let conformance_window_flag = reader.read_bit()?;
     let (conf_win_left_offset, conf_win_right_offset, conf_win_top_offset, conf_win_bottom_offset) =
@@ -501,29 +458,21 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
             (0, 0, 0, 0)
         };
 
-    let bit_depth_luma_minus8 = read_ue_max(&mut reader, "bit_depth_luma_minus8", 8)?;
-    let bit_depth_chroma_minus8 = read_ue_max(&mut reader, "bit_depth_chroma_minus8", 8)?;
+    let bit_depth_luma_minus8 = reader.read_ue_at_most("bit_depth_luma_minus8", 8)? as u8;
+    let bit_depth_chroma_minus8 = reader.read_ue_at_most("bit_depth_chroma_minus8", 8)? as u8;
     let log2_max_pic_order_cnt_lsb_minus4 =
-        read_ue_max(&mut reader, "log2_max_pic_order_cnt_lsb_minus4", 12)?;
+        reader.read_ue_at_most("log2_max_pic_order_cnt_lsb_minus4", 12)? as u8;
 
     let sps_sub_layer_ordering_info_present_flag = reader.read_bit()?;
-    let start_idx = if sps_sub_layer_ordering_info_present_flag {
-        0
-    } else {
-        sps_max_sub_layers_minus1
-    };
-
-    let mut sps_max_dec_pic_buffering_minus1 = vec![0u8; sps_max_sub_layers_minus1 as usize + 1];
-    let mut sps_max_num_reorder_pics = vec![0u8; sps_max_sub_layers_minus1 as usize + 1];
-    let mut sps_max_latency_increase_plus1 = vec![0u32; sps_max_sub_layers_minus1 as usize + 1];
-
-    for i in start_idx..=sps_max_sub_layers_minus1 {
-        // MaxDpbSize is at most 16 (A.4.2).
-        sps_max_dec_pic_buffering_minus1[i as usize] =
-            read_ue_max(&mut reader, "sps_max_dec_pic_buffering_minus1", 15)?;
-        sps_max_num_reorder_pics[i as usize] = reader.read_ue()? as u8;
-        sps_max_latency_increase_plus1[i as usize] = reader.read_ue()?;
-    }
+    let (
+        sps_max_dec_pic_buffering_minus1,
+        sps_max_num_reorder_pics,
+        sps_max_latency_increase_plus1,
+    ) = parse_sub_layer_ordering_info(
+        &mut reader,
+        sps_sub_layer_ordering_info_present_flag,
+        sps_max_sub_layers_minus1,
+    )?;
 
     let log2_min_luma_coding_block_size_minus3 = reader.read_ue()?;
     let log2_diff_max_min_luma_coding_block_size = reader.read_ue()?;
@@ -556,15 +505,12 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
 
     let pcm_enabled_flag = reader.read_bit()?;
     if pcm_enabled_flag {
-        let _pcm_sample_bit_depth_luma_minus1 = reader.read_bits(4)?;
-        let _pcm_sample_bit_depth_chroma_minus1 = reader.read_bits(4)?;
-        let _log2_min_pcm_luma_coding_block_size_minus3 = reader.read_ue()?;
-        let _log2_diff_max_min_pcm_luma_coding_block_size = reader.read_ue()?;
-        let _pcm_loop_filter_disabled_flag = reader.read_bit()?;
+        skip_pcm_parameters(&mut reader)?;
     }
 
     // num_short_term_ref_pic_sets: 0..=64, num_long_term_ref_pics_sps: 0..=32 (7.4.3.2.1).
-    let num_short_term_ref_pic_sets = read_ue_max(&mut reader, "num_short_term_ref_pic_sets", 64)?;
+    let num_short_term_ref_pic_sets =
+        reader.read_ue_at_most("num_short_term_ref_pic_sets", 64)? as u8;
     let max_dpb_minus1 = sps_max_dec_pic_buffering_minus1
         .last()
         .copied()
@@ -582,18 +528,12 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
     }
 
     let long_term_ref_pics_present_flag = reader.read_bit()?;
-    let mut lt_ref_pic_poc_lsb_sps = Vec::new();
-    let mut used_by_curr_pic_lt_sps_flag = Vec::new();
-    let num_long_term_ref_pics_sps = if long_term_ref_pics_present_flag {
-        let count = read_ue_max(&mut reader, "num_long_term_ref_pics_sps", 32)?;
-        for _ in 0..count {
-            lt_ref_pic_poc_lsb_sps.push(reader.read_bits(log2_max_pic_order_cnt_lsb_minus4 + 4)?);
-            used_by_curr_pic_lt_sps_flag.push(reader.read_bit()?);
-        }
-        count
-    } else {
-        0
-    };
+    let (num_long_term_ref_pics_sps, lt_ref_pic_poc_lsb_sps, used_by_curr_pic_lt_sps_flag) =
+        if long_term_ref_pics_present_flag {
+            parse_long_term_ref_pics_sps(&mut reader, log2_max_pic_order_cnt_lsb_minus4 + 4)?
+        } else {
+            (0, Vec::new(), Vec::new())
+        };
 
     let sps_temporal_mvp_enabled_flag = reader.read_bit()?;
     let strong_intra_smoothing_enabled_flag = reader.read_bit()?;
@@ -664,16 +604,57 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
     })
 }
 
-/// Read a ue(v) and reject values above `max` instead of truncating to u8.
-fn read_ue_max(reader: &mut BitReader, name: &str, max: u32) -> Result<u8> {
-    let value = reader.read_ue()?;
-    if value > max {
-        return Err(HevcError::InvalidData(format!(
-            "{} {} exceeds maximum {}",
-            name, value, max
-        )));
+/// The sps_max_dec_pic_buffering_minus1 / sps_max_num_reorder_pics /
+/// sps_max_latency_increase_plus1 loop: every sub-layer when the ordering info is present, else
+/// only the highest one (the others stay 0).
+fn parse_sub_layer_ordering_info(
+    reader: &mut BitReader,
+    present: bool,
+    max_sub_layers_minus1: u8,
+) -> Result<(Vec<u8>, Vec<u8>, Vec<u32>)> {
+    let count = usize::from(max_sub_layers_minus1) + 1;
+    let mut dec_pic_buffering_minus1 = vec![0u8; count];
+    let mut num_reorder_pics = vec![0u8; count];
+    let mut latency_increase_plus1 = vec![0u32; count];
+    let start = if present { 0 } else { count - 1 };
+    for i in start..count {
+        // MaxDpbSize is at most 16 (A.4.2).
+        dec_pic_buffering_minus1[i] =
+            reader.read_ue_at_most("sps_max_dec_pic_buffering_minus1", 15)? as u8;
+        num_reorder_pics[i] = reader.read_ue()? as u8;
+        latency_increase_plus1[i] = reader.read_ue()?;
     }
-    Ok(value as u8)
+    Ok((
+        dec_pic_buffering_minus1,
+        num_reorder_pics,
+        latency_increase_plus1,
+    ))
+}
+
+/// pcm_sample_bit_depth_luma_minus1 through pcm_loop_filter_disabled_flag, not kept.
+fn skip_pcm_parameters(reader: &mut BitReader) -> Result<()> {
+    let _pcm_sample_bit_depth_luma_minus1 = reader.read_bits(4)?;
+    let _pcm_sample_bit_depth_chroma_minus1 = reader.read_bits(4)?;
+    let _log2_min_pcm_luma_coding_block_size_minus3 = reader.read_ue()?;
+    let _log2_diff_max_min_pcm_luma_coding_block_size = reader.read_ue()?;
+    let _pcm_loop_filter_disabled_flag = reader.read_bit()?;
+    Ok(())
+}
+
+/// num_long_term_ref_pics_sps (0..=32, 7.4.3.2.1) and its lt_ref_pic_poc_lsb_sps (`lsb_bits`
+/// each) / used_by_curr_pic_lt_sps_flag pairs.
+fn parse_long_term_ref_pics_sps(
+    reader: &mut BitReader,
+    lsb_bits: u8,
+) -> Result<(u8, Vec<u32>, Vec<bool>)> {
+    let count = reader.read_ue_at_most("num_long_term_ref_pics_sps", 32)? as u8;
+    let mut poc_lsb = Vec::new();
+    let mut used_by_curr_pic = Vec::new();
+    for _ in 0..count {
+        poc_lsb.push(reader.read_bits(lsb_bits)?);
+        used_by_curr_pic.push(reader.read_bit()?);
+    }
+    Ok((count, poc_lsb, used_by_curr_pic))
 }
 
 /// Check the coding/transform block size log2 fields (7.4.3.2.1) before they reach the shifts in
@@ -757,12 +738,9 @@ fn parse_vui_parameters(
     if vui.chroma_loc_info_present_flag {
         // 0..=5 (E.3.1)
         vui.chroma_sample_loc_type_top_field =
-            Some(read_ue_in(reader, "chroma_sample_loc_type_top_field", 5)?);
-        vui.chroma_sample_loc_type_bottom_field = Some(read_ue_in(
-            reader,
-            "chroma_sample_loc_type_bottom_field",
-            5,
-        )?);
+            Some(reader.read_ue_at_most("chroma_sample_loc_type_top_field", 5)?);
+        vui.chroma_sample_loc_type_bottom_field =
+            Some(reader.read_ue_at_most("chroma_sample_loc_type_bottom_field", 5)?);
     }
 
     vui.neutral_chroma_indication_flag = reader.read_bit()?;
@@ -802,27 +780,18 @@ fn parse_vui_parameters(
             motion_vectors_over_pic_boundaries_flag: reader.read_bit()?,
             restricted_ref_pic_lists_flag: reader.read_bit()?,
             // Ranges of E.3.1.
-            min_spatial_segmentation_idc: read_ue_in(reader, "min_spatial_segmentation_idc", 4095)?,
-            max_bytes_per_pic_denom: read_ue_in(reader, "max_bytes_per_pic_denom", 16)?,
-            max_bits_per_min_cu_denom: read_ue_in(reader, "max_bits_per_min_cu_denom", 16)?,
-            log2_max_mv_length_horizontal: read_ue_in(reader, "log2_max_mv_length_horizontal", 15)?,
-            log2_max_mv_length_vertical: read_ue_in(reader, "log2_max_mv_length_vertical", 15)?,
+            min_spatial_segmentation_idc: reader
+                .read_ue_at_most("min_spatial_segmentation_idc", 4095)?,
+            max_bytes_per_pic_denom: reader.read_ue_at_most("max_bytes_per_pic_denom", 16)?,
+            max_bits_per_min_cu_denom: reader.read_ue_at_most("max_bits_per_min_cu_denom", 16)?,
+            log2_max_mv_length_horizontal: reader
+                .read_ue_at_most("log2_max_mv_length_horizontal", 15)?,
+            log2_max_mv_length_vertical: reader
+                .read_ue_at_most("log2_max_mv_length_vertical", 15)?,
         });
     }
 
     Ok(vui)
-}
-
-/// Read a ue(v) and reject values above `max`.
-fn read_ue_in(reader: &mut BitReader, name: &str, max: u32) -> Result<u32> {
-    let value = reader.read_ue()?;
-    if value > max {
-        return Err(HevcError::InvalidData(format!(
-            "{} {} exceeds maximum {}",
-            name, value, max
-        )));
-    }
-    Ok(value)
 }
 
 /// sps_extension_present_flag through the last SPS extension (7.3.2.2.1). The
@@ -918,9 +887,8 @@ fn parse_sps_scc_extension(
         ..SpsSccExtension::default()
     };
     if e.palette_mode_enabled_flag {
-        e.palette_max_size = read_ue_in(reader, "palette_max_size", MAX_PALETTE_SIZE)?;
-        e.delta_palette_max_predictor_size = read_ue_in(
-            reader,
+        e.palette_max_size = reader.read_ue_at_most("palette_max_size", MAX_PALETTE_SIZE)?;
+        e.delta_palette_max_predictor_size = reader.read_ue_at_most(
             "delta_palette_max_predictor_size",
             MAX_PALETTE_PREDICTOR_SIZE - e.palette_max_size,
         )?;

@@ -212,8 +212,7 @@ pub fn parse_vps(data: &[u8]) -> Result<Vps> {
     }
 
     // profile_tier_level
-    vps.profile_tier_level =
-        parse_profile_tier_level(&mut reader, true, vps.vps_max_sub_layers_minus1)?;
+    vps.profile_tier_level = parse_profile_tier_level(&mut reader, vps.vps_max_sub_layers_minus1)?;
 
     // vps_sub_layer_ordering_info_present_flag (1 bit)
     vps.vps_sub_layer_ordering_info_present_flag = reader.read_bit()?;
@@ -329,67 +328,51 @@ fn parse_vps_timing_and_hrd(
     Ok(())
 }
 
-/// Parse profile_tier_level structure.
-fn parse_profile_tier_level(
+/// profile_tier_level( 1, maxNumSubLayersMinus1 ) (7.3.3) through the reserved_zero_2bits: the
+/// general profile, tier and level, and (sub_layer_profile_present_flag,
+/// sub_layer_level_present_flag) of each sub-layer. profilePresentFlag is 1 in the VPS and the
+/// SPS. The VPS reads the sub-layer fields after these, the SPS skips them.
+pub(crate) fn parse_general_profile_tier_level(
     reader: &mut BitReader,
-    profile_present_flag: bool,
     max_sub_layers_minus1: u8,
-) -> Result<VpsProfileTierLevel> {
-    let mut ptl = VpsProfileTierLevel::default();
-
-    if profile_present_flag {
-        // general_profile_space (2 bits)
-        ptl.general_profile_space = reader.read_bits(2)? as u8;
-
-        // general_tier_flag (1 bit)
-        ptl.general_tier_flag = reader.read_bit()?;
-
-        // general_profile_idc (5 bits)
-        ptl.general_profile_idc = reader.read_bits(5)? as u8;
-
-        // general_profile_compatibility_flag[32] (32 bits)
-        ptl.general_profile_compatibility_flag = reader.read_bits(32)?;
-
-        // general_progressive_source_flag (1 bit)
-        ptl.general_progressive_source_flag = reader.read_bit()?;
-
-        // general_interlaced_source_flag (1 bit)
-        ptl.general_interlaced_source_flag = reader.read_bit()?;
-
-        // general_non_packed_constraint_flag (1 bit)
-        ptl.general_non_packed_constraint_flag = reader.read_bit()?;
-
-        // general_frame_only_constraint_flag (1 bit)
-        ptl.general_frame_only_constraint_flag = reader.read_bit()?;
-
-        // Skip remaining 44 constraint flags (profile-specific)
-        reader.skip_bits(44)?;
-    }
-
-    // general_level_idc (8 bits)
+) -> Result<(VpsProfileTierLevel, Vec<(bool, bool)>)> {
+    let mut ptl = VpsProfileTierLevel {
+        general_profile_space: reader.read_bits(2)? as u8,
+        general_tier_flag: reader.read_bit()?,
+        general_profile_idc: reader.read_bits(5)? as u8,
+        general_profile_compatibility_flag: reader.read_bits(32)?,
+        general_progressive_source_flag: reader.read_bit()?,
+        general_interlaced_source_flag: reader.read_bit()?,
+        general_non_packed_constraint_flag: reader.read_bit()?,
+        general_frame_only_constraint_flag: reader.read_bit()?,
+        ..VpsProfileTierLevel::default()
+    };
+    // the remaining 43 constraint flags and general_inbld_flag / reserved bit
+    reader.skip_bits(44)?;
     ptl.general_level_idc = reader.read_bits(8)? as u8;
 
-    // Parse sub-layer flags
-    let mut sub_layer_profile_present_flag = vec![false; max_sub_layers_minus1 as usize];
-    let mut sub_layer_level_present_flag = vec![false; max_sub_layers_minus1 as usize];
-
-    for i in 0..max_sub_layers_minus1 as usize {
-        sub_layer_profile_present_flag[i] = reader.read_bit()?;
-        sub_layer_level_present_flag[i] = reader.read_bit()?;
+    let mut sub_layers = Vec::with_capacity(usize::from(max_sub_layers_minus1));
+    for _ in 0..max_sub_layers_minus1 {
+        sub_layers.push((reader.read_bit()?, reader.read_bit()?));
     }
-
-    // Byte alignment for reserved bits
     if max_sub_layers_minus1 > 0 {
         for _ in max_sub_layers_minus1..8 {
-            let _ = reader.read_bits(2)?; // reserved_zero_2bits
+            reader.skip_bits(2)?; // reserved_zero_2bits
         }
     }
+    Ok((ptl, sub_layers))
+}
 
-    // Parse sub-layer profile_tier_level
-    for i in 0..max_sub_layers_minus1 as usize {
+/// profile_tier_level( 1, max_sub_layers_minus1 ) (7.3.3) with the sub-layer profiles and levels.
+fn parse_profile_tier_level(
+    reader: &mut BitReader,
+    max_sub_layers_minus1: u8,
+) -> Result<VpsProfileTierLevel> {
+    let (mut ptl, sub_layers) = parse_general_profile_tier_level(reader, max_sub_layers_minus1)?;
+    for (profile_present, level_present) in sub_layers {
         let mut sub = SubLayerProfileTierLevel {
-            sub_layer_profile_present_flag: sub_layer_profile_present_flag[i],
-            sub_layer_level_present_flag: sub_layer_level_present_flag[i],
+            sub_layer_profile_present_flag: profile_present,
+            sub_layer_level_present_flag: level_present,
             ..Default::default()
         };
 

@@ -92,13 +92,13 @@ fn parse_explicit(reader: &mut BitReader, max_dpb_minus1: u32) -> Result<ShortTe
     let mut set = ShortTermRefPicSet::default();
     let mut poc = 0i32;
     for _ in 0..num_negative_pics {
-        poc -= read_delta_poc_minus1(reader, "delta_poc_s0_minus1")? + 1;
+        poc -= (reader.read_ue_at_most("delta_poc_s0_minus1", MAX_DELTA_POC_MINUS1)? as i32) + 1;
         set.delta_poc_s0.push(poc);
         set.used_by_curr_pic_s0.push(reader.read_bit()?);
     }
     poc = 0;
     for _ in 0..num_positive_pics {
-        poc += read_delta_poc_minus1(reader, "delta_poc_s1_minus1")? + 1;
+        poc += (reader.read_ue_at_most("delta_poc_s1_minus1", MAX_DELTA_POC_MINUS1)? as i32) + 1;
         set.delta_poc_s1.push(poc);
         set.used_by_curr_pic_s1.push(reader.read_bit()?);
     }
@@ -106,16 +106,7 @@ fn parse_explicit(reader: &mut BitReader, max_dpb_minus1: u32) -> Result<ShortTe
 }
 
 /// delta_poc_s0_minus1 / delta_poc_s1_minus1 / abs_delta_rps_minus1: 0..=2^15 - 1.
-fn read_delta_poc_minus1(reader: &mut BitReader, name: &str) -> Result<i32> {
-    let v = reader.read_ue()?;
-    if v > 0x7FFF {
-        return Err(HevcError::InvalidData(format!(
-            "{} {} exceeds maximum 32767",
-            name, v
-        )));
-    }
-    Ok(v as i32)
-}
+const MAX_DELTA_POC_MINUS1: u32 = 0x7FFF;
 
 /// inter_ref_pic_set_prediction_flag = 1: the set is derived from RefRpsIdx by 7-61 / 7-62.
 fn parse_predicted(
@@ -142,7 +133,8 @@ fn parse_predicted(
     };
     let reference = &sets[idx - delta_idx];
     let negative = reader.read_bit()?;
-    let abs_delta_rps = read_delta_poc_minus1(reader, "abs_delta_rps_minus1")? + 1;
+    let abs_delta_rps =
+        (reader.read_ue_at_most("abs_delta_rps_minus1", MAX_DELTA_POC_MINUS1)? as i32) + 1;
     let delta_rps = if negative {
         -abs_delta_rps
     } else {
