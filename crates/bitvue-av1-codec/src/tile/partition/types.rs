@@ -2,6 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
+/// A sub-block of a partition: `((column, row), (width, height))` in quarters of the parent's
+/// side (see [`PartitionType::layout`]).
+pub(super) type QuarterRect = ((u32, u32), (u32, u32));
+
 /// Partition type (AV1 Spec Section 5.11.4)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
@@ -48,13 +52,45 @@ impl PartitionType {
 
     /// Get number of sub-blocks this partition creates
     pub fn sub_block_count(&self) -> usize {
+        self.layout().len()
+    }
+
+    /// The blocks this partition makes of a square parent, in decode order (spec 5.11.4
+    /// `decode_partition`): each block's `(column, row)` offset and `(width, height)`, in quarters
+    /// of the parent's side. The one description both [`BlockSize::sub_block_size`] and the
+    /// partition walker's `child_position` read.
+    pub(super) fn layout(&self) -> &'static [QuarterRect] {
+        const H: u32 = 2; // half
         match self {
-            PartitionType::None => 1,
-            PartitionType::Horz | PartitionType::Vert => 2,
-            PartitionType::Split => 4,
-            PartitionType::HorzA | PartitionType::HorzB => 3,
-            PartitionType::VertA | PartitionType::VertB => 3,
-            PartitionType::Horz4 | PartitionType::Vert4 => 4,
+            PartitionType::None => &[((0, 0), (4, 4))],
+            PartitionType::Horz => &[((0, 0), (4, H)), ((0, H), (4, H))],
+            PartitionType::Vert => &[((0, 0), (H, 4)), ((H, 0), (H, 4))],
+            PartitionType::Split => &[
+                ((0, 0), (H, H)),
+                ((H, 0), (H, H)),
+                ((0, H), (H, H)),
+                ((H, H), (H, H)),
+            ],
+            // Top two squares, then the full-width bottom half (dav1d `T_TOP_SPLIT`).
+            PartitionType::HorzA => &[((0, 0), (H, H)), ((H, 0), (H, H)), ((0, H), (4, H))],
+            // Full-width top half, then the bottom two squares (`T_BOTTOM_SPLIT`).
+            PartitionType::HorzB => &[((0, 0), (4, H)), ((0, H), (H, H)), ((H, H), (H, H))],
+            // Left two squares, then the full-height right half (`T_LEFT_SPLIT`).
+            PartitionType::VertA => &[((0, 0), (H, H)), ((0, H), (H, H)), ((H, 0), (H, 4))],
+            // Full-height left half, then the right two squares (`T_RIGHT_SPLIT`).
+            PartitionType::VertB => &[((0, 0), (H, 4)), ((H, 0), (H, H)), ((H, H), (H, H))],
+            PartitionType::Horz4 => &[
+                ((0, 0), (4, 1)),
+                ((0, 1), (4, 1)),
+                ((0, 2), (4, 1)),
+                ((0, 3), (4, 1)),
+            ],
+            PartitionType::Vert4 => &[
+                ((0, 0), (1, 4)),
+                ((1, 0), (1, 4)),
+                ((2, 0), (1, 4)),
+                ((3, 0), (1, 4)),
+            ],
         }
     }
 
@@ -200,213 +236,56 @@ impl BlockSize {
         }
     }
 
-    /// Get sub-block size after partition
+    /// Get sub-block size after partition: the sizes of [`PartitionType::layout`] for a square
+    /// block the partition is allowed on (`is_allowed`). Any other combination -- a non-square
+    /// block, or a partition the size cannot take -- gives back the block itself, which
+    /// `parse_partition_recursive` rejects as making nothing smaller.
     pub fn sub_block_size(&self, partition: PartitionType) -> Vec<BlockSize> {
-        match partition {
-            PartitionType::None
-            | PartitionType::Horz
-            | PartitionType::Vert
-            | PartitionType::Split => self.even_sub_blocks(partition),
-            PartitionType::HorzB | PartitionType::HorzA => self.horz_ab_sub_blocks(partition),
-            PartitionType::VertB | PartitionType::VertA => self.vert_ab_sub_blocks(partition),
-            PartitionType::Horz4 | PartitionType::Vert4 => self.strip_sub_blocks(partition),
+        let (w, h) = (self.width(), self.height());
+        if w != h || !partition.is_allowed(*self) {
+            return vec![*self];
         }
+        let quarter = w / 4;
+        partition
+            .layout()
+            .iter()
+            .map(|&(_, (qw, qh))| Self::from_dims(qw * quarter, qh * quarter).unwrap_or(*self))
+            .collect()
     }
 
-    /// `None`, `Horz`, `Vert` and `Split`: the equal-sized sub-blocks.
-    fn even_sub_blocks(&self, partition: PartitionType) -> Vec<BlockSize> {
-        match partition {
-            PartitionType::None => vec![*self],
-            PartitionType::Horz => {
-                // Split horizontally
-                match self {
-                    BlockSize::Block8x8 => vec![BlockSize::Block8x4, BlockSize::Block8x4],
-                    BlockSize::Block16x16 => vec![BlockSize::Block16x8, BlockSize::Block16x8],
-                    BlockSize::Block32x32 => vec![BlockSize::Block32x16, BlockSize::Block32x16],
-                    BlockSize::Block64x64 => vec![BlockSize::Block64x32, BlockSize::Block64x32],
-                    BlockSize::Block128x128 => vec![BlockSize::Block128x64, BlockSize::Block128x64],
-                    _ => vec![*self], // Fallback
-                }
-            }
-            PartitionType::Vert => {
-                // Split vertically
-                match self {
-                    BlockSize::Block8x8 => vec![BlockSize::Block4x8, BlockSize::Block4x8],
-                    BlockSize::Block16x16 => vec![BlockSize::Block8x16, BlockSize::Block8x16],
-                    BlockSize::Block32x32 => vec![BlockSize::Block16x32, BlockSize::Block16x32],
-                    BlockSize::Block64x64 => vec![BlockSize::Block32x64, BlockSize::Block32x64],
-                    BlockSize::Block128x128 => vec![BlockSize::Block64x128, BlockSize::Block64x128],
-                    _ => vec![*self], // Fallback
-                }
-            }
-            PartitionType::Split => {
-                // Split into 4 equal blocks
-                match self {
-                    BlockSize::Block8x8 => vec![BlockSize::Block4x4; 4],
-                    BlockSize::Block16x16 => vec![BlockSize::Block8x8; 4],
-                    BlockSize::Block32x32 => vec![BlockSize::Block16x16; 4],
-                    BlockSize::Block64x64 => vec![BlockSize::Block32x32; 4],
-                    BlockSize::Block128x128 => vec![BlockSize::Block64x64; 4],
-                    _ => vec![*self], // Fallback
-                }
-            }
-            _ => unreachable!("`sub_block_size` only passes the equal-split partitions"),
-        }
+    /// The size `width` x `height`, if it is one.
+    fn from_dims(width: u32, height: u32) -> Option<BlockSize> {
+        Self::ALL
+            .into_iter()
+            .find(|b| b.width() == width && b.height() == height)
     }
 
-    /// `HorzB` and `HorzA`: one full-width block plus two half-width blocks.
-    fn horz_ab_sub_blocks(&self, partition: PartitionType) -> Vec<BlockSize> {
-        match partition {
-            PartitionType::HorzB => {
-                // Top row: full-width block at half height
-                // Bottom row: left half + right half, each at half height
-                // sub-block sizes: [top-full, bottom-left-half, bottom-right-half]
-                match self {
-                    BlockSize::Block16x16 => vec![
-                        BlockSize::Block16x8,
-                        BlockSize::Block8x8,
-                        BlockSize::Block8x8,
-                    ],
-                    BlockSize::Block32x32 => vec![
-                        BlockSize::Block32x16,
-                        BlockSize::Block16x16,
-                        BlockSize::Block16x16,
-                    ],
-                    BlockSize::Block64x64 => vec![
-                        BlockSize::Block64x32,
-                        BlockSize::Block32x32,
-                        BlockSize::Block32x32,
-                    ],
-                    BlockSize::Block128x128 => vec![
-                        BlockSize::Block128x64,
-                        BlockSize::Block64x64,
-                        BlockSize::Block64x64,
-                    ],
-                    _ => vec![*self],
-                }
-            }
-            PartitionType::HorzA => {
-                // Top row: left half + right half, each at half height
-                // Bottom row: full-width block at half height
-                // sub-block sizes: [top-left-half, top-right-half, bottom-full]
-                match self {
-                    BlockSize::Block16x16 => vec![
-                        BlockSize::Block8x8,
-                        BlockSize::Block8x8,
-                        BlockSize::Block16x8,
-                    ],
-                    BlockSize::Block32x32 => vec![
-                        BlockSize::Block16x16,
-                        BlockSize::Block16x16,
-                        BlockSize::Block32x16,
-                    ],
-                    BlockSize::Block64x64 => vec![
-                        BlockSize::Block32x32,
-                        BlockSize::Block32x32,
-                        BlockSize::Block64x32,
-                    ],
-                    BlockSize::Block128x128 => vec![
-                        BlockSize::Block64x64,
-                        BlockSize::Block64x64,
-                        BlockSize::Block128x64,
-                    ],
-                    _ => vec![*self],
-                }
-            }
-            _ => unreachable!("`sub_block_size` only passes `HorzA` or `HorzB`"),
-        }
-    }
-
-    /// `VertB` and `VertA`: one full-height block plus two half-height blocks.
-    fn vert_ab_sub_blocks(&self, partition: PartitionType) -> Vec<BlockSize> {
-        match partition {
-            PartitionType::VertB => {
-                // Left column: full-height block at half width
-                // Right column: top half + bottom half, each at half width
-                // sub-block sizes: [left-full, top-right-half, bottom-right-half]
-                match self {
-                    BlockSize::Block16x16 => vec![
-                        BlockSize::Block8x16,
-                        BlockSize::Block8x8,
-                        BlockSize::Block8x8,
-                    ],
-                    BlockSize::Block32x32 => vec![
-                        BlockSize::Block16x32,
-                        BlockSize::Block16x16,
-                        BlockSize::Block16x16,
-                    ],
-                    BlockSize::Block64x64 => vec![
-                        BlockSize::Block32x64,
-                        BlockSize::Block32x32,
-                        BlockSize::Block32x32,
-                    ],
-                    BlockSize::Block128x128 => vec![
-                        BlockSize::Block64x128,
-                        BlockSize::Block64x64,
-                        BlockSize::Block64x64,
-                    ],
-                    _ => vec![*self],
-                }
-            }
-            PartitionType::VertA => {
-                // Left column: top half + bottom half, each at half width
-                // Right column: full-height block at half width
-                // sub-block sizes: [top-left-half, bottom-left-half, right-full]
-                match self {
-                    BlockSize::Block16x16 => vec![
-                        BlockSize::Block8x8,
-                        BlockSize::Block8x8,
-                        BlockSize::Block8x16,
-                    ],
-                    BlockSize::Block32x32 => vec![
-                        BlockSize::Block16x16,
-                        BlockSize::Block16x16,
-                        BlockSize::Block16x32,
-                    ],
-                    BlockSize::Block64x64 => vec![
-                        BlockSize::Block32x32,
-                        BlockSize::Block32x32,
-                        BlockSize::Block32x64,
-                    ],
-                    BlockSize::Block128x128 => vec![
-                        BlockSize::Block64x64,
-                        BlockSize::Block64x64,
-                        BlockSize::Block64x128,
-                    ],
-                    _ => vec![*self],
-                }
-            }
-            _ => unreachable!("`sub_block_size` only passes `VertA` or `VertB`"),
-        }
-    }
-
-    /// `Horz4` and `Vert4`: four equal strips.
-    fn strip_sub_blocks(&self, partition: PartitionType) -> Vec<BlockSize> {
-        match partition {
-            PartitionType::Horz4 => {
-                // Four equal horizontal strips, each at 1/4 height -- only legal (`is_allowed`)
-                // for the square 16x16/32x32/64x64 sizes, so those are the only real arms; the
-                // rest fall back to `*self` (never reached in a real spec-legal parse).
-                match self {
-                    BlockSize::Block16x16 => vec![BlockSize::Block16x4; 4],
-                    BlockSize::Block32x32 => vec![BlockSize::Block32x8; 4],
-                    BlockSize::Block64x64 => vec![BlockSize::Block64x16; 4],
-                    _ => vec![*self],
-                }
-            }
-            PartitionType::Vert4 => {
-                // Four equal vertical strips, each at 1/4 width -- same square-only legality as
-                // `Horz4` above.
-                match self {
-                    BlockSize::Block16x16 => vec![BlockSize::Block4x16; 4],
-                    BlockSize::Block32x32 => vec![BlockSize::Block8x32; 4],
-                    BlockSize::Block64x64 => vec![BlockSize::Block16x64; 4],
-                    _ => vec![*self],
-                }
-            }
-            _ => unreachable!("`sub_block_size` only passes `Horz4` or `Vert4`"),
-        }
-    }
+    const ALL: [BlockSize; 24] = [
+        BlockSize::Block4x4,
+        BlockSize::Block4x8,
+        BlockSize::Block8x4,
+        BlockSize::Block8x8,
+        BlockSize::Block8x16,
+        BlockSize::Block16x8,
+        BlockSize::Block16x16,
+        BlockSize::Block16x32,
+        BlockSize::Block32x16,
+        BlockSize::Block32x32,
+        BlockSize::Block32x64,
+        BlockSize::Block64x32,
+        BlockSize::Block64x64,
+        BlockSize::Block64x128,
+        BlockSize::Block128x64,
+        BlockSize::Block128x128,
+        BlockSize::Block16x4,
+        BlockSize::Block32x8,
+        BlockSize::Block64x16,
+        BlockSize::Block128x32,
+        BlockSize::Block4x16,
+        BlockSize::Block8x32,
+        BlockSize::Block16x64,
+        BlockSize::Block32x128,
+    ];
 }
 
 #[cfg(test)]

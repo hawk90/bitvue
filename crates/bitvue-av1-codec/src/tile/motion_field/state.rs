@@ -267,3 +267,83 @@ mod segment_ids_tests {
         assert!((0..8).all(|slot| state.saved_segment_ids(slot).is_none()));
     }
 }
+
+#[cfg(test)]
+mod slot_tests {
+    use super::*;
+    use crate::symbol::CdfContext;
+
+    /// Each getter reads the slot it is asked for (wrapping at 8 like the 3-bit slot index), and
+    /// `store_cdf` writes exactly the slots set in `refresh_frame_flags`.
+    #[test]
+    fn slots_are_written_by_refresh_flags_and_read_by_index() {
+        let mut state = MotionFieldState::new();
+        assert!(
+            (0..16).all(|slot| !state.has_motion_field(slot) && state.saved_cdf(slot).is_none())
+        );
+        let mut cdf = CdfContext::new();
+        cdf.get_skip_cdf_mut(0)[0] ^= 0x155;
+        for flags in [0b0000_0001u8, 0b1010_0100, 0b1000_0000] {
+            state.store_cdf(flags, &cdf);
+            state.update(
+                &[0; 8],
+                flags,
+                Some(&[0; 7]),
+                MotionFieldGrid::empty(2, 2),
+                true,
+            );
+        }
+        let stored = [0usize, 2, 5, 7];
+        for slot in 0..16u8 {
+            let set = stored.contains(&(slot as usize % 8));
+            assert_eq!(
+                state.has_motion_field(slot),
+                set,
+                "motion field in slot {slot}"
+            );
+            assert_eq!(state.saved_cdf(slot).is_some(), set, "cdf in slot {slot}");
+            if set {
+                let mut got = state.saved_cdf(slot).unwrap().clone();
+                assert_eq!(got.get_skip_cdf_mut(0)[0], cdf.get_skip_cdf_mut(0)[0]);
+            }
+        }
+        // `refresh_frame_flags = 0` stores nothing.
+        let mut empty = MotionFieldState::new();
+        empty.store_cdf(0, &cdf);
+        assert!((0..8).all(|slot| empty.saved_cdf(slot).is_none()));
+    }
+
+    /// dav1d `INVALID_REF2CUR` (`refmvs.c:886-887`): a source 31 order hints from the current
+    /// frame still projects, one 32 away is dropped, in either direction.
+    #[test]
+    fn a_source_up_to_31_hints_away_is_used() {
+        for (gap, kept) in [
+            (30i32, true),
+            (31, true),
+            (32, false),
+            (-31, true),
+            (-32, false),
+        ] {
+            let mut state = MotionFieldState::new();
+            state.update(
+                &[0; 8],
+                1 << 2,
+                Some(&[0; 7]),
+                MotionFieldGrid::empty(4, 4),
+                true,
+            );
+            let cur = 64u32;
+            let mut hints = [0u32; 8];
+            hints[2] = cur.wrapping_add_signed(gap);
+            // LAST (logical 0) and LAST2 (1) point at slot 2, the only one with a grid; the
+            // backward refs at empty slots.
+            let idx = [2, 2, 0, 0, 0, 0, 0];
+            let sources = select_motion_field_sources(&state, &hints, &idx, cur, true, 7, (4, 4));
+            assert_eq!(
+                sources.iter().any(|s| s.slot == 2),
+                kept,
+                "gap {gap}: {sources:?}"
+            );
+        }
+    }
+}

@@ -6,30 +6,14 @@ impl TileContext {
     /// `seg_pred` context index (0..=2) at absolute 4x4 position `(x4, y4)` -- per spec/rav1d:
     /// `above_seg_pred[x4] as u8 + left_seg_pred[y4] as u8`.
     pub fn seg_pred_context(&self, x4: u32, y4: u32) -> u8 {
-        let above = self
-            .above_seg_pred
-            .get(x4 as usize)
-            .copied()
-            .unwrap_or(false);
-        let left = self
-            .left_seg_pred
-            .get(y4 as usize)
-            .copied()
-            .unwrap_or(false);
-        u8::from(above) + u8::from(left)
+        super::flag_sum(&self.above_seg_pred, &self.left_seg_pred, x4, y4)
     }
 
     /// Record a CU's `seg_pred` flag across its 4x4-unit footprint, for future `seg_pred_context`
     /// lookups.
     pub fn set_seg_pred(&mut self, x4: u32, y4: u32, width_4x4: u32, height_4x4: u32, val: bool) {
-        let x_end = (x4 + width_4x4).min(self.above_seg_pred.len() as u32);
-        for x in x4..x_end {
-            self.above_seg_pred[x as usize] = val;
-        }
-        let y_end = (y4 + height_4x4).min(self.left_seg_pred.len() as u32);
-        for y in y4..y_end {
-            self.left_seg_pred[y as usize] = val;
-        }
+        super::fill_strip(&mut self.above_seg_pred, x4, width_4x4, val);
+        super::fill_strip(&mut self.left_seg_pred, y4, height_4x4, val);
     }
 
     /// Read one cell of the `seg_id_grid` (`-1` when out of bounds or not yet decoded).

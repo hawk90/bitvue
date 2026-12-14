@@ -76,14 +76,8 @@ impl TileContext {
         height_4x4: u32,
         is_intra: bool,
     ) {
-        let x_end = (x4 + width_4x4).min(self.above_ref_intra.len() as u32);
-        for x in x4..x_end {
-            self.above_ref_intra[x as usize] = is_intra;
-        }
-        let y_end = (y4 + height_4x4).min(self.left_ref_intra.len() as u32);
-        for y in y4..y_end {
-            self.left_ref_intra[y as usize] = is_intra;
-        }
+        super::fill_strip(&mut self.above_ref_intra, x4, width_4x4, is_intra);
+        super::fill_strip(&mut self.left_ref_intra, y4, height_4x4, is_intra);
     }
 
     /// Record a decoded `ref_frame()` result across the block's 4x4-unit footprint, for future
@@ -101,20 +95,13 @@ impl TileContext {
         ref0: i8,
         ref1: i8,
     ) {
-        let x_end = (x4 + width_4x4).min(self.above_ref_intra.len() as u32);
-        for x in x4..x_end {
-            self.above_ref_intra[x as usize] = is_intra;
-            self.above_ref_comp[x as usize] = comp;
-            self.above_ref0[x as usize] = ref0;
-            self.above_ref1[x as usize] = ref1;
-        }
-        let y_end = (y4 + height_4x4).min(self.left_ref_intra.len() as u32);
-        for y in y4..y_end {
-            self.left_ref_intra[y as usize] = is_intra;
-            self.left_ref_comp[y as usize] = comp;
-            self.left_ref0[y as usize] = ref0;
-            self.left_ref1[y as usize] = ref1;
-        }
+        self.set_intra_flag(x4, y4, width_4x4, height_4x4, is_intra);
+        super::fill_strip(&mut self.above_ref_comp, x4, width_4x4, comp);
+        super::fill_strip(&mut self.left_ref_comp, y4, height_4x4, comp);
+        super::fill_strip(&mut self.above_ref0, x4, width_4x4, ref0);
+        super::fill_strip(&mut self.left_ref0, y4, height_4x4, ref0);
+        super::fill_strip(&mut self.above_ref1, x4, width_4x4, ref1);
+        super::fill_strip(&mut self.left_ref1, y4, height_4x4, ref1);
     }
 
     /// Record a decoded `comp_type` (spec 5.11.28) across the block's 4x4-unit footprint --
@@ -127,14 +114,8 @@ impl TileContext {
         height_4x4: u32,
         comp_type: u8,
     ) {
-        let x_end = (x4 + width_4x4).min(self.above_comp_type.len() as u32);
-        for x in x4..x_end {
-            self.above_comp_type[x as usize] = comp_type;
-        }
-        let y_end = (y4 + height_4x4).min(self.left_comp_type.len() as u32);
-        for y in y4..y_end {
-            self.left_comp_type[y as usize] = comp_type;
-        }
+        super::fill_strip(&mut self.above_comp_type, x4, width_4x4, comp_type);
+        super::fill_strip(&mut self.left_comp_type, y4, height_4x4, comp_type);
     }
 
     /// `mask_comp` context (0..=5) -- is-this-compound-masked (seg/wedge) likelihood, source:
@@ -193,14 +174,8 @@ impl TileContext {
         filter: u8,
     ) {
         let dir = dir.min(1);
-        let x_end = (x4 + width_4x4).min(self.above_filter[dir].len() as u32);
-        for x in x4..x_end {
-            self.above_filter[dir][x as usize] = filter;
-        }
-        let y_end = (y4 + height_4x4).min(self.left_filter[dir].len() as u32);
-        for y in y4..y_end {
-            self.left_filter[dir][y as usize] = filter;
-        }
+        super::fill_strip(&mut self.above_filter[dir], x4, width_4x4, filter);
+        super::fill_strip(&mut self.left_filter[dir], y4, height_4x4, filter);
     }
 
     /// `filter` context (0..=7) -- source: rav1d `get_filter_ctx`. `comp`: whether this block is

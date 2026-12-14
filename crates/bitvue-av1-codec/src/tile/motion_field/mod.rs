@@ -50,6 +50,43 @@ mod tests {
         assert_eq!(fix_mv_precision(mv(4, -4), true, true), mv(0, 0));
     }
 
+    /// Spec 7.10.2.14 `lower_mv_precision`, written from the spec text, per component.
+    fn spec_lower_precision(v: i32, allow_hp: bool, force_integer: bool) -> i32 {
+        if force_integer {
+            let a_int = (v.abs() + 3) >> 3;
+            if v > 0 {
+                a_int << 3
+            } else {
+                -(a_int << 3)
+            }
+        } else if !allow_hp && v & 1 != 0 {
+            if v > 0 {
+                v - 1
+            } else {
+                v + 1
+            }
+        } else {
+            v
+        }
+    }
+
+    proptest::proptest! {
+        /// Differential: both components against the spec, every precision mode.
+        #[test]
+        fn mv_precision_matches_the_spec_lowering(
+            x in -(1i32 << 14)..(1 << 14),
+            y in -(1i32 << 14)..(1 << 14),
+            allow_hp in proptest::bool::ANY,
+            force_integer in proptest::bool::ANY,
+        ) {
+            let want = mv(
+                spec_lower_precision(x, allow_hp, force_integer),
+                spec_lower_precision(y, allow_hp, force_integer),
+            );
+            proptest::prop_assert_eq!(fix_mv_precision(mv(x, y), allow_hp, force_integer), want);
+        }
+    }
+
     fn projected_with(cells: &[(u32, u32, MotionVector)]) -> ProjectedMotionField {
         let mut field = ProjectedMotionField::empty(32, 32);
         for &(x, y, mv) in cells {

@@ -56,16 +56,7 @@ impl SpatialRefContext {
         weight: i32,
         mv: crate::tile::coding_unit::MotionVector,
     ) {
-        for cand in &mut stack[..*cnt] {
-            if cand.mv == mv {
-                cand.weight += weight;
-                return;
-            }
-        }
-        if *cnt < 8 {
-            stack[*cnt] = MvStackEntry { mv, weight };
-            *cnt += 1;
-        }
+        push_weighted(stack, cnt, MvStackEntry { mv, weight });
     }
 
     /// This position's compound candidate, if its stored ref PAIR exactly matches `(ref0, ref1)`
@@ -94,16 +85,7 @@ impl SpatialRefContext {
         weight: i32,
         mv: [crate::tile::coding_unit::MotionVector; 2],
     ) {
-        for cand in &mut stack[..*cnt] {
-            if cand.mv == mv {
-                cand.weight += weight;
-                return;
-            }
-        }
-        if *cnt < 8 {
-            stack[*cnt] = CompoundMvStackEntry { mv, weight };
-            *cnt += 1;
-        }
+        push_weighted(stack, cnt, CompoundMvStackEntry { mv, weight });
     }
 
     /// dav1d `scan_row` (`src/refmvs.c`): walks the neighbours along one row, stepping by each
@@ -199,5 +181,43 @@ impl SpatialRefContext {
             cand = *next;
             len = step.max(u32::from(cand.height_4x4).max(1));
         }
+    }
+}
+
+/// Merge-or-append into a weighted DRL stack of 8: an entry with the same motion as `entry`
+/// takes its weight, otherwise `entry` is appended while there is room.
+fn push_weighted<E: WeightedEntry>(stack: &mut [E; 8], cnt: &mut usize, mut entry: E) {
+    if let Some(found) = stack[..*cnt]
+        .iter_mut()
+        .find(|cand| cand.same_motion(&entry))
+    {
+        *found.weight_mut() += *entry.weight_mut();
+    } else if *cnt < 8 {
+        stack[*cnt] = entry;
+        *cnt += 1;
+    }
+}
+
+/// What [`push_weighted`] needs of a stack entry (single-reference or compound).
+trait WeightedEntry: Copy {
+    fn same_motion(&self, other: &Self) -> bool;
+    fn weight_mut(&mut self) -> &mut i32;
+}
+
+impl WeightedEntry for MvStackEntry {
+    fn same_motion(&self, other: &Self) -> bool {
+        self.mv == other.mv
+    }
+    fn weight_mut(&mut self) -> &mut i32 {
+        &mut self.weight
+    }
+}
+
+impl WeightedEntry for CompoundMvStackEntry {
+    fn same_motion(&self, other: &Self) -> bool {
+        self.mv == other.mv
+    }
+    fn weight_mut(&mut self) -> &mut i32 {
+        &mut self.weight
     }
 }

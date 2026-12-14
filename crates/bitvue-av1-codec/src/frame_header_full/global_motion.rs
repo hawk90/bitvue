@@ -52,17 +52,6 @@ fn decode_subexp(reader: &mut BitReader, num_syms: u32) -> Result<u32> {
     }
 }
 
-/// `inverse_recenter(r, v)` (AV1 spec 5.9.28).
-fn inverse_recenter(r: i64, v: i64) -> i64 {
-    if v > 2 * r {
-        v
-    } else if v & 1 == 1 {
-        r - ((v + 1) >> 1)
-    } else {
-        r + (v >> 1)
-    }
-}
-
 /// `decode_signed_subexp_with_ref(low, high, r)` (spec 5.9.26) via `decode_unsigned_subexp_with_ref`
 /// (5.9.27).
 fn decode_signed_subexp_with_ref(
@@ -74,12 +63,7 @@ fn decode_signed_subexp_with_ref(
     let mx = high - low;
     let r = r - low;
     let v = i64::from(decode_subexp(reader, mx as u32)?);
-    let x = if (r << 1) <= mx {
-        inverse_recenter(r, v)
-    } else {
-        mx - 1 - inverse_recenter(mx - 1 - r, v)
-    };
-    Ok(x + low)
+    Ok(crate::recenter::recenter_on_reference(mx, r, v) + low)
 }
 
 /// `read_global_param(type, ref, idx)` (spec 5.9.25): one warp parameter, recentred on the value

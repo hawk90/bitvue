@@ -268,3 +268,39 @@ fn a_4x4_root_is_its_own_none_leaf() {
         }
     );
 }
+
+/// Spec 5.11.4: a block smaller than 8x8 reads no `partition` symbol (`PARTITION_NONE` is
+/// inferred), so walking a 4x4 node must not count a symbol in the decoder or charge one to the
+/// leaf's `partition_symbols`. Today the 4x4 node reads its one-symbol placeholder CDF, which
+/// costs no bits but counts as a symbol (#1097).
+#[test]
+#[ignore = "#1097: a 4x4 partition node counts a phantom symbol"]
+fn a_4x4_node_reads_no_partition_symbol() {
+    let data = noise(3, 64);
+    let mut state = TileState {
+        decoder: SymbolDecoder::new(&data).unwrap(),
+        tile_ctx: TileContext::new(64, 64),
+    };
+    let (bits, count) = (
+        state.decoder.decoder.bit_position(),
+        state.decoder.decoder.count,
+    );
+    let mut density = None;
+    parse_partition_recursive(
+        &mut state,
+        0,
+        0,
+        BlockSize::Block4x4,
+        16,
+        16,
+        1,
+        &mut |s, _, _| {
+            density = Some(s.decoder.partition_density.symbols_per_px);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(state.decoder.decoder.bit_position(), bits, "no bits");
+    assert_eq!(state.decoder.decoder.count, count, "no symbol counted");
+    assert_eq!(density, Some(0.0), "nothing charged to the leaf");
+}

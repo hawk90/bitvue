@@ -236,4 +236,113 @@ mod tests {
         assert_eq!(mvs.len(), 1);
         assert_eq!(mvs[0], (64, 0, 64, 64, MotionVector::new(16, -8)));
     }
+
+    /// Every 4x4 position of a 128x128 superblock finds its 64x64 CDEF unit the way
+    /// `read_cdef_idx` addresses it (`x4 & 16`, `y4 & 16` -> raster slot); a 64x64 superblock
+    /// has only slot 0.
+    #[test]
+    fn cdef_units_are_the_2x2_raster_of_a_128_superblock() {
+        for (sx, sy) in [(0, 0), (128, 0), (0, 256), (384, 512)] {
+            let sb = SuperblockCtx::new(sx, sy, 128);
+            for y in (sy..sy + 128).step_by(4) {
+                for x in (sx..sx + 128).step_by(4) {
+                    let want = (((x / 4) & 16) >> 4) + (((y / 4) & 16) >> 3);
+                    assert_eq!(cdef_unit_of(&sb, x, y), want as usize, "({x}, {y})");
+                }
+            }
+            let sb = SuperblockCtx::new(sx, sy, 64);
+            for (x, y) in [(sx, sy), (sx + 60, sy + 60), (sx + 32, sy)] {
+                assert_eq!(cdef_unit_of(&sb, x, y), 0);
+            }
+        }
+    }
+
+    /// The pseudo-random superblocks of `crate::tile`'s tests, with the frame flags of
+    /// `FrameCodingParams::for_tests` at the superblock's own size (all inside the frame).
+    fn parse_noise(seed: u64, sb_size: u32) -> Option<(Superblock, u64, f64)> {
+        let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let data: Vec<u8> = (0..512)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x >> 24) as u8
+            })
+            .collect();
+        let mut frame = FrameCodingParams::for_tests();
+        frame.mi_rows = sb_size / 4;
+        frame.mi_cols = sb_size / 4;
+        let mut state = TileState {
+            decoder: crate::SymbolDecoder::new(&data).unwrap(),
+            tile_ctx: crate::tile::TileContext::new(sb_size / 4, sb_size / 4),
+        };
+        let start = state.decoder.decoder.bit_position();
+        let (sb, _) = parse_superblock(&mut state, 0, 0, sb_size, &frame, 100).ok()?;
+        let consumed = state.decoder.decoder.bit_position() - start;
+        Some((sb, state.decoder.decoder.count, consumed))
+    }
+
+    /// `decode_partition` calls that read a symbol, from the finished tree: the root and every
+    /// `Split` child, 8x8 and up (all inside the frame here, so none is a forced split).
+    fn partition_symbols(node: &PartitionNode) -> usize {
+        let own = usize::from(node.size.width() >= 8);
+        if node.partition == PartitionType::Split {
+            own + node.children.iter().map(partition_symbols).sum::<usize>()
+        } else {
+            own
+        }
+    }
+
+    fn has_4x4(node: &PartitionNode) -> bool {
+        node.size == BlockSize::Block4x4 || node.children.iter().any(has_4x4)
+    }
+
+    #[test]
+    fn leaves_share_out_exactly_the_partition_symbols_and_bits() {
+        share_out_partition_cost(false);
+    }
+
+    #[test]
+    #[ignore = "#1097: a 4x4 partition node counts a phantom symbol"]
+    fn leaves_share_out_exactly_the_partition_symbols_even_with_4x4_blocks() {
+        share_out_partition_cost(true);
+    }
+
+    /// Each partition symbol's cost is spread over the pixels of the node that read it, so a
+    /// superblock's leaves add up to exactly the superblock's partition symbols, and to fewer
+    /// bits than the superblock consumed in all. `exact`: also compare superblocks with 4x4
+    /// blocks.
+    fn share_out_partition_cost(exact: bool) {
+        let (mut parsed, mut compared, mut symbols, mut bits) = (0, 0, 0.0, 0.0);
+        let mut roots = std::collections::BTreeSet::new();
+        for sb_size in [64, 128] {
+            for seed in 0..40u64 {
+                let Some((sb, _, consumed)) = parse_noise(seed, sb_size) else {
+                    continue;
+                };
+                assert_eq!(sb.partition.size.width(), sb_size, "superblock size");
+                roots.insert(sb.partition.size.width());
+                let got: f64 = sb.coding_units.iter().map(|cu| cu.partition_symbols).sum();
+                let want = partition_symbols(&sb.partition) as f64;
+                // A 4x4 node is charged a symbol it does not read (#1097): exact only without one.
+                if exact || !has_4x4(&sb.partition) {
+                    assert!((got - want).abs() < 1e-6, "seed {seed}: {got} vs {want}");
+                    compared += 1;
+                }
+                let got_bits: f64 = sb.coding_units.iter().map(|cu| cu.partition_bits).sum();
+                assert!(
+                    got_bits <= consumed,
+                    "seed {seed}: {got_bits} of {consumed} bits"
+                );
+                parsed += 1;
+                symbols += want;
+                bits += got_bits;
+            }
+        }
+        assert!(parsed > 40, "only {parsed} superblocks parsed");
+        assert!(compared > 10, "only {compared} superblocks compared");
+        assert_eq!(roots.len(), 2, "{roots:?}");
+        // A partition symbol costs well over a tenth of a bit on average.
+        assert!(bits > symbols * 0.1, "{bits} bits for {symbols} symbols");
+    }
 }

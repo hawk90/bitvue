@@ -71,16 +71,6 @@ fn sgr_weight_is_coded(set: u32) -> [bool; 2] {
     [!(10..=13).contains(&set), set < 14]
 }
 
-fn inv_recenter(r: u32, v: u32) -> u32 {
-    if v > 2 * r {
-        v
-    } else if v & 1 == 1 {
-        r - ((v + 1) >> 1)
-    } else {
-        r + (v >> 1)
-    }
-}
-
 /// Sub-exponential value in `0..n` coded relative to `reference` (`decode_signed_subexp_with_ref_bool`).
 fn decode_subexp(decoder: &mut SymbolDecoder<'_>, reference: i32, n: i32, k: u32) -> Result<i32> {
     let mut k = k;
@@ -92,12 +82,9 @@ fn decode_subexp(decoder: &mut SymbolDecoder<'_>, reference: i32, n: i32, k: u32
         a = 1 << k;
     }
     let v = decoder.read_bools_n(k)? + a;
-    let (r, n) = (reference as u32, n as u32);
-    Ok(if r * 2 <= n {
-        inv_recenter(r, v) as i32
-    } else {
-        (n - 1 - inv_recenter(n - 1 - r, v)) as i32
-    })
+    let x =
+        crate::recenter::recenter_on_reference(i64::from(n), i64::from(reference), i64::from(v));
+    Ok(x as i32)
 }
 
 /// Read one unit's coefficients (`read_lr_unit`) and make them the reference for the next unit.
@@ -246,14 +233,6 @@ pub fn read_superblock_restoration(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn inv_recenter_matches_the_spec_table() {
-        // Spec 5.9.28 `inverse_recenter`: values far from r map to themselves; near ones
-        // alternate below/above r.
-        let got: Vec<u32> = (0..9).map(|v| inv_recenter(3, v)).collect();
-        assert_eq!(got, [3, 2, 4, 1, 5, 0, 6, 7, 8]);
-    }
 
     #[test]
     fn sgr_sets_without_a_radius_skip_its_weight() {
@@ -568,6 +547,198 @@ mod tests {
             complete > 60,
             "only {complete} frames without an SGRPROJ unit"
         );
+    }
+
+    /// Spec 5.11.58's SGRPROJ branch: `lr_sgr_set` (4 literal bits), then each weight whose radius
+    /// (`Sgr_Params[set][2i]`) is non-zero, coded against `RefSgrXqd` in
+    /// `Sgrproj_Xqd_Min/Max = [-96, 31] / [-32, 95]` with `k = 4`; an uncoded first weight is 0, an
+    /// uncoded second one `Clip3(min, max, 128 - w0)`.
+    fn spec_sgr_unit(
+        d: &mut SymbolDecoder<'_>,
+        reference: &RestorationRef,
+        levels: &mut [usize; 3],
+    ) -> (RestorationRef, usize) {
+        // Sgr_Params radii (r0, r1) per set, spec 7.17.3.
+        const RADII: [(u32, u32); 16] = [
+            (2, 1),
+            (2, 1),
+            (2, 1),
+            (2, 1),
+            (2, 1),
+            (2, 1),
+            (2, 1),
+            (2, 1),
+            (2, 1),
+            (2, 1),
+            (0, 1),
+            (0, 1),
+            (0, 1),
+            (0, 1),
+            (2, 0),
+            (2, 0),
+        ];
+        let set = d.read_bools_n(4).unwrap() as usize;
+        let (min, max) = ([-96, -32], [31, 95]);
+        let mut out = *reference;
+        for i in 0..2 {
+            let radius = if i == 0 { RADII[set].0 } else { RADII[set].1 };
+            out.sgr_weights[i] = if radius != 0 {
+                spec_signed_subexp(d, (min[i], max[i] + 1), 4, reference.sgr_weights[i], levels)
+            } else if i == 1 {
+                (128 - out.sgr_weights[0]).clamp(min[i], max[i])
+            } else {
+                0
+            };
+        }
+        (out, set)
+    }
+
+    fn sgrproj_cdf(d: &SymbolDecoder<'_>) -> Vec<u16> {
+        let mut ctx = d.cdf_context.clone();
+        ctx.get_restore_sgrproj_cdf_mut().to_vec()
+    }
+
+    #[test]
+    fn sgrproj_frames_read_the_spec_weights_for_every_plane_and_carry_the_reference() {
+        let p = four_units_per_plane([LoopRestorationType::SgrProj; 3]);
+        let (mut units, mut sets, mut levels) = (0usize, [0usize; 16], [0usize; 3]);
+        for seed in 0..300 {
+            let data = tile_bytes(seed);
+            let mut prod = SymbolDecoder::new(&data).unwrap();
+            let mut refs = [RestorationRef::default(); 3];
+            let mut spec = SymbolDecoder::new(&data).unwrap();
+            let mut use_sgrproj = sgrproj_cdf(&spec);
+            let mut want = [RestorationRef::default(); 3];
+            for x in [0, 64, 128, 192] {
+                read_superblock_restoration(&mut prod, &p, &mut refs, x, 0, 64).unwrap();
+                for slot in want.iter_mut() {
+                    if spec.decoder.read_symbol_adaptive(&mut use_sgrproj).unwrap() == 1 {
+                        units += 1;
+                        let (unit, set) = spec_sgr_unit(&mut spec, slot, &mut levels);
+                        sets[set] += 1;
+                        *slot = unit;
+                    }
+                }
+                assert_eq!(refs, want, "seed {seed}, x {x}");
+            }
+            assert_eq!(
+                prod.read_bools_n(16).unwrap(),
+                spec.read_bools_n(16).unwrap(),
+                "seed {seed}: position after the units differs"
+            );
+        }
+        assert!(units > 500, "only {units} SGRPROJ units");
+        assert!(sets.iter().all(|&n| n > 10), "sets seen: {sets:?}");
+        assert!(
+            levels.iter().all(|&n| n > 100),
+            "decision depths seen: {levels:?}"
+        );
+    }
+
+    /// A switchable frame with all three unit types, the SGRPROJ ones included.
+    #[test]
+    fn a_switchable_frame_reads_every_unit_type_as_the_spec_does() {
+        let p = four_units_per_plane([LoopRestorationType::Switchable; 3]);
+        let mut seen = [0usize; 3];
+        let mut levels = [0usize; 3];
+        for seed in 0..300 {
+            let data = tile_bytes(seed);
+            let mut prod = SymbolDecoder::new(&data).unwrap();
+            let mut refs = [RestorationRef::default(); 3];
+            let mut spec = SymbolDecoder::new(&data).unwrap();
+            let mut switchable = switchable_cdf(&spec);
+            let mut want = [RestorationRef::default(); 3];
+            for x in [0, 64, 128, 192] {
+                read_superblock_restoration(&mut prod, &p, &mut refs, x, 0, 64).unwrap();
+                for (plane, slot) in want.iter_mut().enumerate() {
+                    let kind = spec.decoder.read_symbol_adaptive(&mut switchable).unwrap();
+                    seen[kind as usize] += 1;
+                    match kind {
+                        0 => {}
+                        1 => *slot = spec_wiener_unit(&mut spec, plane, slot, &mut levels),
+                        _ => *slot = spec_sgr_unit(&mut spec, slot, &mut levels).0,
+                    }
+                }
+                assert_eq!(refs, want, "seed {seed}, x {x}");
+            }
+            assert_eq!(
+                prod.read_bools_n(16).unwrap(),
+                spec.read_bools_n(16).unwrap(),
+                "seed {seed}: position after the units differs"
+            );
+        }
+        assert!(seen.iter().all(|&n| n > 300), "unit types seen: {seen:?}");
+    }
+
+    /// Spec 5.11.57 `read_lr`'s unit range for the superblock at MI position `(r, c)`, written
+    /// from the spec text (4x4 units, `Round2` frame sizes, the superres numerator), as the set
+    /// of `(row, col)` units it visits.
+    fn spec_units(
+        p: &RestorationParams,
+        plane: usize,
+        r: u32,
+        c: u32,
+        sb4: u32,
+    ) -> Vec<(u32, u32)> {
+        let (sub_x, sub_y) = if plane == 0 {
+            (0, 0)
+        } else {
+            (u32::from(p.subsampling_x), u32::from(p.subsampling_y))
+        };
+        let round2 = |v: u32, n: u32| if n == 0 { v } else { (v + (1 << (n - 1))) >> n };
+        let count = |size: u32, frame: u32| ((frame + (size >> 1)) / size).max(1);
+        let unit = p.unit_size[plane];
+        let unit_rows = count(unit, round2(p.frame_height, sub_y));
+        let unit_cols = count(unit, round2(p.frame_width, sub_x));
+        let row_start = (r * (4 >> sub_y)).div_ceil(unit);
+        let row_end = unit_rows.min(((r + sb4) * (4 >> sub_y)).div_ceil(unit));
+        let (num, den) = ((4 >> sub_x) * p.superres_denom, unit * SUPERRES_NUM);
+        let col_start = (c * num).div_ceil(den);
+        let col_end = unit_cols.min(((c + sb4) * num).div_ceil(den));
+        (row_start..row_end)
+            .flat_map(|row| (col_start..col_end).map(move |col| (row, col)))
+            .collect()
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(3000))]
+
+        /// Differential: `unit_span` against the spec's unit ranges, every plane and subsampling,
+        /// with and without superres.
+        #[test]
+        fn unit_spans_match_the_spec_read_lr(
+            plane in 0usize..3,
+            (ss_x, ss_y) in (proptest::bool::ANY, proptest::bool::ANY),
+            sizes in (0u32..4, 0u32..3),
+            (w, h) in (1u32..700, 1u32..700),
+            odd_edge in (proptest::bool::ANY, proptest::bool::ANY),
+            denom in 8u32..=16,
+            big_sb in proptest::bool::ANY,
+            (sx, sy) in (0u32..64, 0u32..64),
+        ) {
+            // Half the time an odd size that a half-sample chroma rounding moves across a unit
+            // boundary (`Round2` vs a plain shift); superblocks are picked inside the frame.
+            let w = if odd_edge.0 { (w / 64) * 64 + 31 } else { w };
+            let h = if odd_edge.1 { (h / 64) * 64 + 31 } else { h };
+            let luma = 32 << sizes.0;
+            let chroma = (luma >> sizes.1).max(32);
+            let p = RestorationParams {
+                types: [LoopRestorationType::Wiener; 3],
+                unit_size: [luma.max(64), chroma, chroma],
+                frame_width: w,
+                frame_height: h,
+                subsampling_x: ss_x,
+                subsampling_y: ss_y,
+                superres_denom: denom,
+            };
+            let sb = if big_sb { 128 } else { 64 };
+            let (x, y) = (sx % (w * 2 / sb + 1) * sb, sy % (h / sb + 1) * sb);
+            let (rows, cols) = unit_span(&p, plane, x, y, sb);
+            let got: Vec<(u32, u32)> = rows
+                .flat_map(|row| cols.clone().map(move |col| (row, col)))
+                .collect();
+            proptest::prop_assert_eq!(got, spec_units(&p, plane, y / 4, x / 4, sb / 4));
+        }
     }
 
     #[test]

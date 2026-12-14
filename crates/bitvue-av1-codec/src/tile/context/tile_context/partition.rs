@@ -22,14 +22,8 @@ impl TileContext {
     pub fn set_partition(&mut self, x8: u32, y8: u32, hsz8: u32, bl: u8, partition_symbol: u8) {
         let above_val = PARTITION_CTX_TABLE[0][bl as usize][partition_symbol as usize];
         let left_val = PARTITION_CTX_TABLE[1][bl as usize][partition_symbol as usize];
-        let x_end = (x8 + hsz8).min(self.above_partition.len() as u32);
-        for x in x8..x_end {
-            self.above_partition[x as usize] = above_val;
-        }
-        let y_end = (y8 + hsz8).min(self.left_partition.len() as u32);
-        for y in y8..y_end {
-            self.left_partition[y as usize] = left_val;
-        }
+        super::fill_strip(&mut self.above_partition, x8, hsz8, above_val);
+        super::fill_strip(&mut self.left_partition, y8, hsz8, left_val);
     }
 }
 

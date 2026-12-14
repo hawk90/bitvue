@@ -71,7 +71,8 @@ pub(super) fn block_size_log2(block_size: BlockSize) -> u8 {
     (size.ilog2() as u8).clamp(2, 7)
 }
 
-/// Calculate child block position for a given partition
+/// Calculate child block position for a given partition: block `child_index` of
+/// [`PartitionType::layout`], or the parent's own position past the last block.
 pub(super) fn child_position(
     parent_x: u32,
     parent_y: u32,
@@ -79,82 +80,13 @@ pub(super) fn child_position(
     partition: PartitionType,
     parent_size: BlockSize,
 ) -> (u32, u32) {
-    let w = parent_size.width();
-    let h = parent_size.height();
-
-    match partition {
-        PartitionType::None => (parent_x, parent_y),
-        PartitionType::Horz => {
-            // Top and bottom halves
-            if child_index == 0 {
-                (parent_x, parent_y)
-            } else {
-                (parent_x, parent_y + h / 2)
-            }
-        }
-        PartitionType::Vert => {
-            // Left and right halves
-            if child_index == 0 {
-                (parent_x, parent_y)
-            } else {
-                (parent_x + w / 2, parent_y)
-            }
-        }
-        PartitionType::Split => {
-            // 4-way split: top-left, top-right, bottom-left, bottom-right
-            match child_index {
-                0 => (parent_x, parent_y),
-                1 => (parent_x + w / 2, parent_y),
-                2 => (parent_x, parent_y + h / 2),
-                3 => (parent_x + w / 2, parent_y + h / 2),
-                _ => (parent_x, parent_y),
-            }
-        }
-        PartitionType::HorzB => {
-            // sub-blocks: [0]=top-full-width, [1]=bottom-left, [2]=bottom-right
-            match child_index {
-                0 => (parent_x, parent_y),
-                1 => (parent_x, parent_y + h / 2),
-                2 => (parent_x + w / 2, parent_y + h / 2),
-                _ => (parent_x, parent_y),
-            }
-        }
-        PartitionType::HorzA => {
-            // sub-blocks: [0]=top-left, [1]=top-right, [2]=bottom-full-width
-            match child_index {
-                0 => (parent_x, parent_y),
-                1 => (parent_x + w / 2, parent_y),
-                2 => (parent_x, parent_y + h / 2),
-                _ => (parent_x, parent_y),
-            }
-        }
-        PartitionType::VertB => {
-            // sub-blocks: [0]=left-full-height, [1]=top-right, [2]=bottom-right
-            match child_index {
-                0 => (parent_x, parent_y),
-                1 => (parent_x + w / 2, parent_y),
-                2 => (parent_x + w / 2, parent_y + h / 2),
-                _ => (parent_x, parent_y),
-            }
-        }
-        PartitionType::VertA => {
-            // sub-blocks: [0]=top-left, [1]=bottom-left, [2]=right-full-height
-            match child_index {
-                0 => (parent_x, parent_y),
-                1 => (parent_x, parent_y + h / 2),
-                2 => (parent_x + w / 2, parent_y),
-                _ => (parent_x, parent_y),
-            }
-        }
-        PartitionType::Horz4 => {
-            // Four equal horizontal strips at offsets 0, h/4, h/2, 3h/4
-            (parent_x, parent_y + (child_index as u32) * (h / 4))
-        }
-        PartitionType::Vert4 => {
-            // Four equal vertical strips at offsets 0, w/4, w/2, 3w/4
-            (parent_x + (child_index as u32) * (w / 4), parent_y)
-        }
-    }
+    let (qw, qh) = (parent_size.width() / 4, parent_size.height() / 4);
+    partition
+        .layout()
+        .get(child_index)
+        .map_or((parent_x, parent_y), |&((col, row), _)| {
+            (parent_x + col * qw, parent_y + row * qh)
+        })
 }
 
 /// Maximum partition recursion depth to prevent infinite loops

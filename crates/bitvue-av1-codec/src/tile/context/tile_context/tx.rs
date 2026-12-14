@@ -30,14 +30,8 @@ impl TileContext {
         w_class: u8,
         h_class: u8,
     ) {
-        let x_end = (x4 + width_4x4).min(self.above_tx_class.len() as u32);
-        for x in x4..x_end {
-            self.above_tx_class[x as usize] = w_class as i8;
-        }
-        let y_end = (y4 + height_4x4).min(self.left_tx_class.len() as u32);
-        for y in y4..y_end {
-            self.left_tx_class[y as usize] = h_class as i8;
-        }
+        super::fill_strip(&mut self.above_tx_class, x4, width_4x4, w_class as i8);
+        super::fill_strip(&mut self.left_tx_class, y4, height_4x4, h_class as i8);
     }
 
     /// `read_txfm_split` context `(a, l)` pair (each `0` or `1`) at absolute 4x4 position
@@ -88,14 +82,8 @@ impl TileContext {
     ) {
         let width_class = width_class as i8;
         let height_class = height_class as i8;
-        let x_end = (x4 + width_4x4).min(self.above_var_tx.len() as u32);
-        for x in x4..x_end {
-            self.above_var_tx[x as usize] = width_class;
-        }
-        let y_end = (y4 + height_4x4).min(self.left_var_tx.len() as u32);
-        for y in y4..y_end {
-            self.left_var_tx[y as usize] = height_class;
-        }
+        super::fill_strip(&mut self.above_var_tx, x4, width_4x4, width_class);
+        super::fill_strip(&mut self.left_var_tx, y4, height_4x4, height_class);
     }
 }
 
