@@ -1,7 +1,7 @@
 //! The prediction mode of each grid block of a frame.
 
 use super::super::parser::ParsedFrame;
-use super::grid_build::av1_block_grid;
+use super::grid_build::{av1_block_grid, cell_at};
 use crate::tile::PredictionMode;
 use bitvue_engine::{limits::AV1_BLOCK_SIZE, limits::MAX_GRID_DIMENSION, BitvueError};
 
@@ -67,21 +67,12 @@ impl PredictionModeGrid {
 
     /// Get prediction mode at block position
     pub fn get(&self, col: u32, row: u32) -> Option<PredictionMode> {
-        if col >= self.grid_w || row >= self.grid_h {
-            return None;
-        }
-        // Check for overflow in index calculation before casting
-        let idx = (row as usize)
-            .checked_mul(self.grid_w as usize)
-            .and_then(|v| v.checked_add(col as usize))?;
-        self.modes.get(idx).copied().flatten()
+        cell_at(&self.modes, self.grid_w, self.grid_h, col, row)
     }
 }
 
-/// Extract Prediction Mode Grid from AV1 bitstream data
-///
-/// **Current Implementation**: Uses frame type to generate modes.
-/// Full implementation would parse actual modes from tile data.
+/// Extract Prediction Mode Grid from AV1 bitstream data: [`ParsedFrame::parse`] (no state from
+/// earlier frames) then [`extract_prediction_mode_grid_from_parsed`].
 pub fn extract_prediction_mode_grid(
     obu_data: &[u8],
     _frame_index: usize,
@@ -91,12 +82,9 @@ pub fn extract_prediction_mode_grid(
     extract_prediction_mode_grid_from_parsed(&parsed)
 }
 
-/// Extract Prediction Mode Grid from cached frame data
-///
-/// **Current Implementation**:
-/// - Parses tile data to extract actual prediction modes from coding units
-/// - Falls back to scaffold if tile data unavailable or parsing fails
-/// - Uses actual INTRA/INTER modes from AV1 bitstream
+/// Extract Prediction Mode Grid from cached frame data: the prediction mode of the coding unit
+/// covering each [`AV1_BLOCK_SIZE`] cell. An error when the frame has no decodable tile data or
+/// its tile cannot be parsed (no substitute grid).
 pub fn extract_prediction_mode_grid_from_parsed(
     parsed: &ParsedFrame,
 ) -> Result<PredictionModeGrid, BitvueError> {

@@ -371,6 +371,10 @@ pub fn extract_deblocking_data_from_parsed(
 }
 
 #[cfg(test)]
+#[path = "deblocking_extract_test.rs"]
+mod deblocking_extract_test;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::tile::{MotionVector, PaletteInfo, TxSize};

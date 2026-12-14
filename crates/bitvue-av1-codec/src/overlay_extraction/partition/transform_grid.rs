@@ -1,7 +1,7 @@
 //! The transform size of each grid block of a frame.
 
 use super::super::parser::ParsedFrame;
-use super::grid_build::av1_block_grid;
+use super::grid_build::{av1_block_grid, cell_at};
 use crate::tile::TxSize;
 use bitvue_engine::{limits::AV1_BLOCK_SIZE, BitvueError};
 
@@ -67,23 +67,12 @@ impl TransformGrid {
 
     /// Get transform size at block position
     pub fn get(&self, col: u32, row: u32) -> Option<TxSize> {
-        if col >= self.grid_w || row >= self.grid_h {
-            return None;
-        }
-        // Check for overflow in index calculation before casting
-        let idx = (row as usize)
-            .checked_mul(self.grid_w as usize)
-            .and_then(|v| v.checked_add(col as usize))?;
-        self.tx_sizes.get(idx).copied().flatten()
+        cell_at(&self.tx_sizes, self.grid_w, self.grid_h, col, row)
     }
 }
 
-/// Extract Transform Grid from AV1 bitstream data
-///
-/// **Current Implementation**:
-/// - Parses tile data to extract actual transform sizes from coding units
-/// - Falls back to scaffold if tile data unavailable or parsing fails
-/// - Uses actual transform sizes from AV1 bitstream
+/// Extract Transform Grid from AV1 bitstream data: [`ParsedFrame::parse`] (no state from earlier
+/// frames) then [`extract_transform_grid_from_parsed`].
 pub fn extract_transform_grid(
     obu_data: &[u8],
     _frame_index: usize,
@@ -93,12 +82,9 @@ pub fn extract_transform_grid(
     extract_transform_grid_from_parsed(&parsed)
 }
 
-/// Extract Transform Grid from cached frame data
-///
-/// **Current Implementation**:
-/// - Parses tile data to extract actual transform sizes from coding units
-/// - Falls back to scaffold if tile data unavailable or parsing fails
-/// - Uses actual transform sizes from AV1 bitstream
+/// Extract Transform Grid from cached frame data: the transform size of the coding unit covering
+/// each [`AV1_BLOCK_SIZE`] cell. An error when the frame has no decodable tile data or its tile
+/// cannot be parsed (no substitute grid).
 pub fn extract_transform_grid_from_parsed(
     parsed: &ParsedFrame,
 ) -> Result<TransformGrid, BitvueError> {
