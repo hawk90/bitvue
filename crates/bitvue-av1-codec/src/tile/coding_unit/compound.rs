@@ -28,9 +28,6 @@ pub(super) fn read_compound_mode_info(
         width: width_4x4,
         height: height_4x4,
     } = mi;
-    let FrameCodingParams {
-        use_ref_frame_mvs, ..
-    } = *frame;
     let rav1d_ref0 = cu.ref_frames[0] as i8 - 1;
     let rav1d_ref1 = cu.ref_frames[1] as i8 - 1;
 
@@ -44,60 +41,7 @@ pub(super) fn read_compound_mode_info(
     let comp_type = if cu.skip_mode {
         derive_skip_mode_tail(tile_ctx, mi, frame, rav1d_ref0, rav1d_ref1, cu)
     } else {
-        // compound_mode() (spec 5.11.24) -- a distinct 8-symbol alphabet from the
-        // single-ref 4-way `inter_mode`, see `SymbolDecoder::read_compound_mode`'s doc.
-        let ctx =
-            tile_ctx.compound_mode_context(x4, y4, width_4x4, height_4x4, rav1d_ref0, rav1d_ref1);
-        let mode_symbol = decoder.read_compound_mode(ctx)?;
-        cu.mode = compound_mode_from_symbol(mode_symbol)?;
-
-        // Real compound DRL (spec 7.10.2.10, joint L0/L1 candidate stack) -- see
-        // `SpatialRefContext::compound_mv_stack`'s doc for the real weighted
-        // spatial+temporal search this replaces (previously: independent, zero-fallback
-        // per-direction lookups via the old placeholder predictor (removed in #215), and no DRL bits read at all --
-        // a real desync for any compound CU whose candidate list has more than 1 entry,
-        // not a rare edge case). Real spec's exact 3-way branch (dav1d
-        // `decode.c:1502-1532`): `NewNewMv` reads up to 2 bits from `stack[0]`/`[1]`;
-        // else if either direction is `Near`, drl starts at index 1 with up to 1 more
-        // bit from `stack[1]`; otherwise (`NearestNearestMv`/`GlobalGlobalMv`/any
-        // Nearest+New/Nearest+Global/etc. combination not involving `Near`) index 0, no
-        // bits at all.
-        let (stack, n_mvs) = tile_ctx.compound_mv_stack(
-            x4,
-            y4,
-            width_4x4,
-            height_4x4,
-            rav1d_ref0,
-            rav1d_ref1,
-            use_ref_frame_mvs,
-        );
-        let l0_kind = cu.mode.l0_mv_kind();
-        let l1_kind = cu.mode.l1_mv_kind();
-        let drl_idx = read_compound_drl_idx(decoder, &stack, n_mvs, l0_kind, l1_kind)?;
-
-        // Per-direction value: `Nearest`/`Near` read straight from the real stack;
-        // `New` uses `stack[drl_idx]` as predictor with the explicit residual added on
-        // top (unchanged shape from the single-direction version this replaces);
-        // `Global` is the block's global motion vector for that reference.
-        cu.mv[0] = match l0_kind {
-            Some(MvKind::New) => {
-                let explicit_mv = read_explicit_mv(decoder, frame.inter_mode_flags.mv_precision())?;
-                explicit_mv.add(stack[drl_idx].mv[0])
-            }
-            Some(MvKind::Nearest) | Some(MvKind::Near) => stack[drl_idx].mv[0],
-            Some(MvKind::Global) => tile_ctx.global_mv(rav1d_ref0, x4, y4, width_4x4, height_4x4),
-            None => MotionVector::zero(),
-        };
-        cu.mv[1] = match l1_kind {
-            Some(MvKind::New) => {
-                let explicit_mv = read_explicit_mv(decoder, frame.inter_mode_flags.mv_precision())?;
-                explicit_mv.add(stack[drl_idx].mv[1])
-            }
-            Some(MvKind::Nearest) | Some(MvKind::Near) => stack[drl_idx].mv[1],
-            Some(MvKind::Global) => tile_ctx.global_mv(rav1d_ref1, x4, y4, width_4x4, height_4x4),
-            None => MotionVector::zero(),
-        };
-        read_compound_type(decoder, tile_ctx, mi, frame, rav1d_ref0, rav1d_ref1)?
+        read_coded_compound_mode(decoder, tile_ctx, mi, frame, [rav1d_ref0, rav1d_ref1], cu)?
     };
 
     tile_ctx.set_spatial_ref_block(
@@ -125,6 +69,94 @@ pub(super) fn read_compound_mode_info(
         cu.mv[1]
     );
     Ok(())
+}
+
+/// The coded mode info of a non-`skip_mode` compound block: `compound_mode()`, the DRL index,
+/// both motion vectors and `compound_type()`. `refs`: the two references (rav1d 0..=6).
+/// Returns `comp_type`.
+fn read_coded_compound_mode(
+    decoder: &mut SymbolDecoder,
+    tile_ctx: &mut TileContext,
+    mi: MiRect,
+    frame: &FrameCodingParams,
+    refs: [i8; 2],
+    cu: &mut CodingUnit,
+) -> Result<u8> {
+    let MiRect {
+        x4,
+        y4,
+        width: width_4x4,
+        height: height_4x4,
+    } = mi;
+    let [rav1d_ref0, rav1d_ref1] = refs;
+    // compound_mode() (spec 5.11.24) -- a distinct 8-symbol alphabet from the
+    // single-ref 4-way `inter_mode`, see `SymbolDecoder::read_compound_mode`'s doc.
+    let ctx = tile_ctx.compound_mode_context(x4, y4, width_4x4, height_4x4, rav1d_ref0, rav1d_ref1);
+    let mode_symbol = decoder.read_compound_mode(ctx)?;
+    cu.mode = compound_mode_from_symbol(mode_symbol)?;
+
+    // Real compound DRL (spec 7.10.2.10, joint L0/L1 candidate stack) -- see
+    // `SpatialRefContext::compound_mv_stack`'s doc for the real weighted
+    // spatial+temporal search this replaces (previously: independent, zero-fallback
+    // per-direction lookups via the old placeholder predictor (removed in #215), and no DRL bits read at all --
+    // a real desync for any compound CU whose candidate list has more than 1 entry,
+    // not a rare edge case). Real spec's exact 3-way branch (dav1d
+    // `decode.c:1502-1532`): `NewNewMv` reads up to 2 bits from `stack[0]`/`[1]`;
+    // else if either direction is `Near`, drl starts at index 1 with up to 1 more
+    // bit from `stack[1]`; otherwise (`NearestNearestMv`/`GlobalGlobalMv`/any
+    // Nearest+New/Nearest+Global/etc. combination not involving `Near`) index 0, no
+    // bits at all.
+    let (stack, n_mvs) = tile_ctx.compound_mv_stack(
+        x4,
+        y4,
+        width_4x4,
+        height_4x4,
+        rav1d_ref0,
+        rav1d_ref1,
+        frame.use_ref_frame_mvs,
+    );
+    let l0_kind = cu.mode.l0_mv_kind();
+    let l1_kind = cu.mode.l1_mv_kind();
+    let drl_idx = read_compound_drl_idx(decoder, &stack, n_mvs, l0_kind, l1_kind)?;
+
+    // Per-direction value: `Nearest`/`Near` read straight from the real stack;
+    // `New` uses `stack[drl_idx]` as predictor with the explicit residual added on
+    // top (unchanged shape from the single-direction version this replaces);
+    // `Global` is the block's global motion vector for that reference.
+    for (side, kind) in [l0_kind, l1_kind].into_iter().enumerate() {
+        cu.mv[side] = component_mv(
+            decoder,
+            tile_ctx,
+            mi,
+            frame,
+            kind,
+            refs[side],
+            stack[drl_idx].mv[side],
+        )?;
+    }
+    read_compound_type(decoder, tile_ctx, mi, frame, rav1d_ref0, rav1d_ref1)
+}
+
+/// One direction's motion vector (spec 5.11.26 `assign_mv`): `Nearest`/`Near` take the stack
+/// entry `predictor`, `New` adds the coded residual to it, `Global` is the block's global motion
+/// for `rav1d_ref`.
+fn component_mv(
+    decoder: &mut SymbolDecoder,
+    tile_ctx: &TileContext,
+    mi: MiRect,
+    frame: &FrameCodingParams,
+    kind: Option<MvKind>,
+    rav1d_ref: i8,
+    predictor: MotionVector,
+) -> Result<MotionVector> {
+    Ok(match kind {
+        Some(MvKind::New) => {
+            read_explicit_mv(decoder, frame.inter_mode_flags.mv_precision())?.add(predictor)
+        }
+        Some(MvKind::Nearest) | Some(MvKind::Near) => predictor,
+        Some(MvKind::Global) => tile_ctx.global_mv(rav1d_ref, mi.x4, mi.y4, mi.width, mi.height),
+        None => MotionVector::zero(),
+    })
 }
 
 /// `skip_mode` tail: the whole mode info is derived with zero bits read. Returns `comp_type`.
@@ -541,5 +573,86 @@ mod tests {
             "{}",
             logs[0]
         );
+    }
+
+    // ---- component_mv ----------------------------------------------------------------------
+
+    /// One direction's vector by kind: NEAREST/NEAR take the predictor and read nothing, NEW adds
+    /// the coded residual (exactly the bits `read_explicit_mv` reads), GLOBAL is that reference's
+    /// own global motion, and no kind is zero.
+    #[test]
+    fn each_direction_takes_its_vector_by_kind_and_reference() {
+        let mut ctx = TileContext::new(32, 32);
+        let mut gm_type = [0u8; 8];
+        let mut gm_params = [crate::frame_header_full::GM_IDENTITY_PARAMS; 8];
+        // TRANSLATION on LAST (rav1d 0) and BWDREF (rav1d 4), with different offsets.
+        for (slot, dx) in [(1usize, 3 << 13), (5, -(5 << 13))] {
+            gm_type[slot] = 1;
+            gm_params[slot][0] = dx;
+            gm_params[slot][1] = dx / 2;
+        }
+        ctx.set_global_motion(gm_type, gm_params, true, false);
+        let (last, bwd) = (ctx.global_mv(0, 4, 8, 4, 4), ctx.global_mv(4, 4, 8, 4, 4));
+        assert_ne!(last, bwd, "the two references must be told apart");
+        let frame = FrameCodingParams::for_tests();
+        let predictor = MotionVector::new(24, -40);
+        for seed in 1..=24u64 {
+            let data = noise(seed, 64);
+            let untouched = SymbolDecoder::new(&data).unwrap().read_bools_n(24).unwrap();
+            let run = |kind, rav1d_ref| {
+                let mut d = SymbolDecoder::new(&data).unwrap();
+                let mv =
+                    component_mv(&mut d, &ctx, MI, &frame, kind, rav1d_ref, predictor).unwrap();
+                (mv, d.read_bools_n(24).unwrap())
+            };
+            for kind in [Some(MvKind::Nearest), Some(MvKind::Near)] {
+                assert_eq!(run(kind, 0), (predictor, untouched), "{kind:?}");
+            }
+            assert_eq!(run(None, 0), (MotionVector::zero(), untouched));
+            assert_eq!(run(Some(MvKind::Global), 0), (last, untouched));
+            assert_eq!(run(Some(MvKind::Global), 4), (bwd, untouched));
+            let mut d = SymbolDecoder::new(&data).unwrap();
+            let residual = read_explicit_mv(&mut d, frame.inter_mode_flags.mv_precision()).unwrap();
+            let after = d.read_bools_n(24).unwrap();
+            assert_eq!(
+                run(Some(MvKind::New), 0),
+                (residual.add(predictor), after),
+                "seed {seed}"
+            );
+        }
+    }
+
+    /// A GLOBAL component takes the global motion of its own reference: LAST for the first
+    /// vector, BWDREF for the second (distinct translations, so a swap shows).
+    #[test]
+    fn global_components_take_their_own_references_global_motion() {
+        let mut gm_type = [0u8; 8];
+        let mut gm_params = [crate::frame_header_full::GM_IDENTITY_PARAMS; 8];
+        for (slot, dx) in [(1usize, 3 << 13), (5, -(5 << 13))] {
+            gm_type[slot] = 1;
+            gm_params[slot][0] = dx;
+            gm_params[slot][1] = dx / 2;
+        }
+        let frame = FrameCodingParams::for_tests();
+        let mut globals = 0;
+        for seed in 1..=400u64 {
+            let data = noise(seed, 128);
+            let mut d = SymbolDecoder::new(&data).unwrap();
+            let mut ctx = TileContext::new(32, 32);
+            ctx.set_global_motion(gm_type, gm_params, true, false);
+            let want = [ctx.global_mv(0, 4, 8, 4, 4), ctx.global_mv(4, 4, 8, 4, 4)];
+            let mut cu = compound_cu(false);
+            read_compound_mode_info(&mut d, &mut ctx, RECT, MI, &frame, &mut cu).unwrap();
+            for (side, kind) in [cu.mode.l0_mv_kind(), cu.mode.l1_mv_kind()]
+                .into_iter()
+                .enumerate()
+            {
+                if kind == Some(MvKind::Global) {
+                    assert_eq!(cu.mv[side], want[side], "seed {seed} side {side}");
+                    globals += 1;
+                }
+            }
+        }
+        assert!(globals >= 2, "only {globals} GLOBAL components");
     }
 }
