@@ -258,6 +258,7 @@ struct PpsCfg {
     /// transform_skip_enabled_flag; with `chroma_qp_offset_list` the range extension then has
     /// log2_max_transform_skip_block_size_minus2.
     transform_skip: bool,
+    init_qp_minus26: i64,
 }
 
 fn pps_rbsp(p: &PpsCfg) -> Vec<u8> {
@@ -269,8 +270,8 @@ fn pps_rbsp(p: &PpsCfg) -> Vec<u8> {
     w.flag(false).flag(p.cabac_init_present); // sign data hiding, cabac init present
     w.ue(p.num_ref_idx_l0_default_minus1)
         .ue(p.num_ref_idx_l1_default_minus1);
-    w.se(0); // init_qp_minus26
-             // constrained intra, transform skip, cu qp delta
+    w.se(p.init_qp_minus26);
+    // constrained intra, transform skip, cu qp delta
     w.flag(false).flag(p.transform_skip).flag(false);
     w.se(0).se(0); // cb/cr qp offset
     w.flag(p.slice_chroma_qp_offsets)
@@ -1510,6 +1511,22 @@ fn slice_segment_header_extension_is_skipped() {
     assert!(header(&sps_sets(1), &pps, NalUnitType::TrailR, &mut short).is_err());
 }
 
+/// num_entry_point_offsets 0: no offset_len_minus1, the extension length comes next.
+#[test]
+fn zero_entry_points_have_no_offset_length() {
+    let pps = PpsCfg {
+        header_extension: true,
+        entropy_sync: true,
+        ..PpsCfg::default()
+    };
+    let mut w = BitWriter::default();
+    w.flag(true).flag(false).ue(0).ue(2).se(0); // IDR I slice, slice_qp_delta 0
+    w.ue(0).ue(2).u(8, 0x11).u(8, 0x22); // no entry points, 2 extension bytes
+    let h = header(&SpsCfg::default(), &pps, NalUnitType::IdrNLp, &mut w).unwrap();
+    assert_eq!(h.num_entry_point_offsets, 0);
+    assert_eq!(h.slice_segment_header_extension_length, 2);
+}
+
 /// ref_pic_lists_modification() is only present when NumPicTotalCurr > 1: here the RPS has one
 /// picture used by the current one and one that is not (NumPicTotalCurr 1, not NumDeltaPocs 2).
 #[test]
@@ -2181,6 +2198,11 @@ fn predicted_rps_drops_s1_pictures_moved_into_s0_without_use_delta() {
 /// A 64x64 IDR picture of 32x32 CTBs in two I slices: CTBs 0-1 with SliceQpY 26, CTBs 2-3
 /// (slice_segment_address 2) with SliceQpY 31.
 fn two_slice_idr_picture() -> (Sps, Vec<bitvue_hevc::NalUnit>) {
+    two_slice_idr_picture_with_init_qp(0)
+}
+
+/// [`two_slice_idr_picture`] with a PPS init_qp_minus26 (SliceQpY 26 / 31 move by as much).
+fn two_slice_idr_picture_with_init_qp(init_qp_minus26: i64) -> (Sps, Vec<bitvue_hevc::NalUnit>) {
     let s = SpsCfg {
         log2_ctb: 5,
         ..SpsCfg::default()
@@ -2190,7 +2212,11 @@ fn two_slice_idr_picture() -> (Sps, Vec<bitvue_hevc::NalUnit>) {
     let mut second = BitWriter::default();
     second.flag(false).flag(false).ue(0).u(2, 2).ue(2).se(5);
     let mut data = annexb_nal(33, 0, &sps_rbsp(&s));
-    data.extend(annexb_nal(34, 0, &pps_rbsp(&PpsCfg::default())));
+    let pps = PpsCfg {
+        init_qp_minus26,
+        ..PpsCfg::default()
+    };
+    data.extend(annexb_nal(34, 0, &pps_rbsp(&pps)));
     data.extend(annexb_nal(20, 0, &first.finish()));
     data.extend(annexb_nal(20, 0, &second.finish()));
     let sps = parse_sps(&sps_rbsp(&s)).unwrap();
@@ -2209,6 +2235,13 @@ fn second_slice_ctbs_are_appended_after_the_first_slice_claims_them_as_read_toda
     assert_eq!(part.blocks.len(), 6);
     let (_, _, _, _, modes) = bitvue_hevc::extract_prediction_mode_grid(&nals, &sps).unwrap();
     assert_eq!(modes, [Some(0); 4]);
+    // SliceQpY = 26 + init_qp_minus26 + slice_qp_delta
+    for init_qp in [-4i64, 3] {
+        let (sps, nals) = two_slice_idr_picture_with_init_qp(init_qp);
+        let qp = bitvue_hevc::extract_qp_grid(&nals, &sps, 26).unwrap();
+        let (a, b) = (26 + init_qp as i16, 31 + init_qp as i16);
+        assert_eq!(qp.qp, [a, a, a, a, b, b], "{init_qp}");
+    }
 }
 
 #[test]
@@ -2219,6 +2252,42 @@ fn second_slice_ctbs_take_their_own_qp_1111() {
     assert_eq!(qp.qp, [26, 26, 31, 31]);
     let part = bitvue_hevc::extract_partition_grid(&nals, &sps).unwrap();
     assert_eq!(part.blocks.len(), 4);
+}
+
+// ---------------------------------------------------------------------------
+// A CRA picture in two slices
+// ---------------------------------------------------------------------------
+
+/// The first picture of the stream is a CRA in two I slices (64x64, CTB 32, slice 2 at
+/// address 2): NoRaslOutputFlag 1 and the POC are those of the picture, taken by both slices
+/// (8.1.3, 8.3.1 run once per picture).
+#[test]
+fn every_slice_of_a_cra_picture_has_its_poc_and_no_rasl_output_flag() {
+    let s = SpsCfg {
+        log2_ctb: 5,
+        ..SpsCfg::default()
+    };
+    let cra_slice = |first: bool| {
+        let mut w = BitWriter::default();
+        w.flag(first).flag(false).ue(0); // no_output_of_prior_pics_flag, PPS 0
+        if !first {
+            w.u(2, 2);
+        }
+        w.ue(2).u(8, 40); // I, slice_pic_order_cnt_lsb 40
+        w.flag(false).ue(0).ue(0); // st_ref_pic_set(0): no pictures
+        w.se(0);
+        w.finish()
+    };
+    let mut data = annexb_nal(33, 0, &sps_rbsp(&s));
+    data.extend(annexb_nal(34, 0, &pps_rbsp(&PpsCfg::default())));
+    data.extend(annexb_nal(21, 0, &cra_slice(true)));
+    data.extend(annexb_nal(21, 0, &cra_slice(false)));
+    let stream = bitvue_hevc::parse_hevc(&data).unwrap();
+    assert_eq!(stream.slices.len(), 2);
+    for p in &stream.slices {
+        assert_eq!((p.poc, p.no_rasl_output_flag), (40, true));
+    }
+    assert_eq!(stream.slices[1].header.slice_segment_address, 2);
 }
 
 bitvue_test_alloc::install!();

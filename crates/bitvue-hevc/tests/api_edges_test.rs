@@ -181,6 +181,43 @@ fn nal_unit_accessors_read_the_header() {
         assert_eq!(n.is_irap(), t.is_irap());
         assert_eq!(n.rbsp(), n.payload.as_slice());
     }
+    // IRAP types the clips do not have: BLA_W_LP, BLA_W_RADL, BLA_N_LP, IDR_N_LP
+    let data: Vec<u8> = (16u8..=21).flat_map(|t| nal(t, &[0x80])).collect();
+    let units = parse_nal_units(&data).unwrap();
+    let got: Vec<(bool, bool, bool, bool)> = units
+        .iter()
+        .map(|n| (n.is_bla(), n.is_idr(), n.is_cra(), n.is_irap()))
+        .collect();
+    let (t, f) = (true, false);
+    assert_eq!(
+        got,
+        [
+            (t, f, f, t),
+            (t, f, f, t),
+            (t, f, f, t),
+            (f, t, f, t),
+            (f, t, f, t),
+            (f, f, t, t)
+        ]
+    );
+}
+
+/// Pps::has_tiles needs both the flag and the parsed tile layout.
+#[test]
+fn has_tiles_needs_the_flag_and_the_layout() {
+    for (flag, config, want) in [
+        (true, true, true),
+        (true, false, false),
+        (false, true, false),
+        (false, false, false),
+    ] {
+        let pps = Pps {
+            tiles_enabled_flag: flag,
+            tile_config: config.then(bitvue_hevc::pps::TileConfig::default),
+            ..Pps::default()
+        };
+        assert_eq!(pps.has_tiles(), want, "{flag} {config}");
+    }
 }
 
 /// A NAL unit shorter than its 2-byte header is skipped, the next one is read.
@@ -367,6 +404,72 @@ fn quick_info_of_two_streams_adds_counts_and_keeps_the_first_sps() {
         );
     }
     assert_ne!((qa.width, qa.height), (qb.width, qb.height));
+}
+
+#[test]
+fn parameter_set_getters_find_each_id() {
+    let s = parse_hevc(&clip("hevc_x265_radl_64x32.hevc")).unwrap();
+    for id in 0..=63u8 {
+        assert_eq!(
+            s.get_vps(id).is_some(),
+            s.vps_map.contains_key(&id),
+            "vps {id}"
+        );
+        assert_eq!(
+            s.get_sps(id).is_some(),
+            s.sps_map.contains_key(&id),
+            "sps {id}"
+        );
+        assert_eq!(
+            s.get_pps(id).is_some(),
+            s.pps_map.contains_key(&id),
+            "pps {id}"
+        );
+    }
+    assert_eq!(s.get_vps(0).unwrap().vps_video_parameter_set_id, 0);
+    assert_eq!(s.get_pps(0).unwrap().pps_pic_parameter_set_id, 0);
+}
+
+/// Metamorphic: AUD, filler and SEI NAL units in front of every slice segment change neither
+/// the slices nor their POCs (only VCL NAL units are slice segments, and the others do not reset
+/// the picture being collected).
+#[test]
+fn non_vcl_nal_units_between_slices_change_nothing() {
+    for name in [
+        "hevc_x265_slices_64x64.hevc",
+        "hevc_x265_cra_rasl_64x32.hevc",
+        "hevc_x265_radl_64x32.hevc",
+    ] {
+        let data = clip(name);
+        let plain = parse_hevc(&data).unwrap();
+        let mut padded = Vec::new();
+        for unit in &plain.nal_units {
+            if unit.is_vcl() {
+                padded.extend(nal(35, &[0x50]));
+                padded.extend(nal(38, &[0xFF, 0xFF, 0x80]));
+                padded.extend(nal(39, &[0x05, 0x01, 0x00, 0x80]));
+            }
+            padded.extend([0, 0, 0, 1]);
+            let start = unit.offset as usize;
+            padded.extend_from_slice(&data[start..start + unit.size as usize]);
+        }
+        let s = parse_hevc(&padded).unwrap();
+        let key = |s: &HevcStream| -> Vec<String> {
+            s.slices
+                .iter()
+                .map(|p| {
+                    format!(
+                        "{:?} {} {} {:?}",
+                        p.header.slice_type,
+                        p.poc,
+                        p.no_rasl_output_flag,
+                        p.header.slice_segment_address
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(key(&s), key(&plain), "{name}");
+    }
 }
 
 #[test]
@@ -734,6 +837,101 @@ fn mv_grid_of_an_all_skip_picture_is_skip_blocks() {
         checked += 1;
     }
     assert!(checked > 0);
+}
+
+/// Consistency of two grids: every 16x16 block of the MV grid has the mode of the CTU that holds
+/// it in the prediction mode grid (0 Intra, 1 Inter, 2 Skip), for pictures whose CTUs differ.
+#[test]
+fn mv_grid_blocks_take_the_mode_of_their_ctu() {
+    let mut mixed = 0;
+    for name in [
+        "hevc_x265_skip_corner_lossless_64x64.hevc",
+        "hevc_x265_cra_poc100_64x32.hevc",
+        "hevc_test.hevc",
+    ] {
+        let stream = parse_hevc(&clip(name)).unwrap();
+        let sps = &stream.sps_map[&0];
+        let params: Vec<NalUnit> = stream
+            .nal_units
+            .iter()
+            .filter(|n| !n.is_vcl())
+            .cloned()
+            .collect();
+        for pic in stream.pictures() {
+            let mut nals = params.clone();
+            nals.extend(
+                stream.slices[pic]
+                    .iter()
+                    .map(|s| stream.nal_units[s.nal_index].clone()),
+            );
+            let mv = extract_mv_grid(&nals, sps).unwrap();
+            let (_, _, ctu, _, ctu_modes) = extract_prediction_mode_grid(&nals, sps).unwrap();
+            let ctu_cols = sps.pic_width_in_luma_samples.div_ceil(ctu);
+            let modes = mv.mode.unwrap();
+            assert_eq!(modes.len(), (mv.grid_w * mv.grid_h) as usize);
+            for (i, m) in modes.iter().enumerate() {
+                let (bx, by) = (i as u32 % mv.grid_w * 16, i as u32 / mv.grid_w * 16);
+                let want = match ctu_modes[(by / ctu * ctu_cols + bx / ctu) as usize] {
+                    Some(0) => BlockMode::Intra,
+                    Some(1) => BlockMode::Inter,
+                    Some(2) => BlockMode::Skip,
+                    other => panic!("{other:?}"),
+                };
+                // Larger CTUs: blocks land in CTU order, not at their place (#1114).
+                if ctu == 16 {
+                    assert_eq!(*m, want, "{name} block {i}");
+                }
+            }
+            if modes.iter().any(|m| *m != modes[0]) {
+                mixed += 1;
+            }
+        }
+    }
+    assert!(mixed > 0);
+}
+
+/// The P picture of the 64x32 clip whose left CTU (32x32) is skipped and the right one is not.
+fn cra_poc100_mixed_picture() -> (Vec<BlockMode>, u32) {
+    let stream = parse_hevc(&clip("hevc_x265_cra_poc100_64x32.hevc")).unwrap();
+    let sps = &stream.sps_map[&0];
+    let params: Vec<NalUnit> = stream
+        .nal_units
+        .iter()
+        .filter(|n| !n.is_vcl())
+        .cloned()
+        .collect();
+    for pic in stream.pictures() {
+        let mut nals = params.clone();
+        nals.extend(
+            stream.slices[pic]
+                .iter()
+                .map(|s| stream.nal_units[s.nal_index].clone()),
+        );
+        let (_, _, _, _, ctu_modes) = extract_prediction_mode_grid(&nals, sps).unwrap();
+        if ctu_modes == [Some(2), Some(1)] {
+            let mv = extract_mv_grid(&nals, sps).unwrap();
+            return (mv.mode.unwrap(), mv.grid_w);
+        }
+    }
+    panic!("no picture with a Skip CTU then an Inter CTU");
+}
+
+/// Today the 16x16 blocks of a 32x32 CTU are pushed in CTU order and read as raster rows: the
+/// skipped left CTU fills the top block row (#1114).
+#[test]
+fn mv_grid_blocks_of_large_ctus_are_in_ctu_order_as_read_today() {
+    use BlockMode::{Inter, Skip};
+    let (modes, grid_w) = cra_poc100_mixed_picture();
+    assert_eq!(grid_w, 4);
+    assert_eq!(modes, [Skip, Skip, Skip, Skip, Inter, Inter, Inter, Inter]);
+}
+
+#[test]
+#[ignore = "#1114: MV grid blocks of CTUs larger than 16x16 are not placed at their position"]
+fn mv_grid_blocks_of_large_ctus_are_at_their_place_1114() {
+    use BlockMode::{Inter, Skip};
+    let (modes, _) = cra_poc100_mixed_picture();
+    assert_eq!(modes, [Skip, Skip, Inter, Inter, Skip, Skip, Inter, Inter]);
 }
 
 // ---------------------------------------------------------------------------

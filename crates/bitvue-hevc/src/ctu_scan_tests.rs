@@ -427,6 +427,89 @@ fn sao_reads_only_the_enabled_components() {
     }
 }
 
+/// A 2x2-CTB (32x32, CTB 16) all-skip picture where every CTB has luma edge offset and chroma
+/// band offset (Cb's SaoTypeIdx, which Cr takes over, differs from luma's), written with
+/// contexts initialized at `qp`.
+fn four_ctbs_luma_edge_chroma_band(qp: i32) -> Vec<u8> {
+    let offsets = |w: &mut W| {
+        for a in [7u32, 0, 1, 7] {
+            for _ in 0..a {
+                w.b(true);
+            }
+            if a < 7 {
+                w.b(false);
+            }
+        }
+    };
+    let band_tail = |w: &mut W| {
+        for sign in [false, true, true] {
+            w.b(sign);
+        }
+        for bit in [true, true, false, false, true] {
+            w.b(bit);
+        }
+    };
+    let mut w = W::new(P, qp);
+    for (addr, skip) in [
+        (0u32, skip_ctx as fn(&mut Contexts) -> &mut Ctx),
+        (1, skip1),
+        (2, skip1),
+        (3, skip2),
+    ] {
+        if addr % 2 == 1 {
+            w.d(sao_merge, false);
+        }
+        if addr >= 2 {
+            w.d(sao_merge, false);
+        }
+        w.d(sao_type, true).b(true); // luma SaoTypeIdx 2: edge
+        offsets(&mut w);
+        w.b(true).b(false); // sao_eo_class_luma
+        w.d(sao_type, true).b(false); // Cb SaoTypeIdx 1: band
+        offsets(&mut w);
+        band_tail(&mut w);
+        offsets(&mut w); // Cr: band like Cb
+        band_tail(&mut w);
+        w.d(split0, false).d(skip, true).t(addr == 3);
+    }
+    w.bytes()
+}
+
+/// SaoTypeIdx[2] is SaoTypeIdx[1] (Cb), not the luma type (7.4.9.3.2).
+#[test]
+fn cr_takes_the_cb_sao_type() {
+    let s = sps(32, 32, 4);
+    let h = SliceHeader {
+        slice_sao_luma_flag: true,
+        slice_sao_chroma_flag: true,
+        ..p_header()
+    };
+    let data = four_ctbs_luma_edge_chroma_band(QP);
+    assert_eq!(scan(&s, &Pps::default(), &h, &data), Ok(all_skip(4)));
+}
+
+/// The contexts start from SliceQpY = 26 + init_qp_minus26 + slice_qp_delta (7-54, 9.3.2.2).
+#[test]
+fn contexts_are_initialized_at_slice_qp() {
+    let s = sps(32, 32, 4);
+    for (init_qp_minus26, slice_qp_delta) in [(5i8, -5i8), (-6, 0), (0, 9), (12, -2)] {
+        let pps = Pps {
+            init_qp_minus26,
+            ..Pps::default()
+        };
+        let h = SliceHeader {
+            slice_sao_luma_flag: true,
+            slice_sao_chroma_flag: true,
+            slice_qp_delta,
+            ..p_header()
+        };
+        let qp = 26 + i32::from(init_qp_minus26) + i32::from(slice_qp_delta);
+        let data = four_ctbs_luma_edge_chroma_band(qp);
+        let case = format!("{init_qp_minus26} {slice_qp_delta}");
+        assert_eq!(scan(&s, &pps, &h, &data), Ok(all_skip(4)), "{case}");
+    }
+}
+
 /// sao_merge_left_flag needs a left CTB in the slice, sao_merge_up_flag one above in the slice
 /// (7.3.8.3); a merged CTB has no other SAO syntax. 2x2 CTBs, slices starting at 0 and at 1.
 #[test]
