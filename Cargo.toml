@@ -61,7 +61,7 @@ bitvue-av1-codec = { path = "crates/bitvue-av1-codec" }
 
 # Serialization
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 base64 = "0.23.1"
 
 # Time/Date
