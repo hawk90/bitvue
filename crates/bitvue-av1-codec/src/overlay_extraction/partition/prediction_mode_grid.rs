@@ -3,7 +3,7 @@
 use super::super::parser::ParsedFrame;
 use super::grid_build::{av1_block_grid, cell_at};
 use crate::tile::PredictionMode;
-use bitvue_engine::{limits::AV1_BLOCK_SIZE, limits::MAX_GRID_DIMENSION, BitvueError};
+use bitvue_engine::{limits::AV1_BLOCK_SIZE, BitvueError};
 
 /// Prediction Mode Grid for visualization
 #[derive(Debug, Clone)]
@@ -36,18 +36,11 @@ impl PredictionModeGrid {
         let grid_w = coded_width.div_ceil(block_w);
         let grid_h = coded_height.div_ceil(block_h);
 
-        // Check for overflow in grid size calculation
-        // Max reasonable grid is 8Kx8K with 16x16 blocks = 512x512 blocks
-        let expected_len = if grid_w > MAX_GRID_DIMENSION || grid_h > MAX_GRID_DIMENSION {
-            // Grid is too large, use modes length as-is
-            modes.len()
-        } else {
-            // Safe to multiply (both values checked above)
-            (grid_w * grid_h) as usize
-        };
-
+        // In u64 the product of two u32 axes cannot overflow, so every grid has its length checked
+        // (#557, #1036).
+        let expected_len = u64::from(grid_w) * u64::from(grid_h);
         debug_assert_eq!(
-            modes.len(),
+            modes.len() as u64,
             expected_len,
             "PredictionModeGrid: modes length mismatch: expected {}, got {}",
             expected_len,
@@ -105,6 +98,20 @@ mod tests {
     use super::*;
     use crate::overlay_extraction::parse_all_coding_units;
     use crate::tile::CodingUnit;
+
+    /// A grid whose cell vector need not match its size (`new` checks the length in debug builds),
+    /// for the reads that must stay safe when it does not.
+    fn raw(grid_w: u32, grid_h: u32, modes: Vec<Option<PredictionMode>>) -> PredictionModeGrid {
+        PredictionModeGrid {
+            coded_width: grid_w,
+            coded_height: grid_h,
+            block_w: 1,
+            block_h: 1,
+            grid_w,
+            grid_h,
+            modes,
+        }
+    }
 
     const FIXTURE: &[u8] = include_bytes!("../../../../../test_data/av1_aomenc_testsrc2.ivf");
 
@@ -207,8 +214,24 @@ mod tests {
         let _ = PredictionModeGrid::new(1, CAP, 1, 1, vec![None; 5]);
     }
 
+    /// Until #557 an axis past 512 blocks skipped the length check; now every size is checked.
     #[test]
-    fn an_axis_beyond_the_cap_skips_the_length_check_and_reads_safely() {
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "modes length mismatch: expected 513, got 3")]
+    fn an_axis_beyond_512_blocks_still_has_its_length_checked() {
+        let _ = PredictionModeGrid::new(CAP + 1, 1, 1, 1, vec![None; 3]);
+    }
+
+    /// Axes whose product passes u32 (#1036): the check compares in u64 instead of overflowing.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "modes length mismatch: expected 4294967296, got 1")]
+    fn axes_whose_product_passes_u32_are_compared_without_overflow() {
+        let _ = PredictionModeGrid::new(65536, 65536, 1, 1, vec![None]);
+    }
+
+    #[test]
+    fn an_axis_beyond_512_blocks_reads_safely() {
         let n = CAP + 1;
         let mut modes = vec![None; n as usize];
         modes[n as usize - 1] = Some(PredictionMode::SmoothPred);
@@ -219,21 +242,15 @@ mod tests {
         assert_eq!(tall.get(0, n - 1), Some(PredictionMode::SmoothPred));
         assert_eq!(tall.get(0, n), None);
         // Shorter than the grid says: past the end is None, not a panic.
-        let short = PredictionModeGrid::new(n, 1, 1, 1, vec![Some(PredictionMode::DcPred); 3]);
+        let short = raw(n, 1, vec![Some(PredictionMode::DcPred); 3]);
         assert_eq!(short.get(2, 0), Some(PredictionMode::DcPred));
         assert_eq!(short.get(3, 0), None);
-        // The same on the height axis: a vector shorter than the grid says is not checked.
-        let tall_short = PredictionModeGrid::new(1, n, 1, 1, vec![Some(PredictionMode::DcPred); 3]);
+        // The same on the height axis.
+        let tall_short = raw(1, n, vec![Some(PredictionMode::DcPred); 3]);
         assert_eq!(tall_short.get(0, 2), Some(PredictionMode::DcPred));
         assert_eq!(tall_short.get(0, 3), None);
         // Longer than the grid: the extra cells are not reachable through row n.
-        let long = PredictionModeGrid::new(
-            n,
-            1,
-            1,
-            1,
-            vec![Some(PredictionMode::DcPred); 2 * n as usize],
-        );
+        let long = raw(n, 1, vec![Some(PredictionMode::DcPred); 2 * n as usize]);
         assert_eq!(long.get(0, 1), None);
     }
 

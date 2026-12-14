@@ -36,18 +36,11 @@ impl TransformGrid {
         let grid_w = coded_width.div_ceil(block_w);
         let grid_h = coded_height.div_ceil(block_h);
 
-        // Check for overflow in grid size calculation. A cap *per axis* of 512*512 blocks, unlike
-        // `PredictionModeGrid::new`'s `MAX_GRID_DIMENSION` (512): unifying the two changes which
-        // lengths debug builds check, so it is left to a behaviour change (#557).
-        const MAX_GRID_SIZE: u32 = 512 * 512;
-        let expected_len = if grid_w > MAX_GRID_SIZE || grid_h > MAX_GRID_SIZE {
-            tx_sizes.len()
-        } else {
-            (grid_w * grid_h) as usize
-        };
-
+        // In u64 the product of two u32 axes cannot overflow, so every grid has its length checked
+        // (#557, #1036).
+        let expected_len = u64::from(grid_w) * u64::from(grid_h);
         debug_assert_eq!(
-            tx_sizes.len(),
+            tx_sizes.len() as u64,
             expected_len,
             "TransformGrid: tx_sizes length mismatch: expected {}, got {}",
             expected_len,
@@ -105,6 +98,20 @@ mod tests {
     use super::*;
     use crate::overlay_extraction::parse_all_coding_units;
     use crate::tile::{CodingUnit, TxSize};
+
+    /// A grid whose cell vector need not match its size (`new` checks the length in debug builds),
+    /// for the reads that must stay safe when it does not.
+    fn raw(grid_w: u32, grid_h: u32, tx_sizes: Vec<Option<TxSize>>) -> TransformGrid {
+        TransformGrid {
+            coded_width: grid_w,
+            coded_height: grid_h,
+            block_w: 1,
+            block_h: 1,
+            grid_w,
+            grid_h,
+            tx_sizes,
+        }
+    }
 
     const FIXTURE: &[u8] = include_bytes!("../../../../../test_data/av1_aomenc_testsrc2.ivf");
 
@@ -217,10 +224,26 @@ mod tests {
         let _ = TransformGrid::new(32, 32, 16, 16, vec![None; 5]);
     }
 
-    /// Past 512*512 blocks on one axis the length is not checked (the product could overflow), and
-    /// reads still stay inside the vector.
+    /// Until #557 an axis past 512*512 blocks skipped the length check; now every size is checked.
     #[test]
-    fn an_axis_beyond_the_size_cap_skips_the_length_check_and_still_reads_safely() {
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "tx_sizes length mismatch: expected 262145, got 10")]
+    fn an_axis_beyond_512_squared_blocks_still_has_its_length_checked() {
+        let _ = TransformGrid::new(CAP + 1, 1, 1, 1, vec![None; 10]);
+    }
+
+    /// #1036: two axes within 512*512 whose product passes u32 used to overflow the check itself
+    /// (a debug panic on the multiplication); it compares in u64 now.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "tx_sizes length mismatch: expected 4294967296, got 1")]
+    fn axes_whose_product_passes_u32_are_compared_without_overflow() {
+        let _ = TransformGrid::new(65536, 65536, 1, 1, vec![None]);
+    }
+
+    /// Past 512*512 blocks on one axis, reads still stay inside the vector.
+    #[test]
+    fn an_axis_beyond_512_squared_blocks_still_reads_safely() {
         let len = 512 * 512 + 1;
         let mut cells = vec![None; len];
         cells[len - 1] = Some(TxSize::Tx32x32);
@@ -231,7 +254,7 @@ mod tests {
         assert_eq!(grid.get(len as u32, 0), None);
 
         // A vector shorter than the grid says: reads past its end are None, not a panic.
-        let short = TransformGrid::new(len as u32, 1, 1, 1, vec![Some(TxSize::Tx4x4); 10]);
+        let short = raw(len as u32, 1, vec![Some(TxSize::Tx4x4); 10]);
         assert_eq!(short.get(9, 0), Some(TxSize::Tx4x4));
         assert_eq!(short.get(10, 0), None);
         assert_eq!(short.get(len as u32 - 1, 0), None);
@@ -255,7 +278,7 @@ mod tests {
     }
 
     #[test]
-    fn a_height_beyond_the_size_cap_skips_the_length_check_too() {
+    fn a_height_beyond_512_squared_blocks_reads_safely_too() {
         let mut cells = vec![None; CAP as usize + 1];
         cells[CAP as usize] = Some(TxSize::Tx64x64);
         let grid = TransformGrid::new(1, CAP + 1, 1, 1, cells);
@@ -263,18 +286,18 @@ mod tests {
         assert_eq!(grid.get(0, CAP), Some(TxSize::Tx64x64));
         assert_eq!(grid.get(0, CAP + 1), None);
 
-        let short = TransformGrid::new(1, CAP + 1, 1, 1, vec![Some(TxSize::Tx4x4); 3]);
+        let short = raw(1, CAP + 1, vec![Some(TxSize::Tx4x4); 3]);
         assert_eq!(short.get(0, 2), Some(TxSize::Tx4x4));
         assert_eq!(short.get(0, 3), None);
     }
 
-    /// With the length unchecked past the cap, a vector longer than the grid must not leak
-    /// its extra cells through coordinates just outside the grid.
+    /// A vector longer than the grid must not leak its extra cells through coordinates just
+    /// outside the grid.
     #[test]
     fn a_row_just_past_the_grid_stays_none_even_if_the_vector_is_longer() {
         let w = CAP + 1;
         let cells = vec![Some(TxSize::Tx8x8); 2 * w as usize];
-        let grid = TransformGrid::new(w, 1, 1, 1, cells);
+        let grid = raw(w, 1, cells);
         assert_eq!(grid.get(0, 0), Some(TxSize::Tx8x8));
         assert_eq!(grid.get(0, 1), None);
         assert_eq!(grid.get(w - 1, 1), None);
@@ -369,8 +392,11 @@ mod tests {
         assert_eq!(grid_cells(&grid), vec![Some(TxSize::Tx4x4)]);
     }
 
+    /// A unit starting past the frame (never produced by a partition) is clamped into the last
+    /// column/row, as in the QP/MV grids (#557 decision 3; before, it was ignored), and never
+    /// reaches past the grid. The first unit in decode order keeps its cell.
     #[test]
-    fn a_unit_outside_the_frame_is_ignored() {
+    fn a_unit_outside_the_frame_is_clamped_into_the_edge_cells() {
         let units = vec![
             cu(0, 0, 16, 16, TxSize::Tx8x8),
             cu(64, 0, 16, 16, TxSize::Tx64x64),
@@ -379,8 +405,8 @@ mod tests {
         let grid = extract_transform_grid_from_parsed(&frame_with(32, 16, units)).unwrap();
         assert_eq!(
             grid_cells(&grid),
-            vec![Some(TxSize::Tx8x8), None],
-            "only the unit inside the frame may appear"
+            vec![Some(TxSize::Tx8x8), Some(TxSize::Tx64x64)],
+            "the unit right of the frame lands in the last column; the one below loses cell 0"
         );
     }
 

@@ -5,7 +5,9 @@
 //! unparseable tile bytes, empty / out-of-frame / zero-sized / frame-straddling coding units).
 //!
 //! The digests were recorded BEFORE the extractors' shared prologue/fill code was refactored (#557)
-//! and must not change with it. To print the current values run with `GOLDEN_PRINT=1`.
+//! and did not change with it. The behaviour decisions of #557 that followed changed only what the
+//! comments at each constant say (energy/bit errors, the synthetic prediction mode/transform
+//! fill). To print the current values run with `GOLDEN_PRINT=1`.
 
 use super::*;
 use crate::frame_header_full::RefFrameState;
@@ -402,31 +404,37 @@ const REAL_GOLDEN: [(u64, usize); 6] = [
     // #1008: the QP grid has a cell per 4x4 pixels (it was 64x64); only the qp digests changed.
     (3900436016417185197, 1451224),
     (9462468701204883848, 184123),
-    (14362221005215623322, 19835),
+    // #557 decision 2: the 15 frames without decodable tile data are an error, not a zero grid.
+    (3736700600281023213, 17895),
     // #866: frames 1-2 of `av1_aomenc_lossless_tiled.ivf` read `use_obmc` (integer MVs), not
     // `motion_mode`, and now spend dav1d's bits.
-    (4254854049979266597, 40484),
+    (16908529961809853910, 36724),
     (555716188603119127, 240749),
     (13465840930249902657, 228365),
 ];
 const REAL_TOTAL: usize = 89;
-// Frames of the clips without decodable tile data: qp/mv/pred/tx error, energy/bit give zero grids.
-const REAL_ERR: [usize; 6] = [15, 15, 0, 0, 15, 15];
+// Frames of the clips without decodable tile data: every grid errors (energy/bit gave zero grids
+// until #557 decision 2).
+const REAL_ERR: [usize; 6] = [15, 15, 15, 15, 15, 15];
 const SYNTH_GOLDEN: [(u64, usize); 6] = [
     // #998: a cell holds the block's `get_qindex(0, segment_id)` (spec 7.12.2). These frames have
     // no delta-Q and no base_q_idx, so it is the caller's base 32, not the unit's own `qp` (random,
     // negative ones included), which only counts with delta-Q. #1008: a cell per 4x4 pixels.
     (3193110817148303927, 15585536),
     (17170702697539259885, 106847907),
-    (7358536000265302249, 7097170),
-    (12545324383889886566, 14190428),
-    (777749414567615704, 7103305),
-    (14333610733932936203, 7131009),
+    // #557 decision 2: energy/bit error where qp/mv do (no tile bytes, unparseable tile).
+    (13066803588001447385, 4337350),
+    (15276131056863597173, 8670773),
+    // #557 decision 3: prediction mode/transform fill with `map_cells`; only the synthetic units
+    // a partition never produces (starting past the frame, crossing superblocks) changed.
+    (3899660089519397888, 7104455),
+    (17138442713816678329, 7132217),
 ];
 const SYNTH_TOTAL: usize = 192;
-// energy/bit only error on cell-count overflow; the others also on missing tile bytes, an
-// unparseable tile, and (prediction mode/transform) more than MAX_GRID_BLOCKS cells.
-const SYNTH_ERR: [usize; 6] = [54, 54, 3, 3, 58, 58];
+// Every grid errors on cell-count overflow, missing tile bytes and an unparseable tile (energy/bit
+// only on the first until #557 decision 2); prediction mode/transform also on more than
+// MAX_GRID_BLOCKS cells.
+const SYNTH_ERR: [usize; 6] = [54, 54, 54, 54, 58, 58];
 
 // ---- Whole corpus: every frame of every AV1 clip, the partition grid included -----------------
 
@@ -593,14 +601,18 @@ fn every_frame_of_every_clip_gives_the_same_grids() {
 // Recorded with `GOLDEN_PRINT=1` before the second #557 refactor (fallback policy, shared
 // superblock cell fill). Order: qp, mv, energy, bit, prediction mode, transform, partition.
 const CORPUS_CLIPS_UNPARSED: (usize, usize) = (63, 0);
-// Frames without decodable tile data: qp/mv/pred/tx/partition error, energy/bit give zero grids.
-const CORPUS_INTACT_COUNTS: (usize, [usize; ALL_KINDS]) = (725, [113, 113, 0, 0, 113, 113, 113]);
-const CORPUS_BROKEN_COUNTS: (usize, [usize; ALL_KINDS]) = (1450, [744, 744, 0, 0, 744, 744, 744]);
+// Frames without decodable tile data: every grid errors (energy/bit gave zero grids until #557
+// decision 2; only their digests changed then -- qp/mv/pred/tx/partition, the `map_cells` switch
+// of decision 3 included, are the same on every real and corrupted frame).
+const CORPUS_INTACT_COUNTS: (usize, [usize; ALL_KINDS]) =
+    (725, [113, 113, 113, 113, 113, 113, 113]);
+const CORPUS_BROKEN_COUNTS: (usize, [usize; ALL_KINDS]) =
+    (1450, [744, 744, 744, 744, 744, 744, 744]);
 const CORPUS_INTACT: [(u64, usize); ALL_KINDS] = [
     (8621261861760306135, 10520686),
     (16214013084838628161, 1343476),
-    (18110541410066324643, 10648129),
-    (18337791873468973507, 21282907),
+    (8709464048224921403, 146445),
+    (8134360028241837673, 280373),
     (13354146097101453821, 1783078),
     (8038507493685932925, 1656196),
     (541430346038777768, 3625601),
@@ -608,8 +620,8 @@ const CORPUS_INTACT: [(u64, usize); ALL_KINDS] = [
 const CORPUS_BROKEN: [(u64, usize); ALL_KINDS] = [
     (821916876143618265, 12457787),
     (8317613532762520097, 1620758),
-    (13558707115787973196, 21292125),
-    (15510452754432359405, 42504566),
+    (6712628746539293942, 228706),
+    (13398571502918757657, 383622),
     (3796045629149742466, 2172806),
     (8927478535437049162, 2016068),
     (10075309492902962443, 4376283),

@@ -12,7 +12,7 @@
 //! Unit note: `symbols` counts arithmetic-decoder symbol reads (a multi-symbol read is one), not
 //! libaom's binarized bools, so "symbols per bit" is comparable within this app only.
 
-use super::grid_spec::{decode_units_or_zero, GridSpec};
+use super::grid_spec::{decode_units_strict, GridSpec};
 use super::parser::ParsedFrame;
 use super::OVERLAY_BLOCK_SIZE;
 use crate::tile::CodingUnit;
@@ -26,21 +26,17 @@ pub struct BitGrid {
     pub block_w: u32,
     pub block_h: u32,
     /// Entropy-coded bits per visible pixel of the cell. 0.0 is a real value (nothing was coded
-    /// there, or no tile data), not a missing-data marker.
+    /// there), not a missing-data marker.
     pub bits_per_pixel: Vec<f64>,
     /// Arithmetic-decoder symbols per coded bit in the cell; 0.0 for a cell without any bits.
     pub symbols_per_bit: Vec<f64>,
 }
 
-/// Extract the bit grid from an already-parsed frame. Falls back to all-zero cells when tile data
-/// is absent or coding-unit parsing fails, like `extract_energy_grid_from_parsed`.
+/// Extract the bit grid from an already-parsed frame. A frame without decodable tile data, or
+/// whose tile cannot be parsed, is an error, as for every other grid (#557).
 pub fn extract_bit_grid_from_parsed(parsed: &ParsedFrame) -> Result<BitGrid, BitvueError> {
-    let units = decode_units_or_zero(parsed, "bit grid");
-    bit_grid_from_units(
-        parsed.dimensions.width,
-        parsed.dimensions.height,
-        units.as_deref().map_or(&[], Vec::as_slice),
-    )
+    let units = decode_units_strict(parsed)?;
+    bit_grid_from_units(parsed.dimensions.width, parsed.dimensions.height, &units)
 }
 
 /// Spread every coding unit's cost over the cells it overlaps. A unit is clipped to the 8-aligned
@@ -118,6 +114,17 @@ mod tests {
         cu.bits = bits;
         cu.symbols = symbols;
         cu
+    }
+
+    /// A frame with no decodable tile data has no bit grid (an all-zero one until #557): zeros
+    /// would claim "nothing coded" for a frame that was never decoded.
+    #[test]
+    fn a_frame_without_tile_data_is_an_error() {
+        let mut parsed = ParsedFrame::parse(&[]).unwrap();
+        parsed.dimensions.width = 128;
+        parsed.dimensions.height = 64;
+        let err = extract_bit_grid_from_parsed(&parsed).unwrap_err();
+        assert!(err.to_string().contains("no decodable tile"), "{err}");
     }
 
     #[test]
