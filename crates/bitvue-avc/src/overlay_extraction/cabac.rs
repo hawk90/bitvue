@@ -218,7 +218,8 @@ pub(super) fn parse_cabac_slice_mbs(
     };
 
     let mut ctx = InterSliceContexts::new(is_b, slice_qp as i32);
-    let mut mbs = Vec::with_capacity((total_mbs - first_mb) as usize);
+    // first_mb_in_slice past the picture (7.4.3 bounds it by PicSizeInMbs) gives no macroblocks.
+    let mut mbs = Vec::with_capacity(total_mbs.saturating_sub(first_mb) as usize);
     let mut was_skipped = vec![false; total_mbs as usize];
     let mut failed = false;
 

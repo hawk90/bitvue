@@ -444,6 +444,36 @@ fn cavlc_te_ref_idx_is_one_inverted_bit_for_two_references_and_ue_for_more() {
     }
 }
 
+/// A slice whose first_mb_in_slice is at or past the end of the picture has no macroblocks,
+/// with either entropy coder.
+#[test]
+fn a_slice_starting_past_the_last_macroblock_has_no_macroblocks() {
+    for cabac in [false, true] {
+        let maps = params(
+            3,
+            PpsFields {
+                cabac,
+                ..PpsFields::default()
+            },
+        );
+        for (first_mb, want) in [(2, 1), (3, 0), (5, 0), (u64::from(u32::MAX - 1), 0)] {
+            // P slice, nal_ref_idc 0; cabac_init_idc 0 before slice_qp_delta with CABAC.
+            let mut b = Bits::default();
+            b.ue(first_mb).ue(0).ue(0).u(4, 0).u(1, 0).u(1, 0);
+            if cabac {
+                b.ue(0);
+            }
+            b.se(0).u(32, 0).u(32, 0);
+            let got = walk(&nal(NalUnitType::NonIdrSlice, 0, b.finish()), &maps);
+            assert_eq!(
+                got.len(),
+                want,
+                "cabac {cabac}, first_mb_in_slice {first_mb}"
+            );
+        }
+    }
+}
+
 /// B-slice CAVLC macroblocks as read today: the B mb_type is mapped by `decode_p_mb_type`
 /// and its mb_pred read with the P syntax (#1023).
 #[test]
@@ -586,6 +616,7 @@ fn grids_reject_a_macroblock_count_that_overflows_u32() {
     assert!(extract_prediction_mode_grid(&[], &sps).is_err());
     assert!(extract_mb_type_grid(&[], &sps).is_err());
     assert!(extract_ref_idx_grid(&[], &sps).is_err());
+    assert!(extract_partition_grid(&[], &sps).is_err());
     // 65536 * 65536 overflows too; 65535 * 65537 = u32::MAX does not (not run: 4 G cells).
     assert!(extract_qp_grid(&[], &sized_sps(65536, 65536), 26).is_err());
 }

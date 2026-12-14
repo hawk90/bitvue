@@ -3,7 +3,7 @@
 use crate::bitreader::BitReader;
 use crate::error::{AvcError, Result};
 use crate::nal::NalUnitType;
-use crate::pps::Pps;
+use crate::pps::{Pps, MAX_NUM_REF_IDX_ACTIVE_MINUS1};
 use crate::sps::Sps;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -240,9 +240,11 @@ pub fn parse_slice_header_reader(
     if slice_type.is_p() || slice_type.is_b() {
         num_ref_idx_active_override_flag = reader.read_flag()?;
         if num_ref_idx_active_override_flag {
-            num_ref_idx_l0_active_minus1 = reader.read_ue()?;
+            num_ref_idx_l0_active_minus1 =
+                read_num_ref_idx_active_minus1(reader, "num_ref_idx_l0_active_minus1")?;
             if slice_type.is_b() {
-                num_ref_idx_l1_active_minus1 = reader.read_ue()?;
+                num_ref_idx_l1_active_minus1 =
+                    read_num_ref_idx_active_minus1(reader, "num_ref_idx_l1_active_minus1")?;
             }
         }
     }
@@ -595,6 +597,18 @@ fn parse_dec_ref_pic_marking(
     }
 
     Ok(marking)
+}
+
+/// Read a num_ref_idx_lX_active_minus1 ue(v) and reject it above 31 (7.4.3).
+fn read_num_ref_idx_active_minus1(reader: &mut BitReader, name: &str) -> Result<u32> {
+    let value = reader.read_ue()?;
+    if value > MAX_NUM_REF_IDX_ACTIVE_MINUS1 {
+        return Err(AvcError::InvalidSliceHeader(format!(
+            "{} {} exceeds maximum {}",
+            name, value, MAX_NUM_REF_IDX_ACTIVE_MINUS1
+        )));
+    }
+    Ok(value)
 }
 
 /// Skip prediction weight table.

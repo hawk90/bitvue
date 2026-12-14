@@ -178,8 +178,7 @@ pub fn extract_partition_grid(
     nal_units: &[NalUnit],
     sps: &Sps,
 ) -> Result<PartitionGrid, BitvueError> {
-    let pic_width_in_mbs = sps.pic_width_in_mbs_minus1 + 1;
-    let pic_height_in_mbs = sps.pic_height_in_map_units_minus1 + 1;
+    let (pic_width_in_mbs, pic_height_in_mbs, _) = grid_size(sps)?;
 
     let mut grid = PartitionGrid::new(pic_width_in_mbs * 16, pic_height_in_mbs * 16, 16);
     for mb in &slice_macroblocks(nal_units, sps, 26) {
