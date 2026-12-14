@@ -294,34 +294,86 @@ impl Sps {
         frame_height_in_mbs * 16
     }
 
-    /// Get display width after cropping.
+    /// Get display width after cropping. Cropping past the picture (possible only in a
+    /// hand-built `Sps`; `parse_sps` rejects it) gives 0.
     pub fn display_width(&self) -> u32 {
         let width = self.pic_width();
         if self.frame_cropping_flag {
-            let crop_unit_x = if self.chroma_format_idc == ChromaFormat::Monochrome {
-                1
-            } else {
-                self.chroma_format_idc.sub_width_c()
-            };
-            width - crop_unit_x * (self.frame_crop_left_offset + self.frame_crop_right_offset)
+            let (crop_unit_x, _) = self.crop_units();
+            width.saturating_sub(
+                crop_unit_x.saturating_mul(
+                    self.frame_crop_left_offset
+                        .saturating_add(self.frame_crop_right_offset),
+                ),
+            )
         } else {
             width
         }
     }
 
-    /// Get display height after cropping.
+    /// Get display height after cropping. Cropping past the picture (possible only in a
+    /// hand-built `Sps`; `parse_sps` rejects it) gives 0.
     pub fn display_height(&self) -> u32 {
         let height = self.pic_height();
         if self.frame_cropping_flag {
-            let crop_unit_y = if self.chroma_format_idc == ChromaFormat::Monochrome {
-                1
-            } else {
-                self.chroma_format_idc.sub_height_c()
-            } * (2 - self.frame_mbs_only_flag as u32);
-            height - crop_unit_y * (self.frame_crop_top_offset + self.frame_crop_bottom_offset)
+            let (_, crop_unit_y) = self.crop_units();
+            height.saturating_sub(
+                crop_unit_y.saturating_mul(
+                    self.frame_crop_top_offset
+                        .saturating_add(self.frame_crop_bottom_offset),
+                ),
+            )
         } else {
             height
         }
+    }
+
+    /// CropUnitX and CropUnitY (7.4.2.1.1).
+    fn crop_units(&self) -> (u32, u32) {
+        let frame_or_field = 2 - self.frame_mbs_only_flag as u32;
+        if self.chroma_format_idc == ChromaFormat::Monochrome {
+            (1, frame_or_field)
+        } else {
+            (
+                self.chroma_format_idc.sub_width_c(),
+                self.chroma_format_idc.sub_height_c() * frame_or_field,
+            )
+        }
+    }
+
+    /// Reject frame cropping offsets that leave no sample of the frame (7.4.2.1.1:
+    /// CropUnitX * (left + right) < PicWidthInSamplesL, and CropUnitY * (top + bottom) <
+    /// 16 * FrameHeightInMbs).
+    fn check_cropping(&self) -> Result<()> {
+        let (crop_unit_x, crop_unit_y) = self.crop_units();
+        for (name, unit, first, second, size) in [
+            (
+                "frame_crop_left_offset + frame_crop_right_offset",
+                crop_unit_x,
+                self.frame_crop_left_offset,
+                self.frame_crop_right_offset,
+                self.pic_width(),
+            ),
+            (
+                "frame_crop_top_offset + frame_crop_bottom_offset",
+                crop_unit_y,
+                self.frame_crop_top_offset,
+                self.frame_crop_bottom_offset,
+                self.pic_height(),
+            ),
+        ] {
+            let cropped = u64::from(unit) * (u64::from(first) + u64::from(second));
+            if cropped >= u64::from(size) {
+                return Err(AvcError::InvalidSps(format!(
+                    "{} {} crops {} of {} samples",
+                    name,
+                    u64::from(first) + u64::from(second),
+                    cropped,
+                    size
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// Get bit depth for luma.
@@ -461,6 +513,16 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
     }
 
     let frame_mbs_only_flag = reader.read_flag()?;
+    // PicWidthInMbs * FrameHeightInMbs is at most MaxFS of the highest level (Table A-1).
+    let frame_height_in_mbs =
+        (2 - frame_mbs_only_flag as u64) * (u64::from(pic_height_in_map_units_minus1) + 1);
+    let pic_width_in_mbs = u64::from(pic_width_in_mbs_minus1) + 1;
+    if pic_width_in_mbs * frame_height_in_mbs > MAX_FRAME_SIZE_IN_MBS {
+        return Err(AvcError::InvalidSps(format!(
+            "frame size {}x{} macroblocks exceeds maximum {}",
+            pic_width_in_mbs, frame_height_in_mbs, MAX_FRAME_SIZE_IN_MBS
+        )));
+    }
 
     let mut mb_adaptive_frame_field_flag = false;
     if !frame_mbs_only_flag {
@@ -489,7 +551,7 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
         None
     };
 
-    Ok(Sps {
+    let sps = Sps {
         profile_idc,
         constraint_set0_flag,
         constraint_set1_flag,
@@ -527,8 +589,15 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
         frame_crop_bottom_offset,
         vui_parameters_present_flag,
         vui_parameters,
-    })
+    };
+    if sps.frame_cropping_flag {
+        sps.check_cropping()?;
+    }
+    Ok(sps)
 }
+
+/// MaxFS of level 6, 6.1 and 6.2, the largest of Table A-1, in macroblocks.
+const MAX_FRAME_SIZE_IN_MBS: u64 = 139_264;
 
 /// Upper bound of `log2_max_frame_num_minus4` and `log2_max_pic_order_cnt_lsb_minus4` (7.4.2.1.1).
 /// Both become a `+ 4` bit length for slice-header reads and a `1 <<` shift in POC derivation.

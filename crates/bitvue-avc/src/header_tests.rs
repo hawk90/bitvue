@@ -29,6 +29,9 @@ struct SpsFields {
     poc_cycle: u64,
     width_minus1: u64,
     height_minus1: u64,
+    frame_mbs_only: bool,
+    /// frame_crop_left, right, top and bottom offsets, when frame_cropping_flag is 1.
+    crop: Option<[u64; 4]>,
     vui: Option<Bits>,
 }
 
@@ -41,6 +44,8 @@ impl Default for SpsFields {
             poc_cycle: 0,
             width_minus1: 1,
             height_minus1: 0,
+            frame_mbs_only: true,
+            crop: None,
             vui: None,
         }
     }
@@ -64,7 +69,22 @@ fn sps_bits(f: &SpsFields) -> Vec<u8> {
         }
     }
     b.ue(1).u(1, 0).ue(f.width_minus1).ue(f.height_minus1);
-    b.u(1, 1).u(1, 1).u(1, 0);
+    b.u(1, u64::from(f.frame_mbs_only));
+    if !f.frame_mbs_only {
+        b.u(1, 0);
+    }
+    b.u(1, 1);
+    match f.crop {
+        Some(offsets) => {
+            b.u(1, 1);
+            for offset in offsets {
+                b.ue(offset);
+            }
+        }
+        None => {
+            b.u(1, 0);
+        }
+    }
     match &f.vui {
         Some(vui) => {
             b.u(1, 1);
@@ -109,15 +129,23 @@ fn sps_poc_cycle_holds_up_to_255_offsets() {
     );
 }
 
+/// 16384 macroblocks per side, and PicWidthInMbs * FrameHeightInMbs at most 139264, MaxFS of
+/// the highest level (Table A-1, A.3.1).
 #[test]
 fn sps_picture_size_is_held_below_16384_macroblocks_per_side() {
     let sps = sps_with(SpsFields {
         width_minus1: 16383,
-        height_minus1: 16383,
+        height_minus1: 0,
         ..SpsFields::default()
     })
     .unwrap();
     assert_eq!(sps.pic_width(), 16384 * 16);
+    let sps = sps_with(SpsFields {
+        width_minus1: 0,
+        height_minus1: 16383,
+        ..SpsFields::default()
+    })
+    .unwrap();
     assert_eq!(sps.pic_height(), 16384 * 16);
     assert_rejects(
         sps_with(SpsFields {
@@ -133,6 +161,110 @@ fn sps_picture_size_is_held_below_16384_macroblocks_per_side() {
         }),
         "pic_height_in_map_units_minus1 16384",
     );
+    // Both sides at 16384 pass the per-side bound but not the frame size bound.
+    assert_rejects(
+        sps_with(SpsFields {
+            width_minus1: 16383,
+            height_minus1: 16383,
+            ..SpsFields::default()
+        }),
+        "frame size 16384x16384 macroblocks",
+    );
+}
+
+#[test]
+fn sps_frame_size_is_held_to_139264_macroblocks() {
+    // 1024 x 136 = 139264 frame macroblocks; field coding doubles the map units.
+    for (frame_mbs_only, height_minus1) in [(true, 135), (false, 67)] {
+        let fields = SpsFields {
+            width_minus1: 1023,
+            height_minus1,
+            frame_mbs_only,
+            ..SpsFields::default()
+        };
+        let sps = sps_with(fields.clone()).unwrap();
+        assert_eq!(
+            (sps.pic_width(), sps.pic_height()),
+            (1024 * 16, 136 * 16),
+            "frame_mbs_only {frame_mbs_only}"
+        );
+        assert_rejects(
+            sps_with(SpsFields {
+                height_minus1: height_minus1 + 1,
+                ..fields
+            }),
+            &format!(
+                "frame size 1024x{} macroblocks",
+                if frame_mbs_only { 137 } else { 138 }
+            ),
+        );
+    }
+}
+
+/// CropUnitX * (left + right) below PicWidthInSamplesL and CropUnitY * (top + bottom) below
+/// the frame height in samples (7.4.2.1.1).
+#[test]
+fn sps_cropping_is_held_inside_the_picture() {
+    // 32x16 luma samples. 4:2:0: CropUnitX 2, CropUnitY 2 (4 with field coding).
+    // Monochrome: CropUnitX 1, CropUnitY 1 (2 with field coding).
+    let mono = Some((0, false));
+    #[rustfmt::skip]
+    let cases = [
+        (None, true, [15, 0, 7, 0], [8, 8, 0, 0], 2, 2),
+        (None, true, [0, 15, 0, 7], [0, 0, 4, 4], 2, 2),
+        (None, false, [7, 8, 3, 4], [7, 8, 4, 4], 2, 4),
+        (mono, true, [30, 1, 0, 15], [31, 1, 0, 0], 1, 1),
+        (mono, true, [0, 31, 15, 0], [0, 0, 16, 0], 1, 1),
+        (mono, false, [0, 0, 8, 7], [0, 0, 8, 8], 32, 2),
+    ];
+    for (chroma, frame_mbs_only, ok, bad, width, height) in cases {
+        let fields = SpsFields {
+            profile_idc: if chroma.is_some() { 100 } else { 66 },
+            chroma,
+            frame_mbs_only,
+            ..SpsFields::default()
+        };
+        let sps = sps_with(SpsFields {
+            crop: Some(ok),
+            ..fields.clone()
+        })
+        .unwrap();
+        assert_eq!(
+            (sps.display_width(), sps.display_height()),
+            (width, height),
+            "{ok:?}"
+        );
+        assert_rejects(
+            sps_with(SpsFields {
+                crop: Some(bad),
+                ..fields
+            }),
+            "frame_crop",
+        );
+    }
+    // Offsets whose sum does not fit in u32.
+    for crop in [[1 << 31, 1 << 31, 0, 0], [0, 0, 1 << 31, 1 << 31]] {
+        assert_rejects(
+            sps_with(SpsFields {
+                crop: Some(crop),
+                ..SpsFields::default()
+            }),
+            "frame_crop",
+        );
+    }
+}
+
+/// A hand-built SPS whose cropping exceeds the picture gives a display size of 0.
+#[test]
+fn display_size_of_a_hand_built_sps_cropped_past_the_picture_is_0() {
+    let mut sps = sps_with(SpsFields::default()).unwrap();
+    sps.frame_cropping_flag = true;
+    sps.frame_crop_right_offset = 16;
+    sps.frame_crop_bottom_offset = 8;
+    assert_eq!((sps.display_width(), sps.display_height()), (0, 0));
+    sps.frame_crop_left_offset = u32::MAX;
+    sps.frame_crop_top_offset = u32::MAX;
+    assert_eq!((sps.display_width(), sps.display_height()), (0, 0));
 }
 
 /// VUI with only chroma_loc_info and bitstream_restriction.
@@ -278,6 +410,41 @@ fn pps_explicit_slice_group_map_holds_up_to_a_million_map_units() {
     );
 }
 
+/// num_ref_idx_l0/l1_default_active_minus1 are 0..=31 (7.4.2.2).
+#[test]
+fn pps_default_reference_counts_are_held_to_32() {
+    let p = parse_pps(&pps(PpsFields {
+        num_ref_idx_l0_minus1: 31,
+        num_ref_idx_l1_minus1: 31,
+        ..PpsFields::default()
+    }))
+    .unwrap();
+    assert_eq!(
+        (
+            p.num_ref_idx_l0_default_active_minus1,
+            p.num_ref_idx_l1_default_active_minus1
+        ),
+        (31, 31)
+    );
+    for (l0, l1, field) in [
+        (32, 0, "num_ref_idx_l0_default_active_minus1 32"),
+        (0, 32, "num_ref_idx_l1_default_active_minus1 32"),
+        (
+            u64::from(u32::MAX - 1),
+            0,
+            "num_ref_idx_l0_default_active_minus1",
+        ),
+    ] {
+        let err = parse_pps(&pps(PpsFields {
+            num_ref_idx_l0_minus1: l0,
+            num_ref_idx_l1_minus1: l1,
+            ..PpsFields::default()
+        }))
+        .unwrap_err();
+        assert!(err.to_string().contains(field), "{err}");
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Slice header
 // ---------------------------------------------------------------------------------------------
@@ -349,6 +516,44 @@ fn slice_group_change_cycle_length_as_read_today() {
     b.ue(0).ue(7).ue(0).u(4, 0).se(0).u(5, 5);
     let h = header(&m, NalUnitType::NonIdrSlice, 0, &mut b).unwrap();
     assert_eq!(h.slice_group_change_cycle, 5);
+}
+
+/// num_ref_idx_active_override_flag sets num_ref_idx_l0/l1_active_minus1 to at most 31
+/// (7.4.3: 0..=15 for a frame, 0..=31 for a field; 31 is held for both).
+#[test]
+fn slice_reference_count_overrides_are_held_to_32() {
+    let m = maps(baseline_sps(2, 1), pps(PpsFields::default()));
+    // P: override l0; B: override l0 and l1. nal_ref_idc 0, no list modification.
+    let p = |l0: u64| {
+        let mut b = Bits::default();
+        b.ue(0).ue(0).ue(0).u(4, 0).u(1, 1).ue(l0).u(1, 0).se(0);
+        b
+    };
+    let b_slice = |l0: u64, l1: u64| {
+        let mut b = Bits::default();
+        b.ue(0).ue(1).ue(0).u(4, 0).u(1, 0).u(1, 1).ue(l0).ue(l1);
+        b.u(1, 0).u(1, 0).se(0);
+        b
+    };
+    let h = header(&m, NalUnitType::NonIdrSlice, 0, &mut p(31)).unwrap();
+    assert_eq!(h.num_ref_idx_l0_active_minus1, 31);
+    let h = header(&m, NalUnitType::NonIdrSlice, 0, &mut b_slice(31, 31)).unwrap();
+    assert_eq!(
+        (
+            h.num_ref_idx_l0_active_minus1,
+            h.num_ref_idx_l1_active_minus1
+        ),
+        (31, 31)
+    );
+    for (mut bits, field) in [
+        (p(32), "num_ref_idx_l0_active_minus1 32"),
+        (p(u64::from(u32::MAX - 1)), "num_ref_idx_l0_active_minus1"),
+        (b_slice(32, 0), "num_ref_idx_l0_active_minus1 32"),
+        (b_slice(0, 32), "num_ref_idx_l1_active_minus1 32"),
+    ] {
+        let err = header(&m, NalUnitType::NonIdrSlice, 0, &mut bits).unwrap_err();
+        assert!(err.to_string().contains(field), "{err}");
+    }
 }
 
 /// A P slice header up to ref_pic_list_modification_flag_l0 = 1, nal_ref_idc 0.

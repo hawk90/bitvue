@@ -89,6 +89,23 @@ fn read_se_in(reader: &mut BitReader, name: &str, range: RangeInclusive<i32>) ->
     Ok(value)
 }
 
+/// Upper bound of num_ref_idx_l0/l1_default_active_minus1 (7.4.2.2) and of the slice header
+/// num_ref_idx_l0/l1_active_minus1 (7.4.3, 31 for a field, 15 for a frame).
+pub(crate) const MAX_NUM_REF_IDX_ACTIVE_MINUS1: u32 = 31;
+
+/// Read a num_ref_idx_lX_default_active_minus1 ue(v) and reject it with `InvalidPps` above
+/// `MAX_NUM_REF_IDX_ACTIVE_MINUS1`.
+fn read_num_ref_idx_minus1(reader: &mut BitReader, name: &str) -> Result<u32> {
+    let value = reader.read_ue()?;
+    if value > MAX_NUM_REF_IDX_ACTIVE_MINUS1 {
+        return Err(AvcError::InvalidPps(format!(
+            "{} {} exceeds maximum {}",
+            name, value, MAX_NUM_REF_IDX_ACTIVE_MINUS1
+        )));
+    }
+    Ok(value)
+}
+
 /// The slice group map of a PPS with num_slice_groups_minus1 > 0 (7.3.2.2, from
 /// slice_group_map_type to the last slice_group_id): read past, keeping slice_group_map_type.
 fn skip_slice_group_map(reader: &mut BitReader, num_slice_groups_minus1: u32) -> Result<u32> {
@@ -161,8 +178,10 @@ pub fn parse_pps(data: &[u8]) -> Result<Pps> {
         0
     };
 
-    let num_ref_idx_l0_default_active_minus1 = reader.read_ue()?;
-    let num_ref_idx_l1_default_active_minus1 = reader.read_ue()?;
+    let num_ref_idx_l0_default_active_minus1 =
+        read_num_ref_idx_minus1(&mut reader, "num_ref_idx_l0_default_active_minus1")?;
+    let num_ref_idx_l1_default_active_minus1 =
+        read_num_ref_idx_minus1(&mut reader, "num_ref_idx_l1_default_active_minus1")?;
     let weighted_pred_flag = reader.read_flag()?;
     let weighted_bipred_idc = reader.read_bits(2)? as u8;
     let pic_init_qp_minus26 = read_se_in(
