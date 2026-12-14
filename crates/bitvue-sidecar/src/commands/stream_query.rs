@@ -200,7 +200,7 @@ mod tests {
     #[test]
     fn get_stream_info_reflects_index_stream_result() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
 
         // Before indexing: honestly reports not-indexed, not a wire error.
         let before = crate::dispatch(
@@ -245,7 +245,7 @@ mod tests {
     #[test]
     fn get_frames_chunk_paginates_real_units() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
         crate::dispatch(
             &core,
             &Request {
@@ -294,7 +294,7 @@ mod tests {
     #[test]
     fn get_frames_chunk_with_a_huge_limit_returns_everything_from_offset_not_a_panic() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
         crate::dispatch(
             &core,
             &Request {
@@ -363,7 +363,7 @@ mod tests {
     #[test]
     fn get_frame_syntax_end_to_end_returns_a_real_nested_tree() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
         crate::dispatch(
             &core,
             &Request {
@@ -411,7 +411,7 @@ mod tests {
     #[test]
     fn get_frame_syntax_before_indexing_is_a_wire_error_not_a_crash() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
         // Deliberately not calling index_stream first.
 
         let response = crate::dispatch(
@@ -444,7 +444,7 @@ mod tests {
     #[test]
     fn get_timeline_end_to_end_returns_a_real_display_order_timeline() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
         crate::dispatch(
             &core,
             &Request {
@@ -481,7 +481,7 @@ mod tests {
     #[test]
     fn get_timeline_before_indexing_is_a_wire_error_not_a_crash() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
         // Deliberately not calling index_stream first.
 
         let response = crate::dispatch(

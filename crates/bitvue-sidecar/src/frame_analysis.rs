@@ -767,7 +767,7 @@ globalmotion/2/bit_grid d5915201b123675a 1265";
     #[test]
     fn get_frame_analysis_end_to_end_returns_real_grids() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
 
         let frames = get_frame_analysis_command(
             &core,
@@ -821,7 +821,7 @@ globalmotion/2/bit_grid d5915201b123675a 1265";
         // only checks length/parity). Catches encode-order bugs (e.g. column-major vs row-major)
         // and truncation/overflow that a length-only check would miss.
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
 
         let ground_truth = get_frame_analysis(crate::test_support::AV1_IVF_FIXTURE, 0)
             .expect("pure function should succeed for a real fixture frame");
@@ -861,7 +861,7 @@ globalmotion/2/bit_grid d5915201b123675a 1265";
         // Not the QP-only proxy this replaced: an all-zero energy grid would mean the fallback
         // (no-tile-data/parse-failure) path was hit instead of real per-CU residual magnitude.
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
 
         let frames = get_frame_analysis_command(
             &core,
@@ -889,7 +889,7 @@ globalmotion/2/bit_grid d5915201b123675a 1265";
     #[test]
     fn get_frame_analysis_bit_grid_carries_measured_bits_per_pixel() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
         let frames = get_frame_analysis_command(
             &core,
             &Request {
@@ -920,7 +920,7 @@ globalmotion/2/bit_grid d5915201b123675a 1265";
     #[test]
     fn get_frame_analysis_out_of_range_frame_index_is_a_wire_error() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
 
         let frames = get_frame_analysis_command(
             &core,
@@ -1504,7 +1504,7 @@ globalmotion/2/bit_grid d5915201b123675a 1265";
     #[test]
     fn the_command_answers_an_undecoded_frame_with_an_empty_qp_frame() {
         let core = Core::new();
-        crate::test_support::open_fixture_bytes(
+        let _fixture = crate::test_support::open_fixture_bytes(
             &core,
             "A",
             &crate::test_support::stream_with_an_undecodable_frame(),
@@ -1528,7 +1528,7 @@ globalmotion/2/bit_grid d5915201b123675a 1265";
     #[test]
     fn the_command_answers_each_failure_with_its_wire_code() {
         let core = Core::new();
-        crate::test_support::open_real_fixture(&core, "B");
+        let _fixture = crate::test_support::open_real_fixture(&core, "B");
         for params in [
             json!({}),
             json!(null),
@@ -1558,7 +1558,7 @@ globalmotion/2/bit_grid d5915201b123675a 1265";
             (WireErrorCode::NotFound, "stream not open".to_string())
         );
 
-        crate::test_support::open_real_fixture(&core, "A");
+        let _fixture = crate::test_support::open_real_fixture(&core, "A");
         let count = bitvue_av1_codec::ivf::parse_ivf_frames(AV1_IVF_FIXTURE)
             .unwrap()
             .1
@@ -1580,7 +1580,7 @@ globalmotion/2/bit_grid d5915201b123675a 1265";
         let not_ivf = Core::new();
         let text =
             b"plain text, long enough to be a file but not an IVF container at all".repeat(4);
-        crate::test_support::open_fixture_bytes(&not_ivf, "A", &text);
+        let _fixture = crate::test_support::open_fixture_bytes(&not_ivf, "A", &text);
         let parse_error = bitvue_av1_codec::ivf::parse_ivf_frames(&text).unwrap_err();
         assert_eq!(
             refusal(
@@ -1603,7 +1603,7 @@ globalmotion/2/bit_grid d5915201b123675a 1265";
     #[test]
     fn the_command_reply_is_the_pure_result_with_qp_moved_to_the_data_frame() {
         let core = Core::new();
-        crate::test_support::open_real_fixture(&core, "A");
+        let _fixture = crate::test_support::open_real_fixture(&core, "A");
         for index in [0usize, 1, 2, 5, 65, 249] {
             let mut expected = get_frame_analysis(AV1_IVF_FIXTURE, index).unwrap();
             let qp: Vec<i16> = expected["qp_grid"]["qp"]

@@ -428,7 +428,7 @@ mod tests {
         );
 
         let bytes = crate::test_support::ivf_of_chunks(&[b"abc", b"de"]);
-        crate::test_support::open_fixture_bytes(&core, "A", &bytes);
+        let _fixture = crate::test_support::open_fixture_bytes(&core, "A", &bytes);
         let cache = stream_byte_cache(&core, StreamId::A, 8).unwrap();
         assert_eq!(read_all(&cache), bytes.as_slice());
         assert!(stream_byte_cache(&core, StreamId::B, 8).is_err());
@@ -1246,7 +1246,7 @@ mod tests {
         let core = Core::new();
         assert!(open_byte_cache(&core, StreamId::A).is_none());
         assert!(open_byte_cache(&core, StreamId::B).is_none());
-        crate::test_support::open_fixture_bytes(&core, "B", b"only b");
+        let _fixture = crate::test_support::open_fixture_bytes(&core, "B", b"only b");
         assert!(open_byte_cache(&core, StreamId::A).is_none());
         let cache = open_byte_cache(&core, StreamId::B).unwrap();
         assert!(core.get_stream(StreamId::B).try_write().is_some());
@@ -1269,7 +1269,7 @@ mod tests {
             assert!(stream_byte_cache(&core, StreamId::A, 1).is_err());
         }
         assert!(state.try_write().is_some());
-        crate::test_support::open_fixture_bytes(&core, "A", b"bytes");
+        let _fixture = crate::test_support::open_fixture_bytes(&core, "A", b"bytes");
         let reader = state.read();
         let cache = stream_byte_cache(&core, StreamId::A, 2).unwrap();
         drop(reader);
@@ -1285,7 +1285,7 @@ mod tests {
     fn stream_byte_cache_follows_open_and_close() {
         let core = Core::new();
         let first = crate::test_support::ivf_of_chunks(&[b"first"]);
-        crate::test_support::open_fixture_bytes(&core, "B", &first);
+        let _fixture = crate::test_support::open_fixture_bytes(&core, "B", &first);
         let (id, code, _) = failure_of(
             stream_byte_cache(&core, StreamId::A, u32::MAX)
                 .err()
@@ -1306,7 +1306,7 @@ mod tests {
         assert_eq!(read_all(&held), first.as_slice());
 
         let second = crate::test_support::ivf_of_chunks(&[b"second", b"!"]);
-        crate::test_support::open_fixture_bytes(&core, "B", &second);
+        let _fixture = crate::test_support::open_fixture_bytes(&core, "B", &second);
         let cache = stream_byte_cache(&core, StreamId::B, 3).unwrap();
         assert_eq!(read_all(&cache), second.as_slice());
         assert!(!Arc::ptr_eq(&cache, &held));

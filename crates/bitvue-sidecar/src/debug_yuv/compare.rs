@@ -646,7 +646,7 @@ mod tests {
 
     fn clip_core() -> Core {
         let core = Core::new();
-        crate::test_support::open_fixture_bytes(&core, "A", CLIP_194X72);
+        let _fixture = crate::test_support::open_fixture_bytes(&core, "A", CLIP_194X72);
         core
     }
 
@@ -1059,7 +1059,7 @@ mod tests {
         let (_hdr, frames) = bitvue_av1_codec::ivf::parse_ivf_frames(AV1_IVF_FIXTURE).unwrap();
         let first = [frames[0].data.as_slice(), frames[1].data.as_slice()].concat();
         let core = Core::new();
-        open_fixture_bytes(&core, "A", &ivf_of_chunks(&[&first, &frames[2].data]));
+        let _fixture = open_fixture_bytes(&core, "A", &ivf_of_chunks(&[&first, &frames[2].data]));
         core
     }
 
@@ -1099,7 +1099,7 @@ mod tests {
     #[test]
     fn a_packet_the_decoder_rejects_is_an_error_not_the_end_of_the_stream() {
         let core = Core::new();
-        crate::test_support::open_fixture_bytes(
+        let _fixture = crate::test_support::open_fixture_bytes(
             &core,
             "A",
             &crate::test_support::stream_with_an_undecodable_frame(),
@@ -1141,7 +1141,7 @@ mod tests {
         for rest in [&[][..], &[td][..]] {
             let core = Core::new();
             let stream = stream_with_a_broken_second_frame_in_the_first_packet(rest);
-            crate::test_support::open_fixture_bytes(&core, "A", &stream);
+            let _fixture = crate::test_support::open_fixture_bytes(&core, "A", &stream);
             let mut visited = Vec::new();
             let result = for_each_decoded_frame(&core, &AtomicBool::new(false), |index, _| {
                 visited.push(index);
@@ -1183,7 +1183,8 @@ mod tests {
     #[test]
     fn a_stream_that_is_not_ivf_is_a_parse_error() {
         let core = Core::new();
-        crate::test_support::open_fixture_bytes(&core, "A", b"definitely not an IVF file");
+        let _fixture =
+            crate::test_support::open_fixture_bytes(&core, "A", b"definitely not an IVF file");
         let result = for_each_decoded_frame(&core, &AtomicBool::new(false), |_, _| {
             panic!("nothing can be decoded")
         });
@@ -1577,7 +1578,11 @@ mod tests {
         let probe = write_i420_fixture(194, 72, &[0]);
         let session = session_for(&probe, 194, 72, 0);
         get_frame(&core, &session, 5, "decoded", None).unwrap();
-        crate::test_support::open_fixture_bytes(&core, "A", crate::test_support::AV1_IVF_FIXTURE);
+        let _fixture = crate::test_support::open_fixture_bytes(
+            &core,
+            "A",
+            crate::test_support::AV1_IVF_FIXTURE,
+        );
         let (frame, sent) =
             packets_sent(|| get_frame(&core, &session, 6, "decoded", None).unwrap());
         assert_eq!(
@@ -1597,7 +1602,7 @@ mod tests {
     fn a_decode_failure_is_reported_again_and_earlier_frames_still_decode() {
         let core = Core::new();
         let stream = crate::test_support::stream_with_an_undecodable_frame();
-        crate::test_support::open_fixture_bytes(&core, "A", &stream);
+        let _fixture = crate::test_support::open_fixture_bytes(&core, "A", &stream);
         let probe = write_i420_fixture(320, 240, &[0]);
         let session = session_for(&probe, 320, 240, 0);
         let error = "decode send: Decode failed: Invalid argument";

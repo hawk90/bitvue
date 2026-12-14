@@ -364,7 +364,7 @@ fn path_lines() -> Vec<String> {
     );
 
     // Both streams open and indexed.
-    crate::test_support::open_and_index_real_fixture_as_both_streams(&s.core);
+    let _fixtures = crate::test_support::open_and_index_real_fixture_as_both_streams(&s.core);
     let far = json!({"stream": "A", "frame_index": 100_000, "frame_indices": [100_000]});
     for m in [
         "get_frame_analysis",
@@ -494,11 +494,11 @@ fn path_lines() -> Vec<String> {
 
     // Stream A reopened with bytes the analyses cannot use.
     let headerless = crate::test_support::ivf_of_chunks(&[b"abc"]);
-    crate::test_support::open_fixture_bytes(&s.core, "A", &headerless);
+    let _fixture = crate::test_support::open_fixture_bytes(&s.core, "A", &headerless);
     for m in ["get_hrd_info", "get_frame_analysis", "get_av1_features"] {
         s.ok("no-sequence-header", m, frame0.clone());
     }
-    crate::test_support::open_fixture_bytes(&s.core, "A", b"not an ivf file");
+    let _fixture = crate::test_support::open_fixture_bytes(&s.core, "A", b"not an ivf file");
     for m in ["get_hrd_info", "get_codec_extended_info"] {
         s.ok("not-ivf", m, frame0.clone());
     }

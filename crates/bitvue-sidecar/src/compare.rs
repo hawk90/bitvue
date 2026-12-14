@@ -541,7 +541,7 @@ mod tests {
     #[test]
     fn create_compare_workspace_end_to_end_builds_a_real_workspace() {
         let core = Core::new();
-        open_and_index_real_fixture_as_both_streams(&core);
+        let _fixtures = open_and_index_real_fixture_as_both_streams(&core);
         let compare_state = fresh_compare_state();
 
         let response = create_compare_workspace(
@@ -579,8 +579,8 @@ mod tests {
     #[test]
     fn create_compare_workspace_without_indexing_is_not_found() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
-        open_real_fixture(&core, "B");
+        let _fixture = open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "B");
         // Deliberately no index_stream calls -- build_frame_index_map requires indexed units.
         let compare_state = fresh_compare_state();
 
@@ -601,7 +601,7 @@ mod tests {
     #[test]
     fn get_aligned_frame_end_to_end_returns_a_real_exact_pair() {
         let core = Core::new();
-        open_and_index_real_fixture_as_both_streams(&core);
+        let _fixtures = open_and_index_real_fixture_as_both_streams(&core);
         let compare_state = fresh_compare_state();
         create_compare_workspace(
             &core,
@@ -648,7 +648,7 @@ mod tests {
     #[test]
     fn set_sync_mode_and_manual_offset_and_reset_offset_round_trip() {
         let core = Core::new();
-        open_and_index_real_fixture_as_both_streams(&core);
+        let _fixtures = open_and_index_real_fixture_as_both_streams(&core);
         let compare_state = fresh_compare_state();
         create_compare_workspace(
             &core,
@@ -724,7 +724,7 @@ mod tests {
         // come back all-zero (misaligned rows would show spurious diffs), so this genuinely
         // exercises the risky part, not just "did it return 200 OK".
         let core = Core::new();
-        open_and_index_real_fixture_as_both_streams(&core);
+        let _fixtures = open_and_index_real_fixture_as_both_streams(&core);
         let compare_state = fresh_compare_state();
         create_compare_workspace(
             &core,
@@ -774,7 +774,7 @@ mod tests {
     #[test]
     fn get_diff_frame_uses_the_named_stream_b_frame() {
         let core = Core::new();
-        open_and_index_real_fixture_as_both_streams(&core);
+        let _fixtures = open_and_index_real_fixture_as_both_streams(&core);
         let compare_state = fresh_compare_state();
         create_compare_workspace(
             &core,
@@ -892,7 +892,7 @@ mod tests {
         // not a static image), so this exercises the real "found a diff" path without needing a
         // second fixture.
         let core = Core::new();
-        open_and_index_real_fixture_as_both_streams(&core);
+        let _fixtures = open_and_index_real_fixture_as_both_streams(&core);
         let compare_state = fresh_compare_state();
         create_compare_workspace(
             &core,
@@ -957,7 +957,7 @@ mod tests {
     #[test]
     fn find_first_diff_frame_ab_stops_early_when_already_cancelled() {
         let core = Core::new();
-        open_and_index_real_fixture_as_both_streams(&core);
+        let _fixtures = open_and_index_real_fixture_as_both_streams(&core);
         let compare_state = fresh_compare_state();
         create_compare_workspace(
             &core,
@@ -1024,8 +1024,8 @@ mod tests {
 
     /// Opens and indexes `a` and `b`, then builds the workspace; returns its summary.
     fn workspace_of(core: &Core, slot: &CompareSlot, a: &[u8], b: &[u8]) -> serde_json::Value {
-        open_fixture_bytes(core, "A", a);
-        open_fixture_bytes(core, "B", b);
+        let _fixture = open_fixture_bytes(core, "A", a);
+        let _fixture = open_fixture_bytes(core, "B", b);
         for stream in ["A", "B"] {
             let response = crate::dispatch(
                 core,
@@ -1142,7 +1142,7 @@ mod tests {
         );
 
         let core = Core::new();
-        open_fixture_bytes(&core, "A", &first_frames(3));
+        let _fixture = open_fixture_bytes(&core, "A", &first_frames(3));
         let response = crate::dispatch(
             &core,
             &req("index_stream", serde_json::json!({"stream": "A"})),
@@ -1869,7 +1869,7 @@ mod tests {
                 .clone()
         };
         let reopen_b = |bytes: &[u8]| {
-            open_fixture_bytes(&core, "B", bytes);
+            let _fixture = open_fixture_bytes(&core, "B", bytes);
             let response = crate::dispatch(
                 &core,
                 &req("index_stream", serde_json::json!({ "stream": "B" })),

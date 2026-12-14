@@ -7,7 +7,9 @@ const AV1_IVF_FIXTURE: &[u8] = include_bytes!("../../../test_data/av1_test.ivf")
 /// Writes the embedded fixture to a real temp file and opens it on the given `Core`/stream --
 /// `index_stream` reads through `StreamState.byte_cache`, which is only populated by a real
 /// `OpenFile` command (mirrors how every other Core-level test in this workspace sets up state).
-fn open_fixture(core: &Core, stream: StreamId) {
+/// Returns the temp file's path guard: hold it for the test, dropping it deletes the file.
+#[must_use = "the fixture file is deleted when this guard drops"]
+fn open_fixture(core: &Core, stream: StreamId) -> tempfile::TempPath {
     let mut file = tempfile::NamedTempFile::new().expect("create temp file");
     file.write_all(AV1_IVF_FIXTURE)
         .expect("write fixture bytes");
@@ -21,15 +23,14 @@ fn open_fixture(core: &Core, stream: StreamId) {
             .any(|e| matches!(e, bitvue_engine::Event::ModelUpdated { .. })),
         "OpenFile should succeed against a real fixture: {events:?}"
     );
-    // Keep the temp file alive for the duration of the test by leaking it -- ByteCache holds
-    // an mmap/open handle to the path, and NamedTempFile deletes on drop.
-    std::mem::forget(file);
+    // ByteCache reopens the path, and NamedTempFile deletes on drop: the caller holds the guard.
+    file.into_temp_path()
 }
 
 #[test]
 fn index_stream_populates_container_and_units_for_real_av1_ivf() {
     let core = Core::new();
-    open_fixture(&core, StreamId::A);
+    let _fixture = open_fixture(&core, StreamId::A);
 
     let events = index_stream(&core, StreamId::A);
 
@@ -112,7 +113,7 @@ fn index_stream_reports_a_diagnostic_for_non_ivf_data() {
         stream: StreamId::A,
         path: file.path().to_path_buf(),
     });
-    std::mem::forget(file);
+    let _file = file.into_temp_path();
 
     let events = index_stream(&core, StreamId::A);
     assert!(
@@ -128,7 +129,7 @@ fn get_frame_syntax_returns_a_real_tree_for_the_first_frame() {
     use crate::get_frame_syntax;
 
     let core = Core::new();
-    open_fixture(&core, StreamId::A);
+    let _fixture = open_fixture(&core, StreamId::A);
     index_stream(&core, StreamId::A);
 
     let model = get_frame_syntax(&core, StreamId::A, 0).expect("get_frame_syntax should succeed");
@@ -158,7 +159,7 @@ fn get_frame_syntax_errors_honestly_when_index_stream_has_not_run() {
     use crate::get_frame_syntax;
 
     let core = Core::new();
-    open_fixture(&core, StreamId::A);
+    let _fixture = open_fixture(&core, StreamId::A);
     // Deliberately not calling index_stream first -- state.units is still None.
 
     let result = get_frame_syntax(&core, StreamId::A, 0);
@@ -173,7 +174,7 @@ fn get_frame_syntax_errors_for_an_out_of_range_frame_index() {
     use crate::get_frame_syntax;
 
     let core = Core::new();
-    open_fixture(&core, StreamId::A);
+    let _fixture = open_fixture(&core, StreamId::A);
     index_stream(&core, StreamId::A);
 
     let result = get_frame_syntax(&core, StreamId::A, 999_999);
@@ -194,7 +195,7 @@ fn get_frame_syntax_bit_range_is_a_real_bit_offset_not_a_byte_offset() {
     use crate::get_frame_syntax;
 
     let core = Core::new();
-    open_fixture(&core, StreamId::A);
+    let _fixture = open_fixture(&core, StreamId::A);
     index_stream(&core, StreamId::A);
     let model = get_frame_syntax(&core, StreamId::A, 0).expect("get_frame_syntax should succeed");
 
@@ -224,7 +225,7 @@ fn get_timeline_returns_a_real_timeline_for_the_fixture() {
     use crate::get_timeline;
 
     let core = Core::new();
-    open_fixture(&core, StreamId::A);
+    let _fixture = open_fixture(&core, StreamId::A);
     index_stream(&core, StreamId::A);
 
     let timeline = get_timeline(&core, StreamId::A).expect("get_timeline should succeed");
@@ -257,7 +258,7 @@ fn get_timeline_errors_honestly_when_index_stream_has_not_run() {
     use crate::get_timeline;
 
     let core = Core::new();
-    open_fixture(&core, StreamId::A);
+    let _fixture = open_fixture(&core, StreamId::A);
     // Deliberately not calling index_stream first.
 
     let result = get_timeline(&core, StreamId::A);
@@ -278,7 +279,7 @@ fn get_timeline_errors_honestly_when_index_stream_has_not_run() {
 #[test]
 fn index_stream_frame_types_are_not_all_the_same() {
     let core = Core::new();
-    open_fixture(&core, StreamId::A);
+    let _fixture = open_fixture(&core, StreamId::A);
     index_stream(&core, StreamId::A);
 
     let stream_state = core.get_stream(StreamId::A);
@@ -307,7 +308,7 @@ fn index_stream_frame_types_are_not_all_the_same() {
 #[test]
 fn index_stream_ref_frames_are_real_frame_indices_not_raw_dpb_slot_numbers() {
     let core = Core::new();
-    open_fixture(&core, StreamId::A);
+    let _fixture = open_fixture(&core, StreamId::A);
     index_stream(&core, StreamId::A);
 
     let stream_state = core.get_stream(StreamId::A);
@@ -355,7 +356,7 @@ fn index_stream_ref_frames_are_real_frame_indices_not_raw_dpb_slot_numbers() {
 #[test]
 fn index_stream_keyframe_has_no_ref_frames() {
     let core = Core::new();
-    open_fixture(&core, StreamId::A);
+    let _fixture = open_fixture(&core, StreamId::A);
     index_stream(&core, StreamId::A);
 
     let stream_state = core.get_stream(StreamId::A);
@@ -420,7 +421,7 @@ fn index_stream_reports_a_diagnostic_for_a_non_av01_fourcc_in_an_ivf_container()
         stream: StreamId::A,
         path: file.path().to_path_buf(),
     });
-    std::mem::forget(file);
+    let _file = file.into_temp_path();
 
     let events = index_stream(&core, StreamId::A);
     let diagnostic_messages: Vec<String> = events
@@ -498,7 +499,7 @@ fn container_frame_rate_is_the_ivf_timebase_rate_over_scale() {
             stream: StreamId::A,
             path: file.path().to_path_buf(),
         });
-        std::mem::forget(file);
+        let _file = file.into_temp_path();
         index_stream(&core, StreamId::A);
         let stream_state = core.get_stream(StreamId::A);
         let state = stream_state.read();

@@ -698,7 +698,7 @@ mod tests {
         let short = crate::test_support::ivf_of_chunks(&chunks);
         let core = Core::new();
         for stream in ["A", "B"] {
-            crate::test_support::open_fixture_bytes(&core, stream, &short);
+            let _fixture = crate::test_support::open_fixture_bytes(&core, stream, &short);
             let indexed = dispatch(
                 &core,
                 &Request {
@@ -1095,7 +1095,7 @@ mod tests {
     #[test]
     fn index_stream_end_to_end_populates_real_container_and_units() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
 
         let request = Request {
             id: 101,
@@ -1123,7 +1123,7 @@ mod tests {
     #[test]
     fn index_stream_stops_early_when_already_cancelled() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
 
         let request = Request {
             id: 111,
@@ -1265,9 +1265,11 @@ mod tests {
         fn(&Core, &Request) -> Response,
     );
 
-    fn dispatch_only_cases() -> Vec<DispatchCase> {
-        let out = tempfile::tempdir().unwrap().keep();
-        vec![
+    /// Returns the output directory guard with the cases: hold it while they run.
+    fn dispatch_only_cases() -> (tempfile::TempDir, Vec<DispatchCase>) {
+        let out_dir = tempfile::tempdir().unwrap();
+        let out = out_dir.path();
+        let cases: Vec<DispatchCase> = vec![
             (
                 "open_stream",
                 serde_json::json!({"stream": "B", "path": fixture_path()}),
@@ -1373,7 +1375,8 @@ mod tests {
                 serde_json::json!({"output_dir": out.join("bundle").to_str().unwrap()}),
                 evidence_export::export_evidence_bundle_command,
             ),
-        ]
+        ];
+        (out_dir, cases)
     }
 
     /// An evidence bundle's directory name carries the export time and its manifest the
@@ -1394,7 +1397,8 @@ mod tests {
     /// `dispatch`'s response).
     #[test]
     fn dispatch_routes_each_method_to_its_own_handler_and_compute_frames_falls_through_to_it() {
-        for (method, params, direct) in dispatch_only_cases() {
+        let (_out_dir, cases) = dispatch_only_cases();
+        for (method, params, direct) in cases {
             let request = request(78, method, params);
             let (core, ..) = loaded_state();
             let want = direct(&core, &request);

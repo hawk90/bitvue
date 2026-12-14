@@ -313,7 +313,7 @@ mod tests {
     #[test]
     fn select_bit_range_resolves_a_real_syntax_node_once_indexed() {
         let core = Core::new();
-        crate::test_support::open_real_fixture(&core, "A");
+        let _fixture = crate::test_support::open_real_fixture(&core, "A");
         crate::dispatch(
             &core,
             &Request {

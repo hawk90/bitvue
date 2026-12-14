@@ -21,11 +21,16 @@ pub(crate) const AV1_IVF_FIXTURE: &[u8] = include_bytes!("../../../test_data/av1
 
 /// Real fixture, not a fake file -- these commands need actual IVF/AV1 bytes to produce
 /// anything, unlike a bare "does a file exist" open test.
-pub(crate) fn open_real_fixture(core: &Core, stream: &str) {
-    open_fixture_bytes(core, stream, AV1_IVF_FIXTURE);
+///
+/// Returns the temp file's path guard: hold it for the test (ByteCache reopens the path);
+/// dropping it deletes the file.
+#[must_use = "the fixture file is deleted when this guard drops"]
+pub(crate) fn open_real_fixture(core: &Core, stream: &str) -> tempfile::TempPath {
+    open_fixture_bytes(core, stream, AV1_IVF_FIXTURE)
 }
 
-pub(crate) fn open_fixture_bytes(core: &Core, stream: &str, bytes: &[u8]) {
+#[must_use = "the fixture file is deleted when this guard drops"]
+pub(crate) fn open_fixture_bytes(core: &Core, stream: &str, bytes: &[u8]) -> tempfile::TempPath {
     let mut file = tempfile::NamedTempFile::new().unwrap();
     file.write_all(bytes).unwrap();
     let request = Request {
@@ -35,7 +40,7 @@ pub(crate) fn open_fixture_bytes(core: &Core, stream: &str, bytes: &[u8]) {
     };
     let response = crate::dispatch(core, &request);
     assert!(response.ok, "expected real fixture to open: {response:?}");
-    std::mem::forget(file); // keep the path alive for ByteCache, matches bitvue-indexer's tests
+    file.into_temp_path()
 }
 
 pub(crate) fn fresh_debug_yuv_state() -> crate::DebugYuvSlot {
@@ -85,10 +90,10 @@ pub(crate) fn write_i420_frame(
 /// deterministic "identical streams" baseline (frame N of A aligns exactly to frame N of B,
 /// same PTS, same decoded content) that's genuinely useful for alignment/diff tests, not just a
 /// smoke test: an all-zero diff or a non-1:1 alignment on identical content would be a real bug,
-/// not a fixture artifact.
-pub(crate) fn open_and_index_real_fixture_as_both_streams(core: &Core) {
-    open_real_fixture(core, "A");
-    open_real_fixture(core, "B");
+/// not a fixture artifact. Returns both fixture files' path guards: hold them for the test.
+#[must_use = "the fixture files are deleted when these guards drop"]
+pub(crate) fn open_and_index_real_fixture_as_both_streams(core: &Core) -> [tempfile::TempPath; 2] {
+    let fixtures = [open_real_fixture(core, "A"), open_real_fixture(core, "B")];
     for stream in ["A", "B"] {
         let response = crate::dispatch(
             core,
@@ -103,6 +108,7 @@ pub(crate) fn open_and_index_real_fixture_as_both_streams(core: &Core) {
             "expected index_stream({stream}) to succeed: {response:?}"
         );
     }
+    fixtures
 }
 
 /// An IVF made of `chunks` (one packet each), with the fixture's file header.
