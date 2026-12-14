@@ -13,6 +13,7 @@ use super::grids::*;
 use super::slice_mbs::parse_slice_macroblocks;
 use super::types::MbType;
 use crate::nal::{NalUnit, NalUnitType};
+use crate::test_support::Bits;
 use crate::{parse_avc, parse_pps, parse_slice_header, parse_sps};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
@@ -242,41 +243,6 @@ fn golden_parse_output_of_every_h264_clip() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-/// Bits of a hand-written RBSP, for the macroblock layers no clip reaches.
-#[derive(Default)]
-struct Bits(Vec<bool>);
-
-impl Bits {
-    fn u(&mut self, n: u32, v: u64) -> &mut Self {
-        self.0.extend((0..n).rev().map(|i| (v >> i) & 1 == 1));
-        self
-    }
-
-    fn ue(&mut self, v: u64) -> &mut Self {
-        let len = 64 - (v + 1).leading_zeros();
-        self.u(len - 1, 0).u(len, v + 1)
-    }
-
-    fn se(&mut self, v: i64) -> &mut Self {
-        self.ue(if v > 0 {
-            2 * v as u64 - 1
-        } else {
-            (-2 * v) as u64
-        })
-    }
-
-    fn finish(&mut self) -> Vec<u8> {
-        self.0.push(true);
-        while !self.0.len().is_multiple_of(8) {
-            self.0.push(false);
-        }
-        self.0
-            .chunks(8)
-            .map(|c| c.iter().fold(0, |acc, &b| (acc << 1) | u8::from(b)))
-            .collect()
-    }
 }
 
 /// A CAVLC P_8x8 macroblock whose first sub-macroblock is P_L0_4x4 (four MVD pairs, Table

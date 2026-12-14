@@ -28,6 +28,8 @@ mod types;
 mod golden_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod walk_tests;
 
 pub use grids::{
     extract_mb_type_grid, extract_mv_grid, extract_partition_grid, extract_prediction_mode_grid,

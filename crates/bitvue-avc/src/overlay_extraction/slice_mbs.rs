@@ -201,17 +201,12 @@ fn parse_cavlc_slice_mbs(
     }
 
     // Fill remaining MBs with slice-type defaults (no MV data)
-    let default_type = slice_default_mb_type(slice_type);
-    while mb_addr < total_mbs {
-        mbs.push(Macroblock::at(
-            mb_addr,
-            pic_width_in_mbs,
-            default_type,
-            false,
-            slice_qp,
-        ));
-        mb_addr += 1;
-    }
+    mbs.extend(Macroblock::uniform(
+        mb_addr..total_mbs,
+        pic_width_in_mbs,
+        slice_default_mb_type(slice_type),
+        slice_qp,
+    ));
 
     mbs
 }
@@ -403,9 +398,7 @@ pub(super) fn build_scaffold_mbs(nal_type: NalUnitType, sps: &Sps, qp: i16) -> V
     } else {
         MbType::PLuma
     };
-    (0..total_mbs)
-        .map(|mb_addr| Macroblock::at(mb_addr, pic_width_in_mbs, mb_type, false, qp))
-        .collect()
+    Macroblock::uniform(0..total_mbs, pic_width_in_mbs, mb_type, qp)
 }
 
 /// Build MBs using correct slice type (no MV data).
@@ -416,8 +409,10 @@ pub(super) fn build_typed_mbs(
     width: u32,
     qp: i16,
 ) -> Vec<Macroblock> {
-    let mb_type = slice_default_mb_type(slice_type);
-    (first_mb..total_mbs)
-        .map(|mb_addr| Macroblock::at(mb_addr, width, mb_type, false, qp))
-        .collect()
+    Macroblock::uniform(
+        first_mb..total_mbs,
+        width,
+        slice_default_mb_type(slice_type),
+        qp,
+    )
 }

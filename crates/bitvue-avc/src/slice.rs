@@ -220,28 +220,8 @@ pub fn parse_slice_header_reader(
         idr_pic_id = reader.read_ue()?;
     }
 
-    let mut pic_order_cnt_lsb = 0;
-    let mut delta_pic_order_cnt_bottom = 0;
-    let mut delta_pic_order_cnt = [0i32; 2];
-
-    match sps.pic_order_cnt_type {
-        0 => {
-            let poc_lsb_bits = sps.log2_max_pic_order_cnt_lsb_minus4 + 4;
-            pic_order_cnt_lsb = reader.read_bits(poc_lsb_bits)?;
-
-            if pps.bottom_field_pic_order_in_frame_present_flag && !field_pic_flag {
-                delta_pic_order_cnt_bottom = reader.read_se()?;
-            }
-        }
-        1 if !sps.delta_pic_order_always_zero_flag => {
-            delta_pic_order_cnt[0] = reader.read_se()?;
-
-            if pps.bottom_field_pic_order_in_frame_present_flag && !field_pic_flag {
-                delta_pic_order_cnt[1] = reader.read_se()?;
-            }
-        }
-        _ => {}
-    }
+    let (pic_order_cnt_lsb, delta_pic_order_cnt_bottom, delta_pic_order_cnt) =
+        read_pic_order_cnt_fields(reader, sps, pps, field_pic_flag)?;
 
     let mut redundant_pic_cnt = 0;
     if pps.redundant_pic_cnt_present_flag {
@@ -332,29 +312,10 @@ pub fn parse_slice_header_reader(
         slice_qs_delta = reader.read_se()?;
     }
 
-    let mut disable_deblocking_filter_idc = 0;
-    let mut slice_alpha_c0_offset_div2 = 0;
-    let mut slice_beta_offset_div2 = 0;
+    let (disable_deblocking_filter_idc, slice_alpha_c0_offset_div2, slice_beta_offset_div2) =
+        read_deblocking_filter_fields(reader, pps)?;
 
-    if pps.deblocking_filter_control_present_flag {
-        disable_deblocking_filter_idc = reader.read_ue()?;
-        if disable_deblocking_filter_idc != 1 {
-            slice_alpha_c0_offset_div2 = reader.read_se()?;
-            slice_beta_offset_div2 = reader.read_se()?;
-        }
-    }
-
-    let mut slice_group_change_cycle = 0;
-    if pps.num_slice_groups_minus1 > 0
-        && pps.slice_group_map_type >= 3
-        && pps.slice_group_map_type <= 5
-    {
-        // Calculate number of bits needed
-        let pic_size_in_map_units =
-            (sps.pic_width_in_mbs_minus1 + 1) * (sps.pic_height_in_map_units_minus1 + 1);
-        let bits = ((pic_size_in_map_units as f64).log2().ceil() + 1.0) as u8;
-        slice_group_change_cycle = reader.read_bits(bits)?;
-    }
+    let slice_group_change_cycle = read_slice_group_change_cycle(reader, sps, pps)?;
 
     Ok(SliceHeader {
         first_mb_in_slice,
@@ -387,6 +348,83 @@ pub fn parse_slice_header_reader(
         slice_beta_offset_div2,
         slice_group_change_cycle,
     })
+}
+
+/// pic_order_cnt_lsb, delta_pic_order_cnt_bottom and delta_pic_order_cnt[0..2] (7.3.3), 0 where
+/// absent.
+fn read_pic_order_cnt_fields(
+    reader: &mut BitReader,
+    sps: &Sps,
+    pps: &Pps,
+    field_pic_flag: bool,
+) -> Result<(u32, i32, [i32; 2])> {
+    let mut pic_order_cnt_lsb = 0;
+    let mut delta_pic_order_cnt_bottom = 0;
+    let mut delta_pic_order_cnt = [0i32; 2];
+
+    match sps.pic_order_cnt_type {
+        0 => {
+            let poc_lsb_bits = sps.log2_max_pic_order_cnt_lsb_minus4 + 4;
+            pic_order_cnt_lsb = reader.read_bits(poc_lsb_bits)?;
+
+            if pps.bottom_field_pic_order_in_frame_present_flag && !field_pic_flag {
+                delta_pic_order_cnt_bottom = reader.read_se()?;
+            }
+        }
+        1 if !sps.delta_pic_order_always_zero_flag => {
+            delta_pic_order_cnt[0] = reader.read_se()?;
+
+            if pps.bottom_field_pic_order_in_frame_present_flag && !field_pic_flag {
+                delta_pic_order_cnt[1] = reader.read_se()?;
+            }
+        }
+        _ => {}
+    }
+
+    Ok((
+        pic_order_cnt_lsb,
+        delta_pic_order_cnt_bottom,
+        delta_pic_order_cnt,
+    ))
+}
+
+/// disable_deblocking_filter_idc, slice_alpha_c0_offset_div2 and slice_beta_offset_div2
+/// (7.3.3), 0 where absent.
+fn read_deblocking_filter_fields(reader: &mut BitReader, pps: &Pps) -> Result<(u32, i32, i32)> {
+    let mut disable_deblocking_filter_idc = 0;
+    let mut slice_alpha_c0_offset_div2 = 0;
+    let mut slice_beta_offset_div2 = 0;
+
+    if pps.deblocking_filter_control_present_flag {
+        disable_deblocking_filter_idc = reader.read_ue()?;
+        if disable_deblocking_filter_idc != 1 {
+            slice_alpha_c0_offset_div2 = reader.read_se()?;
+            slice_beta_offset_div2 = reader.read_se()?;
+        }
+    }
+
+    Ok((
+        disable_deblocking_filter_idc,
+        slice_alpha_c0_offset_div2,
+        slice_beta_offset_div2,
+    ))
+}
+
+/// slice_group_change_cycle (7.3.3): present with slice groups of slice_group_map_type 3 to 5,
+/// 0 otherwise. Its length is ceil(log2(PicSizeInMapUnits)) + 1 bits here, not the 7.4.3
+/// length (#1024).
+fn read_slice_group_change_cycle(reader: &mut BitReader, sps: &Sps, pps: &Pps) -> Result<u32> {
+    if pps.num_slice_groups_minus1 > 0
+        && pps.slice_group_map_type >= 3
+        && pps.slice_group_map_type <= 5
+    {
+        // Calculate number of bits needed
+        let pic_size_in_map_units =
+            (sps.pic_width_in_mbs_minus1 + 1) * (sps.pic_height_in_map_units_minus1 + 1);
+        let bits = ((pic_size_in_map_units as f64).log2().ceil() + 1.0) as u8;
+        return reader.read_bits(bits);
+    }
+    Ok(0)
 }
 
 /// The header of a slice data partition A (nal_unit_type 2, 7.3.2.9.1
@@ -569,18 +607,36 @@ fn skip_pred_weight_table(
 ) -> Result<()> {
     let _luma_log2_weight_denom = reader.read_ue()?;
 
-    if sps.chroma_format_idc != crate::sps::ChromaFormat::Monochrome {
+    // 7.3.3.2 has chroma entries when ChromaArrayType != 0; separate_colour_plane_flag is not
+    // looked at (#1103).
+    let chroma = sps.chroma_format_idc != crate::sps::ChromaFormat::Monochrome;
+    if chroma {
         let _chroma_log2_weight_denom = reader.read_ue()?;
     }
 
-    for _ in 0..=num_ref_idx_l0_active_minus1 {
+    skip_weight_entries(reader, num_ref_idx_l0_active_minus1, chroma)?;
+    if slice_type.is_b() {
+        skip_weight_entries(reader, num_ref_idx_l1_active_minus1, chroma)?;
+    }
+
+    Ok(())
+}
+
+/// The luma (and with `chroma` the chroma) weight entries of one reference picture list, for
+/// each of its num_ref_idx_lX_active_minus1 + 1 entries.
+fn skip_weight_entries(
+    reader: &mut BitReader,
+    num_ref_idx_active_minus1: u32,
+    chroma: bool,
+) -> Result<()> {
+    for _ in 0..=num_ref_idx_active_minus1 {
         let luma_weight_flag = reader.read_flag()?;
         if luma_weight_flag {
             let _luma_weight = reader.read_se()?;
             let _luma_offset = reader.read_se()?;
         }
 
-        if sps.chroma_format_idc != crate::sps::ChromaFormat::Monochrome {
+        if chroma {
             let chroma_weight_flag = reader.read_flag()?;
             if chroma_weight_flag {
                 for _ in 0..2 {
@@ -590,27 +646,6 @@ fn skip_pred_weight_table(
             }
         }
     }
-
-    if slice_type.is_b() {
-        for _ in 0..=num_ref_idx_l1_active_minus1 {
-            let luma_weight_flag = reader.read_flag()?;
-            if luma_weight_flag {
-                let _luma_weight = reader.read_se()?;
-                let _luma_offset = reader.read_se()?;
-            }
-
-            if sps.chroma_format_idc != crate::sps::ChromaFormat::Monochrome {
-                let chroma_weight_flag = reader.read_flag()?;
-                if chroma_weight_flag {
-                    for _ in 0..2 {
-                        let _chroma_weight = reader.read_se()?;
-                        let _chroma_offset = reader.read_se()?;
-                    }
-                }
-            }
-        }
-    }
-
     Ok(())
 }
 

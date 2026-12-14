@@ -375,23 +375,10 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
 
         // SECURITY: Validate bit depth to prevent unreasonable values
         const MAX_BIT_DEPTH_MINUS8: u32 = 6; // Max 14-bit (8+6)
-        let raw_bit_depth_luma = reader.read_ue()?;
-        if raw_bit_depth_luma > MAX_BIT_DEPTH_MINUS8 {
-            return Err(AvcError::InvalidSliceHeader(format!(
-                "bit_depth_luma_minus8 {} exceeds maximum {}",
-                raw_bit_depth_luma, MAX_BIT_DEPTH_MINUS8
-            )));
-        }
-        bit_depth_luma_minus8 = raw_bit_depth_luma as u8;
-
-        let raw_bit_depth_chroma = reader.read_ue()?;
-        if raw_bit_depth_chroma > MAX_BIT_DEPTH_MINUS8 {
-            return Err(AvcError::InvalidSliceHeader(format!(
-                "bit_depth_chroma_minus8 {} exceeds maximum {}",
-                raw_bit_depth_chroma, MAX_BIT_DEPTH_MINUS8
-            )));
-        }
-        bit_depth_chroma_minus8 = raw_bit_depth_chroma as u8;
+        bit_depth_luma_minus8 =
+            read_ue_at_most(&mut reader, "bit_depth_luma_minus8", MAX_BIT_DEPTH_MINUS8)? as u8;
+        bit_depth_chroma_minus8 =
+            read_ue_at_most(&mut reader, "bit_depth_chroma_minus8", MAX_BIT_DEPTH_MINUS8)? as u8;
 
         qpprime_y_zero_transform_bypass_flag = reader.read_flag()?;
         seq_scaling_matrix_present_flag = reader.read_flag()?;
@@ -402,14 +389,7 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
             } else {
                 12
             };
-            for i in 0..num_scaling_lists {
-                let scaling_list_present_flag = reader.read_flag()?;
-                if scaling_list_present_flag {
-                    // Lists 0..5 are 4x4 (16 entries), the rest 8x8 (64) (7.3.2.1.1).
-                    let size = if i < 6 { 16 } else { 64 };
-                    skip_scaling_list(&mut reader, size, AvcError::InvalidSps)?;
-                }
-            }
+            skip_scaling_lists(&mut reader, num_scaling_lists, AvcError::InvalidSps)?;
         }
     }
 
@@ -443,14 +423,11 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
 
             // SECURITY: Validate ref frame cycle count to prevent unbounded loop
             const MAX_REF_FRAMES_IN_CYCLE: u32 = 255;
-            let raw_ref_cycle_count = reader.read_ue()?;
-            if raw_ref_cycle_count > MAX_REF_FRAMES_IN_CYCLE {
-                return Err(AvcError::InvalidSliceHeader(format!(
-                    "num_ref_frames_in_pic_order_cnt_cycle {} exceeds maximum {}",
-                    raw_ref_cycle_count, MAX_REF_FRAMES_IN_CYCLE
-                )));
-            }
-            num_ref_frames_in_pic_order_cnt_cycle = raw_ref_cycle_count as u8;
+            num_ref_frames_in_pic_order_cnt_cycle = read_ue_at_most(
+                &mut reader,
+                "num_ref_frames_in_pic_order_cnt_cycle",
+                MAX_REF_FRAMES_IN_CYCLE,
+            )? as u8;
 
             for _ in 0..num_ref_frames_in_pic_order_cnt_cycle {
                 offset_for_ref_frame.push(reader.read_se()?);
@@ -461,13 +438,8 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
 
     // SECURITY: Validate max_num_ref_frames to prevent excessive allocation
     const MAX_NUM_REF_FRAMES: u32 = 32;
-    let max_num_ref_frames = reader.read_ue()?;
-    if max_num_ref_frames > MAX_NUM_REF_FRAMES {
-        return Err(AvcError::InvalidSliceHeader(format!(
-            "max_num_ref_frames {} exceeds maximum {}",
-            max_num_ref_frames, MAX_NUM_REF_FRAMES
-        )));
-    }
+    let max_num_ref_frames =
+        read_ue_at_most(&mut reader, "max_num_ref_frames", MAX_NUM_REF_FRAMES)?;
 
     let gaps_in_frame_num_value_allowed_flag = reader.read_flag()?;
 
@@ -574,6 +546,36 @@ fn read_log2_minus4(reader: &mut BitReader, name: &str) -> Result<u8> {
     Ok(value as u8)
 }
 
+/// Read a ue(v) bounded by `max`; a larger value is an error naming `name`. The error kind is
+/// `InvalidSliceHeader`, though every caller reads an SPS or VUI field (#1026).
+fn read_ue_at_most(reader: &mut BitReader, name: &str, max: u32) -> Result<u32> {
+    let value = reader.read_ue()?;
+    if value > max {
+        return Err(AvcError::InvalidSliceHeader(format!(
+            "{} {} exceeds maximum {}",
+            name, value, max
+        )));
+    }
+    Ok(value)
+}
+
+/// `count` scaling_list_present_flag[i] and the scaling lists present, shared by SPS and PPS:
+/// lists 0..5 are 4x4 (16 entries), the rest 8x8 (64) (7.3.2.1.1, 7.3.2.2).
+pub(crate) fn skip_scaling_lists(
+    reader: &mut BitReader,
+    count: usize,
+    invalid: fn(String) -> AvcError,
+) -> Result<()> {
+    for i in 0..count {
+        let scaling_list_present_flag = reader.read_flag()?;
+        if scaling_list_present_flag {
+            let size = if i < 6 { 16 } else { 64 };
+            skip_scaling_list(reader, size, invalid)?;
+        }
+    }
+    Ok(())
+}
+
 /// Range of a scaling list `delta_scale` (7.4.2.1.1.1).
 const DELTA_SCALE_RANGE: std::ops::RangeInclusive<i32> = -128..=127;
 
@@ -647,20 +649,16 @@ fn parse_vui(reader: &mut BitReader) -> Result<VuiParameters> {
     if vui.chroma_loc_info_present_flag {
         // SECURITY: Validate chroma location types to prevent unreasonable values
         const MAX_CHROMA_LOC_TYPE: u32 = 64;
-        vui.chroma_sample_loc_type_top_field = reader.read_ue()?;
-        if vui.chroma_sample_loc_type_top_field > MAX_CHROMA_LOC_TYPE {
-            return Err(AvcError::InvalidSliceHeader(format!(
-                "chroma_sample_loc_type_top_field {} exceeds maximum {}",
-                vui.chroma_sample_loc_type_top_field, MAX_CHROMA_LOC_TYPE
-            )));
-        }
-        vui.chroma_sample_loc_type_bottom_field = reader.read_ue()?;
-        if vui.chroma_sample_loc_type_bottom_field > MAX_CHROMA_LOC_TYPE {
-            return Err(AvcError::InvalidSliceHeader(format!(
-                "chroma_sample_loc_type_bottom_field {} exceeds maximum {}",
-                vui.chroma_sample_loc_type_bottom_field, MAX_CHROMA_LOC_TYPE
-            )));
-        }
+        vui.chroma_sample_loc_type_top_field = read_ue_at_most(
+            reader,
+            "chroma_sample_loc_type_top_field",
+            MAX_CHROMA_LOC_TYPE,
+        )?;
+        vui.chroma_sample_loc_type_bottom_field = read_ue_at_most(
+            reader,
+            "chroma_sample_loc_type_bottom_field",
+            MAX_CHROMA_LOC_TYPE,
+        )?;
     }
 
     vui.timing_info_present_flag = reader.read_flag()?;
@@ -697,20 +695,10 @@ fn parse_vui(reader: &mut BitReader) -> Result<VuiParameters> {
         // SECURITY: Validate frame buffer parameters to prevent excessive allocation
         const MAX_NUM_REORDER_FRAMES: u32 = 16;
         const MAX_DEC_FRAME_BUFFERING: u32 = 32;
-        vui.max_num_reorder_frames = reader.read_ue()?;
-        if vui.max_num_reorder_frames > MAX_NUM_REORDER_FRAMES {
-            return Err(AvcError::InvalidSliceHeader(format!(
-                "max_num_reorder_frames {} exceeds maximum {}",
-                vui.max_num_reorder_frames, MAX_NUM_REORDER_FRAMES
-            )));
-        }
-        vui.max_dec_frame_buffering = reader.read_ue()?;
-        if vui.max_dec_frame_buffering > MAX_DEC_FRAME_BUFFERING {
-            return Err(AvcError::InvalidSliceHeader(format!(
-                "max_dec_frame_buffering {} exceeds maximum {}",
-                vui.max_dec_frame_buffering, MAX_DEC_FRAME_BUFFERING
-            )));
-        }
+        vui.max_num_reorder_frames =
+            read_ue_at_most(reader, "max_num_reorder_frames", MAX_NUM_REORDER_FRAMES)?;
+        vui.max_dec_frame_buffering =
+            read_ue_at_most(reader, "max_dec_frame_buffering", MAX_DEC_FRAME_BUFFERING)?;
     }
 
     Ok(vui)
@@ -720,14 +708,7 @@ fn parse_vui(reader: &mut BitReader) -> Result<VuiParameters> {
 fn skip_hrd_parameters(reader: &mut BitReader) -> Result<()> {
     // SECURITY: Validate cpb_cnt_minus1 to prevent unbounded loop
     const MAX_CPB_COUNT: u32 = 32;
-    let cpb_cnt_minus1 = reader.read_ue()?;
-
-    if cpb_cnt_minus1 > MAX_CPB_COUNT {
-        return Err(AvcError::InvalidSliceHeader(format!(
-            "cpb_cnt_minus1 {} exceeds maximum {}",
-            cpb_cnt_minus1, MAX_CPB_COUNT
-        )));
-    }
+    let cpb_cnt_minus1 = read_ue_at_most(reader, "cpb_cnt_minus1", MAX_CPB_COUNT)?;
 
     let _bit_rate_scale = reader.read_bits(4)?;
     let _cpb_size_scale = reader.read_bits(4)?;

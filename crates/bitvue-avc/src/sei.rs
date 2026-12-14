@@ -219,52 +219,16 @@ pub enum SeiParsedData {
 
 /// Parse SEI messages from NAL unit payload.
 pub fn parse_sei(data: &[u8]) -> Result<Vec<SeiMessage>> {
-    // SECURITY: Limit iterations to prevent DoS attacks.
-    // According to H.264/AVC spec, each SEI type should only appear once per NAL.
-    const MAX_SEI_TYPE_ITERATIONS: u8 = 1;
-    const MAX_SEI_SIZE_ITERATIONS: u8 = 1;
-
     let mut messages = Vec::new();
     let mut offset = 0;
 
     while offset < data.len() {
-        // Read payload type
-        let mut payload_type: u32 = 0;
-        let mut type_iterations = 0;
-        while offset < data.len() && data[offset] == 0xFF {
-            if type_iterations >= MAX_SEI_TYPE_ITERATIONS {
-                return Err(AvcError::InvalidSei(
-                    "SEI payload type extension exceeds maximum iterations".to_string(),
-                ));
-            }
-            payload_type += 255;
-            offset += 1;
-            type_iterations += 1;
-        }
-        if offset >= data.len() {
+        let Some(payload_type) = read_ff_coded(data, &mut offset, "type")? else {
             break;
-        }
-        payload_type += data[offset] as u32;
-        offset += 1;
-
-        // Read payload size
-        let mut payload_size: u32 = 0;
-        let mut size_iterations = 0;
-        while offset < data.len() && data[offset] == 0xFF {
-            if size_iterations >= MAX_SEI_SIZE_ITERATIONS {
-                return Err(AvcError::InvalidSei(
-                    "SEI payload size extension exceeds maximum iterations".to_string(),
-                ));
-            }
-            payload_size += 255;
-            offset += 1;
-            size_iterations += 1;
-        }
-        if offset >= data.len() {
+        };
+        let Some(payload_size) = read_ff_coded(data, &mut offset, "size")? else {
             break;
-        }
-        payload_size += data[offset] as u32;
-        offset += 1;
+        };
 
         // Extract payload
         let end = (offset + payload_size as usize).min(data.len());
@@ -289,6 +253,33 @@ pub fn parse_sei(data: &[u8]) -> Result<Vec<SeiMessage>> {
     }
 
     Ok(messages)
+}
+
+/// SECURITY: 0xFF bytes taken in front of the last byte of a payloadType or payloadSize
+/// (7.3.2.3.1), to bound the loop: one. The syntax has no limit (#1102).
+const MAX_FF_BYTES: u8 = 1;
+
+/// A payloadType or payloadSize (`what`) at `*offset`: 255 for each 0xFF byte plus the last
+/// byte, `offset` moved past it. `None` when the data ends before the last byte.
+fn read_ff_coded(data: &[u8], offset: &mut usize, what: &str) -> Result<Option<u32>> {
+    let mut value: u32 = 0;
+    let mut ff_bytes = 0;
+    while *offset < data.len() && data[*offset] == 0xFF {
+        if ff_bytes >= MAX_FF_BYTES {
+            return Err(AvcError::InvalidSei(format!(
+                "SEI payload {} extension exceeds maximum iterations",
+                what
+            )));
+        }
+        value += 255;
+        *offset += 1;
+        ff_bytes += 1;
+    }
+    let Some(&last) = data.get(*offset) else {
+        return Ok(None);
+    };
+    *offset += 1;
+    Ok(Some(value + last as u32))
 }
 
 /// Parse specific SEI payload.
@@ -342,42 +333,13 @@ fn parse_mastering_display(data: &[u8]) -> Option<SeiParsedData> {
         return None;
     }
 
-    let mut display_primaries_x = [0u16; 3];
-    let mut display_primaries_y = [0u16; 3];
-
-    for i in 0..3 {
-        // SECURITY: Use get() for bounds-checked access
-        let base = i * 4;
-        display_primaries_x[i] = u16::from_be_bytes([
-            data.get(base).copied().unwrap_or(0),
-            data.get(base + 1).copied().unwrap_or(0),
-        ]);
-        display_primaries_y[i] = u16::from_be_bytes([
-            data.get(base + 2).copied().unwrap_or(0),
-            data.get(base + 3).copied().unwrap_or(0),
-        ]);
-    }
-
-    let white_point_x = u16::from_be_bytes([
-        data.get(12).copied().unwrap_or(0),
-        data.get(13).copied().unwrap_or(0),
-    ]);
-    let white_point_y = u16::from_be_bytes([
-        data.get(14).copied().unwrap_or(0),
-        data.get(15).copied().unwrap_or(0),
-    ]);
-    let max_display_mastering_luminance = u32::from_be_bytes([
-        data.get(16).copied().unwrap_or(0),
-        data.get(17).copied().unwrap_or(0),
-        data.get(18).copied().unwrap_or(0),
-        data.get(19).copied().unwrap_or(0),
-    ]);
-    let min_display_mastering_luminance = u32::from_be_bytes([
-        data.get(20).copied().unwrap_or(0),
-        data.get(21).copied().unwrap_or(0),
-        data.get(22).copied().unwrap_or(0),
-        data.get(23).copied().unwrap_or(0),
-    ]);
+    // SECURITY: bounds-checked reads (the length is checked above)
+    let display_primaries_x = [0, 1, 2].map(|i| be_u16(data, i * 4));
+    let display_primaries_y = [0, 1, 2].map(|i| be_u16(data, i * 4 + 2));
+    let white_point_x = be_u16(data, 12);
+    let white_point_y = be_u16(data, 14);
+    let max_display_mastering_luminance = be_u32(data, 16);
+    let min_display_mastering_luminance = be_u32(data, 20);
 
     Some(SeiParsedData::MasteringDisplayColourVolume {
         display_primaries_x,
@@ -387,6 +349,21 @@ fn parse_mastering_display(data: &[u8]) -> Option<SeiParsedData> {
         max_display_mastering_luminance,
         min_display_mastering_luminance,
     })
+}
+
+/// Byte `at` of `data`, 0 past its end.
+fn byte_at(data: &[u8], at: usize) -> u8 {
+    data.get(at).copied().unwrap_or(0)
+}
+
+/// Big-endian u16 at `at`, bytes past the end read as 0.
+fn be_u16(data: &[u8], at: usize) -> u16 {
+    u16::from_be_bytes([byte_at(data, at), byte_at(data, at + 1)])
+}
+
+/// Big-endian u32 at `at`, bytes past the end read as 0.
+fn be_u32(data: &[u8], at: usize) -> u32 {
+    u32::from_be_bytes([0, 1, 2, 3].map(|i| byte_at(data, at + i)))
 }
 
 /// Parse content light level info SEI.
