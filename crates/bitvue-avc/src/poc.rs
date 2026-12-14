@@ -485,6 +485,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_field_has_only_its_own_count() {
+        for (bottom_field_flag, top, bottom) in [(false, true, false), (true, false, true)] {
+            let mut h = header();
+            h.field_pic_flag = true;
+            h.bottom_field_flag = bottom_field_flag;
+            let cnt = derive(
+                &sps(0),
+                &PocInput::new(&h, true, 1),
+                &mut PocState::default(),
+            );
+            assert_eq!((cnt.top.is_some(), cnt.bottom.is_some()), (top, bottom));
+        }
+        let cnt = derive(
+            &sps(0),
+            &PocInput::new(&header(), true, 1),
+            &mut PocState::default(),
+        );
+        assert!(cnt.top.is_some() && cnt.bottom.is_some());
+    }
+
+    #[test]
     fn invalid_poc_type_gives_zero_and_leaves_the_state() {
         let mut state = PocState {
             prev_pic_order_cnt_msb: 32,
@@ -546,5 +567,17 @@ pub(crate) mod tests {
         let cnt = derive(&s, &PocInput::new(&h, false, 2), &mut state);
         // absFrameNum 2, one-entry cycle: 1 * 3 + 3
         assert_eq!(cnt.value(), 6);
+    }
+
+    #[test]
+    fn type1_picks_the_offset_of_frame_num_in_cycle() {
+        let mut s = sps(1);
+        s.num_ref_frames_in_pic_order_cnt_cycle = 3;
+        s.offset_for_ref_frame = vec![3, 5, 7];
+        let mut h = header();
+        h.frame_num = 2;
+        let cnt = derive(&s, &PocInput::new(&h, false, 2), &mut PocState::default());
+        // absFrameNum 2: frameNumInPicOrderCntCycle 1, so offsets 0 and 1 (8-9, 8-10)
+        assert_eq!(cnt.value(), 3 + 5);
     }
 }

@@ -338,6 +338,19 @@ fn slice_group_change_cycle_length_follows_7_4_3() {
     assert_eq!(h.slice_group_change_cycle, 5);
 }
 
+/// 4x4 map units: ceil(log2(16)) + 1 = 5 bits as read today (#1024; 7.4.3 gives 4).
+#[test]
+fn slice_group_change_cycle_length_as_read_today() {
+    let pps = two_group_pps(3, |b| {
+        b.u(1, 0).ue(0);
+    });
+    let m = maps(baseline_sps(4, 4), pps);
+    let mut b = Bits::default();
+    b.ue(0).ue(7).ue(0).u(4, 0).se(0).u(5, 5);
+    let h = header(&m, NalUnitType::NonIdrSlice, 0, &mut b).unwrap();
+    assert_eq!(h.slice_group_change_cycle, 5);
+}
+
 /// A P slice header up to ref_pic_list_modification_flag_l0 = 1, nal_ref_idc 0.
 fn p_header_with_list_modification() -> Bits {
     let mut b = Bits::default();
@@ -674,6 +687,10 @@ fn unit_node_of_a_frame_without_dimensions_uses_a_1080p_grid() {
     no_size.width = 0;
     let grid = avc_frame_to_unit_node(&no_size, 0).mv_grid.unwrap();
     assert_eq!((grid.coded_width, grid.coded_height), (1920, 1088));
+    let mut no_height = p.clone();
+    (no_height.width, no_height.height) = (32, 0);
+    let grid = avc_frame_to_unit_node(&no_height, 0).mv_grid.unwrap();
+    assert_eq!((grid.coded_width, grid.coded_height), (1920, 1088));
     let mut tiny = p.clone();
     (tiny.width, tiny.height) = (8, 8);
     let grid = avc_frame_to_unit_node(&tiny, 0).mv_grid.unwrap();
@@ -715,4 +732,174 @@ fn bit_reader_exposes_the_shared_reader() {
     assert_eq!(reader.inner().position(), 3);
     assert_eq!(reader.bit_position(), 3);
     assert_eq!(reader.read_bits(1).unwrap(), 0);
+}
+
+#[test]
+fn sei_stops_at_the_rbsp_stop_byte() {
+    // Recovery point of 1 byte, then the stop byte and more bytes: one message.
+    let msgs = parse_sei(&[6, 1, 0x84, 0x80, 5, 1, 7]).unwrap();
+    assert_eq!(msgs.len(), 1);
+    assert_eq!(msgs[0].payload_type, SeiPayloadType::RecoveryPoint);
+}
+
+#[test]
+fn mastering_display_needs_24_bytes() {
+    for len in [0usize, 10, 23] {
+        let mut data = vec![137, len as u8];
+        data.extend(std::iter::repeat_n(1u8, len));
+        let msgs = parse_sei(&data).unwrap();
+        assert!(msgs[0].parsed.is_none(), "{len} bytes");
+    }
+    let mut data = vec![137, 24];
+    data.extend(1..=24u8);
+    let msgs = parse_sei(&data).unwrap();
+    assert!(matches!(
+        msgs[0].parsed,
+        Some(SeiParsedData::MasteringDisplayColourVolume {
+            display_primaries_x: [0x0102, 0x0506, 0x090a],
+            display_primaries_y: [0x0304, 0x0708, 0x0b0c],
+            white_point_x: 0x0d0e,
+            white_point_y: 0x0f10,
+            max_display_mastering_luminance: 0x1112_1314,
+            min_display_mastering_luminance: 0x1516_1718,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn recovery_point_and_user_data_payloads_are_parsed() {
+    // recovery_frame_cnt ue(3) = 00100, exact_match 1, broken_link 0, changing idc 2: 0010_0101 0
+    let msgs = parse_sei(&[6, 2, 0b0010_0101, 0b0000_0000]).unwrap();
+    assert!(matches!(
+        msgs[0].parsed,
+        Some(SeiParsedData::RecoveryPoint {
+            recovery_frame_cnt: 3,
+            exact_match_flag: true,
+            broken_link_flag: false,
+            changing_slice_group_idc: 2,
+        })
+    ));
+    // user_data_unregistered: a 16-byte UUID is enough, 15 bytes are not.
+    for len in [15u8, 16] {
+        let mut data = vec![5, len];
+        data.extend(0..len);
+        let msgs = parse_sei(&data).unwrap();
+        assert_eq!(msgs[0].parsed.is_some(), len == 16, "{len} bytes");
+    }
+}
+
+#[test]
+fn pps_holds_up_to_8_slice_groups() {
+    let groups = |minus1: u64| {
+        let mut b = Bits::default();
+        b.ue(0).ue(0).u(1, 0).u(1, 0).ue(minus1).ue(0);
+        for _ in 0..=minus1 {
+            b.ue(0);
+        }
+        b.ue(0).ue(0).u(1, 0).u(2, 0).se(0).se(0).se(0);
+        b.u(1, 0).u(1, 0).u(1, 0);
+        b.finish()
+    };
+    assert_eq!(parse_pps(&groups(7)).unwrap().num_slice_groups_minus1, 7);
+    assert!(parse_pps(&groups(8)).is_err());
+}
+
+/// POC type 1 with delta_pic_order_always_zero_flag: no delta_pic_order_cnt[0] in the header.
+#[test]
+fn slice_header_poc_type_1_always_zero_has_no_deltas() {
+    let mut b = Bits::default();
+    b.u(8, 66).u(8, 0).u(8, 30).ue(0);
+    b.ue(0).ue(1).u(1, 1).se(0).se(0).ue(0);
+    b.ue(1).u(1, 0).ue(1).ue(0).u(1, 1).u(1, 1).u(1, 0).u(1, 0);
+    let m = maps(b.finish(), pps(PpsFields::default()));
+    // I slice, nal_ref_idc 0: slice_qp_delta -3 right after frame_num.
+    let mut b = Bits::default();
+    b.ue(0).ue(7).ue(0).u(4, 0).se(-3);
+    let h = header(&m, NalUnitType::NonIdrSlice, 0, &mut b).unwrap();
+    assert_eq!((h.delta_pic_order_cnt, h.slice_qp_delta), ([0, 0], -3));
+}
+
+#[test]
+fn frame_at_index_is_that_frame_of_the_stream() {
+    let data = clip("sample_h264.264");
+    let frames = extract_annex_b_frames(&data).unwrap();
+    let second = crate::frames::extract_frame_at_index(&data, 1).unwrap();
+    assert_eq!(second.frame_index, frames[1].frame_index);
+    assert_eq!(
+        (second.offset, &second.nal_data),
+        (frames[1].offset, &frames[1].nal_data)
+    );
+    assert!(crate::frames::extract_frame_at_index(&data, frames.len()).is_none());
+}
+
+/// VUI with NAL and/or VCL HRD parameters (E.1.2) of `cpb_cnt_minus1`, low_delay_hrd_flag 1,
+/// then a bitstream restriction of max_num_reorder_frames 3 and max_dec_frame_buffering 5.
+fn vui_with_hrd(nal: bool, vcl: bool, cpb_cnt_minus1: u64) -> Bits {
+    let hrd = |b: &mut Bits| {
+        b.ue(cpb_cnt_minus1).u(4, 1).u(4, 2);
+        for i in 0..=cpb_cnt_minus1 {
+            b.ue(i).ue(i + 1).u(1, 1);
+        }
+        b.u(5, 23).u(5, 23).u(5, 23).u(5, 24);
+    };
+    let mut b = Bits::default();
+    b.u(1, 0).u(1, 0).u(1, 0).u(1, 0).u(1, 0);
+    b.u(1, u64::from(nal));
+    if nal {
+        hrd(&mut b);
+    }
+    b.u(1, u64::from(vcl));
+    if vcl {
+        hrd(&mut b);
+    }
+    if nal || vcl {
+        b.u(1, 1);
+    }
+    b.u(1, 0)
+        .u(1, 1)
+        .u(1, 1)
+        .ue(0)
+        .ue(0)
+        .ue(0)
+        .ue(0)
+        .ue(3)
+        .ue(5);
+    b
+}
+
+#[test]
+fn vui_skips_nal_and_vcl_hrd_parameters_of_up_to_33_cpbs() {
+    let with_vui = |v: Bits| {
+        sps_with(SpsFields {
+            vui: Some(v),
+            ..SpsFields::default()
+        })
+    };
+    for (nal, vcl) in [(true, false), (false, true), (true, true)] {
+        let v = with_vui(vui_with_hrd(nal, vcl, 32))
+            .unwrap()
+            .vui_parameters
+            .unwrap();
+        assert_eq!(
+            (
+                v.nal_hrd_parameters_present_flag,
+                v.vcl_hrd_parameters_present_flag,
+                v.pic_struct_present_flag,
+                v.max_num_reorder_frames,
+                v.max_dec_frame_buffering
+            ),
+            (nal, vcl, false, 3, 5),
+            "nal {nal} vcl {vcl}"
+        );
+    }
+    assert!(with_vui(vui_with_hrd(true, false, 33)).is_err());
+}
+
+#[test]
+fn parse_avc_takes_only_partitions_b_and_c_as_partitions() {
+    // Filler data, whose 0xFF bytes would read as slice_id 0.
+    let stream = crate::parse_avc(&[0, 0, 0, 1, 0x0C, 0xFF, 0xFF, 0x80]).unwrap();
+    assert_eq!(stream.nal_units.len(), 1);
+    assert!(stream.partitions.is_empty());
 }

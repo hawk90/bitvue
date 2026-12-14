@@ -703,3 +703,23 @@ fn grids_of_more_macroblocks_than_the_picture_keep_qp_and_partitions_whole_and_c
     assert_eq!((l0.len(), l1.len()), (2, 2));
     assert_eq!(extract_partition_grid(&nals, &sps).unwrap().blocks.len(), 4);
 }
+
+#[test]
+fn partition_grid_without_slices_places_a_block_at_each_macroblock() {
+    let sps = parse_sps(&baseline_sps(2, 2)).unwrap();
+    let grid = extract_partition_grid(&[], &sps).unwrap();
+    let at: Vec<_> = grid
+        .blocks
+        .iter()
+        .map(|b| (b.x, b.y, b.width, b.height))
+        .collect();
+    assert_eq!(
+        at,
+        [
+            (0, 0, 16, 16),
+            (16, 0, 16, 16),
+            (0, 16, 16, 16),
+            (16, 16, 16, 16)
+        ]
+    );
+}
