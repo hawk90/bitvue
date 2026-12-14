@@ -585,7 +585,7 @@ mod tests {
     #[test]
     fn get_thumbnails_command_end_to_end_returns_real_png_data_urls() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
 
         let response = crate::dispatch(
             &core,
@@ -611,7 +611,7 @@ mod tests {
     #[test]
     fn get_thumbnails_command_honors_a_custom_target_width() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
 
         let response = crate::dispatch(
             &core,
@@ -631,7 +631,7 @@ mod tests {
     #[test]
     fn get_thumbnails_command_rejects_an_unusable_target_width_and_keeps_serving() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
 
         for width in [0u64, 4097, 100_000, 10_000_000, u32::MAX as u64] {
             let response = crate::dispatch(
@@ -686,7 +686,7 @@ mod tests {
     #[test]
     fn get_thumbnails_command_out_of_range_index_is_a_wire_error() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
 
         let response = crate::dispatch(
             &core,
@@ -1356,7 +1356,7 @@ mod tests {
     #[test]
     fn the_command_answers_each_failure_with_its_wire_code() {
         let core = Core::new();
-        open_real_fixture(&core, "B");
+        let _fixture = open_real_fixture(&core, "B");
         let call = |params: serde_json::Value, cancel: bool| {
             get_thumbnails_command(
                 &core,
@@ -1409,7 +1409,7 @@ mod tests {
             assert_eq!(code, WireErrorCode::InvalidData, "{params}");
         }
 
-        open_fixture_bytes(&core, "A", &AV1_IVF_FIXTURE[..32]);
+        let _fixture = open_fixture_bytes(&core, "A", &AV1_IVF_FIXTURE[..32]);
         assert_eq!(
             failure(call(
                 serde_json::json!({"stream": "A", "frame_indices": [0]}),
@@ -1428,7 +1428,7 @@ mod tests {
     #[test]
     fn the_command_reply_has_exactly_the_frontends_fields() {
         let core = Core::new();
-        open_real_fixture(&core, "B");
+        let _fixture = open_real_fixture(&core, "B");
         let call = |params: serde_json::Value| {
             let response = get_thumbnails_command(
                 &core,
@@ -1539,7 +1539,7 @@ mod tests {
         }
 
         let core = Core::new();
-        open_fixture_bytes(&core, "A", &broken_streams()[1]);
+        let _fixture = open_fixture_bytes(&core, "A", &broken_streams()[1]);
         let response = crate::dispatch(
             &core,
             &Request {
@@ -1615,7 +1615,7 @@ mod tests {
         );
 
         let core = Core::new();
-        open_fixture_bytes(&core, "A", &broken_streams()[1]);
+        let _fixture = open_fixture_bytes(&core, "A", &broken_streams()[1]);
         let response = crate::dispatch(
             &core,
             &Request {

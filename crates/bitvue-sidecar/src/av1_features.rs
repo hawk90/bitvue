@@ -259,7 +259,7 @@ mod tests {
     #[test]
     fn get_av1_features_command_end_to_end_returns_real_cdef_data() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
 
         let response = crate::dispatch(
             &core,
@@ -1341,7 +1341,7 @@ mod tests {
     #[test]
     fn command_result_equals_the_direct_call() {
         let core = Core::new();
-        crate::test_support::open_fixture_bytes(&core, "A", SUPERRES);
+        let _fixture = crate::test_support::open_fixture_bytes(&core, "A", SUPERRES);
         let response = crate::dispatch(&core, &request(77, json!({"frame_index": 0})));
         assert_eq!(response.id, 77);
         assert_eq!(response.result.unwrap(), features(SUPERRES, 0));
@@ -1351,7 +1351,7 @@ mod tests {
     #[test]
     fn command_bad_params_are_invalid_data() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
         for params in [
             json!({}),
             json!({"frame_index": -1}),
@@ -1372,7 +1372,7 @@ mod tests {
     #[test]
     fn command_failures_are_frame_not_found_with_the_message() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
         let len = packets(AV1_IVF_FIXTURE).len();
         for index in [len as u64, u64::MAX] {
             let response = crate::dispatch(&core, &request(9, json!({"frame_index": index})));
@@ -1387,7 +1387,7 @@ mod tests {
             assert_eq!(error.offset, None);
         }
         let vp9 = Core::new();
-        crate::test_support::open_fixture_bytes(&vp9, "A", VP9_IVF);
+        let _fixture = crate::test_support::open_fixture_bytes(&vp9, "A", VP9_IVF);
         let error = crate::dispatch(&vp9, &request(10, json!({"frame_index": 0})))
             .error
             .unwrap();
@@ -1402,7 +1402,7 @@ mod tests {
     #[test]
     fn command_reads_stream_a_only() {
         let core = Core::new();
-        open_real_fixture(&core, "B");
+        let _fixture = open_real_fixture(&core, "B");
         let response = crate::dispatch(&core, &request(11, json!({"frame_index": 0})));
         assert_eq!(response.error.unwrap().code, WireErrorCode::NotFound);
     }

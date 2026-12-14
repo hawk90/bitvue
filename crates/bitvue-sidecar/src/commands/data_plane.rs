@@ -231,7 +231,7 @@ mod tests {
     #[test]
     fn get_decoded_frame_yuv_end_to_end_returns_real_yuv_planes() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
         // Deliberately not calling index_stream -- decode reads raw IVF bytes directly, it
         // doesn't depend on bitvue-indexer's metadata pass at all.
 
@@ -278,7 +278,7 @@ mod tests {
     #[test]
     fn get_decoded_frame_yuv_out_of_range_frame_index_is_a_wire_error() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
 
         let request = Request {
             id: 201,
@@ -309,7 +309,7 @@ mod tests {
         };
         let core = Core::new();
         let stream = stream_with_a_broken_second_frame_in_the_first_packet(&[&[0x12, 0x00]]);
-        open_fixture_bytes(&core, "A", &stream);
+        let _fixture = open_fixture_bytes(&core, "A", &stream);
         let sessions = crate::decode_session::DecodeSessions::new();
         let request = |index: usize| Request {
             id: 822,
@@ -337,7 +337,7 @@ mod tests {
     #[test]
     fn get_decoded_frame_yuv_cancelled_before_start_reports_cancelled() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
         let request = Request {
             id: 203,
             method: "get_decoded_frame_yuv".to_string(),

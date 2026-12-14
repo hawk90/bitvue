@@ -549,7 +549,7 @@ mod tests {
     fn load_reference_matching_real_fixture_frame_zero(
         core: &Core,
     ) -> (tempfile::NamedTempFile, u32, u32) {
-        open_real_fixture(core, "A");
+        let _fixture = open_real_fixture(core, "A");
         let decode_request = Request {
             id: 320,
             method: "get_decoded_frame_yuv".to_string(),
@@ -796,7 +796,7 @@ mod tests {
         core: &Core,
         stream: &[u8],
     ) -> (tempfile::NamedTempFile, u32, u32, usize) {
-        crate::test_support::open_fixture_bytes(core, "A", stream);
+        let _fixture = crate::test_support::open_fixture_bytes(core, "A", stream);
         let decode_sessions = crate::decode_session::DecodeSessions::new();
         let mut file = tempfile::NamedTempFile::new().unwrap();
         let (mut width, mut height, mut count) = (0u32, 0u32, 0usize);

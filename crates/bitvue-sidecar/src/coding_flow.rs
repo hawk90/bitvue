@@ -470,7 +470,7 @@ mod tests {
     #[test]
     fn get_coding_flow_analysis_command_end_to_end_reaches_quantization() {
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
 
         let response = crate::dispatch(
             &core,
@@ -848,7 +848,7 @@ mod tests {
         use bitvue_protocol::WireErrorCode::{FrameNotFound, InvalidData, NotFound};
 
         let only_b = Core::new();
-        open_real_fixture(&only_b, "B");
+        let _fixture = open_real_fixture(&only_b, "B");
         for (params, code) in [
             (json!({}), InvalidData),
             (json!({"frame_index": -1}), InvalidData),
@@ -869,7 +869,7 @@ mod tests {
         }
 
         let core = Core::new();
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
         for index in [0usize, 1, 5, 249] {
             let response = crate::dispatch(&core, &request(32, json!({"frame_index": index})));
             assert_eq!(response.id, 32);
@@ -889,7 +889,7 @@ mod tests {
         );
 
         let vp9 = Core::new();
-        crate::test_support::open_fixture_bytes(
+        let _fixture = crate::test_support::open_fixture_bytes(
             &vp9,
             "A",
             include_bytes!("../../../test_data/vp9_test.ivf"),

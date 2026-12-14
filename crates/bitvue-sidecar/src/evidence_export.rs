@@ -424,7 +424,7 @@ mod tests {
     fn stream_fingerprint_follows_stream_a_path_and_length() {
         let core = Core::new();
         assert_eq!(stream_fingerprint(&core), "");
-        crate::test_support::open_fixture_bytes(&core, "B", b"0123456789");
+        let _fixture = crate::test_support::open_fixture_bytes(&core, "B", b"0123456789");
         assert_eq!(
             stream_fingerprint(&core),
             "",
@@ -433,7 +433,7 @@ mod tests {
 
         let open = |bytes: &[u8]| {
             let core = Core::new();
-            crate::test_support::open_fixture_bytes(&core, "A", bytes);
+            let _fixture = crate::test_support::open_fixture_bytes(&core, "A", bytes);
             let first = stream_fingerprint(&core);
             assert_eq!(first, stream_fingerprint(&core), "not reproducible");
             assert_eq!(first.len(), 16, "{first}");
@@ -507,7 +507,7 @@ mod tests {
     fn export_writes_the_request_into_the_bundle() {
         let dir = tempfile::tempdir().unwrap();
         let core = Core::new();
-        crate::test_support::open_fixture_bytes(&core, "A", b"abcdef");
+        let _fixture = crate::test_support::open_fixture_bytes(&core, "A", b"abcdef");
         let fingerprint = stream_fingerprint(&core);
 
         let cases = [

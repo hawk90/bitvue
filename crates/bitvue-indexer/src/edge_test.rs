@@ -13,8 +13,9 @@ use std::sync::atomic::AtomicBool;
 
 const FIXTURE: &[u8] = include_bytes!("../../../test_data/av1_test.ivf");
 
-/// Opens `bytes` as a file on stream A of a new `Core`.
-fn open_bytes(bytes: &[u8]) -> Core {
+/// Opens `bytes` as a file on stream A of a new `Core`, with the temp file's path guard:
+/// hold it for the test, dropping it deletes the file.
+fn open_bytes(bytes: &[u8]) -> (Core, tempfile::TempPath) {
     let core = Core::new();
     let mut file = tempfile::NamedTempFile::new().unwrap();
     file.write_all(bytes).unwrap();
@@ -22,9 +23,8 @@ fn open_bytes(bytes: &[u8]) -> Core {
         stream: StreamId::A,
         path: file.path().to_path_buf(),
     });
-    // The byte cache maps the file; keep it until the process ends.
-    std::mem::forget(file);
-    core
+    // The byte cache reopens the path: the caller holds the guard.
+    (core, file.into_temp_path())
 }
 
 /// An IVF file: 32-byte header with `fourcc`, then one chunk per packet (pts = its index).
@@ -95,7 +95,7 @@ fn files_too_short_or_not_ivf_get_one_error_and_no_model() {
         b"DKIG",
         b"DKIG\x00\x00\x20\x00AV01",
     ] {
-        let core = open_bytes(bytes);
+        let (core, _file) = open_bytes(bytes);
         let message = only_error(&index_stream(&core, StreamId::A));
         assert_eq!(
             message, "Indexing is only implemented for IVF/AV1 streams so far",
@@ -104,7 +104,7 @@ fn files_too_short_or_not_ivf_get_one_error_and_no_model() {
         assert_unindexed(&core);
     }
     // The signature alone: an IVF whose header is cut
-    let core = open_bytes(b"DKIF");
+    let (core, _file) = open_bytes(b"DKIF");
     let message = only_error(&index_stream(&core, StreamId::A));
     assert!(
         message.starts_with("Failed to parse IVF stream: "),
@@ -180,7 +180,7 @@ fn no_file_open_is_one_error_for_every_entry_point() {
 /// an earlier run's model.
 #[test]
 fn a_cancelled_run_writes_no_state() {
-    let core = open_bytes(FIXTURE);
+    let (core, _file) = open_bytes(FIXTURE);
     let (events, cancelled) = index_stream_with_cancel(&core, StreamId::A, &AtomicBool::new(true));
     assert!(cancelled && events.is_empty());
     assert_unindexed(&core);
@@ -215,7 +215,7 @@ fn a_cancelled_run_writes_no_state() {
 /// bitrate or bit depth (not read), the unit counts equal.
 #[test]
 fn the_container_model_comes_from_the_ivf_header() {
-    let core = open_bytes(&ivf(b"AV01", &[]));
+    let (core, _file) = open_bytes(&ivf(b"AV01", &[]));
     let events = index_stream(&core, StreamId::A);
     assert_eq!(events.len(), 2, "{events:?}");
     let stream = core.get_stream(StreamId::A);
@@ -337,7 +337,7 @@ fn a_full_parse_failure_drops_references_for_the_rest_of_the_stream() {
 
 #[test]
 fn get_frame_syntax_refuses_units_it_cannot_read() {
-    let core = open_bytes(FIXTURE);
+    let (core, _file) = open_bytes(FIXTURE);
     index_stream(&core, StreamId::A);
     let set = |f: &dyn Fn(&mut bitvue_engine::StreamState)| {
         let stream = core.get_stream(StreamId::A);
@@ -409,7 +409,7 @@ fn get_frame_syntax_refuses_units_it_cannot_read() {
 fn get_frame_syntax_reports_an_unparsable_frame_obu() {
     // Temporal delimiter, then a Frame OBU with no payload
     let data = ivf(b"AV01", &[&[0x12, 0x00, 0x32, 0x00]]);
-    let core = open_bytes(&data);
+    let (core, _file) = open_bytes(&data);
     index_stream(&core, StreamId::A);
     let err = get_frame_syntax(&core, StreamId::A, 0).unwrap_err();
     assert!(err.starts_with("Failed to parse OBU syntax: "), "{err}");
@@ -418,7 +418,7 @@ fn get_frame_syntax_reports_an_unparsable_frame_obu() {
 
 #[test]
 fn a_timeline_needs_units_with_a_frame_index() {
-    let core = open_bytes(FIXTURE);
+    let (core, _file) = open_bytes(FIXTURE);
     index_stream(&core, StreamId::A);
     {
         let stream = core.get_stream(StreamId::A);
@@ -439,7 +439,7 @@ fn a_timeline_needs_units_with_a_frame_index() {
 /// fixture is low-delay (display order is decode order) and every pts is the IVF timestamp.
 #[test]
 fn the_frame_index_map_agrees_with_the_timeline() {
-    let core = open_bytes(FIXTURE);
+    let (core, _file) = open_bytes(FIXTURE);
     index_stream(&core, StreamId::A);
     let map = build_frame_index_map(&core, StreamId::A).unwrap();
     let timeline = get_timeline(&core, StreamId::A).unwrap();
@@ -494,7 +494,7 @@ fn every_av1_clip_indexes_to_its_ivf_chunks() {
         }
         let whole = at == data.len();
 
-        let core = open_bytes(&data);
+        let (core, _file) = open_bytes(&data);
         let events = index_stream(&core, StreamId::A);
         let stream = core.get_stream(StreamId::A);
         let state = stream.read();

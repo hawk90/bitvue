@@ -301,7 +301,7 @@ mod tests {
         assert!(!closed.ok);
         assert_eq!(closed.error.unwrap().code, WireErrorCode::NotFound);
 
-        open_real_fixture(&core, "A");
+        let _fixture = open_real_fixture(&core, "A");
         let open = crate::dispatch(
             &core,
             &Request {
