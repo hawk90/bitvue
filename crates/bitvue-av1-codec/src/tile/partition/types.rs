@@ -94,6 +94,20 @@ impl PartitionType {
         }
     }
 
+    /// The partitions with a sub-block taller than it is wide (`Vert`, `Vert4`, `VertA`,
+    /// `VertB`). In a 4:2:2 frame their chroma block has no AV1 block size (spec
+    /// `Subsampled_Size` gives `BLOCK_INVALID`), so a conforming stream never codes them there;
+    /// dav1d stops decoding at such a symbol (`decode_sb`'s `DAV1D_PIXEL_LAYOUT_I422` checks).
+    pub fn splits_vertically(self) -> bool {
+        matches!(
+            self,
+            PartitionType::Vert
+                | PartitionType::Vert4
+                | PartitionType::VertA
+                | PartitionType::VertB
+        )
+    }
+
     /// Check if this partition type is allowed for given block size
     pub fn is_allowed(&self, block_size: BlockSize) -> bool {
         match self {
