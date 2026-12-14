@@ -16,7 +16,7 @@ use crate::tile::{
     parse_coding_unit, BlockRect, BlockSize, CodingUnit, FrameCodingParams, MotionVector,
     PartitionNode, PartitionType, SuperblockCtx, TileState,
 };
-use bitvue_engine::Result;
+use bitvue_engine::{BitvueError, Result};
 use serde::{Deserialize, Serialize};
 
 /// Superblock data (partition tree + coding units)
@@ -128,6 +128,7 @@ pub fn parse_superblock(
     // superblock loops enumerate `sb_x < sb_cols = frame_width.div_ceil(sb_size)`, which
     // guarantees every superblock's pixel origin is `< frame_width`/`frame_height` -- fall back to
     // an empty superblock defensively rather than panic if that invariant is ever violated.
+    let is_422 = frame.tx_type_flags.subsampling_x && !frame.tx_type_flags.subsampling_y;
     let mut coding_units: Vec<CodingUnit> = Vec::new();
     let mut final_qp = current_qp;
     let partition = crate::tile::partition::parse_partition_recursive(
@@ -139,6 +140,15 @@ pub fn parse_superblock(
         frame.mi_cols,
         0, // depth
         &mut |state, leaf, origin| {
+            // Checked before the first leaf reads anything, so the stream stops at the
+            // partition symbol, where dav1d stops.
+            if is_422 && origin.partition.splits_vertically() {
+                return Err(BitvueError::InvalidData(format!(
+                    "partition {:?} at ({}, {}) in a 4:2:2 frame: its chroma block has no AV1 \
+                     block size",
+                    origin.partition, leaf.x, leaf.y
+                )));
+            }
             let rect = BlockRect {
                 x: leaf.x,
                 y: leaf.y,
@@ -260,6 +270,15 @@ mod tests {
     /// The pseudo-random superblocks of `crate::tile`'s tests, with the frame flags of
     /// `FrameCodingParams::for_tests` at the superblock's own size (all inside the frame).
     fn parse_noise(seed: u64, sb_size: u32) -> Option<(Superblock, u64, f64)> {
+        parse_noise_with(seed, sb_size, |_| {})
+    }
+
+    /// `parse_noise` with the frame flags changed by `adjust` first.
+    fn parse_noise_with(
+        seed: u64,
+        sb_size: u32,
+        adjust: impl FnOnce(&mut FrameCodingParams),
+    ) -> Option<(Superblock, u64, f64)> {
         let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
         let data: Vec<u8> = (0..512)
             .map(|_| {
@@ -272,6 +291,7 @@ mod tests {
         let mut frame = FrameCodingParams::for_tests();
         frame.mi_rows = sb_size / 4;
         frame.mi_cols = sb_size / 4;
+        adjust(&mut frame);
         let mut state = TileState {
             decoder: crate::SymbolDecoder::new(&data).unwrap(),
             tile_ctx: crate::tile::TileContext::new(sb_size / 4, sb_size / 4),
@@ -344,5 +364,42 @@ mod tests {
         assert_eq!(roots.len(), 2, "{roots:?}");
         // A partition symbol costs well over a tenth of a bit on average.
         assert!(bits > symbols * 0.1, "{bits} bits for {symbols} symbols");
+    }
+
+    fn has_vertical_split(node: &PartitionNode) -> bool {
+        (node.size.width() >= 8 && node.partition.splits_vertically())
+            || node.children.iter().any(has_vertical_split)
+    }
+
+    /// A 4:2:2 frame has no chroma block size for a sub-block taller than wide, so the parse
+    /// stops at the first `Vert`/`Vert4`/`VertA`/`VertB` (as dav1d does) instead of decoding
+    /// a 4x32 chroma transform, which has no scan table (a fuzzer-found panic). The 4:2:0 parse
+    /// of the same noise does reach such partitions, so the 4:2:2 one is held to something.
+    #[test]
+    fn a_4_2_2_frame_stops_at_a_vertical_partition() {
+        let (mut vertical_420, mut parsed_422) = (0, 0);
+        for sb_size in [64, 128] {
+            for seed in 0..200u64 {
+                if let Some((sb, _, _)) = parse_noise(seed, sb_size) {
+                    vertical_420 += usize::from(has_vertical_split(&sb.partition));
+                }
+                let as_422 = |frame: &mut FrameCodingParams| {
+                    frame.tx_type_flags.subsampling_x = true;
+                    frame.tx_type_flags.subsampling_y = false;
+                };
+                if let Some((sb, _, _)) = parse_noise_with(seed, sb_size, as_422) {
+                    parsed_422 += 1;
+                    assert!(
+                        !has_vertical_split(&sb.partition),
+                        "seed {seed}, {sb_size}: a 4:2:2 superblock kept a vertical partition"
+                    );
+                }
+            }
+        }
+        assert!(
+            vertical_420 > 0,
+            "the noise never reaches a vertical partition"
+        );
+        assert!(parsed_422 > 0, "no 4:2:2 superblock parsed at all");
     }
 }
