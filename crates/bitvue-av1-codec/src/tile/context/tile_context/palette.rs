@@ -21,28 +21,20 @@ impl TileContext {
     /// (`SymbolDecoder::read_palette_colors`'s doc) -- `color_plane` 0=Y/1=U/2=V, `size_plane`
     /// 0=Y/1=UV (U and V always share the same size). Returns `(colors, count)`.
     pub fn pal_above(&self, color_plane: usize, size_plane: usize, x4: u32) -> ([u16; 8], u8) {
-        let count = self.above_pal_sz[size_plane.min(1)]
-            .get(x4 as usize)
-            .copied()
-            .unwrap_or(0);
-        let colors = self.above_pal_colors[color_plane.min(2)]
-            .get(x4 as usize)
-            .copied()
-            .unwrap_or([0; 8]);
-        (colors, count)
+        pal_at(
+            &self.above_pal_colors[color_plane.min(2)],
+            &self.above_pal_sz[size_plane.min(1)],
+            x4,
+        )
     }
 
     /// Real stored left palette state -- see `pal_above`'s doc.
     pub fn pal_left(&self, color_plane: usize, size_plane: usize, y4: u32) -> ([u16; 8], u8) {
-        let count = self.left_pal_sz[size_plane.min(1)]
-            .get(y4 as usize)
-            .copied()
-            .unwrap_or(0);
-        let colors = self.left_pal_colors[color_plane.min(2)]
-            .get(y4 as usize)
-            .copied()
-            .unwrap_or([0; 8]);
-        (colors, count)
+        pal_at(
+            &self.left_pal_colors[color_plane.min(2)],
+            &self.left_pal_sz[size_plane.min(1)],
+            y4,
+        )
     }
 
     /// Record a CU's real palette size across its 4x4-unit footprint (`size_plane` 0=Y/1=UV, real
@@ -58,14 +50,8 @@ impl TileContext {
         sz: u8,
     ) {
         let size_plane = size_plane.min(1);
-        let x_end = (x4 + width_4x4).min(self.above_pal_sz[size_plane].len() as u32);
-        for x in x4..x_end {
-            self.above_pal_sz[size_plane][x as usize] = sz;
-        }
-        let y_end = (y4 + height_4x4).min(self.left_pal_sz[size_plane].len() as u32);
-        for y in y4..y_end {
-            self.left_pal_sz[size_plane][y as usize] = sz;
-        }
+        super::fill_strip(&mut self.above_pal_sz[size_plane], x4, width_4x4, sz);
+        super::fill_strip(&mut self.left_pal_sz[size_plane], y4, height_4x4, sz);
     }
 
     /// Record a CU's real decoded palette colors across its 4x4-unit (luma) footprint --
@@ -80,13 +66,26 @@ impl TileContext {
         colors: [u16; 8],
     ) {
         let color_plane = color_plane.min(2);
-        let x_end = (x4 + width_4x4).min(self.above_pal_colors[color_plane].len() as u32);
-        for x in x4..x_end {
-            self.above_pal_colors[color_plane][x as usize] = colors;
-        }
-        let y_end = (y4 + height_4x4).min(self.left_pal_colors[color_plane].len() as u32);
-        for y in y4..y_end {
-            self.left_pal_colors[color_plane][y as usize] = colors;
-        }
+        super::fill_strip(
+            &mut self.above_pal_colors[color_plane],
+            x4,
+            width_4x4,
+            colors,
+        );
+        super::fill_strip(
+            &mut self.left_pal_colors[color_plane],
+            y4,
+            height_4x4,
+            colors,
+        );
     }
+}
+
+/// One cell of an above or left palette strip pair: `(colors, count)`, zeros past the strip.
+fn pal_at(colors: &[[u16; 8]], sizes: &[u8], i: u32) -> ([u16; 8], u8) {
+    let i = i as usize;
+    (
+        colors.get(i).copied().unwrap_or([0; 8]),
+        sizes.get(i).copied().unwrap_or(0),
+    )
 }

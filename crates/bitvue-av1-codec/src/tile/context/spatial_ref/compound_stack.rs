@@ -308,16 +308,23 @@ struct ExtendedLists {
 
 impl ExtendedLists {
     fn push_same(&mut self, comp: usize, mv: crate::tile::coding_unit::MotionVector) {
-        if self.same_count[comp] < 2 {
-            self.same[self.same_count[comp]][comp] = mv;
-            self.same_count[comp] += 1;
-        }
+        Self::push(&mut self.same, &mut self.same_count[comp], comp, mv);
     }
 
     fn push_diff(&mut self, comp: usize, mv: crate::tile::coding_unit::MotionVector) {
-        if self.diff_count[comp] < 2 {
-            self.diff[self.diff_count[comp]][comp] = mv;
-            self.diff_count[comp] += 1;
+        Self::push(&mut self.diff, &mut self.diff_count[comp], comp, mv);
+    }
+
+    /// Appends `mv` to component `comp` of a two-entry list while it has room.
+    fn push(
+        list: &mut [[crate::tile::coding_unit::MotionVector; 2]; 2],
+        count: &mut usize,
+        comp: usize,
+        mv: crate::tile::coding_unit::MotionVector,
+    ) {
+        if *count < 2 {
+            list[*count][comp] = mv;
+            *count += 1;
         }
     }
 }

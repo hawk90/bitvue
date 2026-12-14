@@ -112,20 +112,11 @@ impl TileContext {
             Some(1) => 0,
             Some(_) => 2,
         };
-        let x_end = (x4 + tx_w4)
-            .min(self.above_cul_level.len() as u32)
-            .min(self.mi_cols);
-        for x in x4..x_end {
-            self.above_cul_level[x as usize] = cul_level;
-            self.above_dc_sign_category[x as usize] = category;
-        }
-        let y_end = (y4 + tx_h4)
-            .min(self.left_cul_level.len() as u32)
-            .min(self.mi_rows);
-        for y in y4..y_end {
-            self.left_cul_level[y as usize] = cul_level;
-            self.left_dc_sign_category[y as usize] = category;
-        }
+        let (cols, rows) = (self.mi_cols, self.mi_rows);
+        fill_within(&mut self.above_cul_level, cols, x4, tx_w4, cul_level);
+        fill_within(&mut self.above_dc_sign_category, cols, x4, tx_w4, category);
+        fill_within(&mut self.left_cul_level, rows, y4, tx_h4, cul_level);
+        fill_within(&mut self.left_dc_sign_category, rows, y4, tx_h4, category);
     }
 
     /// Chroma `txb_skip` context index -- local remap of spec/rav1d's real chroma branch of
@@ -203,21 +194,32 @@ impl TileContext {
         };
         let plane = plane.min(1);
         let (max_x4, max_y4) = (self.chroma_cols(), self.chroma_rows());
-        let above = &mut self.above_cul_level_chroma[plane];
         let above_cat = &mut self.above_dc_sign_category_chroma[plane];
-        let x_end = (cx4 + tx_w4).min(above.len() as u32).min(max_x4);
-        for x in cx4..x_end {
-            above[x as usize] = cul_level;
-            above_cat[x as usize] = category;
-        }
-        let left = &mut self.left_cul_level_chroma[plane];
+        fill_within(
+            &mut self.above_cul_level_chroma[plane],
+            max_x4,
+            cx4,
+            tx_w4,
+            cul_level,
+        );
+        fill_within(above_cat, max_x4, cx4, tx_w4, category);
         let left_cat = &mut self.left_dc_sign_category_chroma[plane];
-        let y_end = (cy4 + tx_h4).min(left.len() as u32).min(max_y4);
-        for y in cy4..y_end {
-            left[y as usize] = cul_level;
-            left_cat[y as usize] = category;
-        }
+        fill_within(
+            &mut self.left_cul_level_chroma[plane],
+            max_y4,
+            cy4,
+            tx_h4,
+            cul_level,
+        );
+        fill_within(left_cat, max_y4, cy4, tx_h4, category);
     }
+}
+
+/// [`super::fill_strip`] over the first `limit` cells of `strip` only: a transform's footprint
+/// stops at the frame (or chroma plane) edge as well as at the strip's end.
+fn fill_within(strip: &mut [u8], limit: u32, start: u32, len: u32, value: u8) {
+    let n = strip.len().min(limit as usize);
+    super::fill_strip(&mut strip[..n], start, len, value);
 }
 
 /// dav1d `get_dc_sign_ctx`'s final step, `(s != 0) + (s > 0)`: `0` when the neighbours' DC signs

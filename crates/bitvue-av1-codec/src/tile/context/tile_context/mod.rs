@@ -21,6 +21,22 @@ mod tx;
 use super::spatial_ref::SpatialRefContext;
 use super::tables::VAR_TX_UNSET;
 
+/// Writes `value` into `strip[start..start + len]`, clipped to the strip: one edge of a block's
+/// footprint in an above or left context array (dav1d `case.set_disjoint`).
+fn fill_strip<T: Copy>(strip: &mut [T], start: u32, len: u32, value: T) {
+    let end = (start + len).min(strip.len() as u32);
+    for i in start..end {
+        strip[i as usize] = value;
+    }
+}
+
+/// `above[x4] + left[y4]` for a pair of flag strips, an absent cell counting as unset -- the
+/// `skip`, `skip_mode` and `seg_id_predicted` contexts.
+fn flag_sum(above: &[bool], left: &[bool], x4: u32, y4: u32) -> u8 {
+    let at = |strip: &[bool], i: u32| u8::from(strip.get(i as usize).copied().unwrap_or(false));
+    at(above, x4) + at(left, y4)
+}
+
 /// Tracks above/left neighbor state for one tile, at 4x4-unit granularity.
 ///
 /// `above_*` arrays span the tile's full width and persist for the whole tile (matches spec: the
@@ -205,15 +221,20 @@ pub struct TileContext {
 impl TileContext {
     /// `tile_width_4x4`/`tile_height_4x4`: tile dimensions in 4x4 units.
     pub fn new(tile_width_4x4: u32, tile_height_4x4: u32) -> Self {
+        // One cell per 4x4 column (above strips) or row (left strips), at least one.
+        let (w, h) = (
+            tile_width_4x4.max(1) as usize,
+            tile_height_4x4.max(1) as usize,
+        );
         Self {
             restoration_refs: [crate::tile::RestorationRef::default(); 3],
             delta_lf: [0; 4],
-            above_skip: vec![false; tile_width_4x4.max(1) as usize],
-            left_skip: vec![false; tile_height_4x4.max(1) as usize],
-            above_skip_mode: vec![false; tile_width_4x4.max(1) as usize],
-            left_skip_mode: vec![false; tile_height_4x4.max(1) as usize],
-            above_mode: vec![0; tile_width_4x4.max(1) as usize],
-            left_mode: vec![0; tile_height_4x4.max(1) as usize],
+            above_skip: vec![false; w],
+            left_skip: vec![false; h],
+            above_skip_mode: vec![false; w],
+            left_skip_mode: vec![false; h],
+            above_mode: vec![0; w],
+            left_mode: vec![0; h],
             above_partition: vec![0; tile_width_4x4.div_ceil(2).max(1) as usize],
             left_partition: vec![0; tile_height_4x4.div_ceil(2).max(1) as usize],
             // Default `true` (intra), not `false` -- an unwritten slot must never look like a
@@ -221,78 +242,46 @@ impl TileContext {
             // functions. In real causal decode order this default is never actually read where
             // `have_top`/`have_left` is true (see the struct doc), but defaulting to `true` keeps
             // that invariant even under non-causal (e.g. test) access patterns, at zero cost.
-            above_ref_intra: vec![true; tile_width_4x4.max(1) as usize],
-            left_ref_intra: vec![true; tile_height_4x4.max(1) as usize],
-            above_ref_comp: vec![false; tile_width_4x4.max(1) as usize],
-            left_ref_comp: vec![false; tile_height_4x4.max(1) as usize],
-            above_ref0: vec![0; tile_width_4x4.max(1) as usize],
-            left_ref0: vec![0; tile_height_4x4.max(1) as usize],
-            above_ref1: vec![0; tile_width_4x4.max(1) as usize],
-            left_ref1: vec![0; tile_height_4x4.max(1) as usize],
+            above_ref_intra: vec![true; w],
+            left_ref_intra: vec![true; h],
+            above_ref_comp: vec![false; w],
+            left_ref_comp: vec![false; h],
+            above_ref0: vec![0; w],
+            left_ref0: vec![0; h],
+            above_ref1: vec![0; w],
+            left_ref1: vec![0; h],
             ref_order_distance: [0; 7],
-            above_comp_type: vec![0; tile_width_4x4.max(1) as usize],
-            left_comp_type: vec![0; tile_height_4x4.max(1) as usize],
-            above_filter: [
-                vec![3; tile_width_4x4.max(1) as usize],
-                vec![3; tile_width_4x4.max(1) as usize],
-            ],
-            left_filter: [
-                vec![3; tile_height_4x4.max(1) as usize],
-                vec![3; tile_height_4x4.max(1) as usize],
-            ],
+            above_comp_type: vec![0; w],
+            left_comp_type: vec![0; h],
+            above_filter: [vec![3; w], vec![3; w]],
+            left_filter: [vec![3; h], vec![3; h]],
             spatial_ref: SpatialRefContext::new(tile_width_4x4, tile_height_4x4),
             tile_col_start: 0,
             tile_row_start: 0,
-            above_tx_class: vec![-1; tile_width_4x4.max(1) as usize],
-            left_tx_class: vec![-1; tile_height_4x4.max(1) as usize],
-            above_cul_level: vec![0; tile_width_4x4.max(1) as usize],
-            left_cul_level: vec![0; tile_height_4x4.max(1) as usize],
+            above_tx_class: vec![-1; w],
+            left_tx_class: vec![-1; h],
+            above_cul_level: vec![0; w],
+            left_cul_level: vec![0; h],
             mi_cols: u32::MAX,
             mi_rows: u32::MAX,
             chroma_ss: (1, 1),
-            above_dc_sign_category: vec![1; tile_width_4x4.max(1) as usize],
-            left_dc_sign_category: vec![1; tile_height_4x4.max(1) as usize],
-            above_var_tx: vec![VAR_TX_UNSET; tile_width_4x4.max(1) as usize],
-            left_var_tx: vec![VAR_TX_UNSET; tile_height_4x4.max(1) as usize],
-            above_cul_level_chroma: [
-                vec![0; tile_width_4x4.max(1) as usize],
-                vec![0; tile_width_4x4.max(1) as usize],
-            ],
-            left_cul_level_chroma: [
-                vec![0; tile_height_4x4.max(1) as usize],
-                vec![0; tile_height_4x4.max(1) as usize],
-            ],
-            above_dc_sign_category_chroma: [
-                vec![1; tile_width_4x4.max(1) as usize],
-                vec![1; tile_width_4x4.max(1) as usize],
-            ],
-            left_dc_sign_category_chroma: [
-                vec![1; tile_height_4x4.max(1) as usize],
-                vec![1; tile_height_4x4.max(1) as usize],
-            ],
-            above_seg_pred: vec![false; tile_width_4x4.max(1) as usize],
-            left_seg_pred: vec![false; tile_height_4x4.max(1) as usize],
+            above_dc_sign_category: vec![1; w],
+            left_dc_sign_category: vec![1; h],
+            above_var_tx: vec![VAR_TX_UNSET; w],
+            left_var_tx: vec![VAR_TX_UNSET; h],
+            above_cul_level_chroma: [vec![0; w], vec![0; w]],
+            left_cul_level_chroma: [vec![0; h], vec![0; h]],
+            above_dc_sign_category_chroma: [vec![1; w], vec![1; w]],
+            left_dc_sign_category_chroma: [vec![1; h], vec![1; h]],
+            above_seg_pred: vec![false; w],
+            left_seg_pred: vec![false; h],
             seg_id_grid: vec![-1; (tile_width_4x4.max(1) * tile_height_4x4.max(1)) as usize],
             seg_id_grid_stride: tile_width_4x4.max(1),
             prev_segment_ids: None,
-            above_pal_sz: [
-                vec![0; tile_width_4x4.max(1) as usize],
-                vec![0; tile_width_4x4.max(1) as usize],
-            ],
-            left_pal_sz: [
-                vec![0; tile_height_4x4.max(1) as usize],
-                vec![0; tile_height_4x4.max(1) as usize],
-            ],
-            above_pal_colors: [
-                vec![[0; 8]; tile_width_4x4.max(1) as usize],
-                vec![[0; 8]; tile_width_4x4.max(1) as usize],
-                vec![[0; 8]; tile_width_4x4.max(1) as usize],
-            ],
-            left_pal_colors: [
-                vec![[0; 8]; tile_height_4x4.max(1) as usize],
-                vec![[0; 8]; tile_height_4x4.max(1) as usize],
-                vec![[0; 8]; tile_height_4x4.max(1) as usize],
-            ],
+            above_pal_sz: [vec![0; w], vec![0; w]],
+            left_pal_sz: [vec![0; h], vec![0; h]],
+            above_pal_colors: [vec![[0; 8]; w], vec![[0; 8]; w], vec![[0; 8]; w]],
+            left_pal_colors: [vec![[0; 8]; h], vec![[0; 8]; h], vec![[0; 8]; h]],
         }
     }
 
@@ -334,3 +323,7 @@ impl TileContext {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "footprint_test.rs"]
+mod footprint_test;

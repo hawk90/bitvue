@@ -19,14 +19,8 @@ impl TileContext {
     /// Record a decoded intra-mode symbol across the block's 4x4-unit footprint, for future
     /// context lookups.
     pub fn set_mode(&mut self, x4: u32, y4: u32, width_4x4: u32, height_4x4: u32, mode_symbol: u8) {
-        let x_end = (x4 + width_4x4).min(self.above_mode.len() as u32);
-        for x in x4..x_end {
-            self.above_mode[x as usize] = mode_symbol;
-        }
-        let y_end = (y4 + height_4x4).min(self.left_mode.len() as u32);
-        for y in y4..y_end {
-            self.left_mode[y as usize] = mode_symbol;
-        }
+        super::fill_strip(&mut self.above_mode, x4, width_4x4, mode_symbol);
+        super::fill_strip(&mut self.left_mode, y4, height_4x4, mode_symbol);
     }
 }
 

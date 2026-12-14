@@ -16,20 +16,9 @@ pub struct CompoundMvStackEntry {
     pub(in crate::tile::context) weight: i32,
 }
 
-/// `drl_bit`'s real context (0..=2) for a compound candidate stack -- identical logic to
-/// `get_drl_context`, duplicated rather than made generic since it only ever reads `.weight`
-/// (confirmed by that function's body) and `CompoundMvStackEntry`/`MvStackEntry` are otherwise
-/// unrelated types.
+/// `drl_bit`'s real context (0..=2) for a compound candidate stack -- see `get_drl_context`.
 pub fn get_compound_drl_context(stack: &[CompoundMvStackEntry; 8], idx: usize) -> u8 {
-    let w0 = stack[idx.min(7)].weight;
-    let w1 = stack[(idx + 1).min(7)].weight;
-    if w0 >= 640 {
-        u8::from(w1 < 640)
-    } else if w1 < 640 {
-        2
-    } else {
-        0
-    }
+    drl_context(stack[idx.min(7)].weight, stack[(idx + 1).min(7)].weight)
 }
 
 /// `drl_bit`'s real context (0..=2), spec 7.10.2.10's `DrlCtxStack` comparison -- source: rav1d
@@ -37,8 +26,12 @@ pub fn get_compound_drl_context(stack: &[CompoundMvStackEntry; 8], idx: usize) -
 /// being decided between (`0` when choosing NEAREST-vs-NEARER, `1` for NEARER-vs-NEAR, `2` for
 /// NEAR-vs-NEARISH) -- compares `stack[idx]`'s weight against `stack[idx+1]`'s.
 pub fn get_drl_context(stack: &[MvStackEntry; 8], idx: usize) -> u8 {
-    let w0 = stack[idx.min(7)].weight;
-    let w1 = stack[(idx + 1).min(7)].weight;
+    drl_context(stack[idx.min(7)].weight, stack[(idx + 1).min(7)].weight)
+}
+
+/// The context from the weights of the two stack entries `drl_bit` decides between: whether each
+/// is at least 640 (`REF_CAT_LEVEL`, i.e. found next to the block).
+fn drl_context(w0: i32, w1: i32) -> u8 {
     if w0 >= 640 {
         u8::from(w1 < 640)
     } else if w1 < 640 {
