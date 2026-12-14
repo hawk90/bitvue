@@ -2,6 +2,7 @@
 //!
 //! Provides ParsedFrame struct and related types for caching parsed OBU data.
 
+mod apply;
 mod parse;
 mod types;
 

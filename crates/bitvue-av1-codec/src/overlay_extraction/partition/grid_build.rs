@@ -31,6 +31,25 @@ pub(super) fn av1_block_grid<T>(
     ))
 }
 
+/// The value of cell (`col`, `row`) of a row-major `grid_w` x `grid_h` grid; `None` outside the
+/// grid, past the end of `cells`, or where the cell has no value.
+pub(super) fn cell_at<T: Copy>(
+    cells: &[Option<T>],
+    grid_w: u32,
+    grid_h: u32,
+    col: u32,
+    row: u32,
+) -> Option<T> {
+    if col >= grid_w || row >= grid_h {
+        return None;
+    }
+    // Check for overflow in index calculation before casting
+    let idx = (row as usize)
+        .checked_mul(grid_w as usize)
+        .and_then(|v| v.checked_add(col as usize))?;
+    cells.get(idx).copied().flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,6 +94,34 @@ mod tests {
         assert_eq!(
             fill(spec, 64, &[a, b, c]),
             vec![Some(4), Some(16), None, None]
+        );
+    }
+
+    proptest::proptest! {
+        /// `cell_at` is row-major indexing that is `None` off the grid and past the cells.
+        #[test]
+        fn cell_at_indexes_row_major_within_the_grid(
+            grid_w in 0u32..12,
+            grid_h in 0u32..12,
+            cells in proptest::collection::vec(proptest::option::of(0u8..9), 0..160),
+            col in 0u32..14,
+            row in 0u32..14,
+        ) {
+            let want = if col < grid_w && row < grid_h {
+                cells.get((row * grid_w + col) as usize).copied().flatten()
+            } else {
+                None
+            };
+            proptest::prop_assert_eq!(cell_at(&cells, grid_w, grid_h, col, row), want);
+        }
+    }
+
+    /// An index past `usize` is no cell (only reachable with a grid far larger than memory).
+    #[test]
+    fn cell_at_far_off_the_end_is_none() {
+        assert_eq!(
+            cell_at(&[Some(1u8)], u32::MAX, u32::MAX, u32::MAX - 1, u32::MAX - 1),
+            None
         );
     }
 }

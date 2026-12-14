@@ -64,8 +64,7 @@ pub fn parse_frame_header_syntax(
 
     if show_existing {
         // frame_to_show_map_idx (3 bits) - AV1 Spec 5.9.3
-        let (idx, range) = reader.read_bits_tracked(3)?;
-        builder.add_field("frame_to_show_map_idx", range, format!("{}", idx));
+        builder.add_bits(reader, "frame_to_show_map_idx", 3)?;
 
         // If showing existing frame, that's all we need to parse
         // (no frame_type or other fields follow)

@@ -150,3 +150,35 @@ fn removing_a_dfg_before_it_has_arrived_gives_a_negative_occupancy() {
     let after = curve.iter().rfind(|p| close(p.time, 0.05)).unwrap();
     assert!(close(after.bits, -50.0), "{curve:?}");
 }
+
+/// A removal while the next DFG is still arriving counts the part of it in so far: the bits since
+/// its first bit, at `BitRate`.
+#[test]
+fn a_removal_during_the_next_arrival_counts_its_bits_so_far() {
+    let times = [
+        DfgTimes {
+            first_bit_arrival: 0.0,
+            last_bit_arrival: 0.05,
+            scheduled_removal: 0.15,
+            removal: 0.15,
+        },
+        DfgTimes {
+            first_bit_arrival: 0.1,
+            last_bit_arrival: 0.2,
+            scheduled_removal: 0.3,
+            removal: 0.3,
+        },
+    ];
+    let curve = occupancy_curve(&[50, 100], &times, 1000.0);
+    let at_removal: Vec<f64> = curve
+        .iter()
+        .filter(|p| close(p.time, 0.15))
+        .map(|p| p.bits)
+        .collect();
+    assert_eq!(at_removal.len(), 2, "{curve:?}");
+    // 50 of DFG 0 and 50 of DFG 1's 100 (0.05 s of it), then DFG 0 leaves
+    assert!(
+        close(at_removal[0], 100.0) && close(at_removal[1], 50.0),
+        "{curve:?}"
+    );
+}

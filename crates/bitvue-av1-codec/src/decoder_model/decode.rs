@@ -130,102 +130,157 @@ pub(super) fn decode_process(
     config: &DecodeConfig,
     removal_source: &Removal,
 ) -> DecodeOutcome {
-    let mut pool = Pool::new();
-    let mut outcome = DecodeOutcome {
-        removal: Vec::new(),
-        violations: Vec::new(),
+    let mut run = DecodeRun {
+        config,
+        pool: Pool::new(),
+        outcome: DecodeOutcome {
+            removal: Vec::new(),
+            violations: Vec::new(),
+        },
+        time: 0.0,
+        dfg_num: 0,
+        shown_num: 0,
+        initial_presentation_delay: None,
     };
-    let mut time = 0.0f64;
-    let mut dfg_num = 0usize;
-    let mut shown_num = 0usize;
-    let mut initial_presentation_delay: Option<f64> = None;
-
     for (index, frame) in frames.iter().enumerate() {
         let shown = frame.show_frame || frame.show_existing_frame;
-        let this_shown_num = shown_num;
-        shown_num += usize::from(shown);
-        // `PresentationTime[ ShownFrameNum ]`, known once the initial presentation delay is
-        let presentation_at =
-            |delay: Option<f64>| Some(delay? + *config.presentation?.get(this_shown_num)?);
-
-        let display_idx;
-        if !frame.show_existing_frame {
-            let removal = match removal_source {
-                Removal::Schedule(removal) => removal[dfg_num],
-                Removal::Resource { first_removal } => {
-                    if dfg_num == 0 {
-                        time = *first_removal;
-                    }
-                    pool.time_next_buffer_is_free(time)
-                        .unwrap_or(time)
-                        .max(time)
-                }
-            };
-            if matches!(removal_source, Removal::Resource { .. }) {
-                outcome.removal.push(removal);
-            }
-            dfg_num += 1;
-            pool.start_decode_at_removal_time(removal);
-            time = removal;
-            if frame.show_frame
-                && presentation_at(initial_presentation_delay)
-                    .is_some_and(|presentation| time > presentation + EPSILON)
-            {
-                outcome
-                    .violations
-                    .push((ViolationKind::DecodeBufferAvailableLate, index));
-            }
-            let cfbi = pool.get_free_buffer();
-            if cfbi.is_none() {
-                outcome
-                    .violations
-                    .push((ViolationKind::DecodeFrameBufUnavailable, index));
-            }
-            time += frame.luma_samples as f64 / config.max_decode_rate;
-            if let Some(cfbi) = cfbi {
-                pool.update_ref_buffers(cfbi, frame.refresh_frame_flags, frame.frame_type);
-                if initial_presentation_delay.is_none()
-                    && pool.frames_in_buffer_pool() >= config.initial_display_delay
-                {
-                    initial_presentation_delay = Some(time);
-                }
-            }
-            display_idx = cfbi;
+        let shown_num = run.shown_num;
+        run.shown_num += usize::from(shown);
+        let display_idx = if frame.show_existing_frame {
+            run.show_existing(index, frame)
         } else {
-            let slot = usize::from(frame.frame_to_show_map_idx & 7);
-            display_idx = pool.vbi[slot];
-            match display_idx {
-                None => outcome
-                    .violations
-                    .push((ViolationKind::DecodeExistingFrameBufEmpty, index)),
-                Some(idx) => {
-                    if pool.ref_frame_type[slot] == Some(FrameType::Key) {
-                        pool.update_ref_buffers(idx, 0xFF, FrameType::Key);
-                    }
-                }
-            }
-        }
-
+            run.decode(index, frame, shown_num, removal_source)
+        };
         if shown {
-            if let (Some(delay), Some(presentation)) = (
-                initial_presentation_delay,
-                presentation_at(initial_presentation_delay),
-            ) {
-                if delay != 0.0 {
-                    if time > presentation + EPSILON {
-                        outcome
-                            .violations
-                            .push((ViolationKind::DisplayFrameLate, index));
-                    }
-                    if let Some(idx) = display_idx {
-                        pool.presentation_times[idx] = presentation;
-                        pool.player_ref_count[idx] += 1;
-                    }
+            run.present(index, display_idx, shown_num);
+        }
+    }
+    run.outcome
+}
+
+/// The state `decode_process()` carries from frame to frame.
+struct DecodeRun<'c> {
+    config: &'c DecodeConfig<'c>,
+    pool: Pool,
+    outcome: DecodeOutcome,
+    /// `time`: when the decoder is done with the last frame, seconds
+    time: f64,
+    /// `DfgNum` of the next decoded frame
+    dfg_num: usize,
+    /// `ShownFrameNum` of the next shown frame
+    shown_num: usize,
+    /// `InitialPresentationDelay`, once the pool has held `initial_display_delay` frames
+    initial_presentation_delay: Option<f64>,
+}
+
+impl DecodeRun<'_> {
+    /// `PresentationTime[ shown_num ]`, known once the initial presentation delay is.
+    fn presentation_time(&self, shown_num: usize) -> Option<f64> {
+        Some(self.initial_presentation_delay? + *self.config.presentation?.get(shown_num)?)
+    }
+
+    /// When the next DFG is removed: from the schedule, or (resource availability mode) as soon
+    /// as a frame buffer is free, which is also recorded as its removal time.
+    fn removal_time(&mut self, removal_source: &Removal) -> f64 {
+        match removal_source {
+            Removal::Schedule(removal) => removal[self.dfg_num],
+            Removal::Resource { first_removal } => {
+                if self.dfg_num == 0 {
+                    self.time = *first_removal;
                 }
+                let removal = self
+                    .pool
+                    .time_next_buffer_is_free(self.time)
+                    .unwrap_or(self.time)
+                    .max(self.time);
+                self.outcome.removal.push(removal);
+                removal
             }
         }
     }
-    outcome
+
+    /// A frame that is decoded: removed at its time, given a free buffer, decoded and stored in
+    /// the slots it refreshes. Returns the buffer it is in (`None` when the pool had none).
+    fn decode(
+        &mut self,
+        index: usize,
+        frame: &FrameRecord,
+        shown_num: usize,
+        removal_source: &Removal,
+    ) -> Option<usize> {
+        let removal = self.removal_time(removal_source);
+        self.dfg_num += 1;
+        self.pool.start_decode_at_removal_time(removal);
+        self.time = removal;
+        if frame.show_frame
+            && self
+                .presentation_time(shown_num)
+                .is_some_and(|presentation| self.time > presentation + EPSILON)
+        {
+            self.outcome
+                .violations
+                .push((ViolationKind::DecodeBufferAvailableLate, index));
+        }
+        let cfbi = self.pool.get_free_buffer();
+        if cfbi.is_none() {
+            self.outcome
+                .violations
+                .push((ViolationKind::DecodeFrameBufUnavailable, index));
+        }
+        self.time += frame.luma_samples as f64 / self.config.max_decode_rate;
+        if let Some(cfbi) = cfbi {
+            self.pool
+                .update_ref_buffers(cfbi, frame.refresh_frame_flags, frame.frame_type);
+            if self.initial_presentation_delay.is_none()
+                && self.pool.frames_in_buffer_pool() >= self.config.initial_display_delay
+            {
+                self.initial_presentation_delay = Some(self.time);
+            }
+        }
+        cfbi
+    }
+
+    /// A `show_existing_frame` header: the buffer its slot points to, which a repeated key frame
+    /// puts in every slot.
+    fn show_existing(&mut self, index: usize, frame: &FrameRecord) -> Option<usize> {
+        let slot = usize::from(frame.frame_to_show_map_idx & 7);
+        let display_idx = self.pool.vbi[slot];
+        match display_idx {
+            None => self
+                .outcome
+                .violations
+                .push((ViolationKind::DecodeExistingFrameBufEmpty, index)),
+            Some(idx) => {
+                if self.pool.ref_frame_type[slot] == Some(FrameType::Key) {
+                    self.pool.update_ref_buffers(idx, 0xFF, FrameType::Key);
+                }
+            }
+        }
+        display_idx
+    }
+
+    /// A shown frame once presentation has started: late if the decoder is not done by its
+    /// presentation time; its buffer is held for the player until then.
+    fn present(&mut self, index: usize, display_idx: Option<usize>, shown_num: usize) {
+        let (Some(delay), Some(presentation)) = (
+            self.initial_presentation_delay,
+            self.presentation_time(shown_num),
+        ) else {
+            return;
+        };
+        if delay == 0.0 {
+            return;
+        }
+        if self.time > presentation + EPSILON {
+            self.outcome
+                .violations
+                .push((ViolationKind::DisplayFrameLate, index));
+        }
+        if let Some(idx) = display_idx {
+            self.pool.presentation_times[idx] = presentation;
+            self.pool.player_ref_count[idx] += 1;
+        }
+    }
 }
 
 #[cfg(test)]

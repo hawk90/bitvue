@@ -179,3 +179,131 @@ fn the_decode_limit_is_level_6_3s_max_pic_size() {
     assert!(!frame_within_decode_limit(&dims(65536, 65536)));
     assert!(frame_within_decode_limit(&dims(0, 0)));
 }
+
+const MODEL_CLIP: &[u8] = include_bytes!("../../../../test_data/av1_aomenc_decoder_model.ivf");
+
+/// An OBU with a size field and no extension.
+fn obu(obu_type: u8, payload: &[u8]) -> Vec<u8> {
+    let mut out = vec![(obu_type << 3) | 0b10];
+    out.extend(crate::encode_uleb128(payload.len() as u64));
+    out.extend_from_slice(payload);
+    out
+}
+
+/// A frame without tile data (here: only a sequence header) is returned as parsed and leaves the
+/// state as it was: no slot is filled, nothing is decoded.
+#[test]
+fn a_unit_without_tile_data_is_returned_undecoded() {
+    let (_, packets) = crate::ivf::parse_ivf_frames(MODEL_CLIP).unwrap();
+    let (seq, seq_obu) = sequence_of(&packets);
+    let mut state = StreamDecodeState::new();
+    let frame = state.decode_next(&seq_obu, &seq).unwrap();
+    assert!(!frame.has_tile_data());
+    assert!(frame.decoded.is_none());
+    assert!(state.slots.iter().all(Option::is_none));
+    // the first real frame still decodes from the untouched state
+    let frame = state.decode_next(&packets[0].data, &seq).unwrap();
+    assert!(frame.decoded.as_ref().is_some_and(|d| !d.units.is_empty()));
+}
+
+/// `show_existing_frame` of a slot no frame has filled yet: there is nothing to show, so the
+/// header's own (tile-less) frame is the answer; showing a filled slot gives that slot's frame.
+#[test]
+fn showing_an_empty_slot_gives_the_header_itself() {
+    let (_, packets) = crate::ivf::parse_ivf_frames(MODEL_CLIP).unwrap();
+    let (seq, seq_obu) = sequence_of(&packets);
+    // show_existing_frame = 1, frame_to_show_map_idx = 3; the clip's decoder model makes the
+    // header carry a frame_presentation_time (10 bits) after it
+    let mut unit = seq_obu.clone();
+    unit.extend(obu(3, &[0b1011_0000, 0, 0]));
+    let mut state = StreamDecodeState::new();
+    let shown = state.skip_unit(&unit).unwrap();
+    assert_eq!(shown.show_existing_slot, Some(3));
+    assert!(!shown.has_tile_data());
+
+    // once frame 0 (a key frame refreshing every slot) is in, slot 3 shows it
+    let key = state.decode_next(&packets[0].data, &seq).unwrap();
+    assert!(key.key_frame && key.refresh_frame_flags == 0xFF);
+    let shown = state.skip_unit(&unit).unwrap();
+    assert!(Arc::ptr_eq(&shown, &key));
+}
+
+/// A frame past the decode limit is not decoded, so there is no motion field to project into:
+/// no temporal candidates, whatever the frame asks for.
+#[test]
+fn a_frame_past_the_decode_limit_gets_no_temporal_candidates() {
+    let state = StreamDecodeState::new();
+    let mut parsed = ParsedFrame::parse(&[]).unwrap();
+    parsed.use_ref_frame_mvs = true;
+    parsed.ref_frame_idx = Some([0; 7]);
+    let hints = OrderHints {
+        enabled: true,
+        bits: 7,
+        slots: [0; 8],
+    };
+    parsed.dimensions.width = 64;
+    parsed.dimensions.height = 64;
+    assert!(state.temporal_candidates(&parsed, &hints).is_some());
+    parsed.dimensions.width = 16384;
+    parsed.dimensions.height = 2177;
+    assert!(state.temporal_candidates(&parsed, &hints).is_none());
+    // nor without use_ref_frame_mvs or reference indices
+    parsed.dimensions.width = 64;
+    parsed.dimensions.height = 64;
+    parsed.use_ref_frame_mvs = false;
+    assert!(state.temporal_candidates(&parsed, &hints).is_none());
+    parsed.use_ref_frame_mvs = true;
+    parsed.ref_frame_idx = None;
+    assert!(state.temporal_candidates(&parsed, &hints).is_none());
+}
+
+/// Tile data that the decoder refuses (a frame past the decode limit) is no analysis data: the
+/// provenance is scaffold, as for a frame without tile data.
+#[test]
+fn a_frame_whose_tile_is_refused_is_a_scaffold() {
+    use crate::overlay_extraction::{frame_provenance, Provenance};
+    let mut parsed = ParsedFrame::parse(&[]).unwrap();
+    assert_eq!(
+        frame_provenance(&parsed),
+        Provenance::Scaffold,
+        "no tile data"
+    );
+    parsed.tile_data = Arc::from([0x55u8; 32]);
+    parsed.dimensions.width = 16384;
+    parsed.dimensions.height = 2177;
+    parsed.dimensions.sb_cols = 256;
+    parsed.dimensions.sb_rows = 35;
+    assert!(super::super::cu_parser::parse_coding_units_checked(&parsed).is_err());
+    assert_eq!(frame_provenance(&parsed), Provenance::Scaffold);
+}
+
+/// The analyzer's sequence header is the stream's, and a frame's superblock size follows it.
+#[test]
+fn the_analyzer_reports_the_streams_sequence_header() {
+    const SB128: &[u8] = include_bytes!("../../../../test_data/av1_aomenc_128x128_444_sb128.ivf");
+    for (clip, sb) in [(SB128, 128), (MODEL_CLIP, 64)] {
+        let (_, packets) = crate::ivf::parse_ivf_frames(clip).unwrap();
+        let (seq, _) = sequence_of(&packets);
+        let mut analyzer = crate::overlay_extraction::StreamAnalyzer::new(clip).unwrap();
+        assert_eq!(
+            format!("{:?}", analyzer.sequence_header()),
+            format!("{seq:?}")
+        );
+        assert_eq!(analyzer.analyze(0).unwrap().sb_size(), sb);
+    }
+}
+
+/// #1100: a frame the stream decode refuses (here past the decode limit) has nothing decoded, so
+/// its provenance is scaffold, as on the stateless path; the stream path reports unverified.
+#[test]
+#[ignore = "#1100: a frame the stream decode refuses is reported unverified, not scaffold"]
+fn a_frame_the_stream_decode_refuses_is_a_scaffold() {
+    use crate::overlay_extraction::{frame_provenance, Provenance};
+    const CLIP: &[u8] = include_bytes!("../../../../test_data/av1_fuzz_oversized_frame.ivf");
+    let mut analyzer = crate::overlay_extraction::StreamAnalyzer::with_limits(CLIP, 2, 2).unwrap();
+    let frame = analyzer.analyze(0).unwrap();
+    assert!(!frame_within_decode_limit(&frame.dimensions));
+    let fresh = ParsedFrame::parse(&frame.obu_data).unwrap();
+    assert_eq!(frame_provenance(&fresh), Provenance::Scaffold);
+    assert_eq!(frame_provenance(&frame), Provenance::Scaffold);
+}

@@ -371,6 +371,10 @@ pub fn extract_deblocking_data_from_parsed(
 }
 
 #[cfg(test)]
+#[path = "deblocking_extract_test.rs"]
+mod deblocking_extract_test;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::tile::{MotionVector, PaletteInfo, TxSize};
@@ -838,5 +842,59 @@ mod tests {
         let e = edges_with(&h, &[left, right], segment_lossless.map(|l| !l));
         assert_eq!(find(&e, 4, 0, true).filter_size, 4);
         assert!(e.iter().all(|e| !(e.vertical && e.x > 32)));
+    }
+
+    /// The cell grid covers the whole frame (`MiRows`/`MiCols` are twice its size in 8-sample
+    /// units): in a tall or wide frame the edges nearest the far end are still found.
+    #[test]
+    fn edges_are_found_down_to_the_last_row_and_column() {
+        for (w, h) in [(16, 128), (128, 16)] {
+            let f = header(w, h, [10, 10]);
+            let units: Vec<CodingUnit> = (0..8)
+                .map(|i| {
+                    if w > h {
+                        cu(16 * i, 0, 16, 16)
+                    } else {
+                        cu(0, 16 * i, 16, 16)
+                    }
+                })
+                .collect();
+            let got = edges(&f, &units);
+            let vertical = w > h;
+            let mut positions: Vec<u32> = got
+                .iter()
+                .filter(|e| e.vertical == vertical)
+                .map(|e| if vertical { e.x } else { e.y })
+                .collect();
+            positions.sort_unstable();
+            assert_eq!(
+                positions,
+                (1..8).map(|i| 16 * i).collect::<Vec<_>>(),
+                "{w}x{h}"
+            );
+        }
+    }
+
+    /// A frame whose size is not a multiple of 8 has cells past its edge (`MiCols`/`MiRows` round
+    /// up): a transform edge there, at the frame's width or height, is off screen.
+    #[test]
+    fn no_edge_lies_on_or_past_the_frames_right_or_bottom_border() {
+        for vertical in [true, false] {
+            let (w, h) = if vertical { (20, 16) } else { (16, 20) };
+            let f = header(w, h, [10, 10]);
+            let second = if vertical {
+                cu(16, 0, 16, 16)
+            } else {
+                cu(0, 16, 16, 16)
+            };
+            let units = [cu(0, 0, 16, 16), with_tx(second, 4, 4)];
+            let got = edges(&f, &units);
+            let ends: Vec<u32> = got
+                .iter()
+                .filter(|e| e.vertical == vertical)
+                .map(|e| if vertical { e.x } else { e.y })
+                .collect();
+            assert_eq!(ends, vec![16], "{w}x{h}: {got:?}");
+        }
     }
 }

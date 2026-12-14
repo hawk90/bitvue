@@ -3,32 +3,30 @@
 //! the conformance requirements of E.6.
 //!
 //! * [`stream`] reads the frames in decoding order with the bits of each decodable frame group.
+//! * [`setup`] is E.3: the mode and parameters of operating point 0, and presentation times.
 //! * [`smoothing`] is E.4: arrival and removal times and the buffer's occupancy.
 //! * [`decode`] is E.5: frame buffers, decode times and presentation, and (in resource
 //!   availability mode) the removal times themselves.
+//! * [`conformance`] is E.6: the smoothing buffer requirements, and the decode process failures at
+//!   their DFGs.
 //!
 //! [`analyze`] ties them together for operating point 0, the one a decoder plays by default.
 
+mod conformance;
 mod decode;
+mod setup;
 mod smoothing;
 mod stream;
 
 pub use smoothing::OccupancyPoint;
 
-use crate::sequence::{buffer_limits, max_decode_rate, SequenceHeader};
+use crate::sequence::SequenceHeader;
 use bitvue_engine::FrameType;
+use conformance::{located, smoothing_violations};
 use decode::{decode_process, DecodeConfig, Removal};
-use smoothing::{
-    arrival_and_removal, occupancy_curve, scheduled_removal_timing, DfgTimes, SmoothingParams,
-};
+use setup::{presentation_offsets, setup_of, Setup};
+use smoothing::{arrival_and_removal, occupancy_curve, scheduled_removal_timing, DfgTimes};
 
-/// `BUFFER_POOL_MAX_SIZE - 1 + 1`: with no `initial_display_delay_minus_1` the decoder waits until
-/// the pool is full (spec 5.5.2: it defaults to `BUFFER_POOL_MAX_SIZE - 1`).
-const DEFAULT_INITIAL_DISPLAY_DELAY: usize = 10;
-/// The decoder model parameters of a stream with `timing_info` that is at an equal picture
-/// interval but has no `decoder_model_info` (spec E.3.1).
-const RESOURCE_MODE_ENCODER_BUFFER_DELAY: u32 = 20_000;
-const RESOURCE_MODE_DECODER_BUFFER_DELAY: u32 = 70_000;
 /// Floating point slack when comparing times, seconds.
 const EPSILON: f64 = 1e-9;
 
@@ -191,112 +189,6 @@ pub fn analyze<'a>(
     model_of(&seq, &records)
 }
 
-/// The mode and parameters operating point 0 gives the model.
-struct Setup {
-    mode: Mode,
-    smoothing: SmoothingParams,
-    bit_rate: u64,
-    buffer_size: u64,
-    max_decode_rate: f64,
-    initial_display_delay: usize,
-}
-
-fn setup_of(seq: &SequenceHeader) -> Result<Setup, Unavailable> {
-    let (Some(op), Some(timing)) = (seq.operating_points.first(), seq.timing_info.as_ref()) else {
-        return Err(Unavailable::NoTimingModel);
-    };
-    if timing.time_scale == 0 || timing.num_units_in_display_tick == 0 {
-        return Err(Unavailable::BadTicks);
-    }
-    let (mode, encoder_buffer_delay, decoder_buffer_delay, low_delay, dec_ct) =
-        match (&seq.decoder_model_info, op.operating_parameters) {
-            (Some(info), Some(params)) => {
-                if info.num_units_in_decoding_tick == 0 {
-                    return Err(Unavailable::BadTicks);
-                }
-                (
-                    Mode::DecodingSchedule,
-                    params.encoder_buffer_delay,
-                    params.decoder_buffer_delay,
-                    params.low_delay_mode,
-                    Some(f64::from(info.num_units_in_decoding_tick) / f64::from(timing.time_scale)),
-                )
-            }
-            (None, _) if timing.equal_picture_interval => (
-                Mode::ResourceAvailability,
-                RESOURCE_MODE_ENCODER_BUFFER_DELAY,
-                RESOURCE_MODE_DECODER_BUFFER_DELAY,
-                false,
-                None,
-            ),
-            _ => return Err(Unavailable::NoTimingModel),
-        };
-    let limits = buffer_limits(seq.profile, op.seq_level_idx, op.seq_tier)
-        .ok_or(Unavailable::NoLevelLimits)?;
-    let max_decode_rate = max_decode_rate(op.seq_level_idx).ok_or(Unavailable::NoLevelLimits)?;
-    Ok(Setup {
-        mode,
-        smoothing: SmoothingParams {
-            bit_rate: limits.bit_rate_bps as f64,
-            encoder_buffer_delay,
-            decoder_buffer_delay,
-            low_delay,
-            dec_ct,
-        },
-        bit_rate: limits.bit_rate_bps,
-        buffer_size: limits.buffer_size_bits,
-        max_decode_rate: max_decode_rate as f64,
-        initial_display_delay: op
-            .initial_display_delay
-            .map_or(DEFAULT_INITIAL_DISPLAY_DELAY, usize::from),
-    })
-}
-
-/// `PresentationTime[ j ] - InitialPresentationDelay` for every shown frame (spec E.4.7), seconds.
-/// `None` when a frame has no `frame_presentation_time` and the interval is not equal.
-///
-/// With an equal picture interval frame `j` is `j * num_ticks_per_picture * DispCT` late. Otherwise
-/// it is `frame_presentation_time * DispCT` after the latest shown key frame before it (the first
-/// frame is at 0); the value is the remainder of a counter modulo `1 << length`, lifted to the
-/// smallest value that keeps the presentation times from running backwards.
-fn presentation_offsets(seq: &SequenceHeader, records: &[FrameRecord]) -> Option<Vec<f64>> {
-    let timing = seq.timing_info.as_ref()?;
-    let disp_ct = f64::from(timing.num_units_in_display_tick) / f64::from(timing.time_scale);
-    let shown = records
-        .iter()
-        .filter(|r| r.show_frame || r.show_existing_frame);
-    if timing.equal_picture_interval {
-        let step = f64::from(timing.num_ticks_per_picture?) * disp_ct;
-        return Some(shown.enumerate().map(|(j, _)| j as f64 * step).collect());
-    }
-    let modulus = 1u64
-        << (seq
-            .decoder_model_info
-            .as_ref()?
-            .frame_presentation_time_length_minus_1
-            + 1);
-    let mut offsets: Vec<f64> = Vec::new();
-    let mut last_key = 0.0;
-    for (j, record) in shown.enumerate() {
-        let offset = if j == 0 {
-            0.0
-        } else {
-            let previous: f64 = offsets[j - 1];
-            let min_ticks = ((previous - last_key) / disp_ct - 1e-9).ceil().max(0.0) as u64;
-            let mut ticks = record.frame_presentation_time?;
-            if ticks < min_ticks {
-                ticks += (min_ticks - ticks).div_ceil(modulus) * modulus;
-            }
-            last_key + ticks as f64 * disp_ct
-        };
-        offsets.push(offset);
-        if !record.show_existing_frame && record.frame_type == FrameType::Key {
-            last_key = offset;
-        }
-    }
-    Some(offsets)
-}
-
 fn model_of(seq: &SequenceHeader, records: &[FrameRecord]) -> Result<DecoderModel, Unavailable> {
     let setup = setup_of(seq)?;
     let dfgs: Vec<&FrameRecord> = records.iter().filter(|r| !r.show_existing_frame).collect();
@@ -310,9 +202,47 @@ fn model_of(seq: &SequenceHeader, records: &[FrameRecord]) -> Result<DecoderMode
         initial_display_delay: setup.initial_display_delay,
         presentation: presentation.as_deref(),
     };
+    let (times, decode_violations) = dfg_times(seq, &setup, records, &dfgs, &coded_bits, &config)?;
 
     let params = &setup.smoothing;
-    let (times, decode_violations) = match setup.mode {
+    let curve = occupancy_curve(&coded_bits, &times, params.bit_rate);
+    let mut violations = smoothing_violations(&setup, &dfgs, &times, &curve);
+    violations.extend(located(records, decode_violations));
+    violations.sort_by_key(|v| (v.dfg, v.packet));
+
+    let peak_bits = curve.iter().map(|p| p.bits).fold(0.0, f64::max);
+    Ok(DecoderModel {
+        mode: setup.mode,
+        bit_rate: setup.bit_rate,
+        buffer_size: setup.buffer_size,
+        encoder_buffer_delay: params.encoder_buffer_delay,
+        decoder_buffer_delay: params.decoder_buffer_delay,
+        low_delay_mode: params.low_delay,
+        dec_ct: params.dec_ct,
+        frames: model_frames(&dfgs, &times),
+        curve,
+        peak_bits,
+        violations,
+    })
+}
+
+/// The decode process's failures, each with the index of the `FrameRecord` it is found at.
+type DecodeFailures = Vec<(ViolationKind, usize)>;
+
+/// The arrival and removal times of every DFG in the mode `setup` runs in, with the failures of
+/// the decode process (at the index of the `FrameRecord` they are found at). In decoding schedule
+/// mode the removal times come from the stream and the decode process only checks them; in
+/// resource availability mode the decode process gives them.
+fn dfg_times(
+    seq: &SequenceHeader,
+    setup: &Setup,
+    records: &[FrameRecord],
+    dfgs: &[&FrameRecord],
+    coded_bits: &[u64],
+    config: &DecodeConfig,
+) -> Result<(Vec<DfgTimes>, DecodeFailures), Unavailable> {
+    let params = &setup.smoothing;
+    match setup.mode {
         Mode::DecodingSchedule => {
             let mut removal_times = Vec::with_capacity(dfgs.len());
             for (dfg, record) in dfgs.iter().enumerate() {
@@ -337,45 +267,24 @@ fn model_of(seq: &SequenceHeader, records: &[FrameRecord]) -> Result<DecoderMode
                 params.dec_ct.ok_or(Unavailable::BadTicks)?,
                 params.decoder_buffer_delay,
             );
-            let times = arrival_and_removal(params, &coded_bits, &scheduled);
+            let times = arrival_and_removal(params, coded_bits, &scheduled);
             let removal: Vec<f64> = times.iter().map(|t| t.removal).collect();
-            let outcome = decode_process(records, &config, &Removal::Schedule(&removal));
-            (times, outcome.violations)
+            let outcome = decode_process(records, config, &Removal::Schedule(&removal));
+            Ok((times, outcome.violations))
         }
         Mode::ResourceAvailability => {
             let first_removal = f64::from(params.decoder_buffer_delay) / 90_000.0;
-            let outcome = decode_process(records, &config, &Removal::Resource { first_removal });
-            let times = arrival_and_removal(params, &coded_bits, &outcome.removal);
-            (times, outcome.violations)
+            let outcome = decode_process(records, config, &Removal::Resource { first_removal });
+            let times = arrival_and_removal(params, coded_bits, &outcome.removal);
+            Ok((times, outcome.violations))
         }
-    };
+    }
+}
 
-    let curve = occupancy_curve(&coded_bits, &times, params.bit_rate);
-    let mut violations = smoothing_violations(&setup, &dfgs, &times, &curve);
-    // a failure at a decoded frame is at its DFG; one at a `show_existing_frame` has none
-    let dfg_of = |index: usize| {
-        (!records[index].show_existing_frame).then(|| {
-            records[..index]
-                .iter()
-                .filter(|r| !r.show_existing_frame)
-                .count()
-        })
-    };
-    violations.extend(
-        decode_violations
-            .into_iter()
-            .map(|(kind, index)| Violation {
-                kind,
-                dfg: dfg_of(index),
-                packet: Some(records[index].packet),
-            }),
-    );
-    violations.sort_by_key(|v| (v.dfg, v.packet));
-
-    let peak_bits = curve.iter().map(|p| p.bits).fold(0.0, f64::max);
-    let frames = dfgs
-        .iter()
-        .zip(&times)
+/// The model's view of each DFG: the record it comes from and its times.
+fn model_frames(dfgs: &[&FrameRecord], times: &[DfgTimes]) -> Vec<ModelFrame> {
+    dfgs.iter()
+        .zip(times)
         .enumerate()
         .map(|(dfg, (record, t))| ModelFrame {
             dfg,
@@ -390,75 +299,7 @@ fn model_of(seq: &SequenceHeader, records: &[FrameRecord]) -> Result<DecoderMode
             scheduled_removal: t.scheduled_removal,
             removal: t.removal,
         })
-        .collect();
-    Ok(DecoderModel {
-        mode: setup.mode,
-        bit_rate: setup.bit_rate,
-        buffer_size: setup.buffer_size,
-        encoder_buffer_delay: params.encoder_buffer_delay,
-        decoder_buffer_delay: params.decoder_buffer_delay,
-        low_delay_mode: params.low_delay,
-        dec_ct: params.dec_ct,
-        frames,
-        curve,
-        peak_bits,
-        violations,
-    })
-}
-
-/// E.6: underflow, overflow and the two `decoder_buffer_delay` requirements.
-fn smoothing_violations(
-    setup: &Setup,
-    dfgs: &[&FrameRecord],
-    times: &[DfgTimes],
-    curve: &[OccupancyPoint],
-) -> Vec<Violation> {
-    let params = &setup.smoothing;
-    let at = |dfg: usize, kind| Violation {
-        kind,
-        dfg: Some(dfg),
-        packet: Some(dfgs[dfg].packet),
-    };
-    let mut violations = Vec::new();
-    for (dfg, t) in times.iter().enumerate() {
-        // ScheduledRemoval[ i ] < LastBitArrival[ i ]
-        if !params.low_delay && t.scheduled_removal < t.last_bit_arrival - EPSILON {
-            violations.push(at(dfg, ViolationKind::SmoothingBufferUnderflow));
-        }
-    }
-    let mut overflowed = std::collections::BTreeSet::new();
-    for point in curve {
-        if point.bits > setup.buffer_size as f64 + 1e-6 {
-            overflowed.insert(point.dfg);
-        }
-    }
-    violations.extend(
-        overflowed
-            .into_iter()
-            .map(|dfg| at(dfg, ViolationKind::SmoothingBufferOverflow)),
-    );
-    if setup.mode == Mode::DecodingSchedule {
-        let delay = f64::from(params.decoder_buffer_delay);
-        for dfg in 1..times.len() {
-            if dfgs[dfg].frame_type == FrameType::Key {
-                // TimeDelta[ i ] = ( ScheduledRemoval[ i ] - LastBitArrival[ i - 1 ] ) * 90 000
-                let time_delta =
-                    (times[dfg].scheduled_removal - times[dfg - 1].last_bit_arrival) * 90_000.0;
-                if delay > (time_delta - 1e-6).ceil() {
-                    violations.push(at(dfg, ViolationKind::DecoderBufferDelayConsistency));
-                }
-            }
-        }
-        let longest = 90_000.0 * setup.buffer_size as f64 / setup.bit_rate as f64;
-        if params.decoder_buffer_delay == 0 || delay > longest {
-            violations.push(Violation {
-                kind: ViolationKind::DecoderBufferDelayLevel,
-                dfg: None,
-                packet: None,
-            });
-        }
-    }
-    violations
+        .collect()
 }
 
 #[cfg(test)]
