@@ -750,4 +750,96 @@ proptest! {
     }
 }
 
+/// profile_tier_level( 1, 2 ) with sub-layer 0 carrying profile and level, sub-layer 1 level
+/// only (7.3.3): the general part, the sub-layer present flags, reserved_zero_2bits up to 8
+/// sub-layers, then 88 profile bits and 8 level bits per present sub-layer.
+fn ptl_with_sub_layers(w: &mut BitWriter) {
+    w.u(2, 0)
+        .flag(true)
+        .u(5, 2)
+        .u(32, 0x2000_0000)
+        .u(4, 0b1011)
+        .u(44, 0); // Main 10, High
+    w.u(8, 150);
+    w.flag(true).flag(true).flag(false).flag(true); // sub-layer 0: both; 1: level only
+    for _ in 2..8 {
+        w.u(2, 0);
+    }
+    w.u(2, 1)
+        .flag(true)
+        .u(5, 1)
+        .u(32, 0xFFFF_FFFF)
+        .u(48, 0x0000_FFFF_0000); // 88 bits
+    w.u(8, 90).u(8, 63);
+}
+
+/// The VPS reads the sub-layer profile and level fields; the SPS skips the same 88 + 8 bits and
+/// its fields after profile_tier_level( ) line up.
+#[test]
+fn sub_layer_profile_and_level_are_read_in_the_vps_and_skipped_in_the_sps() {
+    let mut w = BitWriter::default();
+    w.u(4, 3)
+        .flag(true)
+        .flag(true)
+        .u(6, 0)
+        .u(3, 2)
+        .flag(true)
+        .u(16, 0xFFFF);
+    ptl_with_sub_layers(&mut w);
+    w.flag(false).ue(4).ue(2).ue(0); // ordering info for the highest sub-layer only
+    w.u(6, 0).ue(0).flag(false).flag(false); // max layer id, layer sets, no timing, no ext
+    let vps = parse_vps(&w.finish()).unwrap();
+    let ptl = &vps.profile_tier_level;
+    assert_eq!(
+        (
+            ptl.general_profile_idc,
+            ptl.general_tier_flag,
+            ptl.general_level_idc
+        ),
+        (2, true, 150)
+    );
+    let subs: Vec<_> = ptl
+        .sub_layer_profile_tier_level
+        .iter()
+        .map(|s| {
+            (
+                s.sub_layer_profile_present_flag,
+                s.sub_layer_level_present_flag,
+                s.sub_layer_profile_space,
+                s.sub_layer_tier_flag,
+                s.sub_layer_profile_idc,
+                s.sub_layer_level_idc,
+            )
+        })
+        .collect();
+    assert_eq!(
+        subs,
+        [(true, true, 1, true, 1, 90), (false, true, 0, false, 0, 63)]
+    );
+    assert_eq!(vps.vps_max_dec_pic_buffering_minus1, [4]);
+
+    let mut w = BitWriter::default();
+    w.u(4, 3).u(3, 2).flag(true);
+    ptl_with_sub_layers(&mut w);
+    w.ue(5).ue(1).ue(64).ue(48).flag(false); // sps id, 4:2:0, size, no conformance window
+    w.ue(0).ue(0).ue(4).flag(false).ue(4).ue(0).ue(0); // depths, poc lsb, ordering (highest)
+    w.ue(0).ue(3).ue(0).ue(3).ue(0).ue(0); // block sizes: CTB 64, TB 4..32, hierarchy depths
+    w.flag(false).flag(false).flag(false).flag(false); // scaling list, amp, sao, pcm
+    w.ue(0).flag(false).flag(false).flag(false); // no RPS, no long-term, tmvp, smoothing
+    w.flag(false).flag(false); // vui, extension
+    let sps = bitvue_hevc::parse_sps(&w.finish()).unwrap();
+    assert_eq!(sps.profile_tier_level.general_level_idc, 150);
+    assert!(sps.profile_tier_level.general_tier_flag);
+    assert_eq!(sps.profile_tier_level.general_profile_idc.idc(), 2);
+    assert_eq!(sps.sps_seq_parameter_set_id, 5);
+    assert_eq!(
+        (
+            sps.pic_width_in_luma_samples,
+            sps.pic_height_in_luma_samples
+        ),
+        (64, 48)
+    );
+    assert_eq!(sps.sps_max_dec_pic_buffering_minus1[2], 4);
+}
+
 bitvue_test_alloc::install!();
