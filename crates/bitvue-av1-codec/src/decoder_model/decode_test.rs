@@ -259,3 +259,161 @@ fn hidden_frames_hold_no_buffer_for_the_player() {
     assert!((last - 0.6).abs() < 1e-9, "{:?}", outcome.removal);
     assert!(outcome.violations.is_empty(), "{:?}", outcome.violations);
 }
+
+/// `start_decode_at_removal_time`: a buffer held only for the player goes back to the pool once its
+/// frame has been presented, so a long run of shown frames that refresh nothing never runs out.
+#[test]
+fn presented_frames_give_their_buffers_back() {
+    let mut frames = vec![frame(FrameType::Key, true, 0xFF)];
+    for _ in 0..20 {
+        frames.push(frame(FrameType::Inter, true, 0));
+    }
+    // removal every 100 ms; each frame is presented 50 ms after its decode ends, before the next
+    // removal
+    let removal: Vec<f64> = (0..frames.len()).map(|i| 0.5 + 0.1 * i as f64).collect();
+    let presentation: Vec<f64> = (0..frames.len()).map(|j| 0.05 + 0.1 * j as f64).collect();
+    let outcome = decode_process(
+        &frames,
+        &config(Some(&presentation)),
+        &Removal::Schedule(&removal),
+    );
+    assert!(outcome.violations.is_empty(), "{:?}", outcome.violations);
+
+    // presented only after every removal: the player holds them all, and the eleventh has no buffer
+    let late: Vec<f64> = (0..frames.len()).map(|j| 100.0 + j as f64).collect();
+    let outcome = decode_process(&frames, &config(Some(&late)), &Removal::Schedule(&removal));
+    assert_eq!(
+        kinds(&outcome)
+            .iter()
+            .filter(|&&k| k == ViolationKind::DecodeFrameBufUnavailable)
+            .count(),
+        frames.len() - BUFFER_POOL_MAX_SIZE
+    );
+}
+
+/// A frame presented exactly at a removal has been presented by then: its buffer is free for the
+/// frame removed (times here are exact in binary: 100 samples at 400 a second is 0.25 s). With
+/// nine frames waiting for the player and the key frame referenced, that is the only free buffer.
+#[test]
+fn a_frame_presented_at_a_removal_frees_its_buffer_for_it() {
+    let mut frames = vec![frame(FrameType::Key, true, 0xFF)];
+    for _ in 0..20 {
+        frames.push(frame(FrameType::Inter, true, 0));
+    }
+    let config = DecodeConfig {
+        max_decode_rate: 400.0,
+        ..config(None)
+    };
+    // removal at 0.5 + i; presentation starts at 0.75 and frame j is shown at 0.75 + 8.75 + j,
+    // the removal of frame j + 9
+    let removal: Vec<f64> = (0..frames.len()).map(|i| 0.5 + i as f64).collect();
+    let presentation: Vec<f64> = (0..frames.len()).map(|j| 8.75 + j as f64).collect();
+    let config = DecodeConfig {
+        presentation: Some(&presentation),
+        ..config
+    };
+    let outcome = decode_process(&frames, &config, &Removal::Schedule(&removal));
+    assert!(outcome.violations.is_empty(), "{:?}", outcome.violations);
+}
+
+/// Presentation starts once the pool holds `initial_display_delay` frames: with a delay of 2 it
+/// starts after the second frame, and the third, removed long after, is late; with 4 it has not
+/// started and nothing can be late.
+#[test]
+fn presentation_starts_when_the_pool_holds_the_initial_display_delay() {
+    let frames = [
+        frame(FrameType::Key, true, 0x01),
+        frame(FrameType::Inter, true, 0x02),
+        frame(FrameType::Inter, true, 0x04),
+    ];
+    let presentation = [0.0, 0.0, 0.0];
+    let removal = [0.5, 0.6, 5.0];
+    let run = |initial_display_delay| {
+        let config = DecodeConfig {
+            initial_display_delay,
+            ..config(Some(&presentation))
+        };
+        kinds(&decode_process(
+            &frames,
+            &config,
+            &Removal::Schedule(&removal),
+        ))
+    };
+    assert_eq!(
+        run(2),
+        vec![
+            ViolationKind::DecodeBufferAvailableLate,
+            ViolationKind::DisplayFrameLate
+        ]
+    );
+    assert!(run(4).is_empty());
+}
+
+/// `time_next_buffer_is_free`: of the buffers held only for presentation, the one presented
+/// *first* frees up first, wherever it sits in the pool.
+#[test]
+fn resource_availability_waits_for_the_earliest_presentation_not_the_first_buffer() {
+    let mut frames = vec![frame(FrameType::Key, true, 0xFF)];
+    for _ in 0..10 {
+        frames.push(frame(FrameType::Inter, true, 0));
+    }
+    // frames 1..=9 take buffers 1..=9 and are presented in reverse: frame 9 first, at 0.51 + 1
+    let mut presentation = vec![0.0];
+    presentation.extend((1..=9).map(|j| 10.0 - j as f64));
+    presentation.push(20.0);
+    let outcome = decode_process(
+        &frames,
+        &config(Some(&presentation)),
+        &Removal::Resource { first_removal: 0.5 },
+    );
+    let last = *outcome.removal.last().unwrap();
+    assert!((last - 1.51).abs() < 1e-9, "{:?}", outcome.removal);
+}
+
+/// A frame removed exactly at its presentation time is not removed late (it is still displayed
+/// late, its decode taking 0.25 s); removed any later, it is both. Times are exact in binary.
+#[test]
+fn a_frame_removed_exactly_at_its_presentation_is_not_removed_late() {
+    let frames = [
+        frame(FrameType::Key, true, 0x01),
+        frame(FrameType::Inter, true, 0x02),
+    ];
+    // presentation starts at 0.75 (first removal 0.5 + 0.25 decode); frame 1 is shown at 1.0
+    let presentation = [0.0, 0.25];
+    let config = DecodeConfig {
+        max_decode_rate: 400.0,
+        ..config(Some(&presentation))
+    };
+    let run = |removal: f64| {
+        kinds(&decode_process(
+            &frames,
+            &config,
+            &Removal::Schedule(&[0.5, removal]),
+        ))
+    };
+    assert_eq!(run(1.0), vec![ViolationKind::DisplayFrameLate]);
+    assert_eq!(
+        run(1.0 + 1e-6),
+        vec![
+            ViolationKind::DecodeBufferAvailableLate,
+            ViolationKind::DisplayFrameLate
+        ]
+    );
+}
+
+/// A frame whose decode ends exactly at its presentation time is on time.
+#[test]
+fn a_frame_decoded_exactly_by_its_presentation_is_on_time() {
+    let frames = [
+        frame(FrameType::Key, true, 0x01),
+        frame(FrameType::Inter, true, 0x02),
+    ];
+    // frame 1 removed at 1.0, decoded by 1.25 = 0.75 + 0.5
+    let presentation = [0.0, 0.5];
+    let config = DecodeConfig {
+        max_decode_rate: 400.0,
+        ..config(Some(&presentation))
+    };
+    let outcome = decode_process(&frames, &config, &Removal::Schedule(&[0.5, 1.0]));
+    assert!(outcome.violations.is_empty(), "{:?}", outcome.violations);
+}

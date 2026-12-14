@@ -633,3 +633,248 @@ fn every_unavailable_reason_says_why() {
         assert!(seen.insert(reason), "{why:?} repeats a reason");
     }
 }
+
+/// `buffer_removal_time` is a counter of `buffer_removal_time_length_minus_1 + 1` bits: a value
+/// below the previous one has wrapped once, and is lifted by exactly the counter's modulus (half
+/// past it, so a lift by a smaller power of two lands somewhere else).
+#[test]
+fn a_wrapped_removal_counter_is_lifted_by_the_streams_modulus() {
+    let (seq, _) = operating_point_of(WITH_MODEL);
+    let length = seq
+        .decoder_model_info
+        .as_ref()
+        .unwrap()
+        .buffer_removal_time_length_minus_1;
+    let modulus = 1u64 << (length + 1);
+    assert!(modulus >= 8);
+    let records = vec![
+        record(FrameType::Key, 0, 1000),
+        record(FrameType::Inter, modulus - 2, 1000),
+        record(FrameType::Inter, modulus / 2, 1000),
+    ];
+    let model = model_of(&seq, &records).unwrap();
+    let ticks: Vec<f64> = model
+        .frames
+        .iter()
+        .map(|f| ((f.scheduled_removal - 0.5) * 30.0).round())
+        .collect();
+    assert_eq!(
+        ticks,
+        vec![0.0, (modulus - 2) as f64, (modulus + modulus / 2) as f64]
+    );
+}
+
+/// A decoded frame's DFG counts the decoded frames before it, not the `show_existing_frame`
+/// packets: two of those ahead of the one decoded frame leave the late frame at DFG 1.
+#[test]
+fn a_dfg_number_skips_the_show_existing_packets_before_it() {
+    let (mut seq, _) = operating_point_of(WITH_MODEL);
+    seq.operating_points[0].initial_display_delay = Some(1);
+    let show_empty = |packet: usize| FrameRecord {
+        packet,
+        show_existing_frame: true,
+        frame_to_show_map_idx: 5,
+        coded_bits: 0,
+        ..record(FrameType::Key, 0, 0)
+    };
+    let records = vec![
+        FrameRecord {
+            packet: 0,
+            refresh_frame_flags: 0x01,
+            ..record(FrameType::Key, 0, 1000)
+        },
+        show_empty(1),
+        show_empty(2),
+        FrameRecord {
+            packet: 3,
+            frame_presentation_time: Some(2),
+            refresh_frame_flags: 0x02,
+            ..record(FrameType::Inter, 100, 1000)
+        },
+    ];
+    let model = model_of(&seq, &records).unwrap();
+    let late: Vec<(Option<usize>, Option<usize>)> = model
+        .violations
+        .iter()
+        .filter(|v| v.kind == ViolationKind::DecodeBufferAvailableLate)
+        .map(|v| (v.dfg, v.packet))
+        .collect();
+    assert_eq!(late, vec![(Some(1), Some(3))]);
+}
+
+/// E.6 underflow is `ScheduledRemoval < LastBitArrival`: a DFG whose last bit arrives exactly at
+/// its removal is on time; one bit more is an underflow.
+#[test]
+fn a_dfg_whose_last_bit_arrives_at_its_removal_is_on_time() {
+    let (seq, _) = operating_point_of(WITH_MODEL);
+    let underflows = |bits: u64| {
+        let model = model_of(&seq, &[record(FrameType::Key, 0, bits)]).unwrap();
+        let frame = &model.frames[0];
+        let underflow = model
+            .violations
+            .iter()
+            .any(|v| v.kind == ViolationKind::SmoothingBufferUnderflow);
+        (frame.last_bit_arrival - frame.scheduled_removal, underflow)
+    };
+    // the largest DFG still on time arrives exactly at its removal
+    let (mut lo, mut hi) = (1u64, 1u64 << 40);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if underflows(mid).0 >= 0.0 {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    let exact = lo;
+    assert_eq!(underflows(exact), (0.0, false));
+    assert!(underflows(exact - 1).0 < 0.0 && !underflows(exact - 1).1);
+    assert!(underflows(exact + 1).1);
+}
+
+/// E.6 overflow is more bits in the smoothing buffer than `BufferSize`: a lone DFG of exactly
+/// `BufferSize` bits fits, one bit more overflows.
+#[test]
+fn a_dfg_of_exactly_the_buffer_size_does_not_overflow() {
+    let (mut seq, _) = operating_point_of(WITH_MODEL);
+    let setup = setup::setup_of(&seq).unwrap();
+    // removed late enough for a full buffer to arrive first
+    seq.operating_points[0]
+        .operating_parameters
+        .as_mut()
+        .unwrap()
+        .decoder_buffer_delay = (2 * 90_000 * setup.buffer_size / setup.bit_rate) as u32;
+    let overflows = |bits: u64| {
+        model_of(&seq, &[record(FrameType::Key, 0, bits)])
+            .unwrap()
+            .violations
+            .iter()
+            .any(|v| v.kind == ViolationKind::SmoothingBufferOverflow)
+    };
+    let (mut lo, mut hi) = (1u64, 1u64 << 40);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if overflows(mid) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    let largest = lo - 1;
+    assert_eq!(largest, setup.buffer_size);
+}
+
+/// E.6.2's `TimeDelta` runs from the *previous* DFG's last bit to the key frame's removal: a
+/// large key frame whose own bits arrive late is still consistent when the frame before it
+/// finished long enough ago.
+#[test]
+fn the_key_frame_gap_is_measured_from_the_previous_frames_last_bit() {
+    let (seq, _) = operating_point_of(WITH_MODEL);
+    let records = vec![
+        record(FrameType::Key, 0, 14_000),
+        record(FrameType::Inter, 3, 1000),
+        record(FrameType::Key, 30, 1_000_000),
+    ];
+    let model = model_of(&seq, &records).unwrap();
+    let delay = f64::from(
+        seq.operating_points[0]
+            .operating_parameters
+            .as_ref()
+            .unwrap()
+            .decoder_buffer_delay,
+    );
+    let ticks = |from: f64| (model.frames[2].scheduled_removal - from) * 90_000.0;
+    assert!(ticks(model.frames[1].last_bit_arrival) >= delay);
+    assert!(ticks(model.frames[2].last_bit_arrival) < delay);
+    assert!(!kinds(&model).contains(&ViolationKind::DecoderBufferDelayConsistency));
+}
+
+/// E.6.2 is `decoder_buffer_delay <= Ceil(TimeDelta)`: a key frame whose gap rounds up to exactly
+/// the delay is consistent; the smallest growth of the previous frame past that breaks it.
+#[test]
+fn a_key_frame_gap_rounding_up_to_the_delay_is_consistent() {
+    let (seq, _) = operating_point_of(WITH_MODEL);
+    let delay = f64::from(
+        seq.operating_points[0]
+            .operating_parameters
+            .as_ref()
+            .unwrap()
+            .decoder_buffer_delay,
+    );
+    let run = |bits: u64| {
+        let records = vec![
+            record(FrameType::Key, 0, 14_000),
+            record(FrameType::Inter, 3, bits),
+            record(FrameType::Key, 30, 1000),
+        ];
+        let model = model_of(&seq, &records).unwrap();
+        let gap = (model.frames[2].scheduled_removal - model.frames[1].last_bit_arrival) * 90_000.0;
+        let broken = kinds(&model).contains(&ViolationKind::DecoderBufferDelayConsistency);
+        (gap, broken)
+    };
+    // more bits in frame 1 arrive later and shrink the gap
+    let (mut lo, mut hi) = (1u64, 1u64 << 32);
+    assert!(!run(lo).1 && run(hi).1);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if run(mid).1 {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    let (gap, broken) = run(lo - 1);
+    assert!(!broken);
+    assert_eq!((gap - 1e-6).ceil(), delay);
+}
+
+/// `frame_presentation_time` wraps at `1 << (frame_presentation_time_length_minus_1 + 1)`: a value
+/// half the counter below the previous one is lifted by the whole counter (a smaller power of two
+/// would land it elsewhere).
+#[test]
+fn a_wrapped_presentation_counter_is_lifted_by_the_streams_modulus() {
+    let (seq, _) = operating_point_of(WITH_MODEL);
+    let length = seq
+        .decoder_model_info
+        .as_ref()
+        .unwrap()
+        .frame_presentation_time_length_minus_1;
+    let modulus = 1u64 << (length + 1);
+    let mut records = vec![
+        record(FrameType::Key, 0, 1),
+        record(FrameType::Inter, 0, 1),
+        record(FrameType::Inter, 0, 1),
+    ];
+    for (record, fpt) in records.iter_mut().zip([0, modulus - 4, modulus / 2]) {
+        record.frame_presentation_time = Some(fpt);
+    }
+    let offsets = presentation_offsets(&seq, &records).unwrap();
+    let ticks: Vec<f64> = offsets.iter().map(|o| (o * 30.0).round()).collect();
+    assert_eq!(
+        ticks,
+        vec![0.0, (modulus - 4) as f64, (modulus + modulus / 2) as f64]
+    );
+    // a counter back at exactly 0 is the next wrap
+    records[2].frame_presentation_time = Some(0);
+    let offsets = presentation_offsets(&seq, &records).unwrap();
+    assert_eq!((offsets[2] * 30.0).round(), modulus as f64);
+}
+
+/// After a later key frame, `frame_presentation_time` counts from that key frame, and only a
+/// value below the time already reached *since it* has wrapped.
+#[test]
+fn presentation_after_a_later_key_frame_counts_from_it() {
+    let (seq, _) = operating_point_of(WITH_MODEL);
+    let mut records = vec![
+        record(FrameType::Key, 0, 1),
+        record(FrameType::Inter, 0, 1),
+        record(FrameType::Key, 0, 1),
+        record(FrameType::Inter, 0, 1),
+    ];
+    for (record, fpt) in records.iter_mut().zip([0, 10, 20, 5]) {
+        record.frame_presentation_time = Some(fpt);
+    }
+    let offsets = presentation_offsets(&seq, &records).unwrap();
+    let ticks: Vec<f64> = offsets.iter().map(|o| (o * 30.0).round()).collect();
+    assert_eq!(ticks, vec![0.0, 10.0, 20.0, 25.0]);
+}

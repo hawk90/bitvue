@@ -341,3 +341,29 @@ fn an_edge_needs_both_cells_covered_and_a_transform_size() {
     assert_eq!(edge_at(&no_tx, 0, 1, 8, 0, 0, 64, 64), None);
     assert_eq!(edge_at(&no_tx, 1, 0, 0, 8, 1, 64, 64), None);
 }
+
+/// Spec 7.14.4: the segment's `SEG_LVL_ALT_LF_Y_V + pass` feature adds its data to the level, but
+/// only where segmentation is on and that segment has the feature; the sum is clamped to 0..=63.
+#[test]
+fn the_segment_loop_filter_feature_adds_only_where_it_is_active() {
+    let lf = LoopFilterInfo {
+        level: [20, 30, 0, 0],
+        ..Default::default()
+    };
+    let mut seg = SegmentationInfo {
+        enabled: true,
+        ..Default::default()
+    };
+    seg.feature_enabled[2][SEG_LVL_ALT_LF_Y_V] = true;
+    seg.feature_data[2][SEG_LVL_ALT_LF_Y_V] = 7;
+    seg.feature_enabled[2][SEG_LVL_ALT_LF_Y_V + 1] = true;
+    seg.feature_data[2][SEG_LVL_ALT_LF_Y_V + 1] = -50;
+    let level = |seg: &SegmentationInfo, segment, pass| {
+        filter_level(&lf, seg, segment, RefFrame::Intra, 0, 0, pass)
+    };
+    assert_eq!(level(&seg, 2, 0), 27);
+    assert_eq!(level(&seg, 2, 1), 0, "clamped at 0");
+    assert_eq!(level(&seg, 1, 0), 20, "another segment");
+    seg.enabled = false;
+    assert_eq!(level(&seg, 2, 0), 20, "segmentation off");
+}
