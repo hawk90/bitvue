@@ -4,7 +4,7 @@
 # Phase 12: Unified Regression Suite
 #
 # Runs all bitvue regression and parity checks in one command:
-#   1. cargo test  — unit + integration tests (all workspace crates)
+#   1. cargo test  — unit + integration + doc tests (workspace crates except vendored abseil, as CI)
 #   2. parity_check.sh --local  — CLI-level parity checks (local fixtures only)
 #   3. check_fuzz_targets.sh  — fuzz/ is outside the workspace; every target registered and compiling
 #
@@ -68,7 +68,7 @@ run_stage() {
   fi
 }
 
-# ── Stage 1: cargo test (all workspace crates) ─────────────────────────────────
+# ── Stage 1: cargo test (workspace minus vendored abseil, as CI) ────────────────────────────────
 cd "$ROOT_DIR"
 
 CARGO_TEST_FLAGS=()
@@ -77,7 +77,7 @@ if $FAST; then
 fi
 
 run_stage "cargo test (workspace)" \
-  cargo test --workspace "${CARGO_TEST_FLAGS[@]+"${CARGO_TEST_FLAGS[@]}"}" 2>&1
+  cargo test --workspace --exclude abseil "${CARGO_TEST_FLAGS[@]+"${CARGO_TEST_FLAGS[@]}"}" 2>&1
 
 # ── Stage 2: parity_check.sh ──────────────────────────────────────────────────
 # shellcheck disable=SC2086
