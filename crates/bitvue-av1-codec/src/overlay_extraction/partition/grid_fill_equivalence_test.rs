@@ -1,7 +1,9 @@
-//! #621: the overlay grids fill their cells with two mechanisms, `CuSpatialIndex` (via `map_cells`,
+//! #621: the overlay grids filled their cells with two mechanisms, `CuSpatialIndex` (via `map_cells`,
 //! QP/MV/energy) and `map_cells_by_superblock` (prediction mode/transform; until #557 part 2
-//! `partition/grid_build.rs::build_grid_from_coding_units_spatial`, `grid_build` below). They
-//! read as different on the page; this file measures where they actually differ.
+//! `partition/grid_build.rs::build_grid_from_coding_units_spatial`, `grid_build` below). #557
+//! decision 3 moved prediction mode/transform to `map_cells`; the superblock fill lives on below
+//! as the reference, and this file pins where the two differ: nowhere on real clips, only on the
+//! synthetic inputs a partition never produces.
 //!
 //! Both answer "which coding unit covers this cell" (the value taken from that unit differs per
 //! grid, the unit choice is the same question), so they are compared by the *index* of the unit
@@ -13,9 +15,70 @@
 //!   differences that exist, so a change to either mechanism shows up here.
 
 use crate::overlay_extraction::cu_spatial_index::CuSpatialIndex;
-use crate::overlay_extraction::grid_spec::{map_cells_by_superblock, GridSpec};
+use crate::overlay_extraction::grid_spec::GridSpec;
 use crate::overlay_extraction::{parse_all_coding_units, ParsedFrame};
 use crate::tile::CodingUnit;
+
+/// The prediction mode/transform cell fill before #557 decision 3 (kept here as the reference the
+/// real clips are compared against): one value per cell (row-major), from the first unit in decode
+/// order *of the cell's superblock* (`sb_size` pixels square) that overlaps the cell; `None` where
+/// none does.
+///
+/// On real decoder output this picks the same unit as `map_cells` for every cell
+/// (`partition/grid_fill_equivalence_test.rs`, #621). It differs only on inputs a partition never
+/// produces: a unit starting outside the frame (not clamped in here), a unit overlapping a cell of
+/// another superblock (not seen from there), a zero-sized unit (overlaps nothing). Production now uses
+/// `map_cells` (#557): an output change on those inputs only.
+///
+/// O(cells + units): units are bucketed by superblock first, so a cell only tests the units of
+/// its own superblock (typically 1-4) instead of all of them.
+fn map_cells_by_superblock<T>(
+    spec: &GridSpec,
+    sb_size: u32,
+    units: &[CodingUnit],
+    cell_value: impl Fn(&CodingUnit) -> T,
+) -> Vec<Option<T>> {
+    let GridSpec {
+        grid_w,
+        grid_h,
+        block_w,
+        block_h,
+        total,
+    } = *spec;
+
+    let mut sb_index: std::collections::HashMap<(u32, u32), Vec<usize>> =
+        std::collections::HashMap::new();
+    for (cu_idx, cu) in units.iter().enumerate() {
+        sb_index
+            .entry((cu.x / sb_size, cu.y / sb_size))
+            .or_default()
+            .push(cu_idx);
+    }
+
+    let mut cells: Vec<Option<T>> = Vec::with_capacity(total);
+    cells.resize_with(total, || None);
+    for grid_y in 0..grid_h {
+        for grid_x in 0..grid_w {
+            let block_x = grid_x * block_w;
+            let block_y = grid_y * block_h;
+            let Some(cu_indices) = sb_index.get(&(block_x / sb_size, block_y / sb_size)) else {
+                continue;
+            };
+            for &cu_idx in cu_indices {
+                let cu = &units[cu_idx];
+                if cu.x < block_x + block_w
+                    && cu.x + cu.width > block_x
+                    && cu.y < block_y + block_h
+                    && cu.y + cu.height > block_y
+                {
+                    cells[(grid_y * grid_w + grid_x) as usize] = Some(cell_value(cu));
+                    break;
+                }
+            }
+        }
+    }
+    cells
+}
 
 /// Index of the unit each cell takes, by `map_cells_by_superblock` (formerly
 /// `build_grid_from_coding_units_spatial`).

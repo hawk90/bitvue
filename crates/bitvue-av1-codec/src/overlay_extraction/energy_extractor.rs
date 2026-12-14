@@ -11,7 +11,7 @@
 //! Reuses the exact `parse_all_coding_units`/`CuSpatialIndex` machinery `qp_extractor.rs` already
 //! uses for the same grid-cell-to-CU mapping problem.
 
-use super::grid_spec::{decode_units_or_zero, map_cells, GridSpec};
+use super::grid_spec::{decode_units_strict, map_cells, GridSpec};
 use super::parser::ParsedFrame;
 use super::OVERLAY_BLOCK_SIZE;
 use bitvue_engine::BitvueError;
@@ -25,29 +25,19 @@ pub struct EnergyGrid {
     pub block_w: u32,
     pub block_h: u32,
     /// Bits-per-pixel-like energy value per cell. 0.0 is a real "no residual" value (skip
-    /// blocks, or no tile data to parse), not a missing-data marker -- every cell always has a
-    /// value.
+    /// blocks, or a cell no decoded unit covers), not a missing-data marker -- every cell always
+    /// has a value.
     pub energy_bpp: Vec<f64>,
 }
 
-/// Extract an energy grid from an already-parsed frame. Falls back to all-zero cells (rather
-/// than erroring) when tile data is absent or CU parsing fails -- unlike the QP, MV, prediction
-/// mode and transform extractors, which return an error for those conditions.
+/// Extract an energy grid from an already-parsed frame. A frame without decodable tile data, or
+/// whose tile cannot be parsed, is an error, as for every other grid (#557): an all-zero grid
+/// would claim "no residual" for a frame that was never decoded.
 pub fn extract_energy_grid_from_parsed(parsed: &ParsedFrame) -> Result<EnergyGrid, BitvueError> {
     let spec = GridSpec::for_frame(parsed, OVERLAY_BLOCK_SIZE)?;
-    let grid_of = |energy_bpp: Vec<f64>| EnergyGrid {
-        grid_w: spec.grid_w,
-        grid_h: spec.grid_h,
-        block_w: spec.block_w,
-        block_h: spec.block_h,
-        energy_bpp,
-    };
-
     // Any tile that exists is decoded: a small one can still hold residual (a 10-byte guess here
     // reported 0.0 for tiles of 4 and 9 bytes that decode to non-zero energy, #239).
-    let Some(coding_units) = decode_units_or_zero(parsed, "energy grid") else {
-        return Ok(grid_of(vec![0.0; spec.total]));
-    };
+    let coding_units = decode_units_strict(parsed)?;
 
     let energy_bpp = map_cells(&spec, &coding_units, |cu| {
         cu.map_or(0.0, |cu| {
@@ -61,7 +51,13 @@ pub fn extract_energy_grid_from_parsed(parsed: &ParsedFrame) -> Result<EnergyGri
             }
         })
     });
-    Ok(grid_of(energy_bpp))
+    Ok(EnergyGrid {
+        grid_w: spec.grid_w,
+        grid_h: spec.grid_h,
+        block_w: spec.block_w,
+        block_h: spec.block_h,
+        energy_bpp,
+    })
 }
 
 #[cfg(test)]
@@ -81,16 +77,14 @@ mod tests {
         data
     }
 
+    /// No real tile data in this minimal stream: an error, as for every grid (#557). Until then
+    /// this was an all-zero grid of the scaffold dimensions.
     #[test]
-    fn energy_grid_falls_back_to_zeros_without_tile_data() {
-        // No real tile data in this minimal stream -- should produce an all-zero grid of the
-        // scaffold dimensions rather than erroring.
+    fn energy_grid_without_tile_data_is_an_error() {
         let obu_data = create_test_obu_data();
         let parsed = ParsedFrame::parse(&obu_data).expect("scaffold parse should succeed");
-        let grid = extract_energy_grid_from_parsed(&parsed).unwrap();
-        assert_eq!(grid.grid_w, grid.energy_bpp.len() as u32 / grid.grid_h);
-        assert!(!grid.energy_bpp.is_empty());
-        assert!(grid.energy_bpp.iter().all(|&v| v == 0.0));
+        let err = extract_energy_grid_from_parsed(&parsed).unwrap_err();
+        assert!(err.to_string().contains("no decodable tile"), "{err}");
     }
 
     /// One-frame aomenc clips (`--end-usage=q --cq-level=63`) of a 16x16 and a 32x32 gradient,
@@ -287,33 +281,37 @@ mod tests {
         assert_eq!(grid.energy_bpp, vec![1.0]);
     }
 
-    // ---- fallbacks to an all-zero grid ----
+    // ---- frames that cannot be decoded: an error, not an all-zero grid (#557) ----
 
     #[test]
     fn a_frame_without_tile_bytes_is_not_decoded() {
         let units = vec![cu(0, 0, 64, 64, Some(4096))];
-        let grid = extract_energy_grid_from_parsed(&frame_with(64, 128, 0, units.clone())).unwrap();
-        assert_eq!(grid.energy_bpp, vec![0.0, 0.0]);
+        let err =
+            extract_energy_grid_from_parsed(&frame_with(64, 128, 0, units.clone())).unwrap_err();
+        assert!(err.to_string().contains("no decodable tile"), "{err}");
         // The same units with tile bytes present are read (64 bytes: well above any size cut-off).
         let grid = extract_energy_grid_from_parsed(&frame_with(64, 128, 64, units)).unwrap();
         assert_eq!(grid.energy_bpp, vec![1.0, 0.0]);
     }
 
+    /// With tile bytes and no unit covering a cell, the cell is a real 0.0 and the grid has the
+    /// frame's dimensions (before #557 the same was checked on the all-zero fallback grid).
     #[test]
-    fn the_fallback_grid_has_the_frames_dimensions() {
-        let grid = extract_energy_grid_from_parsed(&frame_with(130, 65, 0, Vec::new())).unwrap();
+    fn a_grid_has_the_frames_dimensions() {
+        let grid = extract_energy_grid_from_parsed(&frame_with(130, 65, 64, Vec::new())).unwrap();
         assert_eq!((grid.grid_w, grid.grid_h), (3, 2));
         assert_eq!((grid.block_w, grid.block_h), (64, 64));
         assert_eq!(grid.energy_bpp, vec![0.0; 6]);
+        // Without tile bytes there is no grid at all.
+        assert!(extract_energy_grid_from_parsed(&frame_with(130, 65, 0, Vec::new())).is_err());
     }
 
     #[test]
-    fn a_zero_sized_frame_gives_an_empty_grid_with_or_without_tile_bytes() {
-        for len in [0, 64] {
-            let grid = extract_energy_grid_from_parsed(&frame_with(0, 0, len, Vec::new())).unwrap();
-            assert_eq!((grid.grid_w, grid.grid_h), (0, 0));
-            assert!(grid.energy_bpp.is_empty());
-        }
+    fn a_zero_sized_frame_gives_an_empty_grid_with_tile_bytes_and_an_error_without() {
+        let grid = extract_energy_grid_from_parsed(&frame_with(0, 0, 64, Vec::new())).unwrap();
+        assert_eq!((grid.grid_w, grid.grid_h), (0, 0));
+        assert!(grid.energy_bpp.is_empty());
+        assert!(extract_energy_grid_from_parsed(&frame_with(0, 0, 0, Vec::new())).is_err());
     }
 
     #[test]
@@ -327,10 +325,10 @@ mod tests {
         );
     }
 
-    /// A tile layout that does not fit its bytes makes the coding-unit parse fail; the grid is
-    /// then all zeros of the frame's size, not an error.
+    /// A tile layout that does not fit its bytes makes the coding-unit parse fail; that failure
+    /// is the result (until #557 it was an all-zero grid of the frame's size).
     #[test]
-    fn a_failed_unit_parse_gives_an_all_zero_grid() {
+    fn a_failed_unit_parse_is_an_error() {
         let mut parsed = ParsedFrame::parse(&[]).unwrap();
         parsed.dimensions.width = 128;
         parsed.dimensions.height = 64;
@@ -349,9 +347,9 @@ mod tests {
             "setup must fail to parse"
         );
 
-        let grid = extract_energy_grid_from_parsed(&parsed).unwrap();
-        assert_eq!((grid.grid_w, grid.grid_h), (2, 1));
-        assert_eq!(grid.energy_bpp, vec![0.0, 0.0]);
+        let want = parse_all_coding_units(&parsed).unwrap_err().to_string();
+        let err = extract_energy_grid_from_parsed(&parsed).unwrap_err();
+        assert_eq!(err.to_string(), want);
     }
 
     // ---- real clip ----

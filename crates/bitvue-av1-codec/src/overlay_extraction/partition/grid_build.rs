@@ -2,13 +2,14 @@
 //! transform size): one cell per [`AV1_BLOCK_SIZE`] square, capped at `MAX_GRID_BLOCKS` cells,
 //! strict about a frame whose tile cannot be decoded.
 
-use super::super::grid_spec::{decode_units_strict, map_cells_by_superblock, GridSpec};
+use super::super::grid_spec::{decode_units_strict, map_cells, GridSpec};
 use super::super::parser::ParsedFrame;
 use crate::tile::CodingUnit;
 use bitvue_engine::{limits::AV1_BLOCK_SIZE, BitvueError};
 
 /// One value per [`AV1_BLOCK_SIZE`] cell of `parsed` (row-major), from the coding unit covering
-/// the cell ([`map_cells_by_superblock`]); `None` where the decode stopped before the cell.
+/// the cell ([`map_cells`]: the first in decode order when several do); `None` where no decoded
+/// unit covers it.
 ///
 /// An error when the grid's cell count overflows or exceeds `MAX_GRID_BLOCKS`, or when the frame
 /// has no decodable tile data or its tile cannot be parsed. `what` names the values in the debug
@@ -23,12 +24,7 @@ pub(super) fn av1_block_grid<T>(
 
     let coding_units = decode_units_strict(parsed)?;
     tracing::debug!("Extracting {what} from {} coding units", coding_units.len());
-    Ok(map_cells_by_superblock(
-        &spec,
-        parsed.dimensions.sb_size,
-        &coding_units,
-        cell_value,
-    ))
+    Ok(map_cells(&spec, &coding_units, |cu| cu.map(&cell_value)))
 }
 
 /// The value of cell (`col`, `row`) of a row-major `grid_w` x `grid_h` grid; `None` outside the
@@ -55,8 +51,8 @@ mod tests {
     use super::*;
     use crate::tile::TxSize;
 
-    fn fill(spec: GridSpec, sb_size: u32, units: &[CodingUnit]) -> Vec<Option<u32>> {
-        map_cells_by_superblock(&spec, sb_size, units, |cu| cu.tx_size.size())
+    fn fill(spec: GridSpec, units: &[CodingUnit]) -> Vec<Option<u32>> {
+        map_cells(&spec, units, |cu| cu.map(|cu| cu.tx_size.size()))
     }
 
     /// Production only builds square-block grids; the fill takes both sizes, and each must be used
@@ -68,21 +64,22 @@ mod tests {
         // 32x8 blocks -> 2 columns x 4 rows; the unit sits in column 1, row 1.
         let spec = GridSpec::new(64, 32, 32, 8).unwrap();
         let expected: Vec<Option<u32>> = (0..8).map(|i| (i == 3).then_some(8)).collect();
-        assert_eq!(fill(spec, 64, &[unit]), expected);
+        assert_eq!(fill(spec, &[unit]), expected);
     }
 
     #[test]
     fn the_output_has_one_cell_per_grid_block_even_without_units() {
         let spec = GridSpec::new(32, 16, 16, 16).unwrap();
-        assert_eq!(fill(spec, 64, &[]), vec![None, None]);
+        assert_eq!(fill(spec, &[]), vec![None, None]);
         let spec = GridSpec::new(0, 0, 16, 16).unwrap();
-        assert_eq!(fill(spec, 64, &[]), Vec::<Option<u32>>::new());
+        assert_eq!(fill(spec, &[]), Vec::<Option<u32>>::new());
     }
 
-    /// The first unit in decode order of the cell's superblock that overlaps the cell wins; a
-    /// unit is only looked up from its own (top-left) superblock.
+    /// The first unit in decode order that covers the cell wins, wherever it starts: until #557
+    /// decision 3 a unit was only looked up from its own (top-left) superblock, and `c` below
+    /// left cells 2-3 empty.
     #[test]
-    fn the_first_overlapping_unit_of_the_cells_superblock_wins() {
+    fn the_first_unit_covering_the_cell_wins() {
         let mut a = CodingUnit::new(0, 0, 32, 32);
         a.tx_size = TxSize::Tx4x4;
         let mut b = CodingUnit::new(0, 0, 64, 64);
@@ -90,10 +87,10 @@ mod tests {
         let mut c = CodingUnit::new(0, 0, 128, 16);
         c.tx_size = TxSize::Tx64x64;
         let spec = GridSpec::new(128, 32, 32, 32).unwrap();
-        // cell 0: a (first), cell 1: b, cells 2-3 (superblock 1): nothing starts there.
+        // cell 0: a (first), cell 1: b, cells 2-3 (superblock 1): c, which starts in superblock 0.
         assert_eq!(
-            fill(spec, 64, &[a, b, c]),
-            vec![Some(4), Some(16), None, None]
+            fill(spec, &[a, b, c]),
+            vec![Some(4), Some(16), Some(64), Some(64)]
         );
     }
 

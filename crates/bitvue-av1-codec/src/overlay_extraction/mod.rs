@@ -48,7 +48,12 @@ mod qp_extractor;
 mod stream_analyzer;
 mod stream_state;
 
-/// Default block size for QP/MV overlay grids
+/// Cell size of the MV, energy and bit grids (and the largest QP cell): one cell per 64x64 pixels,
+/// the largest common superblock, where a value per cell is a per-region summary.
+///
+/// The prediction mode and transform grids use `bitvue_engine::limits::AV1_BLOCK_SIZE` (16)
+/// instead: their values belong to individual blocks, which a 64-pixel cell would merge. The two
+/// sizes are deliberate; one size for all would change the resolution the overlays show (#557).
 pub const OVERLAY_BLOCK_SIZE: u32 = 64;
 
 // Re-export public API
