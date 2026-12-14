@@ -118,6 +118,19 @@ mod tests {
         assert_eq!(tiles, vec![(23, 3..4), (24, 4..6)]);
     }
 
+    /// `tile_size_minus_1` is little-endian over every byte of its field: a size needing the
+    /// high byte(s) must be read with them, most significant last.
+    #[test]
+    fn multi_byte_tile_sizes_are_little_endian() {
+        for (size_bytes, first_len) in [(2usize, 0x0102usize), (3, 0x01_0203), (4, 0x0100_0000)] {
+            let first: Vec<u8> = (0..first_len).map(|i| i as u8).collect();
+            let (payload, ranges) = build(None, 1, size_bytes, &[first, vec![0xaa, 0xbb]]);
+            let tiles = split_tile_group(&payload, &layout(2, 1, size_bytes as u8)).unwrap();
+            assert_eq!(tiles, vec![(0, ranges[0].clone()), (1, ranges[1].clone())]);
+            assert_eq!(tiles[0].1.len(), first_len, "{size_bytes}-byte size field");
+        }
+    }
+
     #[test]
     fn sizes_past_the_payload_are_errors() {
         let payload = [0x00, 9, 0, 0xaa];

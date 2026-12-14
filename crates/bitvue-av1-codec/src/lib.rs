@@ -37,6 +37,7 @@ pub mod leb128;
 pub mod obu;
 pub mod overlay_extraction;
 pub mod packet_headers;
+pub(crate) mod recenter;
 pub mod ref_slot_types;
 pub mod reference_pictures;
 pub mod sequence;

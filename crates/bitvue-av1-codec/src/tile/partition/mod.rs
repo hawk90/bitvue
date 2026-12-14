@@ -120,6 +120,117 @@ mod tests {
         }
     }
 
+    /// Spec 5.11.4 `decode_partition`, restated per partition: each block's offset from the
+    /// parent's top-left in units of `halfBlock4x4`/`quarterBlock4x4` and its size (`subSize` or
+    /// `splitSize`), in decode order -- `(col, row, width, height)` in quarters of the side.
+    fn spec_blocks(partition: PartitionType) -> Vec<(u32, u32, u32, u32)> {
+        let (sub, split) = match partition {
+            PartitionType::None => ((4, 4), (2, 2)),
+            PartitionType::Horz | PartitionType::HorzA | PartitionType::HorzB => ((4, 2), (2, 2)),
+            PartitionType::Vert | PartitionType::VertA | PartitionType::VertB => ((2, 4), (2, 2)),
+            PartitionType::Split => ((2, 2), (2, 2)),
+            PartitionType::Horz4 => ((4, 1), (2, 2)),
+            PartitionType::Vert4 => ((1, 4), (2, 2)),
+        };
+        let at = |c: u32, r: u32, (w, h): (u32, u32)| (c, r, w, h);
+        match partition {
+            PartitionType::None => vec![at(0, 0, sub)],
+            PartitionType::Horz => vec![at(0, 0, sub), at(0, 2, sub)],
+            PartitionType::Vert => vec![at(0, 0, sub), at(2, 0, sub)],
+            PartitionType::Split => {
+                vec![at(0, 0, sub), at(2, 0, sub), at(0, 2, sub), at(2, 2, sub)]
+            }
+            PartitionType::HorzA => vec![at(0, 0, split), at(2, 0, split), at(0, 2, sub)],
+            PartitionType::HorzB => vec![at(0, 0, sub), at(0, 2, split), at(2, 2, split)],
+            PartitionType::VertA => vec![at(0, 0, split), at(0, 2, split), at(2, 0, sub)],
+            PartitionType::VertB => vec![at(0, 0, sub), at(2, 0, split), at(2, 2, split)],
+            PartitionType::Horz4 => (0..4).map(|i| at(0, i, sub)).collect(),
+            PartitionType::Vert4 => (0..4).map(|i| at(i, 0, sub)).collect(),
+        }
+    }
+
+    const PARTITIONS: [PartitionType; 10] = [
+        PartitionType::None,
+        PartitionType::Horz,
+        PartitionType::Vert,
+        PartitionType::Split,
+        PartitionType::HorzA,
+        PartitionType::HorzB,
+        PartitionType::VertA,
+        PartitionType::VertB,
+        PartitionType::Horz4,
+        PartitionType::Vert4,
+    ];
+
+    const SQUARES: [BlockSize; 6] = [
+        BlockSize::Block4x4,
+        BlockSize::Block8x8,
+        BlockSize::Block16x16,
+        BlockSize::Block32x32,
+        BlockSize::Block64x64,
+        BlockSize::Block128x128,
+    ];
+
+    /// Every block of every partition a square block may take, at a few parent origins: the
+    /// position `child_position` gives and the size `sub_block_size` gives are the spec's.
+    #[test]
+    fn every_allowed_partition_places_and_sizes_its_blocks_as_the_spec_does() {
+        let mut checked = 0;
+        for parent in SQUARES {
+            let q = parent.width() / 4;
+            for partition in PARTITIONS {
+                if !partition.is_allowed(parent) {
+                    continue;
+                }
+                let sizes = parent.sub_block_size(partition);
+                let want = spec_blocks(partition);
+                assert_eq!(sizes.len(), want.len(), "{partition:?} on {parent:?}");
+                for (px, py) in [(0, 0), (128, 64), (4096, 8192)] {
+                    for (i, (&size, &(c, r, w, h))) in sizes.iter().zip(&want).enumerate() {
+                        assert_eq!(
+                            (
+                                child_position(px, py, i, partition, parent),
+                                size.width(),
+                                size.height()
+                            ),
+                            ((px + c * q, py + r * q), w * q, h * q),
+                            "{partition:?} on {parent:?} at ({px}, {py}), block {i}"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        // Blocks: 4x4 None 1; 8x8 None..Split 9; 16..64 all ten 29 each; 128 no 4-way 21.
+        assert_eq!(checked, 3 * (1 + 9 + 3 * 29 + 21));
+    }
+
+    /// Metamorphic: the blocks of an allowed partition cover the parent exactly once.
+    #[test]
+    fn the_blocks_of_a_partition_tile_the_parent_without_overlap() {
+        for parent in SQUARES {
+            let side = parent.width();
+            for partition in PARTITIONS {
+                if !partition.is_allowed(parent) {
+                    continue;
+                }
+                let mut covered = vec![0u8; (side * side) as usize];
+                for (i, size) in parent.sub_block_size(partition).iter().enumerate() {
+                    let (x, y) = child_position(0, 0, i, partition, parent);
+                    for yy in y..y + size.height() {
+                        for xx in x..x + size.width() {
+                            covered[(yy * side + xx) as usize] += 1;
+                        }
+                    }
+                }
+                assert!(
+                    covered.iter().all(|&n| n == 1),
+                    "{partition:?} on {parent:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_block_that_is_not_partitioned_starts_where_its_parent_does() {
         assert_eq!(
