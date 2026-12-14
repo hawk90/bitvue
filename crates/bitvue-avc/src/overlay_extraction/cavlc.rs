@@ -200,44 +200,26 @@ pub(super) fn read_coeff_token_nc01(reader: &mut BitReader) -> Result<(u32, u32)
         });
     }
 
-    // prefix "00000"
-    if b!() == 1 {
-        // prefix "000001"
-        return Ok(match (b!(), b!()) {
-            (0, 0) => (6, 3), // "00000100"
-            (0, 1) => (4, 2), // "00000101"
-            (1, 0) => (3, 1), // "00000110"
-            (1, 1) => (2, 0), // "00000111"
-            _ => unreachable!(),
-        });
-    }
-
-    // prefix "000000"
-    if b!() == 1 {
-        // prefix "0000001"
-        return Ok(match (b!(), b!()) {
-            (0, 0) => (7, 3), // "000000100"
-            (0, 1) => (5, 2), // "000000101"
-            (1, 0) => (4, 1), // "000000110"
-            (1, 1) => (3, 0), // "000000111"
-            _ => unreachable!(),
-        });
-    }
-
-    // prefix "0000000"
-    if b!() == 1 {
-        return Ok(match (b!(), b!()) {
-            (0, 0) => (8, 3),
-            (0, 1) => (6, 2),
-            (1, 0) => (5, 1),
-            (1, 1) => (4, 0),
-            _ => unreachable!(),
-        });
+    // prefix "00000" to "0000000", then a 1 and two bits
+    for row in &COEFF_TOKEN_AFTER_5_TO_7_ZEROS {
+        if b!() == 1 {
+            let high = b!();
+            let low = b!();
+            return Ok(row[(high << 1 | low) as usize]);
+        }
     }
 
     // TC > 8 requires longer codes; return Err and let caller fall back.
     Err(())
 }
+
+/// (TotalCoeff, TrailingOnes) of the coeff_token code words "000001xx", "0000001xx" and
+/// "00000001xx" (Table 9-5, 0 <= nC < 2), by the two bits after the 1.
+const COEFF_TOKEN_AFTER_5_TO_7_ZEROS: [[(u32, u32); 4]; 3] = [
+    [(6, 3), (4, 2), (3, 1), (2, 0)],
+    [(7, 3), (5, 2), (4, 1), (3, 0)],
+    [(8, 3), (6, 2), (5, 1), (4, 0)],
+];
 
 /// Read total_zeros VLC for a block with `tc` non-zero coefficients.
 /// Uses a simplified read — only handles TC=1..7 precisely; higher TC returns 0.

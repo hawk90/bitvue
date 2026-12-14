@@ -99,6 +99,19 @@ impl Macroblock {
             ref_idx_l1: None,
         }
     }
+
+    /// Macroblocks `addrs` of one type, not skipped, with one QP and no motion data: what a
+    /// walk gives the macroblocks it does not read.
+    pub(super) fn uniform(
+        addrs: std::ops::Range<u32>,
+        pic_width_in_mbs: u32,
+        mb_type: MbType,
+        qp: i16,
+    ) -> Vec<Self> {
+        addrs
+            .map(|mb_addr| Self::at(mb_addr, pic_width_in_mbs, mb_type, false, qp))
+            .collect()
+    }
 }
 
 /// Motion vector for H.264 (quarter-pel precision)

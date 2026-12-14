@@ -204,9 +204,7 @@ pub(super) fn parse_cabac_slice_mbs(
 
     // I slices have no skip flags.
     if is_intra {
-        return (first_mb..total_mbs)
-            .map(|mb_addr| Macroblock::at(mb_addr, pic_width, MbType::I16x16, false, slice_qp))
-            .collect();
+        return Macroblock::uniform(first_mb..total_mbs, pic_width, MbType::I16x16, slice_qp);
     }
 
     let mb_type_non_skip = if is_b { MbType::B16x16 } else { MbType::PLuma };
@@ -215,11 +213,7 @@ pub(super) fn parse_cabac_slice_mbs(
     let mut cabac = match CabacDecoder::new(payload_after_header) {
         Some(c) => c,
         None => {
-            return (first_mb..total_mbs)
-                .map(|mb_addr| {
-                    Macroblock::at(mb_addr, pic_width, mb_type_non_skip, false, slice_qp)
-                })
-                .collect();
+            return Macroblock::uniform(first_mb..total_mbs, pic_width, mb_type_non_skip, slice_qp);
         }
     };
 

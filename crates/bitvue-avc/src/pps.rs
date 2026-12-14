@@ -2,7 +2,7 @@
 
 use crate::bitreader::BitReader;
 use crate::error::{AvcError, Result};
-use crate::sps::skip_scaling_list;
+use crate::sps::skip_scaling_lists;
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
 
@@ -194,15 +194,9 @@ pub fn parse_pps(data: &[u8]) -> Result<Pps> {
         pic_scaling_matrix_present_flag = reader.read_flag()?;
 
         if pic_scaling_matrix_present_flag {
-            // Skip scaling lists
+            // 6 + 2 lists with the 8x8 transform; 4:4:4 has 6 + 6 (#1025)
             let num_lists = 6 + if transform_8x8_mode_flag { 2 } else { 0 };
-            for i in 0..num_lists {
-                let scaling_list_present_flag = reader.read_flag()?;
-                if scaling_list_present_flag {
-                    let size = if i < 6 { 16 } else { 64 };
-                    skip_scaling_list(&mut reader, size, AvcError::InvalidPps)?;
-                }
-            }
+            skip_scaling_lists(&mut reader, num_lists, AvcError::InvalidPps)?;
         }
 
         second_chroma_qp_index_offset = read_se_in(
