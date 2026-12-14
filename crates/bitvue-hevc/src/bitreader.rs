@@ -125,6 +125,42 @@ impl<'a> BitReader<'a> {
         self.read_bits(n)
     }
 
+    /// ue(v) that must be at most `max`: "`name` `v` exceeds maximum `max`" otherwise.
+    pub(crate) fn read_ue_at_most(&mut self, name: &str, max: u32) -> Result<u32> {
+        let v = self.read_ue()?;
+        if v > max {
+            return Err(HevcError::InvalidData(format!(
+                "{} {} exceeds maximum {}",
+                name, v, max
+            )));
+        }
+        Ok(v)
+    }
+
+    /// u(`bits`) that must be at most `max`, with the message of [`Self::read_ue_at_most`].
+    pub(crate) fn read_u_at_most(&mut self, bits: u8, name: &str, max: u32) -> Result<u32> {
+        let v = self.read_bits(bits)?;
+        if v > max {
+            return Err(HevcError::InvalidData(format!(
+                "{} {} exceeds maximum {}",
+                name, v, max
+            )));
+        }
+        Ok(v)
+    }
+
+    /// se(v) that must lie in `min..=max`: "`name` `v` outside `min`..=`max`" otherwise.
+    pub(crate) fn read_se_in(&mut self, name: &str, min: i32, max: i32) -> Result<i32> {
+        let v = self.read_se()?;
+        if !(min..=max).contains(&v) {
+            return Err(HevcError::InvalidData(format!(
+                "{} {} outside {}..={}",
+                name, v, min, max
+            )));
+        }
+        Ok(v)
+    }
+
     // =========================================================================
     // HEVC-specific reading
     // =========================================================================

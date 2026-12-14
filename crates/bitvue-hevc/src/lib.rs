@@ -205,23 +205,19 @@ impl HevcStream {
 
     /// Get all IDR frames.
     pub fn idr_frames(&self) -> Vec<&ParsedSlice> {
-        self.slices
-            .iter()
-            .filter(|s| {
-                let nal = &self.nal_units[s.nal_index];
-                nal.header.nal_unit_type.is_idr()
-            })
-            .collect()
+        self.slices_of_type(NalUnitType::is_idr)
     }
 
     /// Get all IRAP frames (IDR, CRA, BLA).
     pub fn irap_frames(&self) -> Vec<&ParsedSlice> {
+        self.slices_of_type(NalUnitType::is_irap)
+    }
+
+    /// The slices whose NAL unit type passes `pick`.
+    fn slices_of_type(&self, pick: fn(&NalUnitType) -> bool) -> Vec<&ParsedSlice> {
         self.slices
             .iter()
-            .filter(|s| {
-                let nal = &self.nal_units[s.nal_index];
-                nal.header.nal_unit_type.is_irap()
-            })
+            .filter(|s| pick(&self.nal_units[s.nal_index].header.nal_unit_type))
             .collect()
     }
 }

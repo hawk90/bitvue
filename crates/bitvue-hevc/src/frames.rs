@@ -421,76 +421,32 @@ impl<'a> PendingFrame<'a> {
         self.nals.push((nal_start, nal_end));
     }
 
-    /// Push the collected frame to `frames` and start the next one.
+    /// Push the collected frame to `frames` and start the next one. Called with at least one
+    /// NAL unit collected.
     fn finish(&mut self, frames: &mut Vec<HevcFrame>) {
-        if let Some(frame) = build_frame_from_nals(
-            self.index,
-            &self.nals,
-            self.data,
-            self.poc,
-            self.frame_num.unwrap_or(0),
-            self.is_idr,
-            self.is_irap,
-            self.is_ref,
-            self.frame_type,
-            self.temporal_id,
-            self.slice_header.clone(),
-            self.width,
-            self.height,
-        ) {
-            frames.push(frame);
+        let mut nal_data = Vec::new();
+        for &(start, end) in &self.nals {
+            nal_data.extend_from_slice(&self.data[start..end]);
         }
+        frames.push(HevcFrame {
+            frame_index: self.index,
+            frame_type: self.frame_type,
+            size: nal_data.len(),
+            nal_data,
+            offset: self.nals[0].0,
+            poc: self.poc,
+            frame_num: self.frame_num.unwrap_or(0),
+            is_idr: self.is_idr,
+            is_irap: self.is_irap,
+            is_ref: self.is_ref,
+            temporal_id: self.temporal_id,
+            slice_header: self.slice_header.clone(),
+            width: self.width,
+            height: self.height,
+        });
         self.index += 1;
         self.nals.clear();
     }
-}
-
-/// Build a frame from collected NAL unit positions
-#[allow(clippy::too_many_arguments)]
-fn build_frame_from_nals(
-    frame_index: usize,
-    nal_positions: &[(usize, usize)],
-    data: &[u8],
-    poc: i32,
-    frame_num: u32,
-    is_idr: bool,
-    is_irap: bool,
-    is_ref: bool,
-    frame_type: HevcFrameType,
-    temporal_id: Option<u8>,
-    slice_header: Option<SliceHeader>,
-    width: u32,
-    height: u32,
-) -> Option<HevcFrame> {
-    if nal_positions.is_empty() {
-        return None;
-    }
-
-    let offset = nal_positions[0].0;
-    let mut size = 0;
-    let mut nal_data = Vec::new();
-
-    for (start, end) in nal_positions {
-        size += end - start;
-        nal_data.extend_from_slice(&data[*start..*end]);
-    }
-
-    Some(HevcFrame {
-        frame_index,
-        frame_type,
-        nal_data,
-        offset,
-        size,
-        poc,
-        frame_num,
-        is_idr,
-        is_irap,
-        is_ref,
-        temporal_id,
-        slice_header,
-        width,
-        height,
-    })
 }
 
 /// Extract a single frame by index from Annex B byte stream

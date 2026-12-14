@@ -522,7 +522,7 @@ fn parse_header_fields(
 
     // slice_pic_parameter_set_id: 0..=63
     header.slice_pic_parameter_set_id =
-        read_ue_at_most(reader, "slice_pic_parameter_set_id", 63)? as u8;
+        reader.read_ue_at_most("slice_pic_parameter_set_id", 63)? as u8;
 
     // Get PPS and SPS
     let pps = pps_map
@@ -708,28 +708,6 @@ fn chroma_array_type(sps: &Sps) -> u8 {
     }
 }
 
-fn read_ue_at_most(reader: &mut BitReader, name: &str, max: u32) -> Result<u32> {
-    let v = reader.read_ue()?;
-    if v > max {
-        return Err(HevcError::InvalidData(format!(
-            "{} {} exceeds maximum {}",
-            name, v, max
-        )));
-    }
-    Ok(v)
-}
-
-fn read_se_in(reader: &mut BitReader, name: &str, min: i32, max: i32) -> Result<i32> {
-    let v = reader.read_se()?;
-    if !(min..=max).contains(&v) {
-        return Err(HevcError::InvalidData(format!(
-            "{} {} outside {}..={}",
-            name, v, min, max
-        )));
-    }
-    Ok(v)
-}
-
 /// slice_pic_order_cnt_lsb through slice_temporal_mvp_enabled_flag (non-IDR pictures):
 /// the short-term RPS (coded or picked from the SPS), the long-term pictures, and NumPicTotalCurr.
 fn parse_ref_pic_set_fields(
@@ -792,7 +770,7 @@ fn parse_long_term_pictures(
 ) -> Result<()> {
     let num_lt_sps_max = sps.lt_ref_pic_poc_lsb_sps.len() as u32;
     let num_long_term_sps = if num_lt_sps_max > 0 {
-        read_ue_at_most(reader, "num_long_term_sps", num_lt_sps_max)?
+        reader.read_ue_at_most("num_long_term_sps", num_lt_sps_max)?
     } else {
         0
     };
@@ -801,7 +779,7 @@ fn parse_long_term_pictures(
     let room =
         (i64::from(sps.max_dec_pic_buffering_minus1()) - st_size - i64::from(num_long_term_sps))
             .max(0) as u32;
-    let num_long_term_pics = read_ue_at_most(reader, "num_long_term_pics", room)?;
+    let num_long_term_pics = reader.read_ue_at_most("num_long_term_pics", room)?;
     header.num_long_term_sps = num_long_term_sps as u8;
     header.num_long_term_pics = num_long_term_pics as u8;
 
@@ -851,10 +829,10 @@ fn parse_inter_fields(
     if reader.read_bit()? {
         // num_ref_idx_active_override_flag: num_ref_idx_lX_active_minus1 0..=14
         header.num_ref_idx_l0_active_minus1 =
-            read_ue_at_most(reader, "num_ref_idx_l0_active_minus1", 14)? as u8;
+            reader.read_ue_at_most("num_ref_idx_l0_active_minus1", 14)? as u8;
         if is_b {
             header.num_ref_idx_l1_active_minus1 =
-                read_ue_at_most(reader, "num_ref_idx_l1_active_minus1", 14)? as u8;
+                reader.read_ue_at_most("num_ref_idx_l1_active_minus1", 14)? as u8;
         }
     } else {
         header.num_ref_idx_l0_active_minus1 = pps.num_ref_idx_l0_default_active_minus1;
@@ -883,7 +861,7 @@ fn parse_inter_fields(
         };
         if num_ref_minus1 > 0 {
             header.collocated_ref_idx =
-                read_ue_at_most(reader, "collocated_ref_idx", u32::from(num_ref_minus1))? as u8;
+                reader.read_ue_at_most("collocated_ref_idx", u32::from(num_ref_minus1))? as u8;
         }
     }
 
@@ -895,7 +873,7 @@ fn parse_inter_fields(
 
     // five_minus_max_num_merge_cand: MaxNumMergeCand 1..=5
     header.five_minus_max_num_merge_cand =
-        read_ue_at_most(reader, "five_minus_max_num_merge_cand", 4)? as u8;
+        reader.read_ue_at_most("five_minus_max_num_merge_cand", 4)? as u8;
 
     // use_integer_mv_flag: coded when motion_vector_resolution_control_idc is 2, else equal to
     // it (7.4.7.1)
@@ -964,13 +942,12 @@ fn parse_pred_weight_table(
     let chroma = chroma_array_type(sps) != 0;
     let (half_y, half_c) = wp_offset_half_ranges(sps);
     let mut t = PredWeightTable::default();
-    let luma_denom = read_ue_at_most(reader, "luma_log2_weight_denom", 7)?;
+    let luma_denom = reader.read_ue_at_most("luma_log2_weight_denom", 7)?;
     t.luma_log2_weight_denom = luma_denom as u8;
     let mut chroma_denom = 0;
     if chroma {
         // ChromaLog2WeightDenom = luma_log2_weight_denom + delta: 0..=7
-        let delta = read_se_in(
-            reader,
+        let delta = reader.read_se_in(
             "delta_chroma_log2_weight_denom",
             -(luma_denom as i32),
             7 - luma_denom as i32,
@@ -1069,8 +1046,8 @@ fn parse_pred_weights(
     for i in 0..n {
         let (mut weight, mut offset) = (1i16 << luma_denom, 0i16);
         if luma_flags[i] {
-            weight += read_se_in(reader, "delta_luma_weight", -128, 127)? as i16;
-            offset = read_se_in(reader, "luma_offset", -half_y, half_y - 1)? as i16;
+            weight += reader.read_se_in("delta_luma_weight", -128, 127)? as i16;
+            offset = reader.read_se_in("luma_offset", -half_y, half_y - 1)? as i16;
         }
         lw.push(weight);
         lo.push(offset);
@@ -1078,9 +1055,9 @@ fn parse_pred_weights(
         let mut offsets = [0i32; 2];
         if chroma_flags[i] {
             for j in 0..2 {
-                weights[j] += read_se_in(reader, "delta_chroma_weight", -128, 127)? as i16;
+                weights[j] += reader.read_se_in("delta_chroma_weight", -128, 127)? as i16;
                 offsets[j] =
-                    read_se_in(reader, "delta_chroma_offset", -4 * half_c, 4 * half_c - 1)?;
+                    reader.read_se_in("delta_chroma_offset", -4 * half_c, 4 * half_c - 1)?;
             }
         }
         cw.push(weights);
@@ -1100,11 +1077,11 @@ fn parse_qp_and_filter_fields(
     let qp_bd_offset = 6 * i32::from(sps.bit_depth_luma_minus8);
     let base = 26 + i32::from(pps.init_qp_minus26);
     header.slice_qp_delta =
-        read_se_in(reader, "slice_qp_delta", -qp_bd_offset - base, 51 - base)? as i8;
+        reader.read_se_in("slice_qp_delta", -qp_bd_offset - base, 51 - base)? as i8;
 
     if pps.pps_slice_chroma_qp_offsets_present_flag {
-        header.slice_cb_qp_offset = read_se_in(reader, "slice_cb_qp_offset", -12, 12)? as i8;
-        header.slice_cr_qp_offset = read_se_in(reader, "slice_cr_qp_offset", -12, 12)? as i8;
+        header.slice_cb_qp_offset = reader.read_se_in("slice_cb_qp_offset", -12, 12)? as i8;
+        header.slice_cr_qp_offset = reader.read_se_in("slice_cr_qp_offset", -12, 12)? as i8;
     }
     if let Some(scc) = pps
         .scc
@@ -1113,7 +1090,7 @@ fn parse_qp_and_filter_fields(
     {
         // PpsActQpOffsetX + slice_act_x_qp_offset: -12..=12 (7.4.7.1)
         let mut act = |name: &str, pps_offset: i32| -> Result<i8> {
-            Ok(read_se_in(reader, name, -12 - pps_offset, 12 - pps_offset)? as i8)
+            Ok(reader.read_se_in(name, -12 - pps_offset, 12 - pps_offset)? as i8)
         };
         header.slice_act_y_qp_offset =
             act("slice_act_y_qp_offset", scc.pps_act_y_qp_offset_plus5 - 5)?;
@@ -1133,8 +1110,8 @@ fn parse_qp_and_filter_fields(
         header.slice_deblocking_filter_disabled_flag = reader.read_bit()?;
         if !header.slice_deblocking_filter_disabled_flag {
             header.slice_beta_offset_div2 =
-                read_se_in(reader, "slice_beta_offset_div2", -6, 6)? as i8;
-            header.slice_tc_offset_div2 = read_se_in(reader, "slice_tc_offset_div2", -6, 6)? as i8;
+                reader.read_se_in("slice_beta_offset_div2", -6, 6)? as i8;
+            header.slice_tc_offset_div2 = reader.read_se_in("slice_tc_offset_div2", -6, 6)? as i8;
         }
     } else {
         header.slice_deblocking_filter_disabled_flag = pps.pps_deblocking_filter_disabled_flag;

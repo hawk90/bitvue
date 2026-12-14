@@ -167,41 +167,19 @@ pub fn extract_qp_grid(
     let width = sps.pic_width_in_luma_samples;
     let height = sps.pic_height_in_luma_samples;
 
-    let grid_w = width.div_ceil(ctu_size);
-    let grid_h = height.div_ceil(ctu_size);
+    let (grid_w, grid_h, total_blocks) = grid_size(width, height, ctu_size)?;
 
-    // Check for overflow in grid size calculation
-    let total_blocks = grid_w.checked_mul(grid_h).ok_or_else(|| {
-        BitvueError::Decode(format!("Grid dimensions too large: {}x{}", grid_w, grid_h))
-    })? as usize;
-
+    // The QP of each CTU's first CU, slice by slice
     let mut qp = Vec::with_capacity(total_blocks);
-
-    // Parse CTUs from slice data
-    for nal in nal_units {
-        if nal.header.nal_unit_type.is_vcl() {
-            match parse_slice_ctus(nal, sps, &ppss, base_qp) {
-                Ok(ctus) => {
-                    // Collect QP values from CTUs
-                    for ctu in &ctus {
-                        // Use average QP from CTU or first CU QP
-                        let ctu_qp = ctu.coding_units.first().map(|cu| cu.qp).unwrap_or(base_qp);
-                        qp.push(ctu_qp);
-                    }
-                }
-                Err(e) => {
-                    abseil::vlog!(1, "Failed to parse CTUs: {}, using base_qp", e);
-                    // Use base_qp for CTUs in this slice
-                }
-            }
-        }
+    for ctus in vcl_slice_ctus(nal_units, sps, &ppss, base_qp) {
+        qp.extend(
+            ctus.iter()
+                .map(|ctu| ctu.coding_units.first().map_or(base_qp, |cu| cu.qp)),
+        );
     }
 
     // If we didn't get any CTUs, use base_qp
     if qp.is_empty() {
-        let total_blocks = grid_w.checked_mul(grid_h).ok_or_else(|| {
-            BitvueError::Decode(format!("Grid dimensions too large: {}x{}", grid_w, grid_h))
-        })? as usize;
         qp = vec![base_qp; total_blocks];
     }
 
@@ -236,43 +214,26 @@ pub fn extract_mv_grid(nal_units: &[NalUnit], sps: &Sps) -> Result<MVGrid, Bitvu
     // Use 16x16 blocks for MV grid (finer than CTU)
     let block_size = 16u32;
     // Use ceiling division to match MVGrid::new calculation
-    let grid_w = width.div_ceil(block_size);
-    let grid_h = height.div_ceil(block_size);
-
-    // Check for overflow in grid size calculation
-    let total_blocks = grid_w.checked_mul(grid_h).ok_or_else(|| {
-        BitvueError::Decode(format!("Grid dimensions too large: {}x{}", grid_w, grid_h))
-    })? as usize;
+    let (_, _, total_blocks) = grid_size(width, height, block_size)?;
 
     let mut mv_l0 = Vec::with_capacity(total_blocks);
     let mut mv_l1 = Vec::with_capacity(total_blocks);
     let mut modes = Vec::with_capacity(total_blocks);
 
-    // Parse CTUs from slice data
-    for nal in nal_units {
-        if nal.header.nal_unit_type.is_vcl() {
-            match parse_slice_ctus(nal, sps, &ppss, base_qp) {
-                Ok(ctus) => {
-                    for ctu in &ctus {
-                        // Expand CTU CUs to block grid
-                        expand_cu_to_blocks(ctu, block_size, &mut mv_l0, &mut mv_l1, &mut modes);
-                        // Truncate to expected size to handle edge CTUs
-                        if mv_l0.len() > total_blocks {
-                            mv_l0.truncate(total_blocks);
-                            mv_l1.truncate(total_blocks);
-                            modes.truncate(total_blocks);
-                            break;
-                        }
-                    }
-                    if mv_l0.len() >= total_blocks {
-                        break;
-                    }
-                }
-                Err(e) => {
-                    abseil::vlog!(1, "Failed to parse CTUs for MV: {}, using ZERO", e);
-                    // Use zero MV for blocks in this slice
-                }
+    // Expand each CTU's CUs to blocks until the grid is full
+    for ctus in vcl_slice_ctus(nal_units, sps, &ppss, base_qp) {
+        for ctu in &ctus {
+            expand_cu_to_blocks(ctu, block_size, &mut mv_l0, &mut mv_l1, &mut modes);
+            // Truncate to expected size to handle edge CTUs
+            if mv_l0.len() > total_blocks {
+                mv_l0.truncate(total_blocks);
+                mv_l1.truncate(total_blocks);
+                modes.truncate(total_blocks);
+                break;
             }
+        }
+        if mv_l0.len() >= total_blocks {
+            break;
         }
     }
 
@@ -299,9 +260,6 @@ pub fn extract_mv_grid(nal_units: &[NalUnit], sps: &Sps) -> Result<MVGrid, Bitvu
 /// flat Vec (one entry per CTU) with values: 0 = Intra, 1 = Inter, 2 = Skip.
 type PredictionModeGridResult = Result<(u32, u32, u32, u32, Vec<Option<u8>>), BitvueError>;
 
-/// Extract Partition Grid from HEVC bitstream
-///
-/// Parses CTUs from slice data and creates a partition grid.
 /// Extract prediction mode grid from HEVC bitstream.
 ///
 /// Returns `(coded_width, coded_height, block_w, block_h, modes)` where
@@ -319,20 +277,15 @@ pub fn extract_prediction_mode_grid(nal_units: &[NalUnit], sps: &Sps) -> Predict
 
     let mut modes: Vec<Option<u8>> = Vec::with_capacity(total);
 
-    for nal in nal_units {
-        if nal.header.nal_unit_type.is_vcl() {
-            if let Ok(ctus) = parse_slice_ctus(nal, sps, &ppss, base_qp) {
-                for ctu in &ctus {
-                    // Use the dominant (first) CU prediction mode for the CTU
-                    let dominant = ctu.coding_units.first().map(|cu| match cu.pred_mode {
-                        PredMode::Intra => 0u8,
-                        PredMode::Inter => 1u8,
-                        PredMode::Skip => 2u8,
-                    });
-                    modes.push(dominant);
-                }
-            }
-        }
+    for ctus in vcl_slice_ctus(nal_units, sps, &ppss, base_qp) {
+        // Use the dominant (first) CU prediction mode for the CTU
+        modes.extend(ctus.iter().map(|ctu| {
+            ctu.coding_units.first().map(|cu| match cu.pred_mode {
+                PredMode::Intra => 0u8,
+                PredMode::Inter => 1u8,
+                PredMode::Skip => 2u8,
+            })
+        }));
     }
 
     while modes.len() < total {
@@ -343,6 +296,9 @@ pub fn extract_prediction_mode_grid(nal_units: &[NalUnit], sps: &Sps) -> Predict
     Ok((width, height, ctu_size, ctu_size, modes))
 }
 
+/// Extract Partition Grid from HEVC bitstream
+///
+/// Parses CTUs from slice data and creates a partition grid.
 pub fn extract_partition_grid(
     nal_units: &[NalUnit],
     sps: &Sps,
@@ -354,41 +310,23 @@ pub fn extract_partition_grid(
 
     let mut grid = PartitionGrid::new(width, height, ctb_size(sps));
 
-    // Parse CTUs from slice data
-    for nal in nal_units {
-        if nal.header.nal_unit_type.is_vcl() {
-            match parse_slice_ctus(nal, sps, &ppss, base_qp) {
-                Ok(ctus) => {
-                    for ctu in &ctus {
-                        for cu in &ctu.coding_units {
-                            let partition_type = match cu.part_mode {
-                                PartMode::Part2Nx2N => PartitionType::None,
-                                PartMode::NxN => PartitionType::Split,
-                                PartMode::Part2NxN => PartitionType::Horz,
-                                PartMode::PartNx2N => PartitionType::Vert,
-                                _ => PartitionType::Split, // Asymmetric splits as split
-                            };
-
-                            grid.add_block(PartitionBlock::new(
-                                cu.x,
-                                cu.y,
-                                cu.size as u32,
-                                cu.size as u32,
-                                partition_type,
-                                cu.depth,
-                            ));
-                        }
-                    }
-                }
-                Err(e) => {
-                    abseil::vlog!(
-                        1,
-                        "Failed to parse CTUs for partition: {}, using scaffold",
-                        e
-                    );
-                    // Add scaffold blocks
-                }
-            }
+    for ctus in vcl_slice_ctus(nal_units, sps, &ppss, base_qp) {
+        for cu in ctus.iter().flat_map(|ctu| &ctu.coding_units) {
+            let partition_type = match cu.part_mode {
+                PartMode::Part2Nx2N => PartitionType::None,
+                PartMode::NxN => PartitionType::Split,
+                PartMode::Part2NxN => PartitionType::Horz,
+                PartMode::PartNx2N => PartitionType::Vert,
+                _ => PartitionType::Split, // Asymmetric splits as split
+            };
+            grid.add_block(PartitionBlock::new(
+                cu.x,
+                cu.y,
+                cu.size as u32,
+                cu.size as u32,
+                partition_type,
+                cu.depth,
+            ));
         }
     }
 
@@ -534,7 +472,7 @@ fn parse_slice_ctus(
     sps: &Sps,
     ppss: &HashMap<u8, Pps>,
     base_qp: i16,
-) -> Result<Vec<CodingTreeUnit>, BitvueError> {
+) -> Vec<CodingTreeUnit> {
     let ctu_size = ctb_size(sps);
     let ctu_cols = sps.pic_width_in_luma_samples.div_ceil(ctu_size);
     let ctu_rows = sps.pic_height_in_luma_samples.div_ceil(ctu_size);
@@ -557,9 +495,9 @@ fn parse_slice_ctus(
             } else {
                 PredMode::Inter
             };
-            return Ok((0..total_ctus)
+            return (0..total_ctus)
                 .map(|i| ctu_with_mode(i, ctu_cols, ctu_size, mode, base_qp))
-                .collect());
+                .collect();
         }
     };
     let pps = &ppss[&header.slice_pic_parameter_set_id];
@@ -567,9 +505,9 @@ fn parse_slice_ctus(
     let first = header.slice_segment_address.min(total_ctus);
 
     if header.slice_type == crate::slice::SliceType::I {
-        return Ok((first..total_ctus)
+        return (first..total_ctus)
             .map(|i| ctu_with_mode(i, ctu_cols, ctu_size, PredMode::Intra, qp))
-            .collect());
+            .collect();
     }
 
     let scan = crate::ctu_scan::scan_slice(sps, pps, &header, &nal.payload, data_offset);
@@ -593,7 +531,7 @@ fn parse_slice_ctus(
             }
             next = first + scan.ctus.len() as u32;
             if scan.reached_end {
-                return Ok(ctus);
+                return ctus;
             }
         }
         Err(e) => abseil::vlog!(1, "CTU scan: {:?}; Inter from slice start", e),
@@ -601,7 +539,31 @@ fn parse_slice_ctus(
     ctus.extend(
         (next..total_ctus).map(|i| ctu_with_mode(i, ctu_cols, ctu_size, PredMode::Inter, qp)),
     );
-    Ok(ctus)
+    ctus
+}
+
+/// [`parse_slice_ctus`] of every VCL NAL unit, in order.
+fn vcl_slice_ctus<'a>(
+    nal_units: &'a [NalUnit],
+    sps: &'a Sps,
+    ppss: &'a HashMap<u8, Pps>,
+    base_qp: i16,
+) -> impl Iterator<Item = Vec<CodingTreeUnit>> + 'a {
+    nal_units
+        .iter()
+        .filter(|nal| nal.header.nal_unit_type.is_vcl())
+        .map(move |nal| parse_slice_ctus(nal, sps, ppss, base_qp))
+}
+
+/// `width` x `height` in `block` x `block` blocks: (grid_w, grid_h, grid_w * grid_h), an error
+/// when the count does not fit a u32.
+fn grid_size(width: u32, height: u32, block: u32) -> Result<(u32, u32, usize), BitvueError> {
+    let grid_w = width.div_ceil(block);
+    let grid_h = height.div_ceil(block);
+    let total = grid_w.checked_mul(grid_h).ok_or_else(|| {
+        BitvueError::Decode(format!("Grid dimensions too large: {}x{}", grid_w, grid_h))
+    })?;
+    Ok((grid_w, grid_h, total as usize))
 }
 
 #[cfg(test)]
