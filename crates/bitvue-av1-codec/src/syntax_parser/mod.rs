@@ -136,6 +136,11 @@ pub fn parse_bitstream_syntax(data: &[u8]) -> Result<Vec<SyntaxModel>> {
 }
 
 #[cfg(test)]
+mod clip_diff_test;
+#[cfg(test)]
+mod prop_test;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

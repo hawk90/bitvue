@@ -3,7 +3,7 @@
 
 use super::FrameRecord;
 use crate::frame_header_full::{parse_frame_header_full_for_layer, RefFrameState};
-use crate::{parse_all_obus, parse_sequence_header, ObuType, SequenceHeader};
+use crate::{parse_all_obus, parse_sequence_header, FrameHeader, ObuType, SequenceHeader};
 
 /// A frame that has started but whose last OBU has not been seen.
 struct OpenFrame {
@@ -37,6 +37,32 @@ fn close(open: &mut Option<OpenFrame>, pending_bits: &mut u64, records: &mut Vec
         frame.record.coded_bits = frame.bits_through_last_obu;
         *pending_bits -= frame.bits_through_last_obu;
         records.push(frame.record);
+    }
+}
+
+/// What the model needs of one frame header found in packet `packet`; its `coded_bits` are filled
+/// in when the frame ends.
+fn frame_record(packet: usize, header: &FrameHeader, seq: &SequenceHeader) -> FrameRecord {
+    // `lumaSamples` of `time_to_decode_frame()` (spec E.4.6): an intra frame decodes its own
+    // upscaled size, any other frame the sequence's largest
+    let luma_samples = if header.show_existing_frame {
+        0
+    } else if header.frame_type.is_intra() {
+        u64::from(header.upscaled_width) * u64::from(header.height)
+    } else {
+        u64::from(seq.max_frame_width) * u64::from(seq.max_frame_height)
+    };
+    FrameRecord {
+        packet,
+        show_existing_frame: header.show_existing_frame,
+        show_frame: header.show_frame,
+        frame_type: header.frame_type,
+        frame_to_show_map_idx: header.frame_to_show_map_idx.unwrap_or(0),
+        refresh_frame_flags: header.refresh_frame_flags.unwrap_or(0),
+        luma_samples,
+        buffer_removal_time: header.buffer_removal_time.first().copied().flatten(),
+        frame_presentation_time: header.frame_presentation_time,
+        coded_bits: 0,
     }
 }
 
@@ -93,25 +119,7 @@ pub(super) fn read_frames<'a>(
                     )
                     .map_err(|e| format!("packet {packet_index}: {e}"))?;
                     pending_bits += bits;
-                    let luma_samples = if header.show_existing_frame {
-                        0
-                    } else if header.frame_type.is_intra() {
-                        u64::from(header.upscaled_width) * u64::from(header.height)
-                    } else {
-                        u64::from(seq.max_frame_width) * u64::from(seq.max_frame_height)
-                    };
-                    let record = FrameRecord {
-                        packet: packet_index,
-                        show_existing_frame: header.show_existing_frame,
-                        show_frame: header.show_frame,
-                        frame_type: header.frame_type,
-                        frame_to_show_map_idx: header.frame_to_show_map_idx.unwrap_or(0),
-                        refresh_frame_flags: header.refresh_frame_flags.unwrap_or(0),
-                        luma_samples,
-                        buffer_removal_time: header.buffer_removal_time.first().copied().flatten(),
-                        frame_presentation_time: header.frame_presentation_time,
-                        coded_bits: 0,
-                    };
+                    let record = frame_record(packet_index, &header, seq);
                     if header.show_existing_frame {
                         records.push(record);
                     } else {
@@ -135,3 +143,7 @@ pub(super) fn read_frames<'a>(
     let seq = seq.ok_or_else(|| "no sequence header".to_string())?;
     Ok((seq, records))
 }
+
+#[cfg(test)]
+#[path = "stream_test.rs"]
+mod stream_test;

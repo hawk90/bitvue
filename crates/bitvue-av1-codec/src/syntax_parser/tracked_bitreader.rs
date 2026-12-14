@@ -44,36 +44,34 @@ impl<'a> TrackedBitReader<'a> {
         self.position()
     }
 
+    /// Runs one read of the inner reader and returns its value with the bits it took.
+    fn tracked<T>(
+        &mut self,
+        read: impl FnOnce(&mut Av1BitReader<'a>) -> Result<T>,
+    ) -> Result<(T, BitRange)> {
+        let start = self.position();
+        let value = read(&mut self.reader)?;
+        Ok((value, BitRange::new(start, self.position())))
+    }
+
     /// Read a single bit and return value + bit range
     pub fn read_bit_tracked(&mut self) -> Result<(bool, BitRange)> {
-        let start = self.position();
-        let value = self.reader.read_bit()?;
-        let end = self.position();
-        Ok((value, BitRange::new(start, end)))
+        self.tracked(Av1BitReader::read_bit)
     }
 
     /// Read n bits and return value + bit range
     pub fn read_bits_tracked(&mut self, n: u8) -> Result<(u32, BitRange)> {
-        let start = self.position();
-        let value = self.reader.read_bits(n)?;
-        let end = self.position();
-        Ok((value, BitRange::new(start, end)))
+        self.tracked(|reader| reader.read_bits(n))
     }
 
     /// Read a byte and return value + bit range
     pub fn read_byte_tracked(&mut self) -> Result<(u8, BitRange)> {
-        let start = self.position();
-        let value = self.reader.read_byte()?;
-        let end = self.position();
-        Ok((value, BitRange::new(start, end)))
+        self.tracked(Av1BitReader::read_byte)
     }
 
     /// Read unsigned variable length code and return value + bit range
     pub fn read_uvlc_tracked(&mut self) -> Result<(u32, BitRange)> {
-        let start = self.position();
-        let value = self.reader.read_uvlc()?;
-        let end = self.position();
-        Ok((value, BitRange::new(start, end)))
+        self.tracked(Av1BitReader::read_uvlc)
     }
 
     // Delegate remaining methods to inner reader (no tracking needed)

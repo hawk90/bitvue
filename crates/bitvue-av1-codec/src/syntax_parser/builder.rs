@@ -68,6 +68,19 @@ impl SyntaxBuilder {
         Ok(value)
     }
 
+    /// Reads `n` bits from `reader` and adds them as a field `field_name` valued in decimal.
+    /// Returns the value.
+    pub(crate) fn add_bits(
+        &mut self,
+        reader: &mut TrackedBitReader,
+        field_name: &str,
+        n: u8,
+    ) -> Result<u32> {
+        let (value, range) = reader.read_bits_tracked(n)?;
+        self.add_field(field_name, range, value.to_string());
+        Ok(value)
+    }
+
     /// Add a leaf field node
     ///
     /// # Arguments

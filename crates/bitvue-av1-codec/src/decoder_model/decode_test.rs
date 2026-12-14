@@ -181,3 +181,81 @@ fn resource_availability_waits_for_a_buffer_held_only_for_presentation() {
     );
     assert!(outcome.removal.windows(2).all(|w| w[0] <= w[1]));
 }
+
+/// Only a repeated key frame refreshes every slot with its buffer (spec 7.21 for
+/// `show_existing_frame` of a `KEY_FRAME`); repeating any other frame leaves the slots alone.
+#[test]
+fn only_a_repeated_key_frame_refreshes_every_slot() {
+    for (frame_type, empty_after) in [(FrameType::Key, false), (FrameType::Inter, true)] {
+        // a hidden frame in slot 0 only, then repeated, then slot 3 shown
+        let frames = [
+            frame(frame_type, false, 0x01),
+            show_existing(0),
+            show_existing(3),
+        ];
+        let outcome = decode_process(&frames, &config(None), &Removal::Schedule(&[0.5]));
+        let empty = kinds(&outcome).contains(&ViolationKind::DecodeExistingFrameBufEmpty);
+        assert_eq!(
+            empty, empty_after,
+            "{frame_type:?}: {:?}",
+            outcome.violations
+        );
+    }
+}
+
+/// A hidden frame takes no presentation slot: it is never late for display, and the shown frames
+/// after it take the presentation times in order.
+#[test]
+fn a_hidden_frame_takes_no_presentation_time() {
+    // shown frame 0 at 0.0 s and shown frame 1 at 10.0 s (a third time, 3.0 s, is never used);
+    // the hidden frame in between is decoded late (its removal 5 s is past 0.0 s) but is not
+    // shown, so nothing is late
+    let frames = [
+        frame(FrameType::Key, true, 0x01),
+        frame(FrameType::Inter, false, 0x02),
+        frame(FrameType::Inter, true, 0x04),
+    ];
+    let presentation = [0.0, 10.0, 3.0];
+    let removal = [0.0, 5.0, 6.0];
+    let outcome = decode_process(
+        &frames,
+        &config(Some(&presentation)),
+        &Removal::Schedule(&removal),
+    );
+    assert!(outcome.violations.is_empty(), "{:?}", outcome.violations);
+    // shown, frame 1 takes 10.0 s and frame 2 (removed at 6 s) the 3.0 s it is late for
+    let mut shown = frames;
+    shown[1].show_frame = true;
+    let outcome = decode_process(
+        &shown,
+        &config(Some(&presentation)),
+        &Removal::Schedule(&removal),
+    );
+    assert_eq!(
+        outcome.violations,
+        vec![
+            (ViolationKind::DecodeBufferAvailableLate, 2),
+            (ViolationKind::DisplayFrameLate, 2)
+        ]
+    );
+}
+
+/// A hidden frame is not held for the player: once no slot refers to it, its buffer is free for
+/// the next frame at once (resource availability mode would otherwise wait for a presentation).
+#[test]
+fn hidden_frames_hold_no_buffer_for_the_player() {
+    // a key frame in every slot, nine hidden frames that refresh no slot, then a shown frame
+    let mut frames = vec![frame(FrameType::Key, true, 0xFF)];
+    frames.extend((0..9).map(|_| frame(FrameType::Inter, false, 0)));
+    frames.push(frame(FrameType::Inter, true, 0));
+    let presentation = [0.0, 100.0];
+    let outcome = decode_process(
+        &frames,
+        &config(Some(&presentation)),
+        &Removal::Resource { first_removal: 0.5 },
+    );
+    // back to back, 10 ms each: nothing waits for the shown frame's presentation at 100 s
+    let last = *outcome.removal.last().unwrap();
+    assert!((last - 0.6).abs() < 1e-9, "{:?}", outcome.removal);
+    assert!(outcome.violations.is_empty(), "{:?}", outcome.violations);
+}

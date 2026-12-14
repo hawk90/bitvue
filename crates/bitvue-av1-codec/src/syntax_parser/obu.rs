@@ -92,20 +92,13 @@ fn parse_extension_header(
     builder.push_container("obu_extension_header", start);
 
     // temporal_id (3 bits)
-    let (temporal_id, range) = reader.read_bits_tracked(3)?;
-    builder.add_field("temporal_id", range, format!("{}", temporal_id));
+    builder.add_bits(reader, "temporal_id", 3)?;
 
     // spatial_id (2 bits)
-    let (spatial_id, range) = reader.read_bits_tracked(2)?;
-    builder.add_field("spatial_id", range, format!("{}", spatial_id));
+    builder.add_bits(reader, "spatial_id", 2)?;
 
     // extension_header_reserved_3bits (3 bits) - should be 0
-    let (reserved, range) = reader.read_bits_tracked(3)?;
-    builder.add_field(
-        "extension_header_reserved_3bits",
-        range,
-        format!("{}", reserved),
-    );
+    builder.add_bits(reader, "extension_header_reserved_3bits", 3)?;
 
     let end = reader.position();
     builder.pop_container(end);

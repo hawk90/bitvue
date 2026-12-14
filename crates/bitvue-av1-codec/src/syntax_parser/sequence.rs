@@ -76,8 +76,7 @@ pub fn parse_sequence_header_syntax(
     if reduced {
         // Simplified path for still pictures - AV1 Spec 5.5.4
         // Only parse seq_level_idx, then skip to color_config
-        let (level, range) = reader.read_bits_tracked(5)?;
-        builder.add_field("seq_level_idx", range, format!("{}", level));
+        builder.add_bits(reader, "seq_level_idx", 5)?;
 
         // The reduced header has no timing info or further operating points, but everything after
         // them is still coded: frame size, the intra tool switches, superres/cdef/restoration and
@@ -150,12 +149,10 @@ fn parse_timing_info_simplified(
     builder.push_container("timing_info", start);
 
     // num_units_in_display_tick (32 bits) - AV1 Spec 5.5.6
-    let (val, range) = reader.read_bits_tracked(32)?;
-    builder.add_field("num_units_in_display_tick", range, format!("{}", val));
+    builder.add_bits(reader, "num_units_in_display_tick", 32)?;
 
     // time_scale (32 bits)
-    let (val, range) = reader.read_bits_tracked(32)?;
-    builder.add_field("time_scale", range, format!("{}", val));
+    builder.add_bits(reader, "time_scale", 32)?;
 
     // equal_picture_interval (1 bit)
     let equal = builder.add_flag(reader, "equal_picture_interval")?;
@@ -194,12 +191,7 @@ fn parse_operating_points_simplified(
     initial_display_delay_present: bool,
 ) -> Result<()> {
     // operating_points_cnt_minus_1 (5 bits) - AV1 Spec 5.5.9
-    let (cnt_minus_1, range) = reader.read_bits_tracked(5)?;
-    builder.add_field(
-        "operating_points_cnt_minus_1",
-        range,
-        format!("{}", cnt_minus_1),
-    );
+    let cnt_minus_1 = builder.add_bits(reader, "operating_points_cnt_minus_1", 5)?;
 
     let count = cnt_minus_1 + 1;
 
@@ -212,8 +204,7 @@ fn parse_operating_points_simplified(
         builder.add_field("operating_point_idc", range, format!("0x{:03X}", idc));
 
         // seq_level_idx (5 bits) - AV1 Spec 5.5.11
-        let (level, range) = reader.read_bits_tracked(5)?;
-        builder.add_field("seq_level_idx", range, format!("{}", level));
+        let level = builder.add_bits(reader, "seq_level_idx", 5)?;
 
         // seq_tier (1 bit) - Conditional on level > 7 - AV1 Spec 5.5.12
         if level > 7 {
@@ -252,26 +243,18 @@ fn parse_frame_dimensions(
     builder: &mut SyntaxBuilder,
 ) -> Result<()> {
     // frame_width_bits_minus_1 (4 bits) - AV1 Spec 5.5.15
-    let (width_bits, range) = reader.read_bits_tracked(4)?;
-    builder.add_field("frame_width_bits_minus_1", range, format!("{}", width_bits));
+    let width_bits = builder.add_bits(reader, "frame_width_bits_minus_1", 4)?;
 
     // frame_height_bits_minus_1 (4 bits) - AV1 Spec 5.5.16
-    let (height_bits, range) = reader.read_bits_tracked(4)?;
-    builder.add_field(
-        "frame_height_bits_minus_1",
-        range,
-        format!("{}", height_bits),
-    );
+    let height_bits = builder.add_bits(reader, "frame_height_bits_minus_1", 4)?;
 
     // max_frame_width_minus_1 (n+1 bits) - Variable width! - AV1 Spec 5.5.17
     let width_n = (width_bits + 1) as u8;
-    let (width, range) = reader.read_bits_tracked(width_n)?;
-    builder.add_field("max_frame_width_minus_1", range, format!("{}", width));
+    builder.add_bits(reader, "max_frame_width_minus_1", width_n)?;
 
     // max_frame_height_minus_1 (n+1 bits) - Variable width! - AV1 Spec 5.5.18
     let height_n = (height_bits + 1) as u8;
-    let (height, range) = reader.read_bits_tracked(height_n)?;
-    builder.add_field("max_frame_height_minus_1", range, format!("{}", height));
+    builder.add_bits(reader, "max_frame_height_minus_1", height_n)?;
 
     Ok(())
 }
@@ -378,11 +361,7 @@ fn parse_color_config_simplified(
     let high_bd = builder.add_flag(reader, "high_bitdepth")?;
 
     // twelve_bit (1 bit): profile 2 with high_bitdepth only
-    let mut twelve_bit = false;
-    if profile == 2 && high_bd {
-        let twelve = builder.add_flag(reader, "twelve_bit")?;
-        twelve_bit = twelve;
-    }
+    let twelve_bit = profile == 2 && high_bd && builder.add_flag(reader, "twelve_bit")?;
 
     // mono_chrome (1 bit): not coded in profile 1 (always 0)
     let mono = if profile != 1 {
@@ -393,18 +372,15 @@ fn parse_color_config_simplified(
 
     // color_description_present_flag (1 bit); the descriptors default to 2 (unspecified)
     let desc_present = builder.add_flag(reader, "color_description_present_flag")?;
-    let (mut primaries, mut transfer, mut matrix) = (2, 2, 2);
-    if desc_present {
-        let (val, range) = reader.read_bits_tracked(8)?;
-        builder.add_field("color_primaries", range, format!("{}", val));
-        primaries = val;
-        let (val, range) = reader.read_bits_tracked(8)?;
-        builder.add_field("transfer_characteristics", range, format!("{}", val));
-        transfer = val;
-        let (val, range) = reader.read_bits_tracked(8)?;
-        builder.add_field("matrix_coefficients", range, format!("{}", val));
-        matrix = val;
-    }
+    let (primaries, transfer, matrix) = if desc_present {
+        (
+            builder.add_bits(reader, "color_primaries", 8)?,
+            builder.add_bits(reader, "transfer_characteristics", 8)?,
+            builder.add_bits(reader, "matrix_coefficients", 8)?,
+        )
+    } else {
+        (2, 2, 2)
+    };
 
     if mono {
         // color_range only; subsampling is fixed, separate_uv_delta_q is 0 and not coded
@@ -422,11 +398,7 @@ fn parse_color_config_simplified(
                 _ if twelve_bit => {
                     // profile 2 at 12 bit: subsampling_x, and subsampling_y only if x is set
                     let sub_x = builder.add_flag(reader, "subsampling_x")?;
-                    let mut sub_y = false;
-                    if sub_x {
-                        let y = builder.add_flag(reader, "subsampling_y")?;
-                        sub_y = y;
-                    }
+                    let sub_y = sub_x && builder.add_flag(reader, "subsampling_y")?;
                     (sub_x, sub_y)
                 }
                 // profile 2 below 12 bit is 4:2:2 without any coded bits
@@ -434,8 +406,7 @@ fn parse_color_config_simplified(
             };
             if sub_x && sub_y {
                 // chroma_sample_position (2 bits)
-                let (val, range) = reader.read_bits_tracked(2)?;
-                builder.add_field("chroma_sample_position", range, format!("{}", val));
+                builder.add_bits(reader, "chroma_sample_position", 2)?;
             }
         }
         // separate_uv_delta_q (1 bit)

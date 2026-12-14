@@ -361,3 +361,275 @@ fn presentation_follows_the_interval_the_stream_signals() {
     records[2].frame_presentation_time = None;
     assert_eq!(presentation_offsets(&seq, &records), None);
 }
+
+/// A key frame removed long enough after the previous frame's last bit keeps the delay
+/// consistent (E.6.2 is only broken by a gap shorter than `decoder_buffer_delay`).
+#[test]
+fn a_key_frame_after_a_long_enough_gap_is_consistent() {
+    let (seq, _) = operating_point_of(WITH_MODEL);
+    let records = vec![
+        record(FrameType::Key, 0, 14_000),
+        record(FrameType::Inter, 3, 1000),
+        // 60 ticks of 1/30 s: 2 s after the first removal, the previous frame long complete
+        record(FrameType::Key, 60, 1000),
+    ];
+    let model = model_of(&seq, &records).unwrap();
+    let delta = (model.frames[2].scheduled_removal - model.frames[1].last_bit_arrival) * 90_000.0;
+    assert!(delta > 45_000.0, "{delta}");
+    assert!(model.violations.is_empty(), "{:?}", model.violations);
+}
+
+/// E.6.8: a `decoder_buffer_delay` of 0 breaks the level requirement as much as a too long one.
+#[test]
+fn a_zero_decoder_buffer_delay_breaks_the_level_requirement() {
+    let (mut seq, records) = operating_point_of(WITH_MODEL);
+    seq.operating_points[0]
+        .operating_parameters
+        .as_mut()
+        .unwrap()
+        .decoder_buffer_delay = 0;
+    let model = model_of(&seq, &records).unwrap();
+    let level: Vec<&Violation> = model
+        .violations
+        .iter()
+        .filter(|v| v.kind == ViolationKind::DecoderBufferDelayLevel)
+        .collect();
+    assert_eq!(
+        level,
+        vec![&Violation {
+            kind: ViolationKind::DecoderBufferDelayLevel,
+            dfg: None,
+            packet: None,
+        }]
+    );
+    // the boundary: exactly BufferSize ÷ BitRate (1 s, 90 000 ticks) is allowed, one tick more is not
+    for (delay, broken) in [(90_000, false), (90_001, true), (1, false)] {
+        seq.operating_points[0]
+            .operating_parameters
+            .as_mut()
+            .unwrap()
+            .decoder_buffer_delay = delay;
+        let kinds = kinds(&model_of(&seq, &records).unwrap());
+        assert_eq!(
+            kinds.contains(&ViolationKind::DecoderBufferDelayLevel),
+            broken,
+            "{delay}: {kinds:?}"
+        );
+    }
+}
+
+/// A stream with nothing but `show_existing_frame` headers (or nothing) has no DFG to model.
+#[test]
+fn a_stream_without_a_decoded_frame_has_no_model() {
+    let (seq, records) = operating_point_of(WITH_MODEL);
+    assert_eq!(model_of(&seq, &[]).err(), Some(Unavailable::NoFrames));
+    let repeats: Vec<FrameRecord> = records
+        .iter()
+        .map(|r| FrameRecord {
+            show_existing_frame: true,
+            ..r.clone()
+        })
+        .collect();
+    assert_eq!(model_of(&seq, &repeats).err(), Some(Unavailable::NoFrames));
+    // a zero display tick is checked before anything else of the stream
+    let mut zero_display_tick = seq;
+    zero_display_tick
+        .timing_info
+        .as_mut()
+        .unwrap()
+        .num_units_in_display_tick = 0;
+    assert_eq!(
+        model_of(&zero_display_tick, &records).err(),
+        Some(Unavailable::BadTicks)
+    );
+}
+
+/// A failure the decode process finds is reported at the frame's DFG (its position among the
+/// decoded frames, not among all headers) and packet; one at a `show_existing_frame` header has
+/// a packet and no DFG.
+#[test]
+fn decode_process_failures_carry_the_dfg_and_packet_they_are_found_at() {
+    let (mut seq, _) = operating_point_of(WITH_MODEL);
+    // presentation starts as soon as one frame is in the pool
+    seq.operating_points[0].initial_display_delay = Some(1);
+    let at = |packet: usize, r: FrameRecord| FrameRecord { packet, ..r };
+    let records = vec![
+        at(
+            4,
+            FrameRecord {
+                refresh_frame_flags: 0x01,
+                ..record(FrameType::Key, 0, 1000)
+            },
+        ),
+        // shows slot 5, which no frame has filled
+        at(
+            5,
+            FrameRecord {
+                show_existing_frame: true,
+                frame_to_show_map_idx: 5,
+                coded_bits: 0,
+                ..record(FrameType::Key, 0, 0)
+            },
+        ),
+        // removed 100 ticks late for its presentation one tick after the first frame
+        at(
+            6,
+            FrameRecord {
+                frame_presentation_time: Some(2),
+                refresh_frame_flags: 0x02,
+                ..record(FrameType::Inter, 100, 1000)
+            },
+        ),
+    ];
+    let model = model_of(&seq, &records).unwrap();
+    let decode: Vec<&Violation> = model
+        .violations
+        .iter()
+        .filter(|v| {
+            !matches!(
+                v.kind,
+                ViolationKind::SmoothingBufferUnderflow
+                    | ViolationKind::SmoothingBufferOverflow
+                    | ViolationKind::DecoderBufferDelayConsistency
+                    | ViolationKind::DecoderBufferDelayLevel
+            )
+        })
+        .collect();
+    assert_eq!(
+        decode,
+        vec![
+            &Violation {
+                kind: ViolationKind::DecodeExistingFrameBufEmpty,
+                dfg: None,
+                packet: Some(5),
+            },
+            &Violation {
+                kind: ViolationKind::DecodeBufferAvailableLate,
+                dfg: Some(1),
+                packet: Some(6),
+            },
+            &Violation {
+                kind: ViolationKind::DisplayFrameLate,
+                dfg: Some(1),
+                packet: Some(6),
+            },
+        ]
+    );
+    // the model frames are the DFGs only, with their packets
+    let packets: Vec<usize> = model.frames.iter().map(|f| f.packet).collect();
+    assert_eq!(packets, vec![4, 6]);
+    assert_eq!(model.frames[1].dfg, 1);
+}
+
+/// A hidden key frame is no random access point: the frames after it count their removal ticks
+/// from the random access point before it.
+#[test]
+fn a_hidden_key_frame_is_not_a_random_access_point() {
+    let (seq, _) = operating_point_of(WITH_MODEL);
+    let shown = vec![
+        record(FrameType::Key, 0, 1000),
+        record(FrameType::Key, 3, 1000),
+        record(FrameType::Inter, 5, 1000),
+    ];
+    let mut hidden = shown.clone();
+    hidden[1].show_frame = false;
+    let schedule = |records: &[FrameRecord]| -> Vec<f64> {
+        model_of(&seq, records)
+            .unwrap()
+            .frames
+            .iter()
+            .map(|f| f.scheduled_removal)
+            .collect()
+    };
+    // the shown key frame at 0.5 + 3/30 s is the latest random access point of frame 2
+    let restarted = schedule(&shown);
+    assert!(close(restarted[2], 0.5 + 8.0 / 30.0), "{restarted:?}");
+    // hidden, it is not: frame 2 counts from the first frame
+    let counted = schedule(&hidden);
+    assert!(close(counted[1], 0.5 + 3.0 / 30.0), "{counted:?}");
+    assert!(close(counted[2], 0.5 + 5.0 / 30.0), "{counted:?}");
+}
+
+/// Hidden frames get no presentation time, `show_existing_frame` headers do, and only a decoded
+/// shown key frame restarts the presentation counter.
+#[test]
+fn presentation_skips_hidden_frames_and_restarts_at_decoded_key_frames() {
+    let (seq, _) = operating_point_of(WITH_MODEL);
+    let fpt = |r: FrameRecord, t: u64| FrameRecord {
+        frame_presentation_time: Some(t),
+        ..r
+    };
+    let records = vec![
+        fpt(record(FrameType::Key, 0, 1), 0),
+        // hidden: no time of its own
+        FrameRecord {
+            show_frame: false,
+            frame_presentation_time: None,
+            ..record(FrameType::Inter, 0, 1)
+        },
+        fpt(record(FrameType::Inter, 0, 1), 5),
+        // repeats a key frame: shown at 7 ticks, but it does not restart the counter
+        fpt(
+            FrameRecord {
+                show_existing_frame: true,
+                ..record(FrameType::Key, 0, 0)
+            },
+            7,
+        ),
+        fpt(record(FrameType::Inter, 0, 1), 9),
+    ];
+    let offsets = presentation_offsets(&seq, &records).unwrap();
+    let ticks: Vec<f64> = offsets.iter().map(|o| (o * 30.0).round()).collect();
+    assert_eq!(ticks, vec![0.0, 5.0, 7.0, 9.0]);
+}
+
+/// The wire names: one per kind, each the kind's name in snake case.
+#[test]
+fn violation_codes_are_the_snake_case_names_of_the_kinds() {
+    use ViolationKind::*;
+    let all = [
+        SmoothingBufferUnderflow,
+        SmoothingBufferOverflow,
+        DecoderBufferDelayConsistency,
+        DecoderBufferDelayLevel,
+        DecodeBufferAvailableLate,
+        DecodeFrameBufUnavailable,
+        DecodeExistingFrameBufEmpty,
+        DisplayFrameLate,
+    ];
+    for kind in all {
+        let mut snake = String::new();
+        for (i, c) in format!("{kind:?}").chars().enumerate() {
+            if c.is_ascii_uppercase() && i > 0 {
+                snake.push('_');
+            }
+            snake.push(c.to_ascii_lowercase());
+        }
+        assert_eq!(kind.code(), snake);
+    }
+}
+
+/// Every reason names its own cause, and the ones with data carry it.
+#[test]
+fn every_unavailable_reason_says_why() {
+    let reasons = [
+        (
+            Unavailable::Unreadable("packet 3: boom".into()),
+            "packet 3: boom",
+        ),
+        (Unavailable::NoFrames, "no frames"),
+        (Unavailable::NoTimingModel, "no decoder model"),
+        (Unavailable::NoLevelLimits, "no bit rate"),
+        (Unavailable::BadTicks, "zero tick"),
+        (
+            Unavailable::MissingBufferRemovalTime { dfg: 7 },
+            "frame 7 has no buffer_removal_time",
+        ),
+    ];
+    let mut seen = std::collections::HashSet::new();
+    for (why, needle) in reasons {
+        let reason = why.reason();
+        assert!(reason.contains(needle), "{why:?}: {reason}");
+        assert!(seen.insert(reason), "{why:?} repeats a reason");
+    }
+}
