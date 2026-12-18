@@ -39,6 +39,7 @@ fn create_test_sps() -> Sps {
         bit_depth_chroma_minus8: 0,
         qpprime_y_zero_transform_bypass_flag: false,
         seq_scaling_matrix_present_flag: false,
+        seq_scaling_lists: Vec::new(),
         log2_max_frame_num_minus4: 0,
         pic_order_cnt_type: 0,
         log2_max_pic_order_cnt_lsb_minus4: 0,
@@ -85,6 +86,7 @@ fn create_test_pps() -> Pps {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     }
 }

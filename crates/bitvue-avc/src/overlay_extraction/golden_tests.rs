@@ -150,7 +150,7 @@ const GOLDENS: [(&str, Golden); 10] = [
     (
         "avc_test.h264",
         Golden {
-            hash: 0x23ef676f2160686e,
+            hash: 0xc240b4ef1090ce5c,
             mbs: (9000, 15, 0, 0),
             mb_errors: 0,
         },
@@ -158,7 +158,7 @@ const GOLDENS: [(&str, Golden); 10] = [
     (
         "avc_x264_33x17_444.h264",
         Golden {
-            hash: 0x12152f575ae6d7af,
+            hash: 0x482828cff965b291,
             mbs: (18, 1, 0, 0),
             mb_errors: 0,
         },
@@ -166,7 +166,7 @@ const GOLDENS: [(&str, Golden); 10] = [
     (
         "avc_x264_34x18_420_10bit.h264",
         Golden {
-            hash: 0xfd7794b34f743c46,
+            hash: 0x564c7cd0654cfb84,
             mbs: (18, 1, 2, 0),
             mb_errors: 0,
         },
@@ -174,7 +174,7 @@ const GOLDENS: [(&str, Golden); 10] = [
     (
         "avc_x264_34x18_422.h264",
         Golden {
-            hash: 0x83b5a36ffa98f3fc,
+            hash: 0xcc287125490d9bf6,
             mbs: (18, 1, 0, 0),
             mb_errors: 0,
         },
@@ -182,7 +182,7 @@ const GOLDENS: [(&str, Golden); 10] = [
     (
         "avc_x264_baseline_aso_64x64.h264",
         Golden {
-            hash: 0xa6dc1adfe91ceed1,
+            hash: 0x7a34ac155c9652db,
             mbs: (320, 31, 28, 28),
             mb_errors: 0,
         },
@@ -190,7 +190,7 @@ const GOLDENS: [(&str, Golden); 10] = [
     (
         "avc_x264_baseline_slices4_64x64.h264",
         Golden {
-            hash: 0xbfbf63cc11d2b881,
+            hash: 0x1d89b80336665e0b,
             mbs: (320, 31, 28, 28),
             mb_errors: 0,
         },
@@ -198,7 +198,7 @@ const GOLDENS: [(&str, Golden); 10] = [
     (
         "avc_x264_mmco5_poc0_64x32.h264",
         Golden {
-            hash: 0x2b2ce98e1088d79e,
+            hash: 0x44e107fc08b81e3a,
             mbs: (360, 161, 11, 11),
             mb_errors: 0,
         },
@@ -206,7 +206,7 @@ const GOLDENS: [(&str, Golden); 10] = [
     (
         "avc_x264_mmco5_poc2_64x32.h264",
         Golden {
-            hash: 0x6147a3671a5a6800,
+            hash: 0x0db665992c295512,
             mbs: (180, 98, 8, 8),
             mb_errors: 0,
         },
@@ -214,7 +214,7 @@ const GOLDENS: [(&str, Golden); 10] = [
     (
         "avc_x264_slices4_mbaff_64x128.h264",
         Golden {
-            hash: 0x1e3047dbef34a2bb,
+            hash: 0xbe49076ed66beb63,
             mbs: (480, 64, 72, 0),
             mb_errors: 0,
         },
@@ -222,7 +222,7 @@ const GOLDENS: [(&str, Golden); 10] = [
     (
         "sample_h264.264",
         Golden {
-            hash: 0x70b22db50acd56e3,
+            hash: 0x790aa17185419b2f,
             mbs: (23760, 191, 94, 0),
             mb_errors: 0,
         },

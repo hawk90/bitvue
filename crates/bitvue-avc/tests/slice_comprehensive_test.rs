@@ -306,6 +306,7 @@ fn test_slice_header_qp_zero_delta() {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     };
 
@@ -338,6 +339,7 @@ fn test_slice_header_qp_positive_delta() {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     };
 
@@ -370,6 +372,7 @@ fn test_slice_header_qp_negative_delta() {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     };
 
@@ -466,6 +469,7 @@ fn test_parse_slice_header_missing_sps() {
             redundant_pic_cnt_present_flag: false,
             transform_8x8_mode_flag: false,
             pic_scaling_matrix_present_flag: false,
+            pic_scaling_lists: Vec::new(),
             second_chroma_qp_index_offset: 0,
         },
     );
