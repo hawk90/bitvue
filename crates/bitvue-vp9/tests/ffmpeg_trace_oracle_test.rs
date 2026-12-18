@@ -438,3 +438,72 @@ fn synthetic_streams_match_ffmpeg_trace() {
     let names: Vec<_> = synthetic().iter().map(|c| c.0).collect();
     assert!(blocks.iter().all(|b| names.contains(&b.label.as_str())));
 }
+
+/// Loop filter deltas and segmentation features persist from frame to frame until coded again
+/// (spec 7.2); key, intra-only and error resilient frames start from setup_past_independence()
+/// (deltas 1, 0, -1, -1 / 0, 0, no features). They read as 0 / disabled on every frame that
+/// did not code them, so the QP overlay dropped a segment's AltQ on such frames (#1125).
+#[test]
+fn deltas_and_segment_features_persist_until_coded_or_reset() {
+    let frames = synthetic().swap_remove(0).1;
+    // The profile-0 key frame codes ref deltas 0, 2, 3 and both mode deltas, and segment
+    // features of segments 0, 1, 7 (absolute).
+    let k = &frames[0].frames[0];
+    let mut later = inter(0, [0, 1, 2], Some(0), (1024, 64), 0b0000_0001);
+    later.loop_filter.mode_ref_delta_enabled = true;
+    later.segmentation.enabled = true;
+    let mut update_one = later.clone();
+    update_one.loop_filter.mode_ref_delta_update = true;
+    update_one.loop_filter.update_ref_delta[1] = true;
+    update_one.loop_filter.ref_deltas[1] = -9;
+    let mut recode = later.clone();
+    let s = &mut recode.segmentation;
+    s.update_data = true;
+    s.feature_enabled[2] = [false, true, false, false];
+    s.feature_data[2] = [0, -4, 0, 0];
+    let mut resilient = later.clone();
+    resilient.error_resilient_mode = true;
+    resilient.frame_parallel_decoding_mode = true;
+    resilient.refresh_frame_context = false;
+    let stream = synthetic_stream(&[
+        one(k.clone()),
+        one(later.clone()),
+        one(update_one),
+        one(recode),
+        one(later.clone()),
+        one(resilient),
+        one(later),
+    ]);
+    let mut state = Vp9HeaderState::default();
+    let h: Vec<FrameHeader> = ivf_packets(&stream)
+        .into_iter()
+        .map(|p| {
+            parse_vp9_with_state(p, &mut state)
+                .unwrap()
+                .frames
+                .remove(0)
+        })
+        .collect();
+    let lf = |i: usize| (h[i].loop_filter.ref_deltas, h[i].loop_filter.mode_deltas);
+    let seg = |i: usize| {
+        let s = &h[i].segmentation;
+        (s.abs_or_delta_update, s.feature_enabled, s.feature_data)
+    };
+    // The key frame: coded 5, -63, 63 over the default 0 for LAST.
+    assert_eq!(lf(0), ([5, 0, -63, 63], [-7, 9]));
+    assert_eq!(lf(1), lf(0));
+    assert_eq!(seg(1), seg(0));
+    assert_eq!(seg(1).2[0], [-255, 63, 0, 0]);
+    // Only LAST is coded.
+    assert_eq!(lf(2), ([5, -9, -63, 63], [-7, 9]));
+    assert_eq!(lf(3), lf(2));
+    // segmentation_update_data codes every feature again: only segment 2 is left, as a delta.
+    let mut want = ([[false; 4]; 8], [[0i16; 4]; 8]);
+    (want.0[2], want.1[2]) = ([false, true, false, false], [0, -4, 0, 0]);
+    assert_eq!(seg(3), (false, want.0, want.1));
+    assert_eq!(seg(4), seg(3));
+    // Error resilient: setup_past_independence(), and the frame after it inherits that.
+    assert_eq!(lf(5), ([1, 0, -1, -1], [0, 0]));
+    assert_eq!(seg(5), (false, [[false; 4]; 8], [[0; 4]; 8]));
+    assert_eq!((lf(6), seg(6)), (lf(5), seg(5)));
+}

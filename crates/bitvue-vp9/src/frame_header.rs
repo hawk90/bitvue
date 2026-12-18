@@ -105,9 +105,10 @@ pub struct Segmentation {
     pub update_data: bool,
     /// Absolute or delta values.
     pub abs_or_delta_update: bool,
-    /// Feature enabled for each segment (8 segments x 4 features).
+    /// FeatureEnabled for each segment (8 segments x 4 features): coded with `update_data`, else
+    /// inherited (see [`Vp9HeaderState`]); so is `abs_or_delta_update`.
     pub feature_enabled: [[bool; 4]; 8],
-    /// Feature data for each segment (8 segments x 4 features).
+    /// FeatureData for each segment (8 segments x 4 features), like `feature_enabled`.
     pub feature_data: [[i16; 4]; 8],
     /// segmentation_tree_probs[i]: the coded probability, 255 when not coded (`prob_coded` 0) or
     /// when the map is not updated.
@@ -144,9 +145,11 @@ pub struct LoopFilter {
     pub mode_ref_delta_enabled: bool,
     /// Mode reference delta update.
     pub mode_ref_delta_update: bool,
-    /// Reference deltas (4 values: INTRA, LAST, GOLDEN, ALTREF).
+    /// Reference deltas in effect (INTRA, LAST, GOLDEN, ALTREF): coded where `update_ref_delta`
+    /// is set, else inherited (see [`Vp9HeaderState`]).
     pub ref_deltas: [i8; 4],
-    /// Mode deltas (2 values: 0, non-0).
+    /// Mode deltas in effect (ZEROMV, other): coded where `update_mode_delta` is set, else
+    /// inherited.
     pub mode_deltas: [i8; 2],
     /// update_ref_delta[i]: `ref_deltas[i]` was coded in this frame.
     pub update_ref_delta: [bool; 4],
@@ -352,6 +355,8 @@ impl ColorConfig {
 ///   for every slot set in `refresh_frame_flags` (all eight on a key frame), read by
 ///   `frame_size_with_refs()` when `found_ref` is 1 (spec 6.2.6, 7.2).
 /// - The last `color_config()`: inter frames carry none and keep it (spec 7.2).
+/// - The loop filter deltas and segmentation feature data ([`PastState`]), which persist until a
+///   frame codes them again or resets them.
 ///
 /// Thread one state through the frames of a stream in decode order. A header that fails to parse
 /// leaves it unchanged.
@@ -362,6 +367,55 @@ pub struct Vp9HeaderState {
     /// RefBitDepth / RefSubsamplingX / RefSubsamplingY (spec 8.10), plus color space and range.
     ref_color: [Option<ColorConfig>; NUM_REF_FRAMES],
     color: Option<ColorConfig>,
+    past: PastState,
+}
+
+/// The header values a frame inherits from the one before it unless it codes them (spec 7.2):
+/// `loop_filter_ref_deltas[]` / `loop_filter_mode_deltas[]` (each kept until its
+/// `update_*_delta` flag is set), `segmentation_abs_or_delta_update`, `FeatureEnabled` and
+/// `FeatureData` (kept until `segmentation_update_data`, which clears them before reading).
+/// `Default` is what setup_past_independence() leaves (spec 7.2, frame_context_idx semantics):
+/// deltas 1, 0, -1, -1 and 0, 0, features cleared; key, intra-only and error resilient frames
+/// start from it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct PastState {
+    ref_deltas: [i8; 4],
+    mode_deltas: [i8; 2],
+    abs_or_delta_update: bool,
+    feature_enabled: [[bool; 4]; 8],
+    feature_data: [[i16; 4]; 8],
+}
+
+impl Default for PastState {
+    fn default() -> Self {
+        Self {
+            ref_deltas: [1, 0, -1, -1],
+            mode_deltas: [0, 0],
+            abs_or_delta_update: false,
+            feature_enabled: [[false; 4]; 8],
+            feature_data: [[0; 4]; 8],
+        }
+    }
+}
+
+impl PastState {
+    fn of(header: &FrameHeader) -> Self {
+        Self {
+            ref_deltas: header.loop_filter.ref_deltas,
+            mode_deltas: header.loop_filter.mode_deltas,
+            abs_or_delta_update: header.segmentation.abs_or_delta_update,
+            feature_enabled: header.segmentation.feature_enabled,
+            feature_data: header.segmentation.feature_data,
+        }
+    }
+
+    fn apply(&self, header: &mut FrameHeader) {
+        header.loop_filter.ref_deltas = self.ref_deltas;
+        header.loop_filter.mode_deltas = self.mode_deltas;
+        header.segmentation.abs_or_delta_update = self.abs_or_delta_update;
+        header.segmentation.feature_enabled = self.feature_enabled;
+        header.segmentation.feature_data = self.feature_data;
+    }
 }
 
 impl Vp9HeaderState {
@@ -376,6 +430,7 @@ impl Vp9HeaderState {
         if coded_color.is_some() {
             self.color = coded_color;
         }
+        self.past = PastState::of(header);
         for slot in 0..NUM_REF_FRAMES {
             if header.refresh_frame_flags & (1 << slot) != 0 {
                 self.ref_width[slot] = header.width;
@@ -465,6 +520,14 @@ pub fn parse_frame_header_with_state(
 
     // frame_context_idx (2 bits)
     header.frame_context_idx = reader.read_literal(2)? as u8;
+
+    // setup_past_independence() for intra and error resilient frames, else the values the last
+    // frame left; loop_filter_params() and segmentation_params() overwrite what they code.
+    if header.is_intra_only() || header.error_resilient_mode {
+        PastState::default().apply(&mut header);
+    } else {
+        state.past.apply(&mut header);
+    }
 
     // Parse loop filter
     parse_loop_filter(&mut reader, &mut header)?;
@@ -894,6 +957,8 @@ fn parse_segmentation(reader: &mut BitReader, header: &mut FrameHeader) -> Resul
     if header.segmentation.update_data {
         // abs_or_delta_update (1 bit)
         header.segmentation.abs_or_delta_update = reader.read_literal(1)? != 0;
+        // Every feature is coded again: the ones not enabled are cleared.
+        header.segmentation.feature_data = [[0; 4]; 8];
 
         // Parse segment features
         for i in 0..8 {
