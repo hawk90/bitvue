@@ -3,29 +3,39 @@
 //! This module provides functions to extract QP heatmap, motion vector,
 //! and CTU partition information for visualization overlays.
 //!
-//! ## Implementation Status (v0.5.x)
+//! Only what the CABAC scan of the slice data ([`crate::ctu_scan`]) actually read is reported
+//! (#1130): the coding units of P and B slice segments up to and including the first one that
+//! is not skipped (its pred_mode_flag). A CTU the scan did not reach has no decoded value in any
+//! grid; nothing is filled in with a base QP, zero motion, "Inter" or a CTU-sized 2Nx2N block.
+//! [`frame_provenance`] says how much of the picture was read.
 //!
-//! **Real Data Extraction**:
-//! - ✅ Extract CTU structure from slice data
-//! - ✅ Extract motion vectors from PUs
-//! - ✅ Extract QP values from CUs
-//! - ✅ Extract prediction modes (intra/inter)
-//! - ✅ Extract transform sizes from TUs
+//! Two values are inferred from the slice segment header for CTUs that were not scanned, by
+//! rules of the spec (each cited where it is made), and only when the CTU's slice is known (the
+//! CTUs from its slice_segment_address to the next segment's, no tiles, every segment header of
+//! the picture parsed):
+//!
+//! - the prediction mode of every CTU of an I slice is Intra (7.4.9.5: CuPredMode is MODE_INTRA
+//!   when slice_type is I);
+//! - QpY of every coding unit is SliceQpY when cu_qp_delta_enabled_flag is 0 (7.4.9.14: no
+//!   cu_qp_delta, CuQpDeltaVal 0; 8.6.1: qPY_PRED is SliceQpY at the start of the slice and
+//!   every QpY equals it).
 //!
 //! ## Data Flow
 //!
 //! 1. **NAL Units** → parse_nal_units() → Vec<NalUnit>
-//! 2. **Slice Data** → parse_ctus() → Vec<CodingTreeUnit>
+//! 2. **Slice Data** → [`crate::ctu_scan::scan_slice_cus`] → coding units by CTU + DecodeOutcome
 //! 3. **CTUs** → extract_*_grid() → overlay grids
 
-use crate::ctu_scan::CtuScan;
+use crate::ctu_scan::{scan_slice_cus, ScannedCu};
 use crate::nal::NalUnit;
 use crate::pps::Pps;
+use crate::slice::{SliceHeader, SliceType};
 use crate::sps::Sps;
+pub use bitvue_engine::decode_provenance::{DecodeOutcome, Provenance};
 use bitvue_engine::{
     mv_overlay::{BlockMode, MVGrid, MotionVector as CoreMV},
     partition_grid::{PartitionBlock, PartitionGrid, PartitionType},
-    qp_heatmap::QPGrid,
+    qp_heatmap::{QPGrid, QP_MISSING},
     BitvueError,
 };
 use serde::{Deserialize, Serialize};
@@ -74,37 +84,38 @@ pub enum IntraMode {
     Angular(u8),
 }
 
-/// HEVC Coding Unit
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// One HEVC coding unit as the scan read it. Only coding units the scan actually read are
+/// built; a field the scan does not read is `None`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CodingUnit {
     /// CU position in pixels
     pub x: u32,
     pub y: u32,
     /// CU size (power of 2: 8, 16, 32, 64)
     pub size: u8,
-    /// Prediction mode
+    /// Prediction mode: Skip (cu_skip_flag 1), or Intra / Inter by pred_mode_flag
     pub pred_mode: PredMode,
-    /// Part mode
-    pub part_mode: PartMode,
-    /// Intra prediction mode (if intra)
+    /// Part mode: PART_2Nx2N for a skipped CU (7.4.9.5); `None` when part_mode was not read
+    pub part_mode: Option<PartMode>,
+    /// Intra prediction mode (not read by the scan)
     pub intra_mode: Option<IntraMode>,
-    /// QP value (for this CU)
-    pub qp: i16,
-    /// Motion vectors (for inter blocks)
-    /// [mv_l0, mv_l1] where each is (x, y) in quarter-pel units
+    /// QpY (8.6.1), `None` when the CU's cu_qp_delta was not read
+    pub qp: Option<i16>,
+    /// Motion vectors in quarter-pel units: `None`, the merge candidates (8.5.3.2.2) are not
+    /// derived
     pub mv_l0: Option<MotionVector>,
     pub mv_l1: Option<MotionVector>,
-    /// Reference frame indices
+    /// Reference frame indices (not derived)
     pub ref_idx_l0: Option<i8>,
     pub ref_idx_l1: Option<i8>,
-    /// Transform size (for this CU)
-    pub transform_size: u8,
+    /// Transform size (not read; a skipped CU has no transform tree)
+    pub transform_size: Option<u8>,
     /// Depth in quadtree
     pub depth: u8,
 }
 
 /// Motion vector for HEVC (quarter-pel precision)
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MotionVector {
     /// Horizontal component (quarter-pel units)
     pub x: i32,
@@ -154,103 +165,287 @@ impl CodingTreeUnit {
     }
 }
 
-/// Extract QP Grid from HEVC bitstream
-///
-/// Parses CTUs from slice data and extracts QP values.
-pub fn extract_qp_grid(
-    nal_units: &[NalUnit],
-    sps: &Sps,
-    base_qp: i16,
-) -> Result<QPGrid, BitvueError> {
+/// What the scan read in one CTU, and what the slice header lets the spec infer for it.
+#[derive(Debug, Clone, Default)]
+struct CtuInfo {
+    /// The coding units the scan read, in decoding order.
+    cus: Vec<CodingUnit>,
+    /// Intra for a CTU of an I slice (7.4.9.5).
+    inferred_mode: Option<PredMode>,
+    /// SliceQpY when cu_qp_delta_enabled_flag is 0 (7.4.9.14, 8.6.1).
+    inferred_qp: Option<i16>,
+}
+
+/// The CTUs of one picture, as far as the scan read them.
+struct PictureScan {
+    ctu_size: u32,
+    ctu_cols: u32,
+    width: u32,
+    height: u32,
+    ctus: Vec<CtuInfo>,
+    outcome: DecodeOutcome,
+}
+
+/// SliceQpY (7-54), in i16 so that hand-built header values cannot overflow.
+fn slice_qp(header: &SliceHeader, pps: &Pps) -> i16 {
+    26 + i16::from(pps.init_qp_minus26) + i16::from(header.slice_qp_delta)
+}
+
+/// Scan every slice segment of `nal_units` (one picture) with the PPSs among them and `sps`.
+fn scan_picture(nal_units: &[NalUnit], sps: &Sps) -> Result<PictureScan, BitvueError> {
     let ppss = pps_map(nal_units);
     let ctu_size = ctb_size(sps);
     let width = sps.pic_width_in_luma_samples;
     let height = sps.pic_height_in_luma_samples;
+    let (ctu_cols, _, total) = grid_size(width, height, ctu_size)?;
 
-    let (grid_w, grid_h, total_blocks) = grid_size(width, height, ctu_size)?;
-
-    // The QP of each CTU's first CU, slice by slice
-    let mut qp = Vec::with_capacity(total_blocks);
-    for ctus in vcl_slice_ctus(nal_units, sps, &ppss, base_qp) {
-        qp.extend(
-            ctus.iter()
-                .map(|ctu| ctu.coding_units.first().map_or(base_qp, |cu| cu.qp)),
-        );
-    }
-
-    // If we didn't get any CTUs, use base_qp
-    if qp.is_empty() {
-        qp = vec![base_qp; total_blocks];
-    }
-
-    Ok(QPGrid::new(grid_w, grid_h, ctu_size, ctu_size, qp, base_qp))
-}
-
-/// `init_qp` of the first PPS NAL that parses, or 26 (the neutral value) when there is none.
-fn base_qp_from_pps(nal_units: &[NalUnit]) -> i16 {
-    nal_units
-        .iter()
-        .find_map(|nal| {
-            if nal.header.nal_unit_type == crate::nal::NalUnitType::PpsNut {
-                crate::pps::parse_pps(&nal.payload)
-                    .ok()
-                    .map(|p| p.init_qp() as i16)
-            } else {
-                None
+    // Slice segment headers in decoding order; a dependent segment takes the fields it does not
+    // code from the preceding independent one (7.4.7.1).
+    let sps_map = HashMap::from([(sps.sps_seq_parameter_set_id, sps.clone())]);
+    let mut segments: Vec<(&NalUnit, SliceHeader, usize)> = Vec::new();
+    let mut header_failed = false;
+    let mut independent: Option<SliceHeader> = None;
+    for nal in nal_units.iter().filter(|n| n.header.nal_unit_type.is_vcl()) {
+        match crate::slice::parse_slice_segment_header_with_data_offset(
+            &nal.payload,
+            &sps_map,
+            &ppss,
+            nal.header.nal_unit_type,
+            independent.as_ref(),
+        ) {
+            Ok((header, offset)) => {
+                if !header.dependent_slice_segment_flag {
+                    independent = Some(header.clone());
+                }
+                segments.push((nal, header, offset));
             }
-        })
-        .unwrap_or(26)
-}
-
-/// Extract MV Grid from HEVC bitstream
-///
-/// Parses CTUs from slice data and extracts motion vectors.
-pub fn extract_mv_grid(nal_units: &[NalUnit], sps: &Sps) -> Result<MVGrid, BitvueError> {
-    let ppss = pps_map(nal_units);
-    let base_qp = base_qp_from_pps(nal_units);
-    let width = sps.pic_width_in_luma_samples;
-    let height = sps.pic_height_in_luma_samples;
-
-    // Use 16x16 blocks for MV grid (finer than CTU)
-    let block_size = 16u32;
-    // Use ceiling division to match MVGrid::new calculation
-    let (_, _, total_blocks) = grid_size(width, height, block_size)?;
-
-    let mut mv_l0 = Vec::with_capacity(total_blocks);
-    let mut mv_l1 = Vec::with_capacity(total_blocks);
-    let mut modes = Vec::with_capacity(total_blocks);
-
-    // Expand each CTU's CUs to blocks until the grid is full
-    for ctus in vcl_slice_ctus(nal_units, sps, &ppss, base_qp) {
-        for ctu in &ctus {
-            expand_cu_to_blocks(ctu, block_size, &mut mv_l0, &mut mv_l1, &mut modes);
-            // Truncate to expected size to handle edge CTUs
-            if mv_l0.len() > total_blocks {
-                mv_l0.truncate(total_blocks);
-                mv_l1.truncate(total_blocks);
-                modes.truncate(total_blocks);
-                break;
+            Err(e) => {
+                abseil::vlog!(1, "slice segment header: {}", e);
+                header_failed = true;
             }
         }
-        if mv_l0.len() >= total_blocks {
-            break;
+    }
+
+    let mut ctus = vec![CtuInfo::default(); total];
+    let mut end_conformant = !segments.is_empty() && !header_failed;
+    if !header_failed {
+        infer_from_headers(&segments, &ppss, &mut ctus);
+    }
+    for (nal, header, offset) in &segments {
+        let pps = &ppss[&header.slice_pic_parameter_set_id];
+        if header.slice_type == SliceType::I {
+            end_conformant = false; // not scanned
+            continue;
+        }
+        let (scan, cus) = scan_slice_cus(sps, pps, header, &nal.payload, *offset);
+        match scan {
+            Ok(scan) => end_conformant &= scan.reached_end,
+            Err(e) => {
+                abseil::vlog!(1, "CTU scan: {:?}", e);
+                end_conformant = false;
+            }
+        }
+        let qp = slice_qp(header, pps);
+        let first_ctu = cus.first().map(|cu| ctb_addr(cu, ctu_size, ctu_cols));
+        if let Some(first) = first_ctu {
+            if ctus.get(first as usize).is_some_and(|c| !c.cus.is_empty()) {
+                end_conformant = false; // a CTU read by two segments
+                continue;
+            }
+        }
+        for cu in &cus {
+            let addr = ctb_addr(cu, ctu_size, ctu_cols) as usize;
+            if let Some(ctu) = ctus.get_mut(addr) {
+                ctu.cus
+                    .push(coding_unit(cu, qp, pps.cu_qp_delta_enabled_flag));
+            }
         }
     }
-
-    // Fill remaining if needed
-    if mv_l0.len() < total_blocks {
-        mv_l0.resize(total_blocks, CoreMV::ZERO);
-        mv_l1.resize(total_blocks, CoreMV::MISSING);
-        modes.resize(total_blocks, BlockMode::Inter);
-    }
-
-    Ok(MVGrid::new(
+    let outcome = DecodeOutcome {
+        units_total: total as u32,
+        units_decoded: ctus.iter().filter(|c| !c.cus.is_empty()).count() as u32,
+        end_conformant,
+    };
+    Ok(PictureScan {
+        ctu_size,
+        ctu_cols,
         width,
         height,
-        block_size,
-        block_size,
-        mv_l0,
-        mv_l1,
+        ctus,
+        outcome,
+    })
+}
+
+/// CtbAddrInRs of the CTU holding `cu`.
+fn ctb_addr(cu: &ScannedCu, ctu_size: u32, ctu_cols: u32) -> u32 {
+    (cu.y / ctu_size) * ctu_cols + cu.x / ctu_size
+}
+
+/// A scanned coding unit of a slice with SliceQpY `qp`.
+///
+/// QpY: the scan stops at the first coding unit of the slice segment that is not skipped, so
+/// every coding unit before it was skipped and coded no cu_qp_delta: qPY_PRED, and with it
+/// QpY, is SliceQpY for all of them (8.6.1). The coding unit the scan stops at has SliceQpY only
+/// when cu_qp_delta_enabled_flag is 0; otherwise its cu_qp_delta was not read.
+fn coding_unit(cu: &ScannedCu, qp: i16, cu_qp_delta_enabled: bool) -> CodingUnit {
+    let pred_mode = match cu.intra {
+        _ if cu.skip => PredMode::Skip,
+        Some(true) => PredMode::Intra,
+        _ => PredMode::Inter,
+    };
+    CodingUnit {
+        x: cu.x,
+        y: cu.y,
+        size: (1u32 << cu.log2_size).min(255) as u8,
+        pred_mode,
+        // A skipped coding unit is PART_2Nx2N (7.4.9.5: part_mode inferred).
+        part_mode: cu.skip.then_some(PartMode::Part2Nx2N),
+        intra_mode: None,
+        qp: (cu.skip || !cu_qp_delta_enabled).then_some(qp),
+        mv_l0: None,
+        mv_l1: None,
+        ref_idx_l0: None,
+        ref_idx_l1: None,
+        transform_size: None,
+        depth: cu.depth,
+    }
+}
+
+/// The values the spec infers from the segment headers (see the module docs) for every CTU of
+/// a slice whose CTUs are known: from its slice_segment_address up to the next segment's.
+/// Nothing is inferred with tiles (the segments then cover CTUs in tile scan, not raster scan)
+/// or when two segments start at the same address.
+fn infer_from_headers(
+    segments: &[(&NalUnit, SliceHeader, usize)],
+    ppss: &HashMap<u8, Pps>,
+    ctus: &mut [CtuInfo],
+) {
+    let mut starts: Vec<(u32, &SliceHeader)> = segments
+        .iter()
+        .map(|(_, h, _)| (h.slice_segment_address, h))
+        .collect();
+    starts.sort_by_key(|(a, _)| *a);
+    if starts.windows(2).any(|w| w[0].0 == w[1].0) {
+        return;
+    }
+    for (i, &(start, header)) in starts.iter().enumerate() {
+        let Some(pps) = ppss.get(&header.slice_pic_parameter_set_id) else {
+            continue;
+        };
+        if pps.tiles_enabled_flag {
+            return;
+        }
+        let end = starts
+            .get(i + 1)
+            .map_or(ctus.len(), |(next, _)| *next as usize)
+            .min(ctus.len());
+        for ctu in ctus.iter_mut().take(end).skip(start as usize) {
+            if header.slice_type == SliceType::I {
+                ctu.inferred_mode = Some(PredMode::Intra);
+            }
+            if !pps.cu_qp_delta_enabled_flag {
+                ctu.inferred_qp = Some(slice_qp(header, pps));
+            }
+        }
+    }
+}
+
+/// What the scan got through for the picture of `nal_units`: CTUs in the picture, CTUs with at
+/// least one coding unit read, and whether every slice segment was scanned to its
+/// end_of_slice_segment_flag and rbsp_slice_segment_trailing_bits() (with no segment header
+/// failing to parse and no CTU read twice).
+pub fn decode_outcome(nal_units: &[NalUnit], sps: &Sps) -> Result<DecodeOutcome, BitvueError> {
+    Ok(scan_picture(nal_units, sps)?.outcome)
+}
+
+/// The [`Provenance`] of the grids of the picture of `nal_units`, from the same scan every
+/// `extract_*_grid` uses:
+///
+/// - Verified: every CTU read and every slice segment ends with end_of_slice_segment_flag 1
+///   and its rbsp_stop_one_bit as the last bit the arithmetic decoder read (9.3.4.3.5). The scan
+///   reads no coded coding unit past its pred_mode_flag, so only pictures whose every coding unit
+///   is skipped can be Verified.
+/// - Unverified: some CTUs read; the scan stopped at a coded coding unit, an I slice, tiles, a
+///   dependent slice segment or a desync.
+/// - Scaffold: no CTU read (no slice segments, headers that do not parse, only I slices).
+pub fn frame_provenance(nal_units: &[NalUnit], sps: &Sps) -> Provenance {
+    decode_outcome(nal_units, sps).map_or(Provenance::Scaffold, |o| o.provenance())
+}
+
+/// Extract QP Grid from HEVC bitstream: per CTU, QpY of its first coding unit when it is known
+/// (read, or inferred: see the module docs), [`QP_MISSING`] elsewhere.
+pub fn extract_qp_grid(nal_units: &[NalUnit], sps: &Sps) -> Result<QPGrid, BitvueError> {
+    let pic = scan_picture(nal_units, sps)?;
+    let qp = pic
+        .ctus
+        .iter()
+        .map(|ctu| {
+            ctu.cus
+                .first()
+                .map_or(ctu.inferred_qp, |cu| cu.qp)
+                .unwrap_or(QP_MISSING)
+        })
+        .collect();
+    let grid_h = pic.ctus.len() as u32 / pic.ctu_cols;
+    Ok(QPGrid::new(
+        pic.ctu_cols,
+        grid_h,
+        pic.ctu_size,
+        pic.ctu_size,
+        qp,
+        QP_MISSING,
+    ))
+}
+
+/// Extract MV Grid from HEVC bitstream, in 16x16 blocks: the mode of the coding unit holding
+/// each block's top-left sample when the scan read it (or Intra in an I slice, 7.4.9.5),
+/// [`BlockMode::None`] elsewhere. Every motion vector is [`CoreMV::MISSING`]: skipped coding
+/// units take theirs from merge candidates (8.5.3.2.2), which are not derived, and the scan
+/// reads no motion data of other coding units.
+pub fn extract_mv_grid(nal_units: &[NalUnit], sps: &Sps) -> Result<MVGrid, BitvueError> {
+    const BLOCK: u32 = 16;
+    let pic = scan_picture(nal_units, sps)?;
+    let (cols, _, total) = grid_size(pic.width, pic.height, BLOCK)?;
+    let mut modes = vec![BlockMode::None; total];
+    let mut paint = |x: u32, y: u32, size: u32, mode: BlockMode| {
+        let (bx0, by0) = (x.div_ceil(BLOCK), y.div_ceil(BLOCK));
+        let (bx1, by1) = ((x + size).div_ceil(BLOCK), (y + size).div_ceil(BLOCK));
+        for by in by0..by1 {
+            for bx in bx0..bx1 {
+                if let Some(m) = modes.get_mut((by * cols + bx) as usize) {
+                    if bx < cols {
+                        *m = mode;
+                    }
+                }
+            }
+        }
+    };
+    for (addr, ctu) in pic.ctus.iter().enumerate() {
+        let addr = addr as u32;
+        let (cx, cy) = (
+            (addr % pic.ctu_cols) * pic.ctu_size,
+            (addr / pic.ctu_cols) * pic.ctu_size,
+        );
+        if ctu.cus.is_empty() && ctu.inferred_mode == Some(PredMode::Intra) {
+            paint(cx, cy, pic.ctu_size, BlockMode::Intra);
+        }
+        for cu in &ctu.cus {
+            let mode = match cu.pred_mode {
+                PredMode::Intra => BlockMode::Intra,
+                PredMode::Inter => BlockMode::Inter,
+                PredMode::Skip => BlockMode::Skip,
+            };
+            paint(cu.x, cu.y, u32::from(cu.size), mode);
+        }
+    }
+    let missing = vec![CoreMV::MISSING; total];
+    Ok(MVGrid::new(
+        pic.width,
+        pic.height,
+        BLOCK,
+        BLOCK,
+        missing.clone(),
+        missing,
         Some(modes),
     ))
 }
@@ -262,161 +457,68 @@ type PredictionModeGridResult = Result<(u32, u32, u32, u32, Vec<Option<u8>>), Bi
 
 /// Extract prediction mode grid from HEVC bitstream.
 ///
-/// Returns `(coded_width, coded_height, block_w, block_h, modes)` where
-/// `modes` is a flat Vec (one entry per CTU) with values:
-///   0 = Intra, 1 = Inter, 2 = Skip
+/// Returns `(coded_width, coded_height, block_w, block_h, modes)` where `modes` is a flat Vec
+/// (one entry per CTU) with the mode of the CTU's first coding unit: 0 = Intra, 1 = Inter,
+/// 2 = Skip; Intra for a CTU of an I slice (7.4.9.5); `None` where the scan read nothing.
 pub fn extract_prediction_mode_grid(nal_units: &[NalUnit], sps: &Sps) -> PredictionModeGridResult {
-    let ppss = pps_map(nal_units);
-    let base_qp = base_qp_from_pps(nal_units);
-    let width = sps.pic_width_in_luma_samples;
-    let height = sps.pic_height_in_luma_samples;
-    let ctu_size = ctb_size(sps);
-    let grid_w = width.div_ceil(ctu_size);
-    let grid_h = height.div_ceil(ctu_size);
-    let total = (grid_w * grid_h) as usize;
-
-    let mut modes: Vec<Option<u8>> = Vec::with_capacity(total);
-
-    for ctus in vcl_slice_ctus(nal_units, sps, &ppss, base_qp) {
-        // Use the dominant (first) CU prediction mode for the CTU
-        modes.extend(ctus.iter().map(|ctu| {
-            ctu.coding_units.first().map(|cu| match cu.pred_mode {
-                PredMode::Intra => 0u8,
-                PredMode::Inter => 1u8,
-                PredMode::Skip => 2u8,
-            })
-        }));
-    }
-
-    while modes.len() < total {
-        modes.push(None);
-    }
-    modes.truncate(total);
-
-    Ok((width, height, ctu_size, ctu_size, modes))
+    let pic = scan_picture(nal_units, sps)?;
+    let modes = pic
+        .ctus
+        .iter()
+        .map(|ctu| {
+            ctu.cus
+                .first()
+                .map(|cu| cu.pred_mode)
+                .or(ctu.inferred_mode)
+                .map(|m| match m {
+                    PredMode::Intra => 0u8,
+                    PredMode::Inter => 1u8,
+                    PredMode::Skip => 2u8,
+                })
+        })
+        .collect();
+    Ok((pic.width, pic.height, pic.ctu_size, pic.ctu_size, modes))
 }
 
-/// Extract Partition Grid from HEVC bitstream
-///
-/// Parses CTUs from slice data and creates a partition grid.
+/// Extract Partition Grid from HEVC bitstream: one block per skipped coding unit the scan read
+/// (its real size and quadtree depth, PART_2Nx2N). The coding unit the scan stops at is left
+/// out (its part_mode was not read), and so is every CTU it did not reach.
 pub fn extract_partition_grid(
     nal_units: &[NalUnit],
     sps: &Sps,
 ) -> Result<PartitionGrid, BitvueError> {
-    let ppss = pps_map(nal_units);
-    let base_qp = base_qp_from_pps(nal_units);
-    let width = sps.pic_width_in_luma_samples;
-    let height = sps.pic_height_in_luma_samples;
-
-    let mut grid = PartitionGrid::new(width, height, ctb_size(sps));
-
-    for ctus in vcl_slice_ctus(nal_units, sps, &ppss, base_qp) {
-        for cu in ctus.iter().flat_map(|ctu| &ctu.coding_units) {
-            let partition_type = match cu.part_mode {
-                PartMode::Part2Nx2N => PartitionType::None,
-                PartMode::NxN => PartitionType::Split,
-                PartMode::Part2NxN => PartitionType::Horz,
-                PartMode::PartNx2N => PartitionType::Vert,
-                _ => PartitionType::Split, // Asymmetric splits as split
-            };
-            grid.add_block(PartitionBlock::new(
-                cu.x,
-                cu.y,
-                cu.size as u32,
-                cu.size as u32,
-                partition_type,
-                cu.depth,
-            ));
-        }
+    let pic = scan_picture(nal_units, sps)?;
+    let mut grid = PartitionGrid::new(pic.width, pic.height, pic.ctu_size);
+    for cu in pic.ctus.iter().flat_map(|ctu| &ctu.cus) {
+        let Some(part_mode) = cu.part_mode else {
+            continue;
+        };
+        let partition_type = match part_mode {
+            PartMode::Part2Nx2N => PartitionType::None,
+            PartMode::NxN => PartitionType::Split,
+            PartMode::Part2NxN => PartitionType::Horz,
+            PartMode::PartNx2N => PartitionType::Vert,
+            _ => PartitionType::Split, // Asymmetric splits as split
+        };
+        grid.add_block(PartitionBlock::new(
+            cu.x,
+            cu.y,
+            u32::from(cu.size),
+            u32::from(cu.size),
+            partition_type,
+            cu.depth,
+        ));
     }
-
-    // Fill with scaffold blocks if empty
-    if grid.blocks.is_empty() {
-        let ctu_size = ctb_size(sps);
-        let grid_w = width.div_ceil(ctu_size);
-        let grid_h = height.div_ceil(ctu_size);
-        for ctu_y in 0..grid_h {
-            for ctu_x in 0..grid_w {
-                grid.add_block(PartitionBlock::new(
-                    ctu_x * ctu_size,
-                    ctu_y * ctu_size,
-                    ctu_size,
-                    ctu_size,
-                    PartitionType::None,
-                    0,
-                ));
-            }
-        }
-    }
-
     Ok(grid)
 }
 
-/// Expand CTU CUs to block grid for MV visualization
-fn expand_cu_to_blocks(
-    ctu: &CodingTreeUnit,
-    block_size: u32,
-    mv_l0: &mut Vec<CoreMV>,
-    mv_l1: &mut Vec<CoreMV>,
-    modes: &mut Vec<BlockMode>,
-) {
-    // at least 1: a CTU smaller than the block (8x8 in a hand-built SPS) must not divide by 0
-    let blocks_per_ctu = ((ctu.size as u32 / block_size) * (ctu.size as u32 / block_size)).max(1);
-
-    for cu in &ctu.coding_units {
-        let blocks_in_cu = ((cu.size as u32) / block_size).max(1);
-        let cu_blocks = blocks_in_cu * blocks_in_cu;
-
-        for _ in 0..cu_blocks {
-            match cu.pred_mode {
-                PredMode::Intra => {
-                    mv_l0.push(CoreMV::MISSING);
-                    mv_l1.push(CoreMV::MISSING);
-                    modes.push(BlockMode::Intra);
-                }
-                PredMode::Skip => {
-                    mv_l0.push(CoreMV::ZERO);
-                    mv_l1.push(CoreMV::MISSING);
-                    modes.push(BlockMode::Skip);
-                }
-                PredMode::Inter => {
-                    // Has motion vectors
-                    if let Some(ref mv) = cu.mv_l0 {
-                        mv_l0.push(CoreMV::new(mv.x, mv.y));
-                    } else {
-                        mv_l0.push(CoreMV::ZERO);
-                    }
-
-                    if let Some(ref mv) = cu.mv_l1 {
-                        mv_l1.push(CoreMV::new(mv.x, mv.y));
-                    } else {
-                        mv_l1.push(CoreMV::MISSING);
-                    }
-
-                    modes.push(BlockMode::Inter);
-                }
-            }
-        }
-    }
-
-    // Fill any remaining blocks in CTU
-    let current_blocks = mv_l0.len() % (blocks_per_ctu as usize);
-    if current_blocks > 0 {
-        let remaining = (blocks_per_ctu as usize) - current_blocks;
-        for _ in 0..remaining {
-            mv_l0.push(CoreMV::ZERO);
-            mv_l1.push(CoreMV::MISSING);
-            modes.push(BlockMode::Inter);
-        }
-    }
-}
-
-/// CtbSizeY of the SPS, kept to 8..=64 so a hand-built SPS cannot overflow the shifts.
+/// CtbSizeY of the SPS, kept to 16..=64 (CtbLog2SizeY 4..=6, 7.4.3.2.1) so a hand-built SPS
+/// cannot overflow the shifts.
 fn ctb_size(sps: &Sps) -> u32 {
     let log2 = u32::from(sps.log2_min_luma_coding_block_size_minus3)
         + 3
         + u32::from(sps.log2_diff_max_min_luma_coding_block_size);
-    1 << log2.clamp(3, 6)
+    1 << log2.clamp(4, 6)
 }
 
 /// Every PPS among `nal_units` that parses, by pps_pic_parameter_set_id (a later one replaces an
@@ -430,131 +532,6 @@ fn pps_map(nal_units: &[NalUnit]) -> HashMap<u8, Pps> {
         .collect()
 }
 
-fn ctu_with_mode(
-    ctu_idx: u32,
-    ctu_cols: u32,
-    ctu_size: u32,
-    pred_mode: PredMode,
-    qp: i16,
-) -> CodingTreeUnit {
-    let ctu_x = (ctu_idx % ctu_cols) * ctu_size;
-    let ctu_y = (ctu_idx / ctu_cols) * ctu_size;
-    let mut ctu = CodingTreeUnit::new(ctu_x, ctu_y, ctu_size as u8);
-    ctu.add_cu(CodingUnit {
-        x: ctu_x,
-        y: ctu_y,
-        size: ctu_size as u8,
-        pred_mode,
-        part_mode: PartMode::Part2Nx2N,
-        intra_mode: (pred_mode == PredMode::Intra).then_some(IntraMode::Planar),
-        qp,
-        mv_l0: None,
-        mv_l1: None,
-        ref_idx_l0: None,
-        ref_idx_l1: None,
-        transform_size: 4,
-        depth: 0,
-    });
-    ctu
-}
-
-/// CTUs of one slice segment, one summary CU each.
-///
-/// The slice segment header is parsed (with the PPSs among the NAL units and `sps`) to find the
-/// slice type, SliceQpY, slice_segment_address and the byte where slice_segment_data() starts
-/// (#923). I slices give Intra CTUs. P/B slices are scanned with CABAC
-/// ([`crate::ctu_scan::scan_slice`]): CTUs whose CUs are all skipped are Skip, the CTU of the
-/// first CU that is not skipped Intra or Inter by its pred_mode_flag; the CTUs after it up to the
-/// end of the picture, which the scan cannot reach without residual decoding, are Inter. When the
-/// header does not parse, the NAL unit type decides Intra (IRAP) or Inter for the whole picture.
-fn parse_slice_ctus(
-    nal: &NalUnit,
-    sps: &Sps,
-    ppss: &HashMap<u8, Pps>,
-    base_qp: i16,
-) -> Vec<CodingTreeUnit> {
-    let ctu_size = ctb_size(sps);
-    let ctu_cols = sps.pic_width_in_luma_samples.div_ceil(ctu_size);
-    let ctu_rows = sps.pic_height_in_luma_samples.div_ceil(ctu_size);
-    let total_ctus = ctu_cols * ctu_rows;
-
-    let sps_map = HashMap::from([(sps.sps_seq_parameter_set_id, sps.clone())]);
-    let parsed = crate::slice::parse_slice_segment_header_with_data_offset(
-        &nal.payload,
-        &sps_map,
-        ppss,
-        nal.header.nal_unit_type,
-        None,
-    );
-    let (header, data_offset) = match parsed {
-        Ok(v) => v,
-        Err(e) => {
-            abseil::vlog!(1, "slice header: {}; mode from the NAL unit type", e);
-            let mode = if nal.header.nal_unit_type.is_irap() {
-                PredMode::Intra
-            } else {
-                PredMode::Inter
-            };
-            return (0..total_ctus)
-                .map(|i| ctu_with_mode(i, ctu_cols, ctu_size, mode, base_qp))
-                .collect();
-        }
-    };
-    let pps = &ppss[&header.slice_pic_parameter_set_id];
-    let qp = 26 + i16::from(pps.init_qp_minus26) + i16::from(header.slice_qp_delta);
-    let first = header.slice_segment_address.min(total_ctus);
-
-    if header.slice_type == crate::slice::SliceType::I {
-        return (first..total_ctus)
-            .map(|i| ctu_with_mode(i, ctu_cols, ctu_size, PredMode::Intra, qp))
-            .collect();
-    }
-
-    let scan = crate::ctu_scan::scan_slice(sps, pps, &header, &nal.payload, data_offset);
-    let mut ctus = Vec::new();
-    let mut next = first;
-    match scan {
-        Ok(scan) => {
-            for (i, c) in scan.ctus.iter().enumerate() {
-                let mode = match c {
-                    CtuScan::AllSkip => PredMode::Skip,
-                    CtuScan::StoppedAtNonSkip { intra: true } => PredMode::Intra,
-                    CtuScan::StoppedAtNonSkip { intra: false } => PredMode::Inter,
-                };
-                ctus.push(ctu_with_mode(
-                    first + i as u32,
-                    ctu_cols,
-                    ctu_size,
-                    mode,
-                    qp,
-                ));
-            }
-            next = first + scan.ctus.len() as u32;
-            if scan.reached_end {
-                return ctus;
-            }
-        }
-        Err(e) => abseil::vlog!(1, "CTU scan: {:?}; Inter from slice start", e),
-    }
-    ctus.extend(
-        (next..total_ctus).map(|i| ctu_with_mode(i, ctu_cols, ctu_size, PredMode::Inter, qp)),
-    );
-    ctus
-}
-
-/// [`parse_slice_ctus`] of every VCL NAL unit, in order.
-fn vcl_slice_ctus<'a>(
-    nal_units: &'a [NalUnit],
-    sps: &'a Sps,
-    ppss: &'a HashMap<u8, Pps>,
-    base_qp: i16,
-) -> impl Iterator<Item = Vec<CodingTreeUnit>> + 'a {
-    nal_units
-        .iter()
-        .filter(|nal| nal.header.nal_unit_type.is_vcl())
-        .map(move |nal| parse_slice_ctus(nal, sps, ppss, base_qp))
-}
-
 /// `width` x `height` in `block` x `block` blocks: (grid_w, grid_h, grid_w * grid_h), an error
 /// when the count does not fit a u32.
 fn grid_size(width: u32, height: u32, block: u32) -> Result<(u32, u32, usize), BitvueError> {
@@ -562,8 +539,8 @@ fn grid_size(width: u32, height: u32, block: u32) -> Result<(u32, u32, usize), B
     let grid_h = height.div_ceil(block);
     let total = grid_w.checked_mul(grid_h).ok_or_else(|| {
         BitvueError::Decode(format!("Grid dimensions too large: {}x{}", grid_w, grid_h))
-    })?;
-    Ok((grid_w, grid_h, total as usize))
+    })? as usize;
+    Ok((grid_w, grid_h, total))
 }
 
 #[cfg(test)]
@@ -634,65 +611,6 @@ mod tests {
         }
     }
 
-    /// A PPS payload: ids 0, flags 0, ref counts 0, `init_qp_minus26` se(v)-coded, then every
-    /// later field 0 (no tiles, deblocking control, scaling list or extensions) and
-    /// rbsp_trailing_bits().
-    fn pps_payload(init_qp_minus26: i32) -> Vec<u8> {
-        let mut bits = String::from("110000000"); // ue(0) ue(0) 2 flags, 3-bit extra, 2 flags
-        bits.push_str("11"); // num_ref_idx_l0/l1_default_active_minus1 = ue(0)
-        let code = if init_qp_minus26 > 0 {
-            2 * init_qp_minus26 - 1
-        } else {
-            -2 * init_qp_minus26
-        } as u32
-            + 1;
-        let n = 32 - code.leading_zeros();
-        bits.push_str(&"0".repeat(n as usize - 1));
-        bits.push_str(&format!("{code:b}"));
-        // constrained_intra_pred, transform_skip, cu_qp_delta flags; pps_cb/cr_qp_offset se(0);
-        // chroma offsets, weighted pred/bipred, transquant bypass, tiles, WPP, loop filter
-        // across slices, deblocking control, scaling list, lists modification flags;
-        // log2_parallel_merge_level_minus2 ue(0); header extension, pps_extension_present flags;
-        // rbsp_stop_one_bit
-        bits.push_str("0001100000000001001");
-        while bits.len() % 8 != 0 {
-            bits.push('0');
-        }
-        bits.as_bytes()
-            .chunks(8)
-            .map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 2).unwrap())
-            .collect()
-    }
-
-    fn pps_nal(init_qp_minus26: i32) -> NalUnit {
-        let mut nal = create_test_nal_unit(crate::NalUnitType::PpsNut);
-        nal.payload = pps_payload(init_qp_minus26);
-        nal
-    }
-
-    #[test]
-    fn base_qp_is_the_first_parsing_pps_and_26_without_one() {
-        assert_eq!(
-            crate::pps::parse_pps(&pps_payload(2)).unwrap().init_qp(),
-            28
-        );
-        assert_eq!(
-            crate::pps::parse_pps(&pps_payload(-3)).unwrap().init_qp(),
-            23
-        );
-        assert_eq!(base_qp_from_pps(&[]), 26);
-        let slice = create_test_nal_unit(crate::NalUnitType::IdrWRadl);
-        assert_eq!(base_qp_from_pps(std::slice::from_ref(&slice)), 26);
-        assert_eq!(
-            base_qp_from_pps(&[slice.clone(), pps_nal(2), pps_nal(-3)]),
-            28
-        );
-        // A PPS that does not parse is skipped in favour of the next one.
-        let mut broken = create_test_nal_unit(crate::NalUnitType::PpsNut);
-        broken.payload = vec![];
-        assert_eq!(base_qp_from_pps(&[broken, pps_nal(-3)]), 23);
-    }
-
     fn create_test_nal_unit(nal_type: crate::NalUnitType) -> NalUnit {
         NalUnit {
             header: NalUnitHeader {
@@ -710,330 +628,105 @@ mod tests {
     #[test]
     fn test_pred_mode() {
         assert_eq!(PredMode::Intra, PredMode::Intra);
-        assert_eq!(PredMode::Inter, PredMode::Inter);
-        assert_eq!(PredMode::Skip, PredMode::Skip);
-    }
-
-    #[test]
-    fn test_part_mode() {
-        assert_eq!(PartMode::Part2Nx2N, PartMode::Part2Nx2N);
-        assert_eq!(PartMode::NxN, PartMode::NxN);
-        assert_eq!(PartMode::Part2NxN, PartMode::Part2NxN);
-        assert_eq!(PartMode::PartNx2N, PartMode::PartNx2N);
-        assert_eq!(PartMode::Part2NxnU, PartMode::Part2NxnU);
-        assert_eq!(PartMode::Part2NxnD, PartMode::Part2NxnD);
-        assert_eq!(PartMode::PartnLx2N, PartMode::PartnLx2N);
-        assert_eq!(PartMode::PartnRx2N, PartMode::PartnRx2N);
-    }
-
-    #[test]
-    fn test_motion_vector_new() {
-        let mv = MotionVector::new(4, -8);
-        assert_eq!(mv.x, 4);
-        assert_eq!(mv.y, -8);
-    }
-
-    #[test]
-    fn test_motion_vector_zero() {
-        let mv = MotionVector::zero();
-        assert_eq!(mv.x, 0);
-        assert_eq!(mv.y, 0);
-    }
-
-    #[test]
-    fn test_ctu_creation() {
-        let ctu = CodingTreeUnit::new(0, 0, 64);
-        assert_eq!(ctu.x, 0);
-        assert_eq!(ctu.y, 0);
-        assert_eq!(ctu.size, 64);
-        assert!(ctu.coding_units.is_empty());
+        assert_ne!(PredMode::Inter, PredMode::Skip);
     }
 
     #[test]
     fn test_ctu_add_cu() {
         let mut ctu = CodingTreeUnit::new(0, 0, 64);
-        let cu = CodingUnit {
-            x: 0,
-            y: 0,
-            size: 64,
-            pred_mode: PredMode::Intra,
-            part_mode: PartMode::Part2Nx2N,
-            intra_mode: Some(IntraMode::Planar),
-            qp: 26,
-            mv_l0: None,
-            mv_l1: None,
-            ref_idx_l0: None,
-            ref_idx_l1: None,
-            transform_size: 4,
-            depth: 0,
-        };
-        ctu.add_cu(cu);
-        assert_eq!(ctu.coding_units.len(), 1);
-    }
-
-    #[test]
-    fn test_intra_mode() {
-        let planar = IntraMode::Planar;
-        let dc = IntraMode::Dc;
-        let angular = IntraMode::Angular(10);
-
-        assert_eq!(planar, IntraMode::Planar);
-        assert_eq!(dc, IntraMode::Dc);
-        assert_eq!(angular, IntraMode::Angular(10));
-        assert_ne!(angular, IntraMode::Angular(11));
-    }
-
-    #[test]
-    fn test_extract_qp_grid_empty_nal_units() {
-        let sps = create_test_sps(640, 480);
-        let result = extract_qp_grid(&[], &sps, 26);
-        assert!(result.is_ok());
-        let qp_grid = result.unwrap();
-        // 640/64 * 480/64 = 10 * 7 = 70 CTUs (round up)
-        assert_eq!(qp_grid.grid_w, 10);
-        assert_eq!(qp_grid.grid_h, 8);
-    }
-
-    #[test]
-    fn test_extract_qp_grid_with_idr_slice() {
-        let sps = create_test_sps(640, 480);
-        let nal = create_test_nal_unit(crate::NalUnitType::IdrWRadl);
-        let result = extract_qp_grid(&[nal], &sps, 26);
-        assert!(result.is_ok());
-        let qp_grid = result.unwrap();
-        assert_eq!(qp_grid.grid_w, 10);
-        assert_eq!(qp_grid.grid_h, 8);
-    }
-
-    #[test]
-    fn test_extract_qp_grid_with_trail_slice() {
-        let sps = create_test_sps(1920, 1080);
-        let nal = create_test_nal_unit(crate::NalUnitType::TrailR);
-        let result = extract_qp_grid(&[nal], &sps, 30);
-        assert!(result.is_ok());
-        let qp_grid = result.unwrap();
-        // 1920/64 * 1080/64 = 30 * 17 = 510 CTUs (round up)
-        assert_eq!(qp_grid.grid_w, 30);
-        assert_eq!(qp_grid.grid_h, 17);
-    }
-
-    #[test]
-    fn test_extract_qp_grid_base_qp_variations() {
-        let sps = create_test_sps(640, 480);
-        let nal = create_test_nal_unit(crate::NalUnitType::IdrWRadl);
-
-        for base_qp in [0i16, 10, 26, 40, 51] {
-            let result = extract_qp_grid(std::slice::from_ref(&nal), &sps, base_qp);
-            assert!(result.is_ok(), "Failed for base_qp={}", base_qp);
-        }
-    }
-
-    #[test]
-    fn test_extract_mv_grid_empty_nal_units() {
-        let sps = create_test_sps(640, 480);
-        let result = extract_mv_grid(&[], &sps);
-        assert!(result.is_ok());
-        let mv_grid = result.unwrap();
-        // MV grid uses 16x16 blocks
-        assert_eq!(mv_grid.coded_width, 640);
-        assert_eq!(mv_grid.coded_height, 480);
-    }
-
-    #[test]
-    fn test_extract_mv_grid_with_slice() {
-        let sps = create_test_sps(640, 480);
-        let nal = create_test_nal_unit(crate::NalUnitType::TrailR);
-        let result = extract_mv_grid(&[nal], &sps);
-        assert!(result.is_ok());
-        let mv_grid = result.unwrap();
-        assert_eq!(mv_grid.coded_width, 640);
-        assert_eq!(mv_grid.coded_height, 480);
-        assert!(mv_grid.mode.as_ref().is_some());
-    }
-
-    #[test]
-    fn test_extract_mv_grid_intra_slice() {
-        let sps = create_test_sps(320, 240);
-        let nal = create_test_nal_unit(crate::NalUnitType::IdrWRadl);
-        let result = extract_mv_grid(&[nal], &sps);
-        assert!(result.is_ok());
-        let mv_grid = result.unwrap();
-        let modes = mv_grid.mode.as_ref().unwrap();
-        // All blocks should be Intra for IDR slice
-        assert!(modes.iter().all(|m| *m == BlockMode::Intra));
-    }
-
-    #[test]
-    fn test_extract_partition_grid_empty_nal_units() {
-        let sps = create_test_sps(640, 480);
-        let result = extract_partition_grid(&[], &sps);
-        assert!(result.is_ok());
-        let partition_grid = result.unwrap();
-        assert_eq!(partition_grid.coded_width, 640);
-        assert_eq!(partition_grid.coded_height, 480);
-        // Should have scaffold blocks
-        assert!(!partition_grid.blocks.is_empty());
-    }
-
-    #[test]
-    fn test_extract_partition_grid_with_slice() {
-        let sps = create_test_sps(640, 480);
-        let nal = create_test_nal_unit(crate::NalUnitType::IdrWRadl);
-        let result = extract_partition_grid(&[nal], &sps);
-        assert!(result.is_ok());
-        let partition_grid = result.unwrap();
-        assert_eq!(partition_grid.coded_width, 640);
-        assert_eq!(partition_grid.coded_height, 480);
-    }
-
-    #[test]
-    fn test_extract_partition_grid_inter_slice() {
-        let sps = create_test_sps(1920, 1080);
-        let nal = create_test_nal_unit(crate::NalUnitType::TrailR);
-        let result = extract_partition_grid(&[nal], &sps);
-        assert!(result.is_ok());
-        let partition_grid = result.unwrap();
-        assert_eq!(partition_grid.coded_width, 1920);
-        assert_eq!(partition_grid.coded_height, 1080);
-    }
-
-    #[test]
-    fn test_coding_unit_struct() {
-        let cu = CodingUnit {
-            x: 0,
-            y: 0,
-            size: 64,
-            pred_mode: PredMode::Intra,
-            part_mode: PartMode::Part2Nx2N,
-            intra_mode: Some(IntraMode::Planar),
-            qp: 26,
-            mv_l0: None,
-            mv_l1: None,
-            ref_idx_l0: None,
-            ref_idx_l1: None,
-            transform_size: 4,
-            depth: 0,
-        };
-        assert_eq!(cu.x, 0);
-        assert_eq!(cu.y, 0);
-        assert_eq!(cu.size, 64);
-        assert_eq!(cu.qp, 26);
-        assert_eq!(cu.pred_mode, PredMode::Intra);
-    }
-
-    #[test]
-    fn test_coding_unit_with_motion_vectors() {
-        let cu = CodingUnit {
-            x: 0,
-            y: 0,
-            size: 32,
-            pred_mode: PredMode::Inter,
-            part_mode: PartMode::Part2Nx2N,
-            intra_mode: None,
-            qp: 30,
-            mv_l0: Some(MotionVector::new(4, 8)),
-            mv_l1: Some(MotionVector::new(-2, 4)),
-            ref_idx_l0: Some(0),
-            ref_idx_l1: Some(1),
-            transform_size: 8,
-            depth: 1,
-        };
-        assert_eq!(cu.mv_l0.unwrap().x, 4);
-        assert_eq!(cu.mv_l1.unwrap().y, 4);
-        assert_eq!(cu.ref_idx_l0.unwrap(), 0);
-        assert_eq!(cu.ref_idx_l1.unwrap(), 1);
-    }
-
-    #[test]
-    fn test_extract_qp_grid_small_resolution() {
-        let sps = create_test_sps(160, 120);
-        let nal = create_test_nal_unit(crate::NalUnitType::IdrWRadl);
-        let result = extract_qp_grid(&[nal], &sps, 20);
-        assert!(result.is_ok());
-        let qp_grid = result.unwrap();
-        // 160/64 * 120/64 = 2 * 2 = 4 CTUs (round up)
-        assert_eq!(qp_grid.grid_w, 3);
-        assert_eq!(qp_grid.grid_h, 2);
-    }
-
-    #[test]
-    fn test_extract_mv_grid_high_resolution() {
-        let sps = create_test_sps(3840, 2160);
-        let nal = create_test_nal_unit(crate::NalUnitType::TrailR);
-        let result = extract_mv_grid(&[nal], &sps);
-        assert!(result.is_ok());
-        let mv_grid = result.unwrap();
-        assert_eq!(mv_grid.coded_width, 3840);
-        assert_eq!(mv_grid.coded_height, 2160);
-    }
-
-    #[test]
-    fn test_part_mode_to_partition_type() {
-        assert_eq!(PartMode::Part2Nx2N, PartMode::Part2Nx2N);
-        assert_eq!(PartMode::NxN, PartMode::NxN);
-        assert_eq!(PartMode::Part2NxN, PartMode::Part2NxN);
-        assert_eq!(PartMode::PartNx2N, PartMode::PartNx2N);
-    }
-
-    #[test]
-    fn test_extract_qp_grid_various_resolutions() {
-        let resolutions = [(320u32, 240u32), (640, 480), (1280, 720), (1920, 1080)];
-        for (width, height) in resolutions {
-            let sps = create_test_sps(width, height);
-            let nal = create_test_nal_unit(crate::NalUnitType::IdrWRadl);
-            let result = extract_qp_grid(&[nal], &sps, 26);
-            assert!(result.is_ok(), "Failed for {}x{}", width, height);
-        }
-    }
-
-    #[test]
-    fn test_extract_mv_grid_modes_present() {
-        let sps = create_test_sps(640, 480);
-        let nal = create_test_nal_unit(crate::NalUnitType::TrailR);
-        let result = extract_mv_grid(&[nal], &sps);
-        assert!(result.is_ok());
-        let mv_grid = result.unwrap();
-        assert!(mv_grid.mode.as_ref().is_some());
-    }
-
-    #[test]
-    fn test_extract_partition_grid_blocks_filled() {
-        let sps = create_test_sps(640, 480);
-        let nal = create_test_nal_unit(crate::NalUnitType::IdrWRadl);
-        let result = extract_partition_grid(&[nal], &sps);
-        assert!(result.is_ok());
-        let partition_grid = result.unwrap();
-        assert!(!partition_grid.blocks.is_empty());
-    }
-
-    #[test]
-    fn test_pred_mode_all_variants() {
-        assert_eq!(PredMode::Intra, PredMode::Intra);
-        assert_eq!(PredMode::Inter, PredMode::Inter);
-        assert_eq!(PredMode::Skip, PredMode::Skip);
-        assert_ne!(PredMode::Intra, PredMode::Inter);
-        assert_ne!(PredMode::Inter, PredMode::Skip);
-    }
-
-    #[test]
-    fn test_coding_unit_skip_mode() {
-        let cu = CodingUnit {
+        assert!(ctu.coding_units.is_empty());
+        ctu.add_cu(CodingUnit {
             x: 0,
             y: 0,
             size: 64,
             pred_mode: PredMode::Skip,
-            part_mode: PartMode::Part2Nx2N,
+            part_mode: Some(PartMode::Part2Nx2N),
             intra_mode: None,
-            qp: 26,
-            mv_l0: Some(MotionVector::zero()),
+            qp: Some(26),
+            mv_l0: None,
             mv_l1: None,
             ref_idx_l0: None,
             ref_idx_l1: None,
-            transform_size: 4,
+            transform_size: None,
             depth: 0,
+        });
+        assert_eq!(ctu.coding_units.len(), 1);
+    }
+
+    /// Without slices, or with slice NAL units whose header does not parse (no parameter
+    /// sets), nothing is decoded: every grid cell is missing and no block is made up (#1130).
+    #[test]
+    fn grids_of_undecoded_pictures_are_all_missing() {
+        for (w, h) in [(160u32, 120u32), (640, 480), (1920, 1080)] {
+            let sps = create_test_sps(w, h);
+            for nals in [
+                vec![],
+                vec![create_test_nal_unit(crate::NalUnitType::IdrWRadl)],
+                vec![create_test_nal_unit(crate::NalUnitType::TrailR)],
+            ] {
+                let qp = extract_qp_grid(&nals, &sps).unwrap();
+                assert_eq!((qp.grid_w, qp.grid_h), (w.div_ceil(64), h.div_ceil(64)));
+                assert!(qp.qp.iter().all(|&q| q == QP_MISSING));
+                assert_eq!(qp.missing, QP_MISSING);
+                let mv = extract_mv_grid(&nals, &sps).unwrap();
+                assert_eq!((mv.coded_width, mv.coded_height), (w, h));
+                assert!(mv.mode.unwrap().iter().all(|&m| m == BlockMode::None));
+                assert!(mv.mv_l0.iter().all(|v| v.is_missing()));
+                let (_, _, _, _, modes) = extract_prediction_mode_grid(&nals, &sps).unwrap();
+                assert!(modes.iter().all(Option::is_none));
+                let parts = extract_partition_grid(&nals, &sps).unwrap();
+                assert!(parts.blocks.is_empty());
+                assert_eq!(frame_provenance(&nals, &sps), Provenance::Scaffold);
+                let o = decode_outcome(&nals, &sps).unwrap();
+                assert_eq!(o.units_decoded, 0);
+                assert!(!o.end_conformant);
+            }
+        }
+    }
+
+    #[test]
+    fn grids_reject_a_block_count_past_u32() {
+        let sps = create_test_sps(u32::MAX, u32::MAX);
+        assert!(extract_qp_grid(&[], &sps).is_err());
+        assert!(extract_mv_grid(&[], &sps).is_err());
+        assert!(extract_partition_grid(&[], &sps).is_err());
+        assert!(extract_prediction_mode_grid(&[], &sps).is_err());
+        assert_eq!(frame_provenance(&[], &sps), Provenance::Scaffold);
+    }
+
+    /// A skipped coding unit: Skip, PART_2Nx2N, SliceQpY; no motion vector (merge candidates
+    /// are not derived). A coded one: its pred_mode_flag, and SliceQpY only without
+    /// cu_qp_delta.
+    #[test]
+    fn scanned_coding_units_report_what_was_read() {
+        let skip = ScannedCu {
+            x: 16,
+            y: 32,
+            log2_size: 4,
+            depth: 2,
+            skip: true,
+            intra: None,
         };
+        let cu = coding_unit(&skip, 30, true);
         assert_eq!(cu.pred_mode, PredMode::Skip);
-        assert_eq!(cu.mv_l0.unwrap().x, 0);
-        assert_eq!(cu.mv_l0.unwrap().y, 0);
+        assert_eq!(cu.part_mode, Some(PartMode::Part2Nx2N));
+        assert_eq!((cu.x, cu.y, cu.size, cu.depth), (16, 32, 16, 2));
+        assert_eq!(cu.qp, Some(30));
+        assert_eq!(
+            (cu.mv_l0, cu.ref_idx_l0, cu.transform_size),
+            (None, None, None)
+        );
+        for (intra, mode) in [(true, PredMode::Intra), (false, PredMode::Inter)] {
+            let coded = ScannedCu {
+                skip: false,
+                intra: Some(intra),
+                ..skip
+            };
+            let with_delta = coding_unit(&coded, 30, true);
+            assert_eq!(with_delta.pred_mode, mode);
+            assert_eq!(with_delta.part_mode, None);
+            assert_eq!(with_delta.qp, None);
+            assert_eq!(coding_unit(&coded, 30, false).qp, Some(30));
+        }
     }
 }

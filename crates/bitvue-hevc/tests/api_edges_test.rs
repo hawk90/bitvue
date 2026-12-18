@@ -775,20 +775,20 @@ fn grid_sizes_past_u32_are_an_error() {
     sps.pic_width_in_luma_samples = u32::MAX;
     sps.pic_height_in_luma_samples = u32::MAX;
     let too_large = |e: BitvueError| matches!(e, BitvueError::Decode(m) if m.contains("Grid dimensions too large"));
-    assert!(too_large(extract_qp_grid(&[], &sps, 26).unwrap_err()));
+    assert!(too_large(extract_qp_grid(&[], &sps).unwrap_err()));
     assert!(too_large(extract_mv_grid(&[], &sps).unwrap_err()));
     // The largest SPS parse_sps accepts is fine.
     sps.pic_width_in_luma_samples = 16384;
     sps.pic_height_in_luma_samples = 16384;
-    let qp = extract_qp_grid(&[], &sps, 26).unwrap();
+    let qp = extract_qp_grid(&[], &sps).unwrap();
     assert_eq!(qp.qp.len(), (qp.grid_w * qp.grid_h) as usize);
     let mv = extract_mv_grid(&[], &sps).unwrap();
     assert_eq!(mv.mv_l0.len(), 1024 * 1024);
 }
 
 /// The P frames of the static clip are all skip (x265 CSV, see ctu_scan_test): the MV grid
-/// has Skip blocks with zero L0 and missing L1 vectors, filled from both slice segments of a
-/// picture.
+/// has Skip blocks, filled from both slice segments of a picture, and no motion vector (the
+/// merge candidates of a skipped coding unit are not derived, #1130).
 #[test]
 fn mv_grid_of_an_all_skip_picture_is_skip_blocks() {
     let data = clip("hevc_x265_skip_wpp_sao_64x64.hevc");
@@ -826,21 +826,16 @@ fn mv_grid_of_an_all_skip_picture_is_skip_blocks() {
             .unwrap()
             .iter()
             .all(|m| *m == BlockMode::Skip));
-        assert!(g
-            .mv_l0
-            .iter()
-            .all(|mv| *mv == bitvue_engine::mv_overlay::MotionVector::ZERO));
-        assert!(g
-            .mv_l1
-            .iter()
-            .all(|mv| *mv == bitvue_engine::mv_overlay::MotionVector::MISSING));
+        assert!(g.mv_l0.iter().chain(&g.mv_l1).all(|mv| mv.is_missing()));
+        assert_eq!(frame_provenance(&nals, sps), Provenance::Verified);
         checked += 1;
     }
     assert!(checked > 0);
 }
 
-/// Consistency of two grids: every 16x16 block of the MV grid has the mode of the CTU that holds
-/// it in the prediction mode grid (0 Intra, 1 Inter, 2 Skip), for pictures whose CTUs differ.
+/// Consistency of two grids: the 16x16 block at the top-left of a CTU has the mode the
+/// prediction mode grid gives that CTU (its first coding unit: 0 Intra, 1 Inter, 2 Skip), and
+/// every block of a CTU the scan did not reach has no mode.
 #[test]
 fn mv_grid_blocks_take_the_mode_of_their_ctu() {
     let mut mixed = 0;
@@ -875,10 +870,10 @@ fn mv_grid_blocks_take_the_mode_of_their_ctu() {
                     Some(0) => BlockMode::Intra,
                     Some(1) => BlockMode::Inter,
                     Some(2) => BlockMode::Skip,
+                    None => BlockMode::None,
                     other => panic!("{other:?}"),
                 };
-                // Larger CTUs: blocks land in CTU order, not at their place (#1114).
-                if ctu == 16 {
+                if want == BlockMode::None || (bx % ctu == 0 && by % ctu == 0) {
                     assert_eq!(*m, want, "{name} block {i}");
                 }
             }
@@ -890,8 +885,13 @@ fn mv_grid_blocks_take_the_mode_of_their_ctu() {
     assert!(mixed > 0);
 }
 
-/// The P picture of the 64x32 clip whose left CTU (32x32) is skipped and the right one is not.
-fn cra_poc100_mixed_picture() -> (Vec<BlockMode>, u32) {
+/// MV grid blocks are at the place of their coding unit (#1114): in the P picture of the 64x32
+/// clip (32x32 CTUs) whose left CTU is one skipped coding unit and whose right CTU is a skipped
+/// 16x16 coding unit then a coded one, the scan stops there and the bottom-right blocks are not
+/// read.
+#[test]
+fn mv_grid_blocks_of_large_ctus_are_at_their_place_1114() {
+    use BlockMode::{Inter, None, Skip};
     let stream = parse_hevc(&clip("hevc_x265_cra_poc100_64x32.hevc")).unwrap();
     let sps = &stream.sps_map[&0];
     let params: Vec<NalUnit> = stream
@@ -900,38 +900,19 @@ fn cra_poc100_mixed_picture() -> (Vec<BlockMode>, u32) {
         .filter(|n| !n.is_vcl())
         .cloned()
         .collect();
-    for pic in stream.pictures() {
+    let want = [Skip, Skip, Skip, Inter, Skip, Skip, None, None];
+    let found = stream.pictures().into_iter().any(|pic| {
         let mut nals = params.clone();
         nals.extend(
             stream.slices[pic]
                 .iter()
                 .map(|s| stream.nal_units[s.nal_index].clone()),
         );
-        let (_, _, _, _, ctu_modes) = extract_prediction_mode_grid(&nals, sps).unwrap();
-        if ctu_modes == [Some(2), Some(1)] {
-            let mv = extract_mv_grid(&nals, sps).unwrap();
-            return (mv.mode.unwrap(), mv.grid_w);
-        }
-    }
-    panic!("no picture with a Skip CTU then an Inter CTU");
-}
-
-/// Today the 16x16 blocks of a 32x32 CTU are pushed in CTU order and read as raster rows: the
-/// skipped left CTU fills the top block row (#1114).
-#[test]
-fn mv_grid_blocks_of_large_ctus_are_in_ctu_order_as_read_today() {
-    use BlockMode::{Inter, Skip};
-    let (modes, grid_w) = cra_poc100_mixed_picture();
-    assert_eq!(grid_w, 4);
-    assert_eq!(modes, [Skip, Skip, Skip, Skip, Inter, Inter, Inter, Inter]);
-}
-
-#[test]
-#[ignore = "#1114: MV grid blocks of CTUs larger than 16x16 are not placed at their position"]
-fn mv_grid_blocks_of_large_ctus_are_at_their_place_1114() {
-    use BlockMode::{Inter, Skip};
-    let (modes, _) = cra_poc100_mixed_picture();
-    assert_eq!(modes, [Skip, Skip, Inter, Inter, Skip, Skip, Inter, Inter]);
+        let mv = extract_mv_grid(&nals, sps).unwrap();
+        assert_eq!(mv.grid_w, 4);
+        mv.mode.unwrap() == want
+    });
+    assert!(found, "no picture with {want:?}");
 }
 
 // ---------------------------------------------------------------------------

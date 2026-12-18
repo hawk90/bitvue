@@ -1744,8 +1744,8 @@ fn test_extract_qp_grid_with_empty_data() {
         vui_parameters: None,
         sps_extension: Default::default(),
     };
-    let result = extract_qp_grid(nal_units, &sps, 26); // Valid QP value
-                                                       // Empty data should return error or empty grid
+    let result = extract_qp_grid(nal_units, &sps);
+    // Empty data should return error or empty grid
     assert!(result.is_ok() || result.is_err());
 }
 
