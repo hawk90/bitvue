@@ -93,7 +93,7 @@ pub enum SegmentFeature {
 }
 
 /// Segmentation parameters.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Segmentation {
     /// Segmentation enabled.
     pub enabled: bool,
@@ -109,6 +109,28 @@ pub struct Segmentation {
     pub feature_enabled: [[bool; 4]; 8],
     /// Feature data for each segment (8 segments x 4 features).
     pub feature_data: [[i16; 4]; 8],
+    /// segmentation_tree_probs[i]: the coded probability, 255 when not coded (`prob_coded` 0) or
+    /// when the map is not updated.
+    pub tree_probs: [u8; 7],
+    /// segmentation_pred_prob[i]: the coded probability, 255 when not coded or without
+    /// `temporal_update`.
+    pub pred_probs: [u8; 3],
+}
+
+impl Default for Segmentation {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            update_map: false,
+            temporal_update: false,
+            update_data: false,
+            abs_or_delta_update: false,
+            feature_enabled: [[false; 4]; 8],
+            feature_data: [[0; 4]; 8],
+            tree_probs: [255; 7],
+            pred_probs: [255; 3],
+        }
+    }
 }
 
 /// Loop filter parameters.
@@ -126,6 +148,10 @@ pub struct LoopFilter {
     pub ref_deltas: [i8; 4],
     /// Mode deltas (2 values: 0, non-0).
     pub mode_deltas: [i8; 2],
+    /// update_ref_delta[i]: `ref_deltas[i]` was coded in this frame.
+    pub update_ref_delta: [bool; 4],
+    /// update_mode_delta[i]: `mode_deltas[i]` was coded in this frame.
+    pub update_mode_delta: [bool; 2],
 }
 
 /// Quantization parameters.
@@ -146,6 +172,13 @@ pub struct Quantization {
 /// VP9 frame header.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FrameHeader {
+    /// Profile (`profile_high_bit` << 1 | `profile_low_bit`).
+    pub profile: u8,
+    /// show_existing_frame: the frame only shows reference slot `frame_to_show_map_idx` (the
+    /// header ends there; it reports that slot's size and color config, `frame_type` Inter).
+    pub show_existing_frame: bool,
+    /// frame_to_show_map_idx (with `show_existing_frame`).
+    pub frame_to_show_map_idx: u8,
     /// Frame type (key or inter).
     pub frame_type: FrameType,
     /// Show frame flag.
@@ -160,6 +193,11 @@ pub struct FrameHeader {
     pub render_width: u32,
     /// Render height (for display).
     pub render_height: u32,
+    /// render_and_frame_size_different: the render size was coded.
+    pub render_and_frame_size_different: bool,
+    /// The `i` of the `found_ref[i]` = 1 of `frame_size_with_refs()` (the size came from slot
+    /// `ref_frame_idx[i]`); `None` when the frame coded its size.
+    pub found_ref: Option<u8>,
     /// Intra-only flag (for inter frames that don't reference other frames).
     pub intra_only: bool,
     /// Reset frame context.
@@ -210,6 +248,9 @@ pub struct FrameHeader {
 impl Default for FrameHeader {
     fn default() -> Self {
         Self {
+            profile: 0,
+            show_existing_frame: false,
+            frame_to_show_map_idx: 0,
             frame_type: FrameType::Key,
             show_frame: true,
             error_resilient_mode: false,
@@ -217,6 +258,8 @@ impl Default for FrameHeader {
             height: 0,
             render_width: 0,
             render_height: 0,
+            render_and_frame_size_different: false,
+            found_ref: None,
             intra_only: false,
             reset_frame_context: 0,
             refresh_frame_flags: 0,
@@ -360,14 +403,16 @@ pub fn parse_frame_header_with_state(
     let mut header = FrameHeader::default();
 
     let profile = parse_frame_marker_and_profile(&mut reader)?;
+    header.profile = profile;
 
     // show_existing_frame (1 bit)
-    let show_existing_frame = reader.read_literal(1)? != 0;
+    header.show_existing_frame = reader.read_literal(1)? != 0;
 
-    if show_existing_frame {
+    if header.show_existing_frame {
         // frame_to_show_map_idx (3 bits): the frame shows that slot's picture and refreshes none.
-        let slot = reader.read_literal(3)? as usize;
-        show_existing(&mut header, state, slot);
+        header.frame_to_show_map_idx = reader.read_literal(3)? as u8;
+        show_existing(&mut header, state);
+        header.uncompressed_header_bytes = reader.position().div_ceil(8) as u32;
         return Ok(header);
     }
 
@@ -471,8 +516,11 @@ fn parse_frame_marker_and_profile(reader: &mut BitReader) -> Result<u8> {
     Ok(profile)
 }
 
-/// `show_existing_frame` = 1: the size and color config of slot `slot`, shown.
-fn show_existing(header: &mut FrameHeader, state: &Vp9HeaderState, slot: usize) {
+/// `show_existing_frame` = 1: the size and color config of slot `frame_to_show_map_idx`, shown.
+/// Nothing is coded, so it is no key frame: `frame_type` is Inter.
+fn show_existing(header: &mut FrameHeader, state: &Vp9HeaderState) {
+    let slot = usize::from(header.frame_to_show_map_idx);
+    header.frame_type = FrameType::Inter;
     header.show_frame = true;
     if let Some((w, h)) = state.ref_frame_size(slot) {
         (header.width, header.height) = (w, h);
@@ -595,17 +643,16 @@ fn parse_frame_size_with_refs(
     header: &mut FrameHeader,
     state: &Vp9HeaderState,
 ) -> Result<()> {
-    let mut found_ref = false;
-    for &slot in &header.ref_frame_idx {
+    for (i, &slot) in header.ref_frame_idx.iter().enumerate() {
         if reader.read_literal(1)? != 0 {
             let slot = usize::from(slot);
             (header.width, header.height) = (state.ref_width[slot], state.ref_height[slot]);
             (header.render_width, header.render_height) = (header.width, header.height);
-            found_ref = true;
+            header.found_ref = Some(i as u8);
             break;
         }
     }
-    if !found_ref {
+    if header.found_ref.is_none() {
         parse_frame_size(reader, header)?;
     }
 
@@ -690,6 +737,7 @@ fn parse_render_size(reader: &mut BitReader, header: &mut FrameHeader) -> Result
 
     // render_and_frame_size_different (1 bit)
     let different = reader.read_literal(1)? != 0;
+    header.render_and_frame_size_different = different;
 
     if different {
         header.render_width = reader.read_literal(16)? + 1;
@@ -729,8 +777,10 @@ fn parse_loop_filter(reader: &mut BitReader, header: &mut FrameHeader) -> Result
         if header.loop_filter.mode_ref_delta_update {
             // Reference deltas (6-bit signed: range [-64, +63])
             // The 6-bit signed read already ensures valid range per VP9 spec
-            for slot in &mut header.loop_filter.ref_deltas {
+            let lf = &mut header.loop_filter;
+            for (slot, updated) in lf.ref_deltas.iter_mut().zip(&mut lf.update_ref_delta) {
                 let update = reader.read_literal(1)? != 0;
+                *updated = update;
                 if update {
                     // su(6): |delta| <= 63, so the i8 cast is exact.
                     let delta = read_signed_literal(reader, 6)? as i8;
@@ -740,8 +790,9 @@ fn parse_loop_filter(reader: &mut BitReader, header: &mut FrameHeader) -> Result
 
             // Mode deltas (6-bit signed: range [-64, +63])
             // The 6-bit signed read already ensures valid range per VP9 spec
-            for slot in &mut header.loop_filter.mode_deltas {
+            for (slot, updated) in lf.mode_deltas.iter_mut().zip(&mut lf.update_mode_delta) {
                 let update = reader.read_literal(1)? != 0;
+                *updated = update;
                 if update {
                     // su(6): |delta| <= 63, so the i8 cast is exact.
                     let delta = read_signed_literal(reader, 6)? as i8;
@@ -797,6 +848,15 @@ fn read_signed_literal(reader: &mut BitReader, bits: u8) -> Result<i16> {
     Ok(if sign { -value } else { value })
 }
 
+/// read_prob() (spec 6.2.12): `prob_coded` f(1), then the probability f(8), else 255.
+fn read_prob(reader: &mut BitReader) -> Result<u8> {
+    Ok(if reader.read_literal(1)? != 0 {
+        reader.read_literal(8)? as u8
+    } else {
+        255
+    })
+}
+
 /// segmentation_feature_bits[] (VP9 spec, segmentation_params()): AltQ, AltLF, RefFrame, Skip.
 const SEGMENTATION_FEATURE_BITS: [u8; 4] = [8, 6, 2, 0];
 /// segmentation_feature_signed[]: only AltQ and AltLF carry a sign bit.
@@ -814,24 +874,16 @@ fn parse_segmentation(reader: &mut BitReader, header: &mut FrameHeader) -> Resul
     header.segmentation.update_map = reader.read_literal(1)? != 0;
 
     if header.segmentation.update_map {
-        // Skip segment tree probs (7 bits each, 7 probs)
-        for _ in 0..7 {
-            let prob_coded = reader.read_literal(1)? != 0;
-            if prob_coded {
-                let _prob = reader.read_literal(8)?;
-            }
+        for prob in &mut header.segmentation.tree_probs {
+            *prob = read_prob(reader)?;
         }
 
         // segmentation_temporal_update (1 bit)
         header.segmentation.temporal_update = reader.read_literal(1)? != 0;
 
         if header.segmentation.temporal_update {
-            // Skip prediction probs (3 probs)
-            for _ in 0..3 {
-                let prob_coded = reader.read_literal(1)? != 0;
-                if prob_coded {
-                    let _prob = reader.read_literal(8)?;
-                }
+            for prob in &mut header.segmentation.pred_probs {
+                *prob = read_prob(reader)?;
             }
         }
     }

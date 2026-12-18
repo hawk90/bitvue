@@ -565,3 +565,36 @@ fn interpolation_filter_matches_ffmpeg() {
 }
 
 bitvue_test_alloc::install!();
+
+/// show_existing_frame (#1125): nothing is coded, so the header is no key frame (it was
+/// reported as one, counted by `key_frames()` and typed KEY by `bitvue extract`), keeps the
+/// slot it shows and ends after frame_to_show_map_idx: 1 byte, 2 for profile 3 (reserved_zero).
+#[test]
+fn show_existing_frame_is_no_key_frame_and_ends_after_its_slot() {
+    let mut st = Vp9HeaderState::default();
+    parse_frame_header_with_state(&key(64, 48), &mut st).unwrap();
+    let h = parse_frame_header_with_state(&show_existing(6), &mut st).unwrap();
+    assert!(h.show_existing_frame && h.show_frame && !h.is_key_frame());
+    assert_eq!(
+        (h.frame_to_show_map_idx, h.uncompressed_header_bytes),
+        (6, 1)
+    );
+    assert_eq!((h.width, h.height, h.refresh_frame_flags), (64, 48, 0));
+    // Profile 3: frame_marker, profile bits, reserved_zero, show_existing_frame, slot = 9 bits.
+    let mut w = BitWriter::default();
+    w.u(2, 2).u(1, 1).u(1, 1).u(1, 0).flag(true).u(3, 2);
+    let h = parse_frame_header(&w.finish()).unwrap();
+    assert_eq!(
+        (
+            h.profile,
+            h.frame_to_show_map_idx,
+            h.uncompressed_header_bytes
+        ),
+        (3, 2, 2)
+    );
+    assert!(!h.is_key_frame());
+    let stream = parse_vp9_with_state(&show_existing(6), &mut st).unwrap();
+    assert!(stream.key_frames().is_empty());
+    let tree = bitvue_vp9::syntax::build_syntax_tree(&stream);
+    assert!(format!("{tree:?}").contains("Show existing frame, slot 6 (64x48)"));
+}
