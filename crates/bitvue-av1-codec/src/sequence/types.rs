@@ -95,6 +95,10 @@ pub struct SequenceHeader {
 
     pub timing_info: Option<TimingInfo>,
     pub decoder_model_info: Option<DecoderModelInfo>,
+    /// `initial_display_delay_present_flag`: each operating point says whether it has an
+    /// `initial_display_delay`. Set with every operating point saying no is not the same stream
+    /// as clear.
+    pub initial_display_delay_present: bool,
     pub operating_points: Vec<OperatingPoint>,
 
     pub frame_width_bits_minus_1: u8,

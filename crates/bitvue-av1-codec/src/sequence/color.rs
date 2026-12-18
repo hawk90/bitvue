@@ -165,6 +165,9 @@ pub struct ColorConfig {
     pub bit_depth: u8,
     pub mono_chrome: bool,
     pub num_planes: u8,
+    /// `color_description_present_flag`: the three descriptors below were coded. Without it they
+    /// are `Unspecified`, which a stream can also code explicitly.
+    pub color_description_present: bool,
     pub color_primaries: ColorPrimaries,
     pub transfer_characteristics: TransferCharacteristics,
     pub matrix_coefficients: MatrixCoefficients,
@@ -204,8 +207,10 @@ pub(super) fn parse_color_config(
 
     let num_planes = if mono_chrome { 1 } else { 3 };
 
-    let (color_primaries, transfer_characteristics, matrix_coefficients) =
-        read_color_description(reader)?;
+    let (
+        color_description_present,
+        (color_primaries, transfer_characteristics, matrix_coefficients),
+    ) = read_color_description(reader)?;
 
     let (color_range, subsampling_x, subsampling_y, chroma_sample_position) = if mono_chrome {
         // color_range (1 bit)
@@ -243,6 +248,7 @@ pub(super) fn parse_color_config(
         bit_depth,
         mono_chrome,
         num_planes,
+        color_description_present,
         color_primaries,
         transfer_characteristics,
         matrix_coefficients,
@@ -276,22 +282,29 @@ fn read_bit_depth(reader: &mut BitReader, profile: &Av1Profile) -> Result<u8> {
     )
 }
 
+/// The three colour descriptors coded or inferred.
+type ColorDescription = (ColorPrimaries, TransferCharacteristics, MatrixCoefficients);
+
 /// color_description_present_flag and, when set, the three 8-bit descriptors
-fn read_color_description(
-    reader: &mut BitReader,
-) -> Result<(ColorPrimaries, TransferCharacteristics, MatrixCoefficients)> {
+fn read_color_description(reader: &mut BitReader) -> Result<(bool, ColorDescription)> {
     // color_description_present_flag (1 bit)
     if reader.read_bit()? {
         Ok((
-            ColorPrimaries::from_u8(reader.read_bits(8)? as u8),
-            TransferCharacteristics::from_u8(reader.read_bits(8)? as u8),
-            MatrixCoefficients::from_u8(reader.read_bits(8)? as u8),
+            true,
+            (
+                ColorPrimaries::from_u8(reader.read_bits(8)? as u8),
+                TransferCharacteristics::from_u8(reader.read_bits(8)? as u8),
+                MatrixCoefficients::from_u8(reader.read_bits(8)? as u8),
+            ),
         ))
     } else {
         Ok((
-            ColorPrimaries::Unspecified,
-            TransferCharacteristics::Unspecified,
-            MatrixCoefficients::Unspecified,
+            false,
+            (
+                ColorPrimaries::Unspecified,
+                TransferCharacteristics::Unspecified,
+                MatrixCoefficients::Unspecified,
+            ),
         ))
     }
 }

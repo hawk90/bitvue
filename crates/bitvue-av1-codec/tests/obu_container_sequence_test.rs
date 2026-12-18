@@ -962,9 +962,7 @@ fn code_of<T: PartialEq>(from_u8: fn(u8) -> T, value: &T) -> u64 {
 }
 
 /// Spec 5.5 `sequence_header_obu()` written from a parsed header, written out from the syntax
-/// table independently of `sequence/parse.rs`. Two codings parse to the same header and are
-/// written as the first: `initial_display_delay_present_flag` = 1 with no operating point using
-/// it, and a colour description that codes (2, 2, 2).
+/// table independently of `sequence/parse.rs`.
 fn write_seq(h: &SequenceHeader) -> Bits {
     let mut b = Bits::default();
     let profile = match h.profile {
@@ -996,10 +994,7 @@ fn write_seq(h: &SequenceHeader) -> Bits {
                     .put(u64::from(d.frame_presentation_time_length_minus_1), 5);
             }
         }
-        let delay_present = h
-            .operating_points
-            .iter()
-            .any(|op| op.initial_display_delay.is_some());
+        let delay_present = h.initial_display_delay_present;
         b.put(u64::from(delay_present), 1);
         b.put(h.operating_points.len() as u64 - 1, 5);
         for op in &h.operating_points {
@@ -1096,7 +1091,7 @@ fn write_seq(h: &SequenceHeader) -> Bits {
         &c.transfer_characteristics,
     );
     let mc = code_of(MatrixCoefficients::from_u8, &c.matrix_coefficients);
-    let described = (cp, tc, mc) != (2, 2, 2);
+    let described = c.color_description_present;
     b.put(u64::from(described), 1);
     if described {
         b.put(cp, 8).put(tc, 8).put(mc, 8);
