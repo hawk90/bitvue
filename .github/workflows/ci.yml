@@ -3,10 +3,11 @@ name: CI
 # Pipeline shape (everything below `changes` runs in parallel -- there is no serial gate chain):
 #
 #   changes ─┬─ rust-lint   test-allocator check + fmt + clippy + bench compile + `--locked` (ubuntu, ~2 min)
-#            ├─ rust-test   one job per crate per OS (up to 19 x 3, 12 at a time, as in #37)
-#            ├─ rust-vmaf   bitvue-metrics with the optional `vmaf` feature, 3 OSes
-#            ├─ rust-vvdec  bitvue-decode with the optional `vvdec` feature (real VVC stream), 3 OSes
-#            ├─ rust-ffmpeg bitvue-decode with the optional `ffmpeg` feature (real H.264/H.265/VP9 clips), Linux + macOS
+#            ├─ rust-test   one job per crate on Linux and Windows (up to 19 x 2, 12 at a time, as in #37)
+#            ├─ rust-macos  every selected crate plus the vmaf/vvdec/ffmpeg features in ONE macOS job (#450)
+#            ├─ rust-vmaf   bitvue-metrics with the optional `vmaf` feature, Linux + Windows
+#            ├─ rust-vvdec  bitvue-decode with the optional `vvdec` feature (real VVC stream), Linux + Windows
+#            ├─ rust-ffmpeg bitvue-decode with the optional `ffmpeg` feature (real H.264/H.265/VP9 clips), Linux
 #            ├─ fuzz-build  every fuzz target is registered and compiles (fuzz/ is outside the workspace)
 #            ├─ parity      scripts/parity_check.sh --local against the CLI
 #            ├─ coverage    cargo-llvm-cov -> Codecov
@@ -201,11 +202,12 @@ jobs:
     if: (needs.changes.outputs.rust == 'true' || needs.changes.outputs.included == 'true') && needs.changes.outputs.crates != '[]'
     strategy:
       fail-fast: false
-      # Up to 19 crates x 3 OSes = 57 jobs. The account has 20 concurrent runners, so letting all 57
+      # Up to 19 crates x 2 OSes = 38 jobs. The account has 20 concurrent runners, so letting all 38
       # queue at once starves every other run; capping the matrix leaves slots for the rest.
+      # macOS is not in this matrix: see rust-macos.
       max-parallel: 12
       matrix:
-        os: [ubuntu-26.04, macos-latest, windows-latest]
+        os: [ubuntu-26.04, windows-latest]
         # On a PR, the changed crates and every crate that depends on them; on main, or when a
         # file every crate reads changes (Cargo.lock, test_data/, ...), all 19 tested members.
         # The list and the untested members with their reasons are in scripts/ci_select.py (#727).
@@ -243,7 +245,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, macos-latest, windows-latest]
+        # macOS runs this in rust-macos
+        os: [ubuntu-26.04, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -262,9 +265,6 @@ jobs:
       - name: Build tools (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get install -y meson ninja-build nasm xxd build-essential
-      - name: Build tools (macOS)
-        if: runner.os == 'macOS'
-        run: brew install meson ninja
       - name: Build tools (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -319,7 +319,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, macos-latest, windows-latest]
+        # macOS runs this in rust-macos
+        os: [ubuntu-26.04, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -333,9 +334,6 @@ jobs:
           shared-key: vvdec-${{ matrix.os }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/install-dav1d
-      - name: libvvdec (macOS)
-        if: runner.os == 'macOS'
-        run: brew install vvdec
       - name: libvvdec (Windows, vcpkg)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -363,7 +361,7 @@ jobs:
   # The optional `ffmpeg` feature of bitvue-decode (ffmpeg-next 9 / ffmpeg-sys-next 9) links the
   # system FFmpeg libraries, which nothing else in CI builds; tests/ffmpeg_test.rs decodes real
   # H.264 / H.265 / VP9 clips with it. Linux uses the distro libav*-dev packages and libclang for
-  # bindgen, macOS uses Homebrew. Windows is not covered (no FFmpeg dev package on the runner).
+  # bindgen; macOS runs it in rust-macos. Windows is not covered (no FFmpeg dev package on the runner).
   rust-ffmpeg:
     name: FFmpeg (${{ matrix.os }})
     needs: changes
@@ -371,7 +369,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, macos-latest]
+        os: [ubuntu-26.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -380,27 +378,91 @@ jobs:
         with:
           cache: false
           build-warnings: allow
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: ffmpeg-v2-${{ matrix.os }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/install-dav1d
-      - name: FFmpeg (Linux)
-        if: runner.os == 'Linux'
+      # Installed before the cache restore so the installed version can key the cache: see the
+      # `system-libs` step of rust-macos for why.
+      - name: FFmpeg
+        id: ffmpeg
         run: |
           sudo apt-get install -y ffmpeg libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev \
             libavdevice-dev libswscale-dev libswresample-dev libclang-dev clang
           ffmpeg -version | head -1
-      - name: FFmpeg (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          brew install ffmpeg
-          ffmpeg -version | head -1
+          echo "version=$(dpkg-query -W -f '${Version}' libavcodec-dev)" >> "$GITHUB_OUTPUT"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: ffmpeg-v3-${{ matrix.os }}
+          key: ${{ steps.ffmpeg.outputs.version }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test bitvue-decode with ffmpeg
         run: cargo test -p bitvue-decode --features ffmpeg --no-fail-fast
       - name: Clippy bitvue-decode with ffmpeg
-        if: runner.os == 'Linux'
         run: cargo clippy -p bitvue-decode --features ffmpeg --all-targets -- -D warnings
+
+  # Every macOS test in ONE job (#450). macOS runners come from a small shared pool: the account
+  # gets at most 5 at a time, and when GitHub is short of macOS arm64 capacity it hands out 2-3
+  # and abandons a job that waited 30-70 minutes ("The job was not acquired by Runner of type
+  # hosted even after multiple attempts"). With one job per crate a run queued 22 macOS jobs, each
+  # with 1-3 minutes of work, so the tail of the queue timed out (12-14: 3-15 jobs per run).
+  # One job queues once and compiles the shared dependencies once.
+  # The trade: `cargo test -p a -p b ...` unifies features across the selected crates, so a
+  # crate that only builds with a feature another crate enables would pass here; the per-crate
+  # Linux and Windows jobs still catch that.
+  rust-macos:
+    name: macOS (crates, VMAF, vvdec, FFmpeg)
+    needs: changes
+    if: (needs.changes.outputs.rust == 'true' || needs.changes.outputs.included == 'true') && needs.changes.outputs.crates != '[]'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      CRATES: ${{ needs.changes.outputs.crates }}
+      VMAF: ${{ needs.changes.outputs.vmaf }}
+      DECODE: ${{ needs.changes.outputs.decode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          cache: false
+          build-warnings: allow
+      - uses: ./.github/actions/install-dav1d
+      # The -sys crates' build-script output is cached with the system library it saw: its link
+      # path, and for ffmpeg-sys-next the bindgen bindings of that version's headers. Nothing in
+      # the cache key tracked those libraries, so when Homebrew moved FFmpeg 9.1 -> 9.1_1 the cached
+      # `Cellar/ffmpeg/9.1/lib` vanished and linking failed (`library 'avutil' not found`, as with
+      # dav1d in #594). Install first and key the cache on the installed versions, so a new
+      # library version starts from a fresh build of its -sys crate. FFMPEG_DIR points
+      # ffmpeg-sys-next at the version-independent `opt/ffmpeg` link instead of pkg-config's keg.
+      - name: System libraries
+        id: system-libs
+        run: |
+          pkgs=(dav1d)
+          if [ "$VMAF" = true ]; then pkgs+=(meson ninja); fi
+          if [ "$DECODE" = true ]; then pkgs+=(vvdec ffmpeg); fi
+          brew install "${pkgs[@]}"
+          if [ "$DECODE" = true ]; then echo "FFMPEG_DIR=$(brew --prefix ffmpeg)" >> "$GITHUB_ENV"; fi
+          # exits 1 when one of them is not installed (vvdec and ffmpeg only come with DECODE)
+          versions=$(brew list --versions dav1d vvdec ffmpeg | tr '\n' ' ' || true)
+          echo "$versions"
+          echo "key=$(echo "$versions" | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: macos-v1
+          key: ${{ steps.system-libs.outputs.key }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Test the selected crates
+        run: |
+          args=()
+          while IFS= read -r crate; do args+=(-p "$crate"); done < <(echo "$CRATES" | jq -r '.[]')
+          cargo test "${args[@]}" --no-fail-fast
+      # Each feature step runs even when an earlier one failed, so one run reports all of them.
+      - name: Test bitvue-metrics with VMAF
+        if: ${{ !cancelled() && env.VMAF == 'true' }}
+        run: cargo test -p bitvue-metrics --features vmaf --no-fail-fast
+      - name: Test bitvue-decode with vvdec
+        if: ${{ !cancelled() && env.DECODE == 'true' }}
+        run: cargo test -p bitvue-decode --features vvdec --no-fail-fast
+      - name: Test bitvue-decode with ffmpeg
+        if: ${{ !cancelled() && env.DECODE == 'true' }}
+        run: cargo test -p bitvue-decode --features ffmpeg --no-fail-fast
 
   parity-regression:
     name: Parity Regression Suite
@@ -660,7 +722,7 @@ jobs:
   ci-ok:
     name: CI OK
     if: always()
-    needs: [changes, rust-lint, fuzz-build, rust-test, rust-vmaf, rust-vvdec, rust-ffmpeg, parity-regression, coverage, frontend, desktop, docs]
+    needs: [changes, rust-lint, fuzz-build, rust-test, rust-macos, rust-vmaf, rust-vvdec, rust-ffmpeg, parity-regression, coverage, frontend, desktop, docs]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
