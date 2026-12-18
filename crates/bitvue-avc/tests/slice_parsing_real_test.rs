@@ -38,6 +38,7 @@ fn create_test_sps() -> Sps {
         bit_depth_chroma_minus8: 0,
         qpprime_y_zero_transform_bypass_flag: false,
         seq_scaling_matrix_present_flag: false,
+        seq_scaling_lists: Vec::new(),
         log2_max_frame_num_minus4: 0,
         pic_order_cnt_type: 0,
         log2_max_pic_order_cnt_lsb_minus4: 16,
@@ -83,6 +84,7 @@ fn create_test_pps() -> Pps {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     }
 }
@@ -269,6 +271,7 @@ fn test_slice_header_fields() {
     let slice = SliceHeader {
         first_mb_in_slice: 100,
         slice_type: SliceType::P,
+        slice_type_raw: 0,
         pic_parameter_set_id: 5,
         colour_plane_id: 0,
         frame_num: 50,
@@ -287,6 +290,7 @@ fn test_slice_header_fields() {
         ref_pic_list_modification_flag_l1: false,
         ref_pic_list_modification_l0: Default::default(),
         ref_pic_list_modification_l1: Default::default(),
+        pred_weight_table: None,
         dec_ref_pic_marking: Default::default(),
         cabac_init_idc: 0,
         slice_qp_delta: 5,

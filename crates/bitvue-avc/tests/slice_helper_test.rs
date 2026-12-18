@@ -37,6 +37,7 @@ fn create_test_sps() -> Sps {
         bit_depth_chroma_minus8: 0,
         qpprime_y_zero_transform_bypass_flag: false,
         seq_scaling_matrix_present_flag: false,
+        seq_scaling_lists: Vec::new(),
         log2_max_frame_num_minus4: 0,
         pic_order_cnt_type: 0,
         log2_max_pic_order_cnt_lsb_minus4: 0,
@@ -83,6 +84,7 @@ fn create_test_pps() -> Pps {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     }
 }
@@ -138,6 +140,7 @@ fn test_slice_header_qp_calc() {
     let header = SliceHeader {
         first_mb_in_slice: 0,
         slice_type: SliceType::I,
+        slice_type_raw: 2,
         pic_parameter_set_id: 0,
         frame_num: 0,
         slice_qp_delta: 0,
@@ -153,6 +156,7 @@ fn test_slice_header_qp_calc() {
         ref_pic_list_modification_l1: RefPicListModification {
             modifications: vec![],
         },
+        pred_weight_table: None,
         dec_ref_pic_marking: DecRefPicMarking {
             no_output_of_prior_pics_flag: false,
             long_term_reference_flag: false,
@@ -189,6 +193,7 @@ fn test_slice_header_qp_with_delta() {
     let header = SliceHeader {
         first_mb_in_slice: 0,
         slice_type: SliceType::P,
+        slice_type_raw: 0,
         pic_parameter_set_id: 0,
         frame_num: 1,
         slice_qp_delta: 5,
@@ -204,6 +209,7 @@ fn test_slice_header_qp_with_delta() {
         ref_pic_list_modification_l1: RefPicListModification {
             modifications: vec![],
         },
+        pred_weight_table: None,
         dec_ref_pic_marking: DecRefPicMarking {
             no_output_of_prior_pics_flag: false,
             long_term_reference_flag: false,
@@ -238,6 +244,7 @@ fn test_slice_header_is_first_slice() {
     let header = SliceHeader {
         first_mb_in_slice: 0,
         slice_type: SliceType::I,
+        slice_type_raw: 2,
         pic_parameter_set_id: 0,
         frame_num: 0,
         slice_qp_delta: 0,
@@ -253,6 +260,7 @@ fn test_slice_header_is_first_slice() {
         ref_pic_list_modification_l1: RefPicListModification {
             modifications: vec![],
         },
+        pred_weight_table: None,
         dec_ref_pic_marking: DecRefPicMarking {
             no_output_of_prior_pics_flag: false,
             long_term_reference_flag: false,
@@ -284,6 +292,7 @@ fn test_slice_header_is_not_first_slice() {
     let header = SliceHeader {
         first_mb_in_slice: 10,
         slice_type: SliceType::P,
+        slice_type_raw: 0,
         pic_parameter_set_id: 0,
         frame_num: 1,
         slice_qp_delta: 0,
@@ -299,6 +308,7 @@ fn test_slice_header_is_not_first_slice() {
         ref_pic_list_modification_l1: RefPicListModification {
             modifications: vec![],
         },
+        pred_weight_table: None,
         dec_ref_pic_marking: DecRefPicMarking {
             no_output_of_prior_pics_flag: false,
             long_term_reference_flag: false,
@@ -330,6 +340,7 @@ fn test_slice_header_first_mb_field() {
     let header = SliceHeader {
         first_mb_in_slice: 0,
         slice_type: SliceType::I,
+        slice_type_raw: 2,
         pic_parameter_set_id: 0,
         frame_num: 0,
         slice_qp_delta: 0,
@@ -345,6 +356,7 @@ fn test_slice_header_first_mb_field() {
         ref_pic_list_modification_l1: RefPicListModification {
             modifications: vec![],
         },
+        pred_weight_table: None,
         dec_ref_pic_marking: DecRefPicMarking {
             no_output_of_prior_pics_flag: false,
             long_term_reference_flag: false,

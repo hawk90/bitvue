@@ -145,6 +145,31 @@ impl ChromaFormat {
     }
 }
 
+/// hrd_parameters() (E.1.2).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HrdParameters {
+    /// cpb_cnt_minus1
+    pub cpb_cnt_minus1: u32,
+    /// bit_rate_scale
+    pub bit_rate_scale: u8,
+    /// cpb_size_scale
+    pub cpb_size_scale: u8,
+    /// bit_rate_value_minus1[SchedSelIdx], cpb_cnt_minus1 + 1 entries
+    pub bit_rate_value_minus1: Vec<u32>,
+    /// cpb_size_value_minus1[SchedSelIdx]
+    pub cpb_size_value_minus1: Vec<u32>,
+    /// cbr_flag[SchedSelIdx]
+    pub cbr_flag: Vec<bool>,
+    /// initial_cpb_removal_delay_length_minus1
+    pub initial_cpb_removal_delay_length_minus1: u8,
+    /// cpb_removal_delay_length_minus1
+    pub cpb_removal_delay_length_minus1: u8,
+    /// dpb_output_delay_length_minus1
+    pub dpb_output_delay_length_minus1: u8,
+    /// time_offset_length
+    pub time_offset_length: u8,
+}
+
 /// VUI (Video Usability Information) parameters.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct VuiParameters {
@@ -192,10 +217,34 @@ pub struct VuiParameters {
     pub nal_hrd_parameters_present_flag: bool,
     /// vcl_hrd_parameters_present_flag
     pub vcl_hrd_parameters_present_flag: bool,
+    /// hrd_parameters() of nal_hrd_parameters_present_flag
+    #[serde(default)]
+    pub nal_hrd_parameters: Option<HrdParameters>,
+    /// hrd_parameters() of vcl_hrd_parameters_present_flag
+    #[serde(default)]
+    pub vcl_hrd_parameters: Option<HrdParameters>,
+    /// low_delay_hrd_flag (with either HRD)
+    #[serde(default)]
+    pub low_delay_hrd_flag: bool,
     /// pic_struct_present_flag
     pub pic_struct_present_flag: bool,
     /// bitstream_restriction_flag
     pub bitstream_restriction_flag: bool,
+    /// motion_vectors_over_pic_boundaries_flag (if bitstream_restriction_flag)
+    #[serde(default)]
+    pub motion_vectors_over_pic_boundaries_flag: bool,
+    /// max_bytes_per_pic_denom (if bitstream_restriction_flag)
+    #[serde(default)]
+    pub max_bytes_per_pic_denom: u32,
+    /// max_bits_per_mb_denom (if bitstream_restriction_flag)
+    #[serde(default)]
+    pub max_bits_per_mb_denom: u32,
+    /// log2_max_mv_length_horizontal (if bitstream_restriction_flag)
+    #[serde(default)]
+    pub log2_max_mv_length_horizontal: u32,
+    /// log2_max_mv_length_vertical (if bitstream_restriction_flag)
+    #[serde(default)]
+    pub log2_max_mv_length_vertical: u32,
     /// max_num_reorder_frames
     pub max_num_reorder_frames: u32,
     /// max_dec_frame_buffering
@@ -235,6 +284,11 @@ pub struct Sps {
     pub qpprime_y_zero_transform_bypass_flag: bool,
     /// seq_scaling_matrix_present_flag
     pub seq_scaling_matrix_present_flag: bool,
+    /// The scaling lists of seq_scaling_matrix_present_flag (8, or 12 for 4:4:4): None where
+    /// seq_scaling_list_present_flag[i] is 0, else the delta_scale values as coded
+    /// (7.3.2.1.1.1). Empty without seq_scaling_matrix_present_flag.
+    #[serde(default)]
+    pub seq_scaling_lists: Vec<Option<Vec<i32>>>,
     /// log2_max_frame_num_minus4
     pub log2_max_frame_num_minus4: u8,
     /// pic_order_cnt_type
@@ -409,6 +463,7 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
     let mut bit_depth_chroma_minus8 = 0u8;
     let mut qpprime_y_zero_transform_bypass_flag = false;
     let mut seq_scaling_matrix_present_flag = false;
+    let mut seq_scaling_lists = Vec::new();
 
     if profile_idc.is_high_profile() || profile_idc == ProfileIdc::ScalableBaseline {
         // SECURITY: Validate chroma format ID to prevent invalid enum value
@@ -441,7 +496,8 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
             } else {
                 12
             };
-            skip_scaling_lists(&mut reader, num_scaling_lists, AvcError::InvalidSps)?;
+            seq_scaling_lists =
+                parse_scaling_lists(&mut reader, num_scaling_lists, AvcError::InvalidSps)?;
         }
     }
 
@@ -567,6 +623,7 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
         bit_depth_chroma_minus8,
         qpprime_y_zero_transform_bypass_flag,
         seq_scaling_matrix_present_flag,
+        seq_scaling_lists,
         log2_max_frame_num_minus4,
         pic_order_cnt_type,
         log2_max_pic_order_cnt_lsb_minus4,
@@ -629,58 +686,62 @@ fn read_ue_at_most(reader: &mut BitReader, name: &str, max: u32) -> Result<u32> 
 }
 
 /// `count` scaling_list_present_flag[i] and the scaling lists present, shared by SPS and PPS:
-/// lists 0..5 are 4x4 (16 entries), the rest 8x8 (64) (7.3.2.1.1, 7.3.2.2).
-pub(crate) fn skip_scaling_lists(
+/// lists 0..5 are 4x4 (16 entries), the rest 8x8 (64) (7.3.2.1.1, 7.3.2.2). Entry i is None
+/// when scaling_list_present_flag[i] is 0, else the list's delta_scale values as coded.
+pub(crate) fn parse_scaling_lists(
     reader: &mut BitReader,
     count: usize,
     invalid: fn(String) -> AvcError,
-) -> Result<()> {
+) -> Result<Vec<Option<Vec<i32>>>> {
+    let mut lists = Vec::with_capacity(count);
     for i in 0..count {
         let scaling_list_present_flag = reader.read_flag()?;
-        if scaling_list_present_flag {
+        lists.push(if scaling_list_present_flag {
             let size = if i < 6 { 16 } else { 64 };
-            skip_scaling_list(reader, size, invalid)?;
-        }
+            Some(parse_scaling_list(reader, size, invalid)?)
+        } else {
+            None
+        });
     }
-    Ok(())
+    Ok(lists)
 }
 
 /// Range of a scaling list `delta_scale` (7.4.2.1.1.1).
 const DELTA_SCALE_RANGE: std::ops::RangeInclusive<i32> = -128..=127;
 
-/// Skip a scaling_list() of `size` entries (7.3.2.1.1.1), shared by SPS and PPS.
+/// The delta_scale values of a scaling_list() of `size` entries (7.3.2.1.1.1), shared by SPS
+/// and PPS: up to the one that makes nextScale 0 (the rest of the list repeats the last scale,
+/// or, as the first, selects the default list), else `size` of them.
 ///
 /// `delta_scale` outside -128..=127 is reported through `invalid` (`AvcError::InvalidSps` or
 /// `AvcError::InvalidPps`): unchecked, `last_scale + delta_scale + 256` overflows i32.
-pub(crate) fn skip_scaling_list(
+pub(crate) fn parse_scaling_list(
     reader: &mut BitReader,
     size: usize,
     invalid: fn(String) -> AvcError,
-) -> Result<()> {
+) -> Result<Vec<i32>> {
+    let mut deltas = Vec::with_capacity(size);
     let mut last_scale = 8i32;
-    let mut next_scale = 8i32;
 
     for _ in 0..size {
-        if next_scale != 0 {
-            let delta_scale = reader.read_se()?;
-            if !DELTA_SCALE_RANGE.contains(&delta_scale) {
-                return Err(invalid(format!(
-                    "delta_scale {} outside {}..={}",
-                    delta_scale,
-                    DELTA_SCALE_RANGE.start(),
-                    DELTA_SCALE_RANGE.end()
-                )));
-            }
-            next_scale = (last_scale + delta_scale + 256) % 256;
+        let delta_scale = reader.read_se()?;
+        if !DELTA_SCALE_RANGE.contains(&delta_scale) {
+            return Err(invalid(format!(
+                "delta_scale {} outside {}..={}",
+                delta_scale,
+                DELTA_SCALE_RANGE.start(),
+                DELTA_SCALE_RANGE.end()
+            )));
         }
-        last_scale = if next_scale == 0 {
-            last_scale
-        } else {
-            next_scale
-        };
+        deltas.push(delta_scale);
+        let next_scale = (last_scale + delta_scale + 256) % 256;
+        if next_scale == 0 {
+            break;
+        }
+        last_scale = next_scale;
     }
 
-    Ok(())
+    Ok(deltas)
 }
 
 /// Parse VUI parameters.
@@ -739,27 +800,27 @@ fn parse_vui(reader: &mut BitReader) -> Result<VuiParameters> {
 
     vui.nal_hrd_parameters_present_flag = reader.read_flag()?;
     if vui.nal_hrd_parameters_present_flag {
-        skip_hrd_parameters(reader)?;
+        vui.nal_hrd_parameters = Some(parse_hrd_parameters(reader)?);
     }
 
     vui.vcl_hrd_parameters_present_flag = reader.read_flag()?;
     if vui.vcl_hrd_parameters_present_flag {
-        skip_hrd_parameters(reader)?;
+        vui.vcl_hrd_parameters = Some(parse_hrd_parameters(reader)?);
     }
 
     if vui.nal_hrd_parameters_present_flag || vui.vcl_hrd_parameters_present_flag {
-        let _low_delay_hrd_flag = reader.read_flag()?;
+        vui.low_delay_hrd_flag = reader.read_flag()?;
     }
 
     vui.pic_struct_present_flag = reader.read_flag()?;
     vui.bitstream_restriction_flag = reader.read_flag()?;
 
     if vui.bitstream_restriction_flag {
-        let _motion_vectors_over_pic_boundaries_flag = reader.read_flag()?;
-        let _max_bytes_per_pic_denom = reader.read_ue()?;
-        let _max_bits_per_mb_denom = reader.read_ue()?;
-        let _log2_max_mv_length_horizontal = reader.read_ue()?;
-        let _log2_max_mv_length_vertical = reader.read_ue()?;
+        vui.motion_vectors_over_pic_boundaries_flag = reader.read_flag()?;
+        vui.max_bytes_per_pic_denom = reader.read_ue()?;
+        vui.max_bits_per_mb_denom = reader.read_ue()?;
+        vui.log2_max_mv_length_horizontal = reader.read_ue()?;
+        vui.log2_max_mv_length_vertical = reader.read_ue()?;
 
         // SECURITY: Validate frame buffer parameters to prevent excessive allocation
         const MAX_NUM_REORDER_FRAMES: u32 = 16;
@@ -773,27 +834,31 @@ fn parse_vui(reader: &mut BitReader) -> Result<VuiParameters> {
     Ok(vui)
 }
 
-/// Skip HRD parameters.
-fn skip_hrd_parameters(reader: &mut BitReader) -> Result<()> {
-    // SECURITY: Validate cpb_cnt_minus1 to prevent unbounded loop
-    const MAX_CPB_COUNT: u32 = 32;
-    let cpb_cnt_minus1 = read_ue_at_most(reader, "cpb_cnt_minus1", MAX_CPB_COUNT)?;
+/// hrd_parameters() (E.1.2).
+fn parse_hrd_parameters(reader: &mut BitReader) -> Result<HrdParameters> {
+    // cpb_cnt_minus1 is 0..=31 (E.2.2).
+    const MAX_CPB_CNT_MINUS1: u32 = 31;
+    let cpb_cnt_minus1 = read_ue_at_most(reader, "cpb_cnt_minus1", MAX_CPB_CNT_MINUS1)?;
 
-    let _bit_rate_scale = reader.read_bits(4)?;
-    let _cpb_size_scale = reader.read_bits(4)?;
+    let mut hrd = HrdParameters {
+        cpb_cnt_minus1,
+        bit_rate_scale: reader.read_bits(4)? as u8,
+        cpb_size_scale: reader.read_bits(4)? as u8,
+        ..HrdParameters::default()
+    };
 
     for _ in 0..=cpb_cnt_minus1 {
-        let _bit_rate_value_minus1 = reader.read_ue()?;
-        let _cpb_size_value_minus1 = reader.read_ue()?;
-        let _cbr_flag = reader.read_flag()?;
+        hrd.bit_rate_value_minus1.push(reader.read_ue()?);
+        hrd.cpb_size_value_minus1.push(reader.read_ue()?);
+        hrd.cbr_flag.push(reader.read_flag()?);
     }
 
-    let _initial_cpb_removal_delay_length_minus1 = reader.read_bits(5)?;
-    let _cpb_removal_delay_length_minus1 = reader.read_bits(5)?;
-    let _dpb_output_delay_length_minus1 = reader.read_bits(5)?;
-    let _time_offset_length = reader.read_bits(5)?;
+    hrd.initial_cpb_removal_delay_length_minus1 = reader.read_bits(5)? as u8;
+    hrd.cpb_removal_delay_length_minus1 = reader.read_bits(5)? as u8;
+    hrd.dpb_output_delay_length_minus1 = reader.read_bits(5)? as u8;
+    hrd.time_offset_length = reader.read_bits(5)? as u8;
 
-    Ok(())
+    Ok(hrd)
 }
 
 #[cfg(test)]
