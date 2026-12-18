@@ -422,6 +422,15 @@ fn set(s0: &[(i32, bool)], s1: &[(i32, bool)], predicted: bool) -> ShortTermRefP
         used_by_curr_pic_s0: s0.iter().map(|e| e.1).collect(),
         delta_poc_s1: s1.iter().map(|e| e.0).collect(),
         used_by_curr_pic_s1: s1.iter().map(|e| e.1).collect(),
+        prediction: None,
+    }
+}
+
+/// The derived set without the prediction syntax it was coded with, for comparison with `set`.
+fn derived(s: &ShortTermRefPicSet) -> ShortTermRefPicSet {
+    ShortTermRefPicSet {
+        prediction: None,
+        ..s.clone()
     }
 }
 
@@ -489,7 +498,7 @@ fn sps_inter_rps_prediction_follows_7_61_and_7_62() {
     let sps = parse_sps(&sps_rbsp(&cfg)).unwrap();
     assert_eq!(sps.num_short_term_ref_pic_sets, 5);
     assert_eq!(
-        sps.st_ref_pic_sets,
+        sps.st_ref_pic_sets.iter().map(derived).collect::<Vec<_>>(),
         [
             set(&[(-1, true), (-3, false)], &[(2, true)], false),
             set(&[(-1, true), (-2, true), (-4, false)], &[(1, true)], true),
@@ -1107,7 +1116,7 @@ fn slice_rps_predicted_from_an_earlier_sps_set_reads_delta_idx() {
     w.se(7);
     let h = header(&sps, &PpsCfg::default(), NalUnitType::TrailR, &mut w).unwrap();
     assert_eq!(
-        h.st_ref_pic_set,
+        h.st_ref_pic_set.as_ref().map(derived),
         Some(set(&[(-1, true), (-2, true)], &[], true))
     );
     assert_eq!(h.num_pic_total_curr, 2);
@@ -2187,7 +2196,11 @@ fn predicted_rps_drops_s1_pictures_moved_into_s0_without_use_delta() {
         } else {
             &[(-3, true)]
         };
-        assert_eq!(parsed.st_ref_pic_sets[1], set(s0, &[], true), "{use_delta}");
+        assert_eq!(
+            derived(&parsed.st_ref_pic_sets[1]),
+            set(s0, &[], true),
+            "{use_delta}"
+        );
     }
 }
 

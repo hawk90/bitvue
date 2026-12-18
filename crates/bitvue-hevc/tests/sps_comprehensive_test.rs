@@ -124,6 +124,8 @@ fn test_profile_tier_level_default() {
         general_non_packed_constraint_flag: false,
         general_frame_only_constraint_flag: false,
         general_level_idc: 0,
+        general_constraint_flags: 0,
+        sub_layers: Vec::new(),
     };
 
     assert_eq!(ptl.general_profile_space, 0);
@@ -143,6 +145,8 @@ fn test_profile_tier_level_with_values() {
         general_non_packed_constraint_flag: true,
         general_frame_only_constraint_flag: true,
         general_level_idc: 51, // Level 5.1
+        general_constraint_flags: 0,
+        sub_layers: Vec::new(),
     };
 
     assert_eq!(ptl.general_profile_space, 2);
@@ -163,6 +167,8 @@ fn test_profile_tier_level_clone() {
         general_non_packed_constraint_flag: false,
         general_frame_only_constraint_flag: true,
         general_level_idc: 30,
+        general_constraint_flags: 0,
+        sub_layers: Vec::new(),
     };
 
     let cloned = ptl.clone();
@@ -495,6 +501,7 @@ fn test_sps_all_false_flags() {
         amp_enabled_flag: false,
         sample_adaptive_offset_enabled_flag: false,
         pcm_enabled_flag: false,
+        pcm: None,
         long_term_ref_pics_present_flag: false,
         sps_temporal_mvp_enabled_flag: false,
         strong_intra_smoothing_enabled_flag: false,
@@ -517,6 +524,7 @@ fn test_sps_all_true_flags() {
         amp_enabled_flag: true,
         sample_adaptive_offset_enabled_flag: true,
         pcm_enabled_flag: true,
+        pcm: None,
         long_term_ref_pics_present_flag: true,
         sps_temporal_mvp_enabled_flag: true,
         strong_intra_smoothing_enabled_flag: true,
@@ -583,6 +591,8 @@ fn default_sps() -> Sps {
             general_non_packed_constraint_flag: false,
             general_frame_only_constraint_flag: false,
             general_level_idc: 0,
+            general_constraint_flags: 0,
+            sub_layers: Vec::new(),
         },
         sps_seq_parameter_set_id: 0,
         chroma_format_idc: ChromaFormat::Chroma420,
@@ -611,6 +621,7 @@ fn default_sps() -> Sps {
         amp_enabled_flag: false,
         sample_adaptive_offset_enabled_flag: false,
         pcm_enabled_flag: false,
+        pcm: None,
         num_short_term_ref_pic_sets: 0,
         long_term_ref_pics_present_flag: false,
         num_long_term_ref_pics_sps: 0,

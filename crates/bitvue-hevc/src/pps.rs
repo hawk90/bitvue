@@ -3,7 +3,7 @@
 //! PPS contains picture-level parameters referenced by slice headers.
 //! It is defined in ITU-T H.265 Section 7.3.2.3.
 
-use crate::bitreader::BitReader;
+use crate::bitreader::{read_extension_data_flags, BitReader};
 use crate::error::{HevcError, Result};
 use crate::scaling_list::{parse_scaling_list_data, ScalingListData};
 use serde::{Deserialize, Serialize};
@@ -92,6 +92,12 @@ pub struct Pps {
     pub pps_3d_extension_flag: bool,
     /// PPS SCC extension flag.
     pub pps_scc_extension_flag: bool,
+    /// pps_extension_4bits.
+    #[serde(default)]
+    pub pps_extension_4bits: u8,
+    /// pps_range_extension(). None when absent.
+    #[serde(default)]
+    pub range: Option<PpsRangeExtension>,
     /// chroma_qp_offset_list_enabled_flag of pps_range_extension(): slice headers carry
     /// cu_chroma_qp_offset_enabled_flag.
     #[serde(default)]
@@ -105,6 +111,28 @@ pub struct Pps {
     /// pps_scc_extension() (7.3.2.3.5). None when absent.
     #[serde(default)]
     pub scc: Option<PpsSccExtension>,
+    /// pps_extension_data_flag: the bits up to the rbsp_stop_one_bit when pps_extension_4bits is
+    /// not 0, not parsed.
+    #[serde(default)]
+    pub pps_extension_data_flag: Vec<bool>,
+}
+
+/// pps_range_extension() (7.3.2.3.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct PpsRangeExtension {
+    /// Coded when transform_skip_enabled_flag is 1, else 0.
+    pub log2_max_transform_skip_block_size_minus2: u32,
+    pub cross_component_prediction_enabled_flag: bool,
+    pub chroma_qp_offset_list_enabled_flag: bool,
+    /// The chroma QP offset list fields, coded when chroma_qp_offset_list_enabled_flag is 1.
+    pub diff_cu_chroma_qp_offset_depth: u32,
+    /// 0..=5.
+    pub chroma_qp_offset_list_len_minus1: u32,
+    /// cb_qp_offset_list[i] / cr_qp_offset_list[i], i in 0..=chroma_qp_offset_list_len_minus1.
+    pub cb_qp_offset_list: Vec<i32>,
+    pub cr_qp_offset_list: Vec<i32>,
+    pub log2_sao_offset_scale_luma: u32,
+    pub log2_sao_offset_scale_chroma: u32,
 }
 
 /// pps_multilayer_extension() (F.7.3.2.3.4).
@@ -316,10 +344,13 @@ impl Default for Pps {
             pps_multilayer_extension_flag: false,
             pps_3d_extension_flag: false,
             pps_scc_extension_flag: false,
+            pps_extension_4bits: 0,
+            range: None,
             chroma_qp_offset_list_enabled_flag: false,
             multilayer: None,
             three_d: None,
             scc: None,
+            pps_extension_data_flag: Vec::new(),
         }
     }
 }
@@ -467,6 +498,9 @@ pub fn parse_pps(data: &[u8]) -> Result<Pps> {
 
     if pps.pps_extension_present_flag {
         parse_pps_extensions(&mut reader, &mut pps)?;
+        if pps.pps_extension_4bits != 0 {
+            pps.pps_extension_data_flag = read_extension_data_flags(&mut reader, data)?;
+        }
     }
 
     Ok(pps)
@@ -527,8 +561,7 @@ fn parse_pps_extensions(reader: &mut BitReader, pps: &mut Pps) -> Result<()> {
     // pps_scc_extension_flag (1 bit)
     pps.pps_scc_extension_flag = reader.read_bit()?;
 
-    // Skip extension bits (4 bits)
-    let _ = reader.read_bits(4)?;
+    pps.pps_extension_4bits = reader.read_bits(4)? as u8;
 
     if pps.pps_range_extension_flag {
         parse_pps_range_extension(reader, pps)?;
@@ -822,29 +855,32 @@ fn parse_pps_scc_extension(reader: &mut BitReader) -> Result<PpsSccExtension> {
     Ok(e)
 }
 
-/// pps_range_extension() (7.3.2.3.2), up to the fields a slice header depends on.
+/// pps_range_extension() (7.3.2.3.2).
 fn parse_pps_range_extension(reader: &mut BitReader, pps: &mut Pps) -> Result<()> {
+    let mut e = PpsRangeExtension::default();
     if pps.transform_skip_enabled_flag {
-        let _log2_max_transform_skip_block_size_minus2 = reader.read_ue()?;
+        e.log2_max_transform_skip_block_size_minus2 = reader.read_ue()?;
     }
-    let _cross_component_prediction_enabled_flag = reader.read_bit()?;
-    pps.chroma_qp_offset_list_enabled_flag = reader.read_bit()?;
-    if pps.chroma_qp_offset_list_enabled_flag {
-        let _diff_cu_chroma_qp_offset_depth = reader.read_ue()?;
-        let len_minus1 = reader.read_ue()?;
-        if len_minus1 > 5 {
+    e.cross_component_prediction_enabled_flag = reader.read_bit()?;
+    e.chroma_qp_offset_list_enabled_flag = reader.read_bit()?;
+    if e.chroma_qp_offset_list_enabled_flag {
+        e.diff_cu_chroma_qp_offset_depth = reader.read_ue()?;
+        e.chroma_qp_offset_list_len_minus1 = reader.read_ue()?;
+        if e.chroma_qp_offset_list_len_minus1 > 5 {
             return Err(HevcError::InvalidData(format!(
                 "chroma_qp_offset_list_len_minus1 {} exceeds maximum 5",
-                len_minus1
+                e.chroma_qp_offset_list_len_minus1
             )));
         }
-        for _ in 0..=len_minus1 {
-            let _cb_qp_offset_list = reader.read_se()?;
-            let _cr_qp_offset_list = reader.read_se()?;
+        for _ in 0..=e.chroma_qp_offset_list_len_minus1 {
+            e.cb_qp_offset_list.push(reader.read_se()?);
+            e.cr_qp_offset_list.push(reader.read_se()?);
         }
     }
-    let _log2_sao_offset_scale_luma = reader.read_ue()?;
-    let _log2_sao_offset_scale_chroma = reader.read_ue()?;
+    e.log2_sao_offset_scale_luma = reader.read_ue()?;
+    e.log2_sao_offset_scale_chroma = reader.read_ue()?;
+    pps.chroma_qp_offset_list_enabled_flag = e.chroma_qp_offset_list_enabled_flag;
+    pps.range = Some(e);
     Ok(())
 }
 

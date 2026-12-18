@@ -2,7 +2,7 @@
 //!
 //! The SPS contains sequence-level coding parameters.
 
-use crate::bitreader::BitReader;
+use crate::bitreader::{read_extension_data_flags, BitReader};
 use crate::error::{HevcError, Result};
 use crate::hrd::{parse_hrd_parameters, HrdParameters};
 use crate::scaling_list::{parse_scaling_list_data, ScalingListData};
@@ -80,6 +80,24 @@ pub struct ProfileTierLevel {
     pub general_non_packed_constraint_flag: bool,
     pub general_frame_only_constraint_flag: bool,
     pub general_level_idc: u8,
+    /// The 43 constraint / reserved bits after general_frame_only_constraint_flag and
+    /// general_inbld_flag / general_reserved_zero_bit (7.3.3), MSB first (44 bits), as read.
+    #[serde(default)]
+    pub general_constraint_flags: u64,
+    /// sub_layer_profile_present_flag[i] / sub_layer_level_present_flag[i] and the sub-layer
+    /// profiles and levels, i in 0..sps_max_sub_layers_minus1.
+    #[serde(default)]
+    pub sub_layers: Vec<crate::vps::SubLayerProfileTierLevel>,
+}
+
+/// The pcm_enabled_flag fields of the SPS (7.3.2.2.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct PcmParameters {
+    pub pcm_sample_bit_depth_luma_minus1: u8,
+    pub pcm_sample_bit_depth_chroma_minus1: u8,
+    pub log2_min_pcm_luma_coding_block_size_minus3: u32,
+    pub log2_diff_max_min_pcm_luma_coding_block_size: u32,
+    pub pcm_loop_filter_disabled_flag: bool,
 }
 
 /// Video Usability Information (VUI).
@@ -200,8 +218,7 @@ pub struct SpsSccExtension {
     pub intra_boundary_filtering_disabled_flag: bool,
 }
 
-/// sps_extension_present_flag and the extensions after it (7.3.2.2.1). The
-/// sps_extension_data_flag bits of sps_extension_4bits are skipped.
+/// sps_extension_present_flag and the extensions after it (7.3.2.2.1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct SpsExtension {
     pub sps_extension_present_flag: bool,
@@ -215,6 +232,10 @@ pub struct SpsExtension {
     pub inter_view_mv_vert_constraint_flag: Option<bool>,
     pub three_d: Option<Sps3dExtension>,
     pub scc: Option<SpsSccExtension>,
+    /// sps_extension_data_flag: the bits up to the rbsp_stop_one_bit when sps_extension_4bits is
+    /// not 0, not parsed.
+    #[serde(default)]
+    pub sps_extension_data_flag: Vec<bool>,
 }
 
 /// Sequence Parameter Set.
@@ -282,6 +303,9 @@ pub struct Sps {
     pub sample_adaptive_offset_enabled_flag: bool,
     /// PCM enabled.
     pub pcm_enabled_flag: bool,
+    /// The PCM fields when pcm_enabled_flag is 1.
+    #[serde(default)]
+    pub pcm: Option<PcmParameters>,
     /// Number of short-term reference picture sets.
     pub num_short_term_ref_pic_sets: u8,
     /// The short-term reference picture sets, st_ref_pic_set(0..num_short_term_ref_pic_sets).
@@ -380,22 +404,12 @@ impl Sps {
     }
 }
 
-/// profile_tier_level( 1, sps_max_sub_layers_minus1 ) (7.3.3): the general part as in the VPS,
-/// the sub-layer profiles and levels skipped.
+/// profile_tier_level( 1, sps_max_sub_layers_minus1 ) (7.3.3), read as in the VPS.
 fn parse_profile_tier_level(
     reader: &mut BitReader,
     max_num_sub_layers_minus1: u8,
 ) -> Result<ProfileTierLevel> {
-    let (general, sub_layers) =
-        crate::vps::parse_general_profile_tier_level(reader, max_num_sub_layers_minus1)?;
-    for (profile_present, level_present) in sub_layers {
-        if profile_present {
-            reader.skip_bits(88)?;
-        }
-        if level_present {
-            reader.skip_bits(8)?;
-        }
-    }
+    let general = crate::vps::parse_profile_tier_level(reader, max_num_sub_layers_minus1)?;
     Ok(ProfileTierLevel {
         general_profile_space: general.general_profile_space,
         general_tier_flag: general.general_tier_flag,
@@ -406,6 +420,8 @@ fn parse_profile_tier_level(
         general_non_packed_constraint_flag: general.general_non_packed_constraint_flag,
         general_frame_only_constraint_flag: general.general_frame_only_constraint_flag,
         general_level_idc: general.general_level_idc,
+        general_constraint_flags: general.general_constraint_flags,
+        sub_layers: general.sub_layer_profile_tier_level,
     })
 }
 
@@ -504,9 +520,11 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
     let sample_adaptive_offset_enabled_flag = reader.read_bit()?;
 
     let pcm_enabled_flag = reader.read_bit()?;
-    if pcm_enabled_flag {
-        skip_pcm_parameters(&mut reader)?;
-    }
+    let pcm = if pcm_enabled_flag {
+        Some(parse_pcm_parameters(&mut reader)?)
+    } else {
+        None
+    };
 
     // num_short_term_ref_pic_sets: 0..=64, num_long_term_ref_pics_sps: 0..=32 (7.4.3.2.1).
     let num_short_term_ref_pic_sets =
@@ -552,6 +570,7 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
     let bit_depth_chroma = bit_depth_chroma_minus8 + 8;
     let sps_extension = parse_sps_extension(
         &mut reader,
+        rbsp,
         chroma_format_idc == ChromaFormat::Monochrome,
         bit_depth_luma,
         bit_depth_chroma,
@@ -590,6 +609,7 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
         amp_enabled_flag,
         sample_adaptive_offset_enabled_flag,
         pcm_enabled_flag,
+        pcm,
         num_short_term_ref_pic_sets,
         st_ref_pic_sets,
         long_term_ref_pics_present_flag,
@@ -631,14 +651,15 @@ fn parse_sub_layer_ordering_info(
     ))
 }
 
-/// pcm_sample_bit_depth_luma_minus1 through pcm_loop_filter_disabled_flag, not kept.
-fn skip_pcm_parameters(reader: &mut BitReader) -> Result<()> {
-    let _pcm_sample_bit_depth_luma_minus1 = reader.read_bits(4)?;
-    let _pcm_sample_bit_depth_chroma_minus1 = reader.read_bits(4)?;
-    let _log2_min_pcm_luma_coding_block_size_minus3 = reader.read_ue()?;
-    let _log2_diff_max_min_pcm_luma_coding_block_size = reader.read_ue()?;
-    let _pcm_loop_filter_disabled_flag = reader.read_bit()?;
-    Ok(())
+/// pcm_sample_bit_depth_luma_minus1 through pcm_loop_filter_disabled_flag.
+fn parse_pcm_parameters(reader: &mut BitReader) -> Result<PcmParameters> {
+    Ok(PcmParameters {
+        pcm_sample_bit_depth_luma_minus1: reader.read_bits(4)? as u8,
+        pcm_sample_bit_depth_chroma_minus1: reader.read_bits(4)? as u8,
+        log2_min_pcm_luma_coding_block_size_minus3: reader.read_ue()?,
+        log2_diff_max_min_pcm_luma_coding_block_size: reader.read_ue()?,
+        pcm_loop_filter_disabled_flag: reader.read_bit()?,
+    })
 }
 
 /// num_long_term_ref_pics_sps (0..=32, 7.4.3.2.1) and its lt_ref_pic_poc_lsb_sps (`lsb_bits`
@@ -794,10 +815,11 @@ fn parse_vui_parameters(
     Ok(vui)
 }
 
-/// sps_extension_present_flag through the last SPS extension (7.3.2.2.1). The
-/// sps_extension_data_flag bits that sps_extension_4bits announces are not read.
+/// sps_extension_present_flag through the last SPS extension and the sps_extension_data_flag
+/// bits (7.3.2.2.1).
 fn parse_sps_extension(
     reader: &mut BitReader,
+    rbsp: &[u8],
     monochrome: bool,
     bit_depth_luma: u8,
     bit_depth_chroma: u8,
@@ -841,6 +863,9 @@ fn parse_sps_extension(
             bit_depth_luma,
             bit_depth_chroma,
         )?);
+    }
+    if ext.sps_extension_4bits != 0 {
+        ext.sps_extension_data_flag = read_extension_data_flags(reader, rbsp)?;
     }
     Ok(ext)
 }
@@ -944,6 +969,8 @@ mod tests {
                 general_non_packed_constraint_flag: false,
                 general_frame_only_constraint_flag: true,
                 general_level_idc: 120, // Level 4.0
+                general_constraint_flags: 0,
+                sub_layers: Vec::new(),
             },
             sps_seq_parameter_set_id: 0,
             chroma_format_idc: ChromaFormat::Chroma420,
@@ -972,6 +999,7 @@ mod tests {
             amp_enabled_flag: true,
             sample_adaptive_offset_enabled_flag: true,
             pcm_enabled_flag: false,
+            pcm: None,
             num_short_term_ref_pic_sets: 0,
             long_term_ref_pics_present_flag: false,
             num_long_term_ref_pics_sps: 0,

@@ -3,7 +3,7 @@
 //! VPS contains video-level parameters that apply to all layers and sub-layers.
 //! It is defined in ITU-T H.265 Section 7.3.2.1.
 
-use crate::bitreader::BitReader;
+use crate::bitreader::{read_extension_data_flags, BitReader};
 use crate::error::{HevcError, Result};
 use crate::hrd::{parse_vps_hrd_parameters, HrdParameters};
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,21 @@ pub struct SubLayerProfileTierLevel {
     pub sub_layer_profile_idc: u8,
     /// Sub-layer level IDC.
     pub sub_layer_level_idc: u8,
+    /// sub_layer_profile_compatibility_flag[i][j], j = 31 - bit (MSB first).
+    #[serde(default)]
+    pub sub_layer_profile_compatibility_flag: u32,
+    #[serde(default)]
+    pub sub_layer_progressive_source_flag: bool,
+    #[serde(default)]
+    pub sub_layer_interlaced_source_flag: bool,
+    #[serde(default)]
+    pub sub_layer_non_packed_constraint_flag: bool,
+    #[serde(default)]
+    pub sub_layer_frame_only_constraint_flag: bool,
+    /// The 43 constraint / reserved bits after sub_layer_frame_only_constraint_flag and
+    /// sub_layer_inbld_flag / sub_layer_reserved_zero_bit, MSB first (44 bits), as read.
+    #[serde(default)]
+    pub sub_layer_constraint_flags: u64,
 }
 
 /// HEVC Video Parameter Set.
@@ -76,8 +91,16 @@ pub struct Vps {
     /// hrd_layer_set_idx[ i ], cprms_present_flag[ i ] and hrd_parameters( ) for each of the
     /// vps_num_hrd_parameters (7.3.2.1).
     pub hrd: Vec<VpsHrd>,
-    /// vps_extension_flag. vps_extension( ) / vps_extension_data_flag are not parsed.
+    /// layer_id_included_flag[i][j] for i in 1..=vps_num_layer_sets_minus1 (entry i - 1), j in
+    /// 0..=vps_max_layer_id.
+    #[serde(default)]
+    pub layer_id_included_flag: Vec<Vec<bool>>,
+    /// vps_extension_flag.
     pub vps_extension_flag: bool,
+    /// The bits after vps_extension_flag up to the rbsp_stop_one_bit when it is 1: vps_extension(
+    /// ) and the extension data, not parsed.
+    #[serde(default)]
+    pub vps_extension_data_flag: Vec<bool>,
 }
 
 /// One HRD of the VPS timing information (7.3.2.1).
@@ -107,6 +130,10 @@ pub struct VpsProfileTierLevel {
     pub general_interlaced_source_flag: bool,
     pub general_non_packed_constraint_flag: bool,
     pub general_frame_only_constraint_flag: bool,
+    /// The 43 constraint / reserved bits after general_frame_only_constraint_flag and
+    /// general_inbld_flag / general_reserved_zero_bit (7.3.3), MSB first (44 bits), as read.
+    #[serde(default)]
+    pub general_constraint_flags: u64,
     /// General level IDC.
     pub general_level_idc: u8,
     /// Sub-layer profile/tier/level.
@@ -133,7 +160,9 @@ impl Default for Vps {
             timing_info: None,
             vps_num_hrd_parameters: 0,
             hrd: Vec::new(),
+            layer_id_included_flag: Vec::new(),
             vps_extension_flag: false,
+            vps_extension_data_flag: Vec::new(),
         }
     }
 }
@@ -248,8 +277,12 @@ pub fn parse_vps(data: &[u8]) -> Result<Vps> {
     vps.vps_num_layer_sets_minus1 = num_layer_sets_minus1 as u16;
 
     // layer_id_included_flag[ i ][ j ] for i 1..=vps_num_layer_sets_minus1, j 0..=vps_max_layer_id
-    let flags = u64::from(num_layer_sets_minus1) * (u64::from(vps.vps_max_layer_id) + 1);
-    reader.skip_bits(flags)?;
+    for _ in 0..num_layer_sets_minus1 {
+        let flags = (0..=vps.vps_max_layer_id)
+            .map(|_| reader.read_bit())
+            .collect::<Result<Vec<_>>>()?;
+        vps.layer_id_included_flag.push(flags);
+    }
 
     // vps_timing_info_present_flag (1 bit)
     vps.vps_timing_info_present_flag = reader.read_bit()?;
@@ -260,6 +293,9 @@ pub fn parse_vps(data: &[u8]) -> Result<Vps> {
 
     // vps_extension_flag (1 bit)
     vps.vps_extension_flag = reader.read_bit()?;
+    if vps.vps_extension_flag {
+        vps.vps_extension_data_flag = read_extension_data_flags(&mut reader, data)?;
+    }
 
     Ok(vps)
 }
@@ -348,7 +384,7 @@ pub(crate) fn parse_general_profile_tier_level(
         ..VpsProfileTierLevel::default()
     };
     // the remaining 43 constraint flags and general_inbld_flag / reserved bit
-    reader.skip_bits(44)?;
+    ptl.general_constraint_flags = reader.read_bits_u64(44)?;
     ptl.general_level_idc = reader.read_bits(8)? as u8;
 
     let mut sub_layers = Vec::with_capacity(usize::from(max_sub_layers_minus1));
@@ -364,7 +400,7 @@ pub(crate) fn parse_general_profile_tier_level(
 }
 
 /// profile_tier_level( 1, max_sub_layers_minus1 ) (7.3.3) with the sub-layer profiles and levels.
-fn parse_profile_tier_level(
+pub(crate) fn parse_profile_tier_level(
     reader: &mut BitReader,
     max_sub_layers_minus1: u8,
 ) -> Result<VpsProfileTierLevel> {
@@ -381,9 +417,12 @@ fn parse_profile_tier_level(
             sub.sub_layer_tier_flag = reader.read_bit()?;
             sub.sub_layer_profile_idc = reader.read_bits(5)? as u8;
 
-            // Skip profile compatibility and constraint flags
-            reader.skip_bits(32)?; // profile_compatibility_flag
-            reader.skip_bits(48)?; // constraint flags
+            sub.sub_layer_profile_compatibility_flag = reader.read_bits(32)?;
+            sub.sub_layer_progressive_source_flag = reader.read_bit()?;
+            sub.sub_layer_interlaced_source_flag = reader.read_bit()?;
+            sub.sub_layer_non_packed_constraint_flag = reader.read_bit()?;
+            sub.sub_layer_frame_only_constraint_flag = reader.read_bit()?;
+            sub.sub_layer_constraint_flags = reader.read_bits_u64(44)?;
         }
 
         if sub.sub_layer_level_present_flag {

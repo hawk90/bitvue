@@ -38,6 +38,8 @@ fn create_test_sps() -> Sps {
             general_non_packed_constraint_flag: true,
             general_frame_only_constraint_flag: true,
             general_level_idc: 120,
+            general_constraint_flags: 0,
+            sub_layers: Vec::new(),
         },
         sps_seq_parameter_set_id: 0,
         chroma_format_idc: ChromaFormat::Chroma420,
@@ -66,6 +68,7 @@ fn create_test_sps() -> Sps {
         amp_enabled_flag: false,
         sample_adaptive_offset_enabled_flag: false,
         pcm_enabled_flag: false,
+        pcm: None,
         num_short_term_ref_pic_sets: 0,
         long_term_ref_pics_present_flag: false,
         num_long_term_ref_pics_sps: 0,
@@ -123,10 +126,13 @@ fn create_test_pps() -> Pps {
         pps_multilayer_extension_flag: false,
         pps_3d_extension_flag: false,
         pps_scc_extension_flag: false,
+        pps_extension_4bits: 0,
+        range: None,
         chroma_qp_offset_list_enabled_flag: false,
         multilayer: None,
         three_d: None,
         scc: None,
+        pps_extension_data_flag: Vec::new(),
     }
 }
 
