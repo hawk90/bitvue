@@ -126,18 +126,18 @@ fn damaged(packets: &[Vec<u8>]) -> String {
 
 /// `(clip, digest of the walk, digest of the damaged copies' walks)`.
 const GOLDEN: &[(&str, u64, u64)] = &[
-    ("sample_vp9.ivf", 0x776e8d192eb2542c, 0x661c65ce2e34eeed),
+    ("sample_vp9.ivf", 0x7d77bb1f29800434, 0x9b5e15b172ff2f87),
     (
         "vp9_libvpx_4160x16_tiles.ivf",
-        0xec5b49b142e29034,
-        0x3cd35fa069e426b0,
+        0x3abfdb30deef4004,
+        0xaae91b694702e0c0,
     ),
     (
         "vp9_libvpx_576x32_resize.ivf",
-        0x2f17e273200bc494,
-        0x8c7767edc1f95d97,
+        0xa5323978e8b547cc,
+        0xfd0255f7226c97f5,
     ),
-    ("vp9_test.ivf", 0xf735a483b4823f7d, 0xeef38701481c7b6c),
+    ("vp9_test.ivf", 0x48b6dd47f0816fc1, 0x07426d80d6208cfe),
 ];
 
 #[test]

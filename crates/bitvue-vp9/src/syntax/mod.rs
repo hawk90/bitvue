@@ -145,6 +145,9 @@ fn build_superframe_tree(index: &SuperframeIndex) -> SyntaxNode {
 
 /// Build syntax tree for a frame.
 fn build_frame_tree(index: usize, header: &FrameHeader) -> SyntaxNode {
+    if header.show_existing_frame {
+        return show_existing_tree(index, header);
+    }
     let frame_type = if header.is_key_frame() {
         "Key"
     } else {
@@ -209,6 +212,23 @@ fn build_frame_tree(index: usize, header: &FrameHeader) -> SyntaxNode {
 
     node.add_child(color_node(header));
 
+    node
+}
+
+/// A `show_existing_frame` header: the slot it shows, that slot's size and color config.
+fn show_existing_tree(index: usize, header: &FrameHeader) -> SyntaxNode {
+    let slot = header.frame_to_show_map_idx;
+    let mut node = SyntaxNode::new(
+        format!(
+            "[{index}] Show existing frame, slot {slot} ({}x{})",
+            header.width, header.height
+        ),
+        SyntaxNodeType::Frame,
+    );
+    node.add_child(SyntaxNode::field("show_existing_frame", "true"));
+    node.add_child(SyntaxNode::field("frame_to_show_map_idx", slot.to_string()));
+    node.add_child(size_node(header));
+    node.add_child(color_node(header));
     node
 }
 
