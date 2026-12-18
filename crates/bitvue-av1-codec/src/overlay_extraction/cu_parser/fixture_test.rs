@@ -1272,9 +1272,9 @@ fn a_corrupted_tile_stops_at_the_first_failed_superblock_and_adds_nothing_after_
     // (byte flipped, superblocks decoded before the failure), found by flipping every 7th byte
     for (pos, decoded_before_failure) in [(105, 4), (140, 5)] {
         let d = decode(pos);
-        assert_eq!(d.outcome.superblocks_total, 6);
+        assert_eq!(d.outcome.units_total, 6);
         assert_eq!(
-            d.outcome.superblocks_decoded, decoded_before_failure,
+            d.outcome.units_decoded, decoded_before_failure,
             "byte {pos}"
         );
         assert!(!d.units.is_empty());

@@ -1,6 +1,9 @@
 //! `StreamDecodeState::decode_next` over whole fixture streams: after every frame the state it
 //! leaves behind (slot contents, order hints, saved CDFs, motion fields, symbol trace and decoded
 //! units) is folded into one pinned FNV-1a hash per stream.
+//! Re-pinned for #1130: the hashes changed only by the DecodeOutcome field renames
+//! (superblocks_* -> units_*, padding_conformant -> end_conformant); with the old names put
+//! back in the Debug text every stream gives the previous hash.
 
 use super::*;
 use crate::obu::{ObuIterator, ObuType};
@@ -107,31 +110,31 @@ stream_case!(
     av1_test_stream_state,
     "av1_test.ivf",
     10,
-    3567507827026309127
+    2851967866402586379
 );
 stream_case!(
     aomenc_stream_state,
     "av1_aomenc_testsrc2.ivf",
     8,
-    6640146242977968337
+    8103223991807914437
 );
 stream_case!(
     rav1e_stream_state,
     "av1_rav1e_testsrc2.ivf",
     8,
-    7191996451845630663
+    16371909556977644315
 );
 stream_case!(
     svtav1_stream_state,
     "av1_svtav1_testsrc2.ivf",
     8,
-    16904493856448060124
+    15650772399263750120
 );
 stream_case!(
     aomenc_tiles_stream_state,
     "av1_aomenc_tiles5.ivf",
     4,
-    6493280076769825830
+    1444461304695643114
 );
 
 #[test]

@@ -303,7 +303,7 @@ fn blocks_tile_the_frame_exactly_once_without_crossing_a_superblock() {
     // `MiRows`) exactly once, and each stays inside its superblock.
     for (clip, i, frame) in all_frames() {
         let outcome = frame.parsed.decoded.as_ref().unwrap().outcome;
-        assert_eq!(outcome.superblocks_decoded, outcome.superblocks_total);
+        assert_eq!(outcome.units_decoded, outcome.units_total);
         let (w, h, sb) = (
             frame.parsed.dimensions.width,
             frame.parsed.dimensions.height,
