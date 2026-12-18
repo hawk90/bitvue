@@ -335,6 +335,7 @@ pub(crate) mod tests {
             bit_depth_chroma_minus8: 0,
             qpprime_y_zero_transform_bypass_flag: false,
             seq_scaling_matrix_present_flag: false,
+            seq_scaling_lists: Vec::new(),
             log2_max_frame_num_minus4: 0,
             pic_order_cnt_type: poc_type,
             log2_max_pic_order_cnt_lsb_minus4: 0,
@@ -364,6 +365,7 @@ pub(crate) mod tests {
         SliceHeader {
             first_mb_in_slice: 0,
             slice_type: SliceType::I,
+            slice_type_raw: 2,
             pic_parameter_set_id: 0,
             colour_plane_id: 0,
             frame_num: 1,
@@ -382,6 +384,7 @@ pub(crate) mod tests {
             ref_pic_list_modification_flag_l1: false,
             ref_pic_list_modification_l0: RefPicListModification::default(),
             ref_pic_list_modification_l1: RefPicListModification::default(),
+            pred_weight_table: None,
             dec_ref_pic_marking: DecRefPicMarking::default(),
             cabac_init_idc: 0,
             slice_qp_delta: 0,

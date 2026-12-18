@@ -10,8 +10,8 @@ use crate::frames::{avc_frame_to_unit_node, extract_annex_b_frames, AvcFrame, Av
 use crate::nal::NalUnitType;
 use crate::pps::{parse_pps, Pps};
 use crate::sei::{parse_sei, SeiParsedData, SeiPayloadType};
-use crate::slice::{parse_slice_header, SliceHeader, SliceType};
-use crate::sps::{parse_sps, ChromaFormat, ProfileIdc, Sps};
+use crate::slice::{parse_slice_header, PredWeight, PredWeightTable, SliceHeader, SliceType};
+use crate::sps::{parse_scaling_lists, parse_sps, ChromaFormat, HrdParameters, ProfileIdc, Sps};
 use crate::test_support::{baseline_sps, pps, Bits, PpsFields};
 use std::collections::HashMap;
 
@@ -317,6 +317,17 @@ fn vui_bounds_chroma_location_and_frame_buffering() {
         ),
         (64, 64, 16, 32)
     );
+    // The bitstream restriction fields before them are kept too (#1119: they were read past).
+    assert_eq!(
+        (
+            v.motion_vectors_over_pic_boundaries_flag,
+            v.max_bytes_per_pic_denom,
+            v.max_bits_per_mb_denom,
+            v.log2_max_mv_length_horizontal,
+            v.log2_max_mv_length_vertical
+        ),
+        (true, 2, 1, 16, 16)
+    );
     for (v, field) in [
         (
             vui(Some((65, 0)), None),
@@ -367,6 +378,58 @@ fn sps_profile_names_and_high_profile_set() {
     }
     assert_eq!(ProfileIdc::from_u8(83), ProfileIdc::ScalableBaseline);
     assert_eq!(ProfileIdc::Cavlc444.to_string(), "CAVLC 4:4:4");
+}
+
+/// scaling_list() keeps its delta_scale values up to the one that makes nextScale 0
+/// (7.3.2.1.1.1; #1119: the lists were read past): an absent list, a full 4x4 list, a list
+/// that selects the default (first delta -8), one that stops after 3 deltas, a full 8x8 list, an
+/// 8x8 list whose nextScale wraps to 0.
+#[test]
+fn scaling_lists_keep_their_delta_scale_values() {
+    let full_4x4: Vec<i32> = (0..16).map(|i| if i % 2 == 0 { 1 } else { -1 }).collect();
+    let full_8x8: Vec<i32> = (0..64).map(|i| i % 3 - 1).collect();
+    let mut b = Bits::default();
+    b.u(1, 0);
+    b.u(1, 1);
+    for d in &full_4x4 {
+        b.se(i64::from(*d));
+    }
+    b.u(1, 1).se(-8);
+    b.u(1, 1).se(5).se(-3).se(-10);
+    b.u(1, 0).u(1, 0);
+    b.u(1, 1);
+    for d in &full_8x8 {
+        b.se(i64::from(*d));
+    }
+    b.u(1, 1);
+    for _ in 0..8 {
+        b.se(127);
+    }
+    let data = b.finish();
+    let mut r = BitReader::new(&data);
+    let lists = parse_scaling_lists(&mut r, 8, crate::AvcError::InvalidSps).unwrap();
+    assert_eq!(
+        lists,
+        vec![
+            None,
+            Some(full_4x4),
+            Some(vec![-8]),
+            Some(vec![5, -3, -10]),
+            None,
+            None,
+            Some(full_8x8),
+            // 8 + 8 * 127 = 1024: nextScale wraps to 0 at the 8th delta.
+            Some(vec![127; 8]),
+        ]
+    );
+    assert!(!r.more_rbsp_data());
+
+    let mut b = Bits::default();
+    b.u(1, 1).se(3).se(-128).se(128);
+    let data = b.finish();
+    let err = parse_scaling_lists(&mut BitReader::new(&data), 1, crate::AvcError::InvalidPps)
+        .unwrap_err();
+    assert!(err.to_string().contains("delta_scale 128 outside"), "{err}");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -630,7 +693,8 @@ fn mmco_list_stops_at_1000_operations() {
             (1, 0, 0),
             (2, 0, 1),
             (3, 2, 3),
-            (4, 0, 0),
+            // max_long_term_frame_idx_plus1 is kept (#1119: it was read past).
+            (4, 0, 3),
             (5, 0, 0),
             (6, 0, 5)
         ]
@@ -654,6 +718,18 @@ fn weight_entry(b: &mut Bits, chroma: bool) {
     b.u(1, 1).se(-3).se(5);
     if chroma {
         b.u(1, 1).se(1).se(-1).se(2).se(-2);
+    }
+}
+
+/// The entry `weight_entry` writes.
+fn weight(chroma: bool) -> PredWeight {
+    PredWeight {
+        luma_weight_flag: true,
+        luma_weight: -3,
+        luma_offset: 5,
+        chroma_weight_flag: chroma,
+        chroma_weight: if chroma { [1, 2] } else { [0, 0] },
+        chroma_offset: if chroma { [-1, -2] } else { [0, 0] },
     }
 }
 
@@ -698,6 +774,18 @@ fn pred_weight_table_is_skipped_for_p_and_b_slices_with_and_without_chroma() {
             "P, chroma {chroma}"
         );
         assert_eq!(h.disable_deblocking_filter_idc, 1);
+        // The table is kept (#1119: it was read past).
+        let set = weight(chroma);
+        assert_eq!(
+            h.pred_weight_table,
+            Some(PredWeightTable {
+                luma_log2_weight_denom: 2,
+                chroma_log2_weight_denom: u32::from(chroma),
+                l0: vec![set.clone(), PredWeight::default()],
+                l1: vec![],
+            }),
+            "P, chroma {chroma}"
+        );
 
         // B: l0 one entry, l1 two entries.
         let mut b = Bits::default();
@@ -721,6 +809,12 @@ fn pred_weight_table_is_skipped_for_p_and_b_slices_with_and_without_chroma() {
                 h.slice_beta_offset_div2
             ),
             (1, 7, 0, 1, -1),
+            "B, chroma {chroma}"
+        );
+        let t = h.pred_weight_table.unwrap();
+        assert_eq!(
+            (t.l0, t.l1),
+            (vec![set.clone()], vec![set.clone(), set]),
             "B, chroma {chroma}"
         );
     }
@@ -762,6 +856,19 @@ fn slice_type_wraps_modulo_5() {
         assert_eq!(t.is_b(), raw % 5 == 1);
     }
     assert_eq!(SliceType::from_u32(u32::MAX), SliceType::P);
+}
+
+/// slice_type 5..=9 (every slice of the picture has this type) is kept as coded (#1119: only
+/// slice_type % 5 was).
+#[test]
+fn slice_type_is_kept_as_coded() {
+    let m = maps(baseline_sps(2, 1), pps(PpsFields::default()));
+    for raw in [2u64, 7] {
+        let mut b = Bits::default();
+        b.ue(0).ue(raw).ue(0).u(4, 0).ue(0).u(1, 0).u(1, 0).se(0);
+        let h = header(&m, NalUnitType::IdrSlice, 1, &mut b).unwrap();
+        assert_eq!((h.slice_type, h.slice_type_raw), (SliceType::I, raw as u32));
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1073,8 +1180,10 @@ fn vui_with_hrd(nal: bool, vcl: bool, cpb_cnt_minus1: u64) -> Bits {
     b
 }
 
+/// cpb_cnt_minus1 is 0..=31 (E.2.2): 32 CPBs, not 33 as before #1119. The HRD parameters are
+/// kept (#1119: they were read past).
 #[test]
-fn vui_skips_nal_and_vcl_hrd_parameters_of_up_to_33_cpbs() {
+fn vui_keeps_nal_and_vcl_hrd_parameters_of_up_to_32_cpbs() {
     let with_vui = |v: Bits| {
         sps_with(SpsFields {
             vui: Some(v),
@@ -1082,10 +1191,31 @@ fn vui_skips_nal_and_vcl_hrd_parameters_of_up_to_33_cpbs() {
         })
     };
     for (nal, vcl) in [(true, false), (false, true), (true, true)] {
-        let v = with_vui(vui_with_hrd(nal, vcl, 32))
+        let v = with_vui(vui_with_hrd(nal, vcl, 31))
             .unwrap()
             .vui_parameters
             .unwrap();
+        let hrd = HrdParameters {
+            cpb_cnt_minus1: 31,
+            bit_rate_scale: 1,
+            cpb_size_scale: 2,
+            bit_rate_value_minus1: (0..32).collect(),
+            cpb_size_value_minus1: (1..33).collect(),
+            cbr_flag: vec![true; 32],
+            initial_cpb_removal_delay_length_minus1: 23,
+            cpb_removal_delay_length_minus1: 23,
+            dpb_output_delay_length_minus1: 23,
+            time_offset_length: 24,
+        };
+        assert_eq!(
+            (
+                v.nal_hrd_parameters.as_ref(),
+                v.vcl_hrd_parameters.as_ref(),
+                v.low_delay_hrd_flag
+            ),
+            (nal.then_some(&hrd), vcl.then_some(&hrd), true),
+            "nal {nal} vcl {vcl}"
+        );
         assert_eq!(
             (
                 v.nal_hrd_parameters_present_flag,
@@ -1098,7 +1228,7 @@ fn vui_skips_nal_and_vcl_hrd_parameters_of_up_to_33_cpbs() {
             "nal {nal} vcl {vcl}"
         );
     }
-    assert!(with_vui(vui_with_hrd(true, false, 33)).is_err());
+    assert_rejects(with_vui(vui_with_hrd(true, false, 32)), "cpb_cnt_minus1 32");
 }
 
 #[test]

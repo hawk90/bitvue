@@ -2,7 +2,7 @@
 
 use crate::bitreader::BitReader;
 use crate::error::{AvcError, Result};
-use crate::sps::skip_scaling_lists;
+use crate::sps::parse_scaling_lists;
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
 
@@ -45,6 +45,11 @@ pub struct Pps {
     pub transform_8x8_mode_flag: bool,
     /// pic_scaling_matrix_present_flag
     pub pic_scaling_matrix_present_flag: bool,
+    /// The scaling lists of pic_scaling_matrix_present_flag: None where
+    /// pic_scaling_list_present_flag[i] is 0, else the delta_scale values as coded
+    /// (7.3.2.1.1.1). Empty without pic_scaling_matrix_present_flag.
+    #[serde(default)]
+    pub pic_scaling_lists: Vec<Option<Vec<i32>>>,
     /// second_chroma_qp_index_offset
     pub second_chroma_qp_index_offset: i32,
 }
@@ -206,6 +211,7 @@ pub fn parse_pps(data: &[u8]) -> Result<Pps> {
     // Extended syntax for high profiles
     let mut transform_8x8_mode_flag = false;
     let mut pic_scaling_matrix_present_flag = false;
+    let mut pic_scaling_lists = Vec::new();
     let mut second_chroma_qp_index_offset = chroma_qp_index_offset;
 
     if reader.more_rbsp_data() {
@@ -215,7 +221,7 @@ pub fn parse_pps(data: &[u8]) -> Result<Pps> {
         if pic_scaling_matrix_present_flag {
             // 6 + 2 lists with the 8x8 transform; 4:4:4 has 6 + 6 (#1025)
             let num_lists = 6 + if transform_8x8_mode_flag { 2 } else { 0 };
-            skip_scaling_lists(&mut reader, num_lists, AvcError::InvalidPps)?;
+            pic_scaling_lists = parse_scaling_lists(&mut reader, num_lists, AvcError::InvalidPps)?;
         }
 
         second_chroma_qp_index_offset = read_se_in(
@@ -244,6 +250,7 @@ pub fn parse_pps(data: &[u8]) -> Result<Pps> {
         redundant_pic_cnt_present_flag,
         transform_8x8_mode_flag,
         pic_scaling_matrix_present_flag,
+        pic_scaling_lists,
         second_chroma_qp_index_offset,
     })
 }
@@ -273,6 +280,7 @@ mod tests {
             redundant_pic_cnt_present_flag: false,
             transform_8x8_mode_flag: false,
             pic_scaling_matrix_present_flag: false,
+            pic_scaling_lists: Vec::new(),
             second_chroma_qp_index_offset: 0,
         };
 

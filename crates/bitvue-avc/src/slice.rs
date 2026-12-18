@@ -79,8 +79,40 @@ pub struct DecRefPicMarking {
     pub long_term_reference_flag: bool,
     /// adaptive_ref_pic_marking_mode_flag
     pub adaptive_ref_pic_marking_mode_flag: bool,
-    /// Memory management control operations
-    pub mmco_operations: Vec<(u32, u32, u32)>, // (op, diff_of_pic_nums, long_term_idx)
+    /// Memory management control operations: (memory_management_control_operation,
+    /// difference_of_pic_nums_minus1 (1, 3), then long_term_pic_num (2), long_term_frame_idx
+    /// (3, 6) or max_long_term_frame_idx_plus1 (4)).
+    pub mmco_operations: Vec<(u32, u32, u32)>,
+}
+
+/// The weights of one reference index in a pred_weight_table() list (7.3.3.2).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PredWeight {
+    /// luma_weight_lX_flag
+    pub luma_weight_flag: bool,
+    /// luma_weight_lX (if luma_weight_lX_flag)
+    pub luma_weight: i32,
+    /// luma_offset_lX (if luma_weight_lX_flag)
+    pub luma_offset: i32,
+    /// chroma_weight_lX_flag (if ChromaArrayType != 0)
+    pub chroma_weight_flag: bool,
+    /// chroma_weight_lX[j] (if chroma_weight_lX_flag)
+    pub chroma_weight: [i32; 2],
+    /// chroma_offset_lX[j] (if chroma_weight_lX_flag)
+    pub chroma_offset: [i32; 2],
+}
+
+/// pred_weight_table() (7.3.3.2).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PredWeightTable {
+    /// luma_log2_weight_denom
+    pub luma_log2_weight_denom: u32,
+    /// chroma_log2_weight_denom (if ChromaArrayType != 0)
+    pub chroma_log2_weight_denom: u32,
+    /// List 0 weights, num_ref_idx_l0_active_minus1 + 1 entries.
+    pub l0: Vec<PredWeight>,
+    /// List 1 weights (B slices), num_ref_idx_l1_active_minus1 + 1 entries.
+    pub l1: Vec<PredWeight>,
 }
 
 /// Slice header.
@@ -90,6 +122,10 @@ pub struct SliceHeader {
     pub first_mb_in_slice: u32,
     /// slice_type
     pub slice_type: SliceType,
+    /// slice_type as coded, 0..=9: 5..=9 also say every slice of the picture has this type
+    /// (7.4.3).
+    #[serde(default)]
+    pub slice_type_raw: u32,
     /// pic_parameter_set_id
     pub pic_parameter_set_id: u8,
     /// colour_plane_id (if separate_colour_plane_flag)
@@ -126,6 +162,9 @@ pub struct SliceHeader {
     pub ref_pic_list_modification_l0: RefPicListModification,
     /// Reference picture list modification L1
     pub ref_pic_list_modification_l1: RefPicListModification,
+    /// pred_weight_table(), when the slice has one (7.3.3).
+    #[serde(default)]
+    pub pred_weight_table: Option<PredWeightTable>,
     /// Decoded reference picture marking
     pub dec_ref_pic_marking: DecRefPicMarking,
     /// cabac_init_idc
@@ -270,16 +309,17 @@ pub fn parse_slice_header_reader(
     }
 
     // Pred weight table
+    let mut pred_weight_table = None;
     if (pps.weighted_pred_flag && (slice_type.is_p() || matches!(slice_type, SliceType::Sp)))
         || (pps.weighted_bipred_idc == 1 && slice_type.is_b())
     {
-        skip_pred_weight_table(
+        pred_weight_table = Some(parse_pred_weight_table(
             reader,
             slice_type,
             num_ref_idx_l0_active_minus1,
             num_ref_idx_l1_active_minus1,
             sps,
-        )?;
+        )?);
     }
 
     // Dec ref pic marking
@@ -322,6 +362,7 @@ pub fn parse_slice_header_reader(
     Ok(SliceHeader {
         first_mb_in_slice,
         slice_type,
+        slice_type_raw,
         pic_parameter_set_id,
         colour_plane_id,
         frame_num,
@@ -340,6 +381,7 @@ pub fn parse_slice_header_reader(
         ref_pic_list_modification_flag_l1,
         ref_pic_list_modification_l0,
         ref_pic_list_modification_l1,
+        pred_weight_table,
         dec_ref_pic_marking,
         cabac_init_idc,
         slice_qp_delta,
@@ -575,7 +617,8 @@ fn parse_dec_ref_pic_marking(
                         long_term_idx = reader.read_ue()?;
                     }
                     4 => {
-                        let _max_long_term_frame_idx_plus1 = reader.read_ue()?;
+                        // max_long_term_frame_idx_plus1
+                        long_term_idx = reader.read_ue()?;
                     }
                     6 => {
                         long_term_idx = reader.read_ue()?;
@@ -611,56 +654,65 @@ fn read_num_ref_idx_active_minus1(reader: &mut BitReader, name: &str) -> Result<
     Ok(value)
 }
 
-/// Skip prediction weight table.
-fn skip_pred_weight_table(
+/// pred_weight_table() (7.3.3.2).
+fn parse_pred_weight_table(
     reader: &mut BitReader,
     slice_type: SliceType,
     num_ref_idx_l0_active_minus1: u32,
     num_ref_idx_l1_active_minus1: u32,
     sps: &Sps,
-) -> Result<()> {
-    let _luma_log2_weight_denom = reader.read_ue()?;
+) -> Result<PredWeightTable> {
+    let mut table = PredWeightTable {
+        luma_log2_weight_denom: reader.read_ue()?,
+        ..PredWeightTable::default()
+    };
 
     // 7.3.3.2 has chroma entries when ChromaArrayType != 0; separate_colour_plane_flag is not
     // looked at (#1103).
     let chroma = sps.chroma_format_idc != crate::sps::ChromaFormat::Monochrome;
     if chroma {
-        let _chroma_log2_weight_denom = reader.read_ue()?;
+        table.chroma_log2_weight_denom = reader.read_ue()?;
     }
 
-    skip_weight_entries(reader, num_ref_idx_l0_active_minus1, chroma)?;
+    table.l0 = parse_weight_entries(reader, num_ref_idx_l0_active_minus1, chroma)?;
     if slice_type.is_b() {
-        skip_weight_entries(reader, num_ref_idx_l1_active_minus1, chroma)?;
+        table.l1 = parse_weight_entries(reader, num_ref_idx_l1_active_minus1, chroma)?;
     }
 
-    Ok(())
+    Ok(table)
 }
 
 /// The luma (and with `chroma` the chroma) weight entries of one reference picture list, for
 /// each of its num_ref_idx_lX_active_minus1 + 1 entries.
-fn skip_weight_entries(
+fn parse_weight_entries(
     reader: &mut BitReader,
     num_ref_idx_active_minus1: u32,
     chroma: bool,
-) -> Result<()> {
+) -> Result<Vec<PredWeight>> {
+    // Capped: a hand-built Pps can hold any num_ref_idx_lX_default_active_minus1.
+    let mut entries = Vec::with_capacity(num_ref_idx_active_minus1.min(31) as usize + 1);
     for _ in 0..=num_ref_idx_active_minus1 {
-        let luma_weight_flag = reader.read_flag()?;
-        if luma_weight_flag {
-            let _luma_weight = reader.read_se()?;
-            let _luma_offset = reader.read_se()?;
+        let mut e = PredWeight {
+            luma_weight_flag: reader.read_flag()?,
+            ..PredWeight::default()
+        };
+        if e.luma_weight_flag {
+            e.luma_weight = reader.read_se()?;
+            e.luma_offset = reader.read_se()?;
         }
 
         if chroma {
-            let chroma_weight_flag = reader.read_flag()?;
-            if chroma_weight_flag {
-                for _ in 0..2 {
-                    let _chroma_weight = reader.read_se()?;
-                    let _chroma_offset = reader.read_se()?;
+            e.chroma_weight_flag = reader.read_flag()?;
+            if e.chroma_weight_flag {
+                for j in 0..2 {
+                    e.chroma_weight[j] = reader.read_se()?;
+                    e.chroma_offset[j] = reader.read_se()?;
                 }
             }
         }
+        entries.push(e);
     }
-    Ok(())
+    Ok(entries)
 }
 
 #[cfg(test)]

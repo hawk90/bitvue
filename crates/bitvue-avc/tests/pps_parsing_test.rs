@@ -41,6 +41,7 @@ fn test_pps_creation_minimal() {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     };
 
@@ -70,6 +71,7 @@ fn test_pps_creation_with_all_fields() {
         redundant_pic_cnt_present_flag: true,
         transform_8x8_mode_flag: true,
         pic_scaling_matrix_present_flag: true,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 4,
     };
 
@@ -104,6 +106,7 @@ fn test_pps_is_cabac_true() {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     };
 
@@ -131,6 +134,7 @@ fn test_pps_is_cabac_false() {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     };
 
@@ -162,6 +166,7 @@ fn test_pps_initial_qp_default() {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     };
 
@@ -189,6 +194,7 @@ fn test_pps_initial_qp_positive() {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     };
 
@@ -216,6 +222,7 @@ fn test_pps_initial_qp_negative() {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     };
 
@@ -243,6 +250,7 @@ fn test_pps_initial_qp_extreme() {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     };
 
@@ -274,6 +282,7 @@ fn test_pps_cabac_enabled() {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     };
 
@@ -301,6 +310,7 @@ fn test_pps_weighted_pred_enabled() {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     };
 
@@ -328,6 +338,7 @@ fn test_pps_deblocking_filter_enabled() {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     };
 
@@ -355,6 +366,7 @@ fn test_pps_constrained_intra_enabled() {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     };
 
@@ -382,6 +394,7 @@ fn test_pps_transform_8x8_enabled() {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: true,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     };
 
@@ -409,6 +422,7 @@ fn test_pps_different_qp_offsets() {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: -3,
     };
 
@@ -437,6 +451,7 @@ fn test_pps_reference_index_defaults() {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     };
 
@@ -465,6 +480,7 @@ fn test_pps_reference_index_custom() {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     };
 
@@ -496,6 +512,7 @@ fn test_pps_weighted_bipred_variants() {
             redundant_pic_cnt_present_flag: false,
             transform_8x8_mode_flag: false,
             pic_scaling_matrix_present_flag: false,
+            pic_scaling_lists: Vec::new(),
             second_chroma_qp_index_offset: 0,
         };
 
@@ -525,6 +542,7 @@ fn test_pps_different_pic_parameter_set_ids() {
             redundant_pic_cnt_present_flag: false,
             transform_8x8_mode_flag: false,
             pic_scaling_matrix_present_flag: false,
+            pic_scaling_lists: Vec::new(),
             second_chroma_qp_index_offset: 0,
         };
 
@@ -554,6 +572,7 @@ fn test_pps_different_seq_parameter_set_ids() {
             redundant_pic_cnt_present_flag: false,
             transform_8x8_mode_flag: false,
             pic_scaling_matrix_present_flag: false,
+            pic_scaling_lists: Vec::new(),
             second_chroma_qp_index_offset: 0,
         };
 
@@ -582,6 +601,7 @@ fn test_pps_field_pic_order_flag() {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     };
 
@@ -609,6 +629,7 @@ fn test_pps_redundant_pic_cnt_enabled() {
         redundant_pic_cnt_present_flag: true,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     };
 
@@ -636,6 +657,7 @@ fn test_pps_pic_init_qs_minus26() {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: false,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     };
 
@@ -666,6 +688,7 @@ fn test_pps_slice_group_map_types() {
             redundant_pic_cnt_present_flag: false,
             transform_8x8_mode_flag: false,
             pic_scaling_matrix_present_flag: false,
+            pic_scaling_lists: Vec::new(),
             second_chroma_qp_index_offset: 0,
         };
 
@@ -697,6 +720,7 @@ fn test_pps_num_slice_groups_variants() {
             redundant_pic_cnt_present_flag: false,
             transform_8x8_mode_flag: false,
             pic_scaling_matrix_present_flag: false,
+            pic_scaling_lists: Vec::new(),
             second_chroma_qp_index_offset: 0,
         };
 
@@ -725,6 +749,7 @@ fn test_pps_pic_scaling_matrix_flag() {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: false,
         pic_scaling_matrix_present_flag: true,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 0,
     };
 
@@ -752,6 +777,7 @@ fn test_pps_with_both_transform_and_scaling() {
         redundant_pic_cnt_present_flag: false,
         transform_8x8_mode_flag: true,
         pic_scaling_matrix_present_flag: true,
+        pic_scaling_lists: Vec::new(),
         second_chroma_qp_index_offset: 5,
     };
 
@@ -1052,6 +1078,7 @@ fn test_pps_with_all_ref_indices() {
                 redundant_pic_cnt_present_flag: false,
                 transform_8x8_mode_flag: false,
                 pic_scaling_matrix_present_flag: false,
+                pic_scaling_lists: Vec::new(),
                 second_chroma_qp_index_offset: 0,
             };
 
@@ -1085,6 +1112,7 @@ fn test_pps_various_transform_8x8_flags() {
             redundant_pic_cnt_present_flag: false,
             transform_8x8_mode_flag: transform_8x8_flag,
             pic_scaling_matrix_present_flag: false,
+            pic_scaling_lists: Vec::new(),
             second_chroma_qp_index_offset: 0,
         };
 
@@ -1114,6 +1142,7 @@ fn test_pps_various_pic_init_qs() {
             redundant_pic_cnt_present_flag: false,
             transform_8x8_mode_flag: false,
             pic_scaling_matrix_present_flag: false,
+            pic_scaling_lists: Vec::new(),
             second_chroma_qp_index_offset: 0,
         };
 
@@ -1145,6 +1174,7 @@ fn test_pps_various_constraint_flags() {
             redundant_pic_cnt_present_flag: false,
             transform_8x8_mode_flag: false,
             pic_scaling_matrix_present_flag: false,
+            pic_scaling_lists: Vec::new(),
             second_chroma_qp_index_offset: 0,
         };
 
@@ -1174,6 +1204,7 @@ fn test_pps_various_weighted_bipred() {
             redundant_pic_cnt_present_flag: false,
             transform_8x8_mode_flag: false,
             pic_scaling_matrix_present_flag: false,
+            pic_scaling_lists: Vec::new(),
             second_chroma_qp_index_offset: 0,
         };
 
