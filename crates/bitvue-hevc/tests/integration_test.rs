@@ -125,7 +125,7 @@ fn test_hevc_overlay_extraction() {
         {
             if let Ok(sps) = bitvue_hevc::sps::parse_sps(&nal_with_sps.payload) {
                 // Test QP grid extraction (should not crash, may return scaffold data)
-                let qp_result = bitvue_hevc::extract_qp_grid(&nal_units, &sps, 26);
+                let qp_result = bitvue_hevc::extract_qp_grid(&nal_units, &sps);
                 assert!(qp_result.is_ok(), "QP grid extraction should not crash");
 
                 // Test MV grid extraction

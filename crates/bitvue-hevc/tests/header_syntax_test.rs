@@ -2314,35 +2314,35 @@ fn two_slice_idr_picture_with_init_qp(init_qp_minus26: i64) -> (Sps, Vec<bitvue_
     (sps, bitvue_hevc::parse_nal_units(&data).unwrap())
 }
 
-/// Today the first I slice claims every CTB from its address to the end of the picture and the
-/// second one's CTBs are appended after them (#1111 places them by address).
+/// Each I slice's CTBs are the ones from its slice_segment_address to the next slice's (#1111):
+/// Intra by the slice type (7.4.9.5) and SliceQpY (no cu_qp_delta: 7.4.9.14, 8.6.1). Nothing
+/// else is inferred: I slice data is not scanned, so there is no partition block (#1130).
 #[test]
-fn second_slice_ctbs_are_appended_after_the_first_slice_claims_them_as_read_today() {
+fn second_slice_ctbs_take_their_own_qp_1111() {
     let (sps, nals) = two_slice_idr_picture();
-    let qp = bitvue_hevc::extract_qp_grid(&nals, &sps, 26).unwrap();
+    let qp = bitvue_hevc::extract_qp_grid(&nals, &sps).unwrap();
     assert_eq!((qp.grid_w, qp.grid_h), (2, 2));
-    assert_eq!(qp.qp, [26, 26, 26, 26, 31, 31]);
+    assert_eq!(qp.qp, [26, 26, 31, 31]);
     let part = bitvue_hevc::extract_partition_grid(&nals, &sps).unwrap();
-    assert_eq!(part.blocks.len(), 6);
+    assert!(part.blocks.is_empty());
     let (_, _, _, _, modes) = bitvue_hevc::extract_prediction_mode_grid(&nals, &sps).unwrap();
     assert_eq!(modes, [Some(0); 4]);
+    assert_eq!(
+        bitvue_hevc::frame_provenance(&nals, &sps),
+        bitvue_hevc::Provenance::Scaffold
+    );
     // SliceQpY = 26 + init_qp_minus26 + slice_qp_delta
     for init_qp in [-4i64, 3] {
         let (sps, nals) = two_slice_idr_picture_with_init_qp(init_qp);
-        let qp = bitvue_hevc::extract_qp_grid(&nals, &sps, 26).unwrap();
+        let qp = bitvue_hevc::extract_qp_grid(&nals, &sps).unwrap();
         let (a, b) = (26 + init_qp as i16, 31 + init_qp as i16);
-        assert_eq!(qp.qp, [a, a, a, a, b, b], "{init_qp}");
+        assert_eq!(qp.qp, [a, a, b, b], "{init_qp}");
     }
-}
-
-#[test]
-#[ignore = "#1111: overlay grids append each slice's CTBs instead of placing them at slice_segment_address"]
-fn second_slice_ctbs_take_their_own_qp_1111() {
-    let (sps, nals) = two_slice_idr_picture();
-    let qp = bitvue_hevc::extract_qp_grid(&nals, &sps, 26).unwrap();
-    assert_eq!(qp.qp, [26, 26, 31, 31]);
-    let part = bitvue_hevc::extract_partition_grid(&nals, &sps).unwrap();
-    assert_eq!(part.blocks.len(), 4);
+    // A picture is partitioned into its slices (7.4.7.1): with the second slice gone the first
+    // one is taken to run to the end of the picture. The picture stays Scaffold.
+    let first_only: Vec<_> = nals[..3].to_vec();
+    let qp = bitvue_hevc::extract_qp_grid(&first_only, &sps).unwrap();
+    assert_eq!(qp.qp, [26, 26, 26, 26]);
 }
 
 // ---------------------------------------------------------------------------

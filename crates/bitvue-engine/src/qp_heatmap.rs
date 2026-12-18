@@ -13,6 +13,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
+/// The `missing` marker of a [`QPGrid`] whose codec's QP can be negative (H.264 / H.265 QP_Y
+/// is -QpBdOffsetY..=51) or take any small value: no QP equals it, so a cell holding it is never
+/// a decoded QP (#1130). Using a real-looking value such as the slice's base QP as the marker
+/// would hide every block that has exactly that QP.
+pub const QP_MISSING: i16 = i16::MIN;
+
 /// QP Grid - Canonical representation (codec-agnostic)
 ///
 /// Per QP_HEATMAP_IMPLEMENTATION_SPEC.md §1:

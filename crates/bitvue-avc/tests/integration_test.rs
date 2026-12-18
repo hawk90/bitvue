@@ -121,7 +121,7 @@ fn test_overlay_extraction_api() {
         if let Some(nal_with_sps) = sps_option {
             if let Ok(sps) = bitvue_avc::sps::parse_sps(&nal_with_sps.payload) {
                 // Test QP grid extraction (should not crash, may return scaffold data)
-                let qp_result = bitvue_avc::extract_qp_grid(&nal_units, &sps, 26);
+                let qp_result = bitvue_avc::extract_qp_grid(&nal_units, &sps);
                 assert!(qp_result.is_ok(), "QP grid extraction should not crash");
 
                 // Test MV grid extraction
@@ -182,7 +182,7 @@ fn test_v0_4_avc_support_completeness() {
     // 6. Overlay extraction functions exist
     let sps = create_test_sps();
     assert!(
-        bitvue_avc::extract_qp_grid(&nal_units, &sps, 26).is_ok(),
+        bitvue_avc::extract_qp_grid(&nal_units, &sps).is_ok(),
         "extract_qp_grid should be callable"
     );
     assert!(

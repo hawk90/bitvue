@@ -1,10 +1,16 @@
-//! CABAC engine and the CABAC slice-data macroblock walk.
+//! CABAC slice-data walk (7.3.4, 9.3) as far as it can go without decoding a coded macroblock:
+//! mb_skip_flag and end_of_slice_flag of the skipped macroblocks of a P, SP or B slice.
+//!
+//! At the first macroblock with mb_skip_flag 0 the walk stops: reading on needs the mb_type,
+//! mb_pred, coded_block_pattern, mb_qp_delta and residual binarizations and their context
+//! selection, which are not implemented. The walk it replaces decoded mb_skip_flag with context
+//! init values that are not Table 9-13 / 9-14, skipped end_of_slice_flag, and read the
+//! macroblock types with a wrong binarization (#1022), so everything after the first bin was
+//! noise reported as macroblocks. I slices are not walked at all (they have no mb_skip_flag).
 
-use crate::slice::SliceType;
-
-use super::types::*;
-
-/// LPS range table (H.264 spec Table 9-35).
+/// LPS range table (H.264 spec Table 9-44). Rows 41 and 42 used to read [17, 21, 24, 28] and
+/// [16, 20, 23, 26]: with them, 6 of 105 CABAC P/B slices of the clips in test_data decoded a
+/// different mb_skip_flag run than FFmpeg's `-debug mb_type`, with these values none does.
 /// Indexed by [pStateIdx][qCodIRangeIdx], where qCodIRangeIdx = (codIRange >> 6) & 3.
 #[rustfmt::skip]
 pub(super) static RANGE_LPS: [[u8; 4]; 64] = [
@@ -18,7 +24,7 @@ pub(super) static RANGE_LPS: [[u8; 4]; 64] = [
     [ 33, 41, 48, 56],[ 32, 39, 46, 53],[ 30, 37, 43, 50],[ 29, 35, 41, 48],
     [ 27, 33, 39, 45],[ 26, 31, 37, 43],[ 24, 30, 35, 41],[ 23, 28, 33, 39],
     [ 22, 27, 32, 37],[ 21, 26, 30, 35],[ 20, 24, 29, 33],[ 19, 23, 27, 31],
-    [ 18, 22, 26, 30],[ 17, 21, 24, 28],[ 16, 20, 23, 26],[ 15, 19, 22, 25],
+    [ 18, 22, 26, 30],[ 17, 21, 25, 28],[ 16, 20, 23, 27],[ 15, 19, 22, 25],
     [ 14, 18, 21, 24],[ 14, 17, 20, 23],[ 13, 16, 19, 22],[ 12, 15, 18, 21],
     [ 12, 14, 17, 20],[ 11, 14, 16, 19],[ 11, 13, 15, 18],[ 10, 12, 15, 17],
     [ 10, 12, 14, 16],[  9, 11, 13, 15],[  9, 11, 12, 14],[  8, 10, 12, 14],
@@ -26,7 +32,7 @@ pub(super) static RANGE_LPS: [[u8; 4]; 64] = [
     [  6,  8,  9, 11],[  6,  7,  9, 10],[  6,  7,  8,  9],[  2,  2,  2,  2],
 ];
 
-/// MPS state transitions (H.264 spec Table 9-36).
+/// MPS state transitions (H.264 spec Table 9-45).
 #[rustfmt::skip]
 pub(super) static TRANS_MPS: [u8; 64] = [
      1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,15,16,
@@ -35,7 +41,7 @@ pub(super) static TRANS_MPS: [u8; 64] = [
     49,50,51,52,53,54,55,56,57,58,59,60,61,62,62,63,
 ];
 
-/// LPS state transitions (H.264 spec Table 9-36).
+/// LPS state transitions (H.264 spec Table 9-45).
 #[rustfmt::skip]
 pub(super) static TRANS_LPS: [u8; 64] = [
      0, 0, 1, 2, 2, 4, 4, 5, 6, 7, 8, 9, 9,11,11,12,
@@ -44,10 +50,16 @@ pub(super) static TRANS_LPS: [u8; 64] = [
     34,34,35,35,36,36,37,37,38,38,39,39,40,40,41,41,
 ];
 
-/// Compute (pStateIdx, MPS) for a CABAC context from H.264 Table 9-12.
-/// `m` and `n` are the row-specific init params; `qp` is the slice QP (0–51).
-pub(super) fn cabac_init_ctx(m: i32, n: i32, qp: i32) -> (u8, u8) {
-    let pre = (((m * qp) >> 4) + n).clamp(1, 126);
+/// (m, n) of mb_skip_flag ctxIdx 11 (P, SP slices) by cabac_init_idc (Table 9-13). ctxIdx 12 and
+/// 13 (ctxIdxInc 1, 2) are never used by the walk: see [`walk_cabac_skip_run`].
+const P_SKIP_INIT: [(i32, i32); 3] = [(23, 33), (22, 25), (29, 16)];
+
+/// (m, n) of mb_skip_flag ctxIdx 24 (B slices) by cabac_init_idc (Table 9-14).
+const B_SKIP_INIT: [(i32, i32); 3] = [(18, 64), (26, 34), (20, 40)];
+
+/// (pStateIdx, valMPS) of a context variable with `(m, n)` at SliceQPY `qp` (9.3.1.1, 9-5).
+pub(super) fn cabac_init_ctx((m, n): (i32, i32), qp: i32) -> (u8, u8) {
+    let pre = (((m * qp.clamp(0, 51)) >> 4) + n).clamp(1, 126);
     if pre <= 63 {
         ((63 - pre) as u8, 0)
     } else {
@@ -55,346 +67,144 @@ pub(super) fn cabac_init_ctx(m: i32, n: i32, qp: i32) -> (u8, u8) {
     }
 }
 
-/// CABAC arithmetic decoder (H.264 spec Section 9.3).
+/// The arithmetic decoding engine (9.3.1.2, 9.3.3.2) over the RBSP of a slice NAL unit.
 pub(super) struct CabacDecoder<'a> {
     data: &'a [u8],
-    byte_pos: usize,
-    bit_pos: i8,      // 7 = MSB; exhausted when byte_pos >= data.len()
-    cod_i_range: u32, // [256, 512)
+    /// Next bit of `data` to read.
+    bit: usize,
+    cod_i_range: u32,
     cod_i_offset: u32,
 }
 
 impl<'a> CabacDecoder<'a> {
-    /// Initialize from slice payload bytes immediately after the slice header.
-    fn new(data: &'a [u8]) -> Option<Self> {
-        if data.len() < 2 {
-            return None;
-        }
-        let cod_i_offset = ((data[0] as u32) << 1) | ((data[1] >> 7) as u32);
-        Some(CabacDecoder {
+    /// Initialization at byte `start` of `data` (9.3.1.2): codIRange 510, codIOffset
+    /// read_bits(9), which must not be 510 or 511. `None` when the data is too short or the
+    /// offset is out of range.
+    pub(super) fn new(data: &'a [u8], start: usize) -> Option<Self> {
+        let mut d = CabacDecoder {
             data,
-            byte_pos: 1,
-            bit_pos: 6,
+            bit: start.checked_mul(8)?,
             cod_i_range: 510,
-            cod_i_offset,
-        })
+            cod_i_offset: 0,
+        };
+        for _ in 0..9 {
+            d.cod_i_offset = (d.cod_i_offset << 1) | d.read_bit()?;
+        }
+        (d.cod_i_offset < 510).then_some(d)
     }
 
-    fn read_raw_bit(&mut self) -> u32 {
-        if self.byte_pos >= self.data.len() {
-            return 0;
-        }
-        let bit = ((self.data[self.byte_pos] >> (self.bit_pos as u8)) & 1) as u32;
-        self.bit_pos -= 1;
-        if self.bit_pos < 0 {
-            self.byte_pos += 1;
-            self.bit_pos = 7;
-        }
-        bit
+    /// One bit of the RBSP; `None` past its end (a conformant slice never reads past its
+    /// rbsp_stop_one_bit, see [`Self::ends_at_stop_bit`]).
+    fn read_bit(&mut self) -> Option<u32> {
+        let byte = *self.data.get(self.bit / 8)?;
+        let b = u32::from(byte >> (7 - self.bit % 8)) & 1;
+        self.bit += 1;
+        Some(b)
     }
 
-    /// Decode one CABAC bin, updating the context (pStateIdx, MPS) in place.
-    /// Returns `None` if the stream appears corrupt (sanity check failure).
-    fn decode_bin(&mut self, p_state: &mut u8, mps: &mut u8) -> Option<u8> {
-        let q = ((self.cod_i_range >> 6) & 3) as usize;
-        let range_lps = RANGE_LPS[*p_state as usize][q] as u32;
-        let range_mps = self.cod_i_range - range_lps;
-
-        let bin;
-        if self.cod_i_offset >= range_mps {
-            bin = 1 - *mps;
-            self.cod_i_offset -= range_mps;
-            self.cod_i_range = range_lps;
-            if *p_state == 0 {
-                *mps ^= 1;
-            }
-            *p_state = TRANS_LPS[*p_state as usize];
-        } else {
-            bin = *mps;
-            self.cod_i_range = range_mps;
-            *p_state = TRANS_MPS[*p_state as usize];
-        }
-
+    fn renorm(&mut self) -> Option<()> {
         while self.cod_i_range < 256 {
             self.cod_i_range <<= 1;
-            self.cod_i_offset = (self.cod_i_offset << 1) | self.read_raw_bit();
+            self.cod_i_offset = (self.cod_i_offset << 1) | self.read_bit()?;
         }
-        if self.cod_i_offset >= self.cod_i_range {
-            return None;
-        }
+        Some(())
+    }
+
+    /// DecodeDecision (9.3.3.2.1) with the context variable `ctx` (pStateIdx, valMPS). `None`
+    /// when the data runs out.
+    pub(super) fn decode_bin(&mut self, ctx: &mut (u8, u8)) -> Option<u8> {
+        let (state, mps) = ctx;
+        let q = ((self.cod_i_range >> 6) & 3) as usize;
+        let range_lps = u32::from(RANGE_LPS[*state as usize][q]);
+        self.cod_i_range -= range_lps;
+        let bin = if self.cod_i_offset >= self.cod_i_range {
+            self.cod_i_offset -= self.cod_i_range;
+            self.cod_i_range = range_lps;
+            let bin = 1 - *mps;
+            if *state == 0 {
+                *mps = 1 - *mps;
+            }
+            *state = TRANS_LPS[*state as usize];
+            bin
+        } else {
+            *state = TRANS_MPS[*state as usize];
+            *mps
+        };
+        self.renorm()?;
         Some(bin)
     }
 
-    /// Bypass decode — no context update (spec 9.3.3.2.3).
-    fn decode_bypass(&mut self) -> Option<u8> {
-        self.cod_i_offset = (self.cod_i_offset << 1) | self.read_raw_bit();
+    /// DecodeTerminate (9.3.3.2.2.3). `None` when the data runs out.
+    pub(super) fn decode_terminate(&mut self) -> Option<bool> {
+        self.cod_i_range -= 2;
         if self.cod_i_offset >= self.cod_i_range {
-            self.cod_i_offset -= self.cod_i_range;
-            Some(1)
+            Some(true)
         } else {
-            Some(0)
+            self.renorm()?;
+            Some(false)
         }
     }
 
-    /// Exp-Golomb order-k bypass decode (spec 9.3.3.2.4).
-    fn decode_eg_bypass(&mut self, k: u32) -> Option<u32> {
-        let mut num_zeros = 0u32;
-        loop {
-            let bit = self.decode_bypass()?;
-            if bit == 1 {
-                break;
-            }
-            num_zeros += 1;
-            if num_zeros > 16 {
-                return None;
-            }
-        }
-        let suffix_len = num_zeros + k;
-        let mut suffix = 0u32;
-        for _ in 0..suffix_len {
-            suffix = (suffix << 1) | self.decode_bypass()? as u32;
-        }
-        Some((1 << suffix_len) + suffix - 1)
-    }
-
-    /// Decode one signed MVD component.
-    /// `ctx_g0`: context for abs_mvd_greater0_flag.
-    /// `ctx_g1`: context for abs_mvd_greater1_flag.
-    fn decode_mvd_component(
-        &mut self,
-        ctx_g0: &mut (u8, u8),
-        ctx_g1: &mut (u8, u8),
-    ) -> Option<i32> {
-        let g0 = self.decode_bin(&mut ctx_g0.0, &mut ctx_g0.1)?;
-        if g0 == 0 {
-            return Some(0);
-        }
-        let g1 = self.decode_bin(&mut ctx_g1.0, &mut ctx_g1.1)?;
-        let abs_val: i32 = if g1 == 0 {
-            1
-        } else {
-            // abs_mvd_minus2: EG(0) via bypass → adds 2
-            (self.decode_eg_bypass(0)? + 2) as i32
+    /// After end_of_slice_flag 1: the last bit the engine read is the rbsp_stop_one_bit of
+    /// rbsp_slice_trailing_bits() (the encoder's flush, 9.3.4.5, writes the stop bit as the last
+    /// of the bits the decoder has read at that point), and every byte after the one holding it
+    /// is 0 (cabac_zero_words, trailing zero bytes).
+    ///
+    /// The rest of the stop bit's byte (rbsp_alignment_zero_bits) is not checked: x264's flush
+    /// sets one of those bits from a per-frame pattern (`0x35a4e4f5 >> (i_frame & 31) & 1`), so
+    /// about half of the x264 slices in test_data have a 1 after the stop bit. Requiring zero
+    /// there would call every such slice desynchronised.
+    pub(super) fn ends_at_stop_bit(&self) -> bool {
+        let Some(last) = self.bit.checked_sub(1) else {
+            return false;
         };
-        let sign = self.decode_bypass()?;
-        Some(if sign == 1 { -abs_val } else { abs_val })
+        let stop_bit = self.data.get(last / 8).map(|b| (b >> (7 - last % 8)) & 1);
+        stop_bit == Some(1) && self.data[last / 8 + 1..].iter().all(|&b| b == 0)
     }
 }
 
-/// Parse CABAC-coded P/B slice: decode mb_skip_flag and, for P_L0_16x16 MBs,
-/// decode ref_idx and MVD.
+/// The skipped macroblocks a CABAC P, SP or B slice starts with: `skipped` is called with each
+/// one's address, in decoding order, from `first_mb`. Returns true when the slice ends after
+/// them (end_of_slice_flag 1, then rbsp_slice_trailing_bits()): every macroblock of the slice was
+/// skipped and read. False when it stops at a coded macroblock, at a bin it cannot decode, or at
+/// the end of the picture without end_of_slice_flag.
 ///
-/// Context states are initialized ONCE at slice start and persist across MBs,
-/// matching the H.264 spec requirement (spec 9.3.2).
-///
-/// For non-P16x16 MBs (other mb_type values), CABAC decoding stops to avoid
-/// context divergence; subsequent MBs are emitted as Inter with no MV.
-pub(super) fn parse_cabac_slice_mbs(
-    payload_after_header: &[u8],
+/// `data` is the slice NAL unit's RBSP and `start` the byte after the slice header's
+/// cabac_alignment_one_bits.
+pub(super) fn walk_cabac_skip_run(
+    data: &[u8],
+    start: usize,
     first_mb: u32,
     total_mbs: u32,
-    pic_width: u32,
-    slice_qp: i16,
-    slice_type: SliceType,
+    is_b: bool,
     cabac_init_idc: u32,
-) -> Vec<Macroblock> {
-    let is_b = slice_type.is_b();
-    let is_intra = slice_type.is_intra();
-    let _ = cabac_init_idc; // reserved for multi-idc support
-
-    // I slices have no skip flags.
-    if is_intra {
-        return Macroblock::uniform(first_mb..total_mbs, pic_width, MbType::I16x16, slice_qp);
-    }
-
-    let mb_type_non_skip = if is_b { MbType::B16x16 } else { MbType::PLuma };
-    let skip_type = if is_b { MbType::BSkip } else { MbType::PSkip };
-
-    let mut cabac = match CabacDecoder::new(payload_after_header) {
-        Some(c) => c,
-        None => {
-            return Macroblock::uniform(first_mb..total_mbs, pic_width, mb_type_non_skip, slice_qp);
-        }
+    slice_qp: i32,
+    mut skipped: impl FnMut(u32),
+) -> bool {
+    let table = if is_b { &B_SKIP_INIT } else { &P_SKIP_INIT };
+    let Some(&init) = table.get(cabac_init_idc as usize) else {
+        return false;
     };
-
-    let mut ctx = InterSliceContexts::new(is_b, slice_qp as i32);
-    // first_mb_in_slice past the picture (7.4.3 bounds it by PicSizeInMbs) gives no macroblocks.
-    let mut mbs = Vec::with_capacity(total_mbs.saturating_sub(first_mb) as usize);
-    let mut was_skipped = vec![false; total_mbs as usize];
-    let mut failed = false;
-
-    for mb_addr in first_mb..total_mbs {
-        let mb = Macroblock::at(mb_addr, pic_width, mb_type_non_skip, false, slice_qp);
-        if failed {
-            mbs.push(mb);
-            continue;
-        }
-
-        let ctx_idx = mb_skip_flag_ctx_idx_inc(mb_addr, pic_width, &was_skipped);
-        let skip = match cabac.decode_bin(&mut ctx.mb_skip[ctx_idx].0, &mut ctx.mb_skip[ctx_idx].1)
-        {
-            Some(1) => true,
-            Some(_) => false,
-            None => {
-                failed = true;
-                false
-            }
-        };
-
-        was_skipped[mb_addr as usize] = skip;
-
-        // After a failed mb_skip_flag every outcome of the mb_type decode below was
-        // (mb_type_non_skip, None): its bins were read but every path checked `failed`
-        // before the MVD or gave B16x16 = mb_type_non_skip of a B slice.
-        let (final_mb_type, mv) = if skip {
-            (skip_type, None)
-        } else if failed {
-            (mb_type_non_skip, None)
-        } else {
-            let decoded = if is_b {
-                decode_b_mb_pred(&mut cabac, &mut ctx)
-            } else {
-                decode_p_mb_pred(&mut cabac, &mut ctx)
-            };
-            decoded.unwrap_or_else(|| {
-                failed = true;
-                (mb_type_non_skip, None)
-            })
-        };
-
-        mbs.push(Macroblock {
-            mb_type: final_mb_type,
-            skip,
-            mv_l0: mv,
-            ..mb
-        });
-    }
-
-    mbs
-}
-
-/// The context variables of the syntax elements the walk decodes, initialised once at the
-/// start of the slice (9.3.1.1) as (pStateIdx, valMPS).
-struct InterSliceContexts {
-    /// mb_skip_flag: P ctxIdx 11–13, B ctxIdx 24–26.
-    mb_skip: [(u8, u8); 3],
-    /// P-slice mb_type first bin: ctxIdx 14.
-    p_mb_type: (u8, u8),
-    /// B-slice mb_type bin 0 (ctxIdx 27) and bin 1 (ctxIdx 28).
-    b_mb_type: [(u8, u8); 2],
-    /// ref_idx_l0: ctxIdx 54.
-    ref_idx: (u8, u8),
-    /// abs_mvd_greater0_flag [x, y]: ctxIdx 40, 45.
-    mvd_g0: [(u8, u8); 2],
-    /// abs_mvd_greater1_flag [x, y]: ctxIdx 42, 47.
-    mvd_g1: [(u8, u8); 2],
-}
-
-impl InterSliceContexts {
-    fn new(is_b: bool, qp: i32) -> Self {
-        Self {
-            // Initialize CABAC contexts ONCE at slice start (spec 9.3.2).
-            // P-slice mb_skip_flag: ctxIdx 11–13 (Table 9-12, init_idc=0)
-            // B-slice mb_skip_flag: ctxIdx 24–26
-            mb_skip: if is_b {
-                [
-                    cabac_init_ctx(-3, 71, qp),
-                    cabac_init_ctx(-3, 70, qp),
-                    cabac_init_ctx(-3, 70, qp),
-                ]
-            } else {
-                [
-                    cabac_init_ctx(0, 26, qp),
-                    cabac_init_ctx(0, 31, qp),
-                    cabac_init_ctx(0, 28, qp),
-                ]
-            },
-            // P-slice mb_type first bin: ctxIdx 14 (Table 9-12, init_idc=0: m=25, n=34).
-            // 1 → P_L0_16x16; 0 → other type.
-            p_mb_type: cabac_init_ctx(25, 34, qp),
-            // B-slice mb_type: ctxIdx 27 bin0 (m=-3, n=68), ctxIdx 28 bin1 (m=0, n=60).
-            // bin0=0 → B_Direct_16x16; bin0=1,bin1=0 → B_L0_16x16; bin0=1,bin1=1 → other.
-            b_mb_type: [cabac_init_ctx(-3, 68, qp), cabac_init_ctx(0, 60, qp)],
-            // ref_idx_l0: ctxIdx 54 (P-slice, simplified ctxIdxInc=0, init_idc=0: m=5, n=10).
-            ref_idx: cabac_init_ctx(5, 10, qp),
-            // abs_mvd_greater0_flag[x]: ctxIdx 40 (init_idc=0: m=26, n=13); [y]: ctxIdx 45 (same).
-            // abs_mvd_greater1_flag[x]: ctxIdx 42 (m=28, n=13);             [y]: ctxIdx 47 (same).
-            mvd_g0: [cabac_init_ctx(26, 13, qp), cabac_init_ctx(26, 13, qp)],
-            mvd_g1: [cabac_init_ctx(28, 13, qp), cabac_init_ctx(28, 13, qp)],
-        }
-    }
-}
-
-/// ctxIdxInc of mb_skip_flag (9.3.3.1.1.1): condTermFlagA + condTermFlagB, where a
-/// condTermFlag is 1 when the left (A) or upper (B) neighbour exists and was not skipped.
-fn mb_skip_flag_ctx_idx_inc(mb_addr: u32, pic_width: u32, was_skipped: &[bool]) -> usize {
-    // condTermFlag: 1 when neighbor exists AND was NOT skip.
-    let cond_a = if !mb_addr.is_multiple_of(pic_width) && !was_skipped[(mb_addr - 1) as usize] {
-        1usize
-    } else {
-        0
+    let mut ctx = cabac_init_ctx(init, slice_qp);
+    let Some(mut cabac) = CabacDecoder::new(data, start) else {
+        return false;
     };
-    let cond_b = if mb_addr >= pic_width && !was_skipped[(mb_addr - pic_width) as usize] {
-        1usize
-    } else {
-        0
-    };
-    (cond_a + cond_b).min(2)
-}
-
-/// ref_idx_l0 (one bin) and mvd_l0 of a 16x16 L0 macroblock: the MVD, or `None` when a bin
-/// does not decode.
-fn decode_l0_16x16_motion(
-    cabac: &mut CabacDecoder,
-    ctx: &mut InterSliceContexts,
-) -> Option<MotionVector> {
-    // ref_idx: unary via CABAC — single bin (ctxIdx 54, assume ref_idx<2)
-    let _ref_bit = cabac.decode_bin(&mut ctx.ref_idx.0, &mut ctx.ref_idx.1)?;
-    let mvd_x = cabac.decode_mvd_component(&mut ctx.mvd_g0[0], &mut ctx.mvd_g1[0]);
-    let mvd_y = cabac.decode_mvd_component(&mut ctx.mvd_g0[1], &mut ctx.mvd_g1[1]);
-    match (mvd_x, mvd_y) {
-        (Some(dx), Some(dy)) => Some(MotionVector::new(dx, dy)),
-        _ => None,
-    }
-}
-
-/// P-slice mb_type first bin, then for P_L0_16x16 its ref_idx_l0 and MVD. `None` stops the
-/// walk: another mb_type (its syntax is not followed, so the contexts would diverge) or a bin
-/// that does not decode.
-fn decode_p_mb_pred(
-    cabac: &mut CabacDecoder,
-    ctx: &mut InterSliceContexts,
-) -> Option<(MbType, Option<MotionVector>)> {
-    // P-slice: decode mb_type first bin to distinguish P_L0_16x16 from rest.
-    // For P_L0_16x16 (first bin = 1 in H.264 binarization), decode ref_idx + MVD.
-    // Note: H.264 P-slice mb_type binarization — bin=1 means P_L0_16x16.
-    if cabac.decode_bin(&mut ctx.p_mb_type.0, &mut ctx.p_mb_type.1)? != 1 {
-        // Non-P16x16 mb_type: stop CABAC to avoid context divergence.
-        return None;
-    }
-    let mv = decode_l0_16x16_motion(cabac, ctx)?;
-    Some((MbType::PLuma, Some(mv)))
-}
-
-/// B-slice mb_type first two bins (9.3.2.5): B_Direct_16x16 (no explicit MVD), or
-/// B_L0_16x16 with its ref_idx_l0 and MVD. `None` stops the walk: B_L1/B_Bi/B8x8 and the rest,
-/// or a bin that does not decode.
-fn decode_b_mb_pred(
-    cabac: &mut CabacDecoder,
-    ctx: &mut InterSliceContexts,
-) -> Option<(MbType, Option<MotionVector>)> {
-    let [b0, b1] = &mut ctx.b_mb_type;
-    match cabac.decode_bin(&mut b0.0, &mut b0.1)? {
-        // B_Direct_16x16: spatial/temporal derived MV — no explicit MVD
-        0 => Some((MbType::B16x16, None)),
-        1 => {
-            if cabac.decode_bin(&mut b1.0, &mut b1.1)? != 0 {
-                // B_L1/B_Bi/B8x8: stop CABAC
-                return None;
-            }
-            let mv = decode_l0_16x16_motion(cabac, ctx)?;
-            Some((MbType::B16x16, Some(mv)))
+    // Every macroblock before the current one in the slice was skipped, so condTermFlagN
+    // (9.3.3.1.1.1) is 0 for every available neighbour as well as for unavailable ones: the
+    // ctxIdxInc of mb_skip_flag is always 0 here.
+    let mut mb_addr = first_mb;
+    while mb_addr < total_mbs {
+        match cabac.decode_bin(&mut ctx) {
+            Some(1) => {}
+            _ => return false,
         }
-        _ => None,
+        skipped(mb_addr);
+        mb_addr += 1;
+        match cabac.decode_terminate() {
+            Some(true) => return cabac.ends_at_stop_bit(),
+            Some(false) => {}
+            None => return false,
+        }
     }
+    false
 }

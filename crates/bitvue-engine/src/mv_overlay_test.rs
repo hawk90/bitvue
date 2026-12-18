@@ -170,15 +170,19 @@ mod tests {
     }
 
     #[test]
-    fn test_mv_grid_new_fills_short_l0_with_zero() {
-        // MVGrid::new auto-fills short mv_l0 with ZERO rather than panicking
+    fn test_mv_grid_new_marks_the_blocks_it_pads_missing() {
+        // A block the caller gave no value for is missing, not a zero-motion inter block (#1130).
         let mv_l0 = vec![MotionVector::ZERO; 100]; // shorter than expected (510)
         let mv_l1 = vec![MotionVector::ZERO; 510];
-        let mode = vec![BlockMode::None; 510];
+        let mode = vec![BlockMode::Intra; 100];
 
         let grid = MVGrid::new(1920, 1080, 64, 64, mv_l0, mv_l1, Some(mode));
-        // Should succeed and pad to expected length
         assert_eq!(grid.mv_l0.len(), grid.mv_l1.len());
+        assert!(grid.mv_l0[..100].iter().all(|mv| !mv.is_missing()));
+        assert!(grid.mv_l0[100..].iter().all(|mv| mv.is_missing()));
+        let modes = grid.mode.unwrap();
+        assert_eq!(modes.len(), 510);
+        assert!(modes[100..].iter().all(|m| *m == BlockMode::None));
     }
 
     #[test]

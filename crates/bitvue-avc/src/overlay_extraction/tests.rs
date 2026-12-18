@@ -4,7 +4,7 @@ use super::grids::*;
 use super::types::*;
 use crate::nal::{NalUnit, NalUnitHeader};
 use crate::sps::Sps;
-use bitvue_engine::{mv_overlay::BlockMode, partition_grid::PartitionType};
+use bitvue_engine::{mv_overlay::BlockMode, partition_grid::PartitionType, qp_heatmap::QP_MISSING};
 
 fn create_test_sps(width: u32, height: u32) -> Sps {
     Sps {
@@ -109,7 +109,7 @@ fn test_motion_vector_zero() {
 #[test]
 fn test_extract_qp_grid_empty_nal_units() {
     let sps = create_test_sps(640, 480);
-    let result = extract_qp_grid(&[], &sps, 26);
+    let result = extract_qp_grid(&[], &sps);
     assert!(result.is_ok());
     let qp_grid = result.unwrap();
     // 640/16 * 480/16 = 40 * 30 = 1200 macroblocks
@@ -121,7 +121,7 @@ fn test_extract_qp_grid_empty_nal_units() {
 fn test_extract_qp_grid_with_idr_slice() {
     let sps = create_test_sps(640, 480);
     let nal = create_test_nal_unit(crate::NalUnitType::IdrSlice);
-    let result = extract_qp_grid(&[nal], &sps, 26);
+    let result = extract_qp_grid(&[nal], &sps);
     assert!(result.is_ok());
     let qp_grid = result.unwrap();
     assert_eq!(qp_grid.grid_w, 40);
@@ -132,7 +132,7 @@ fn test_extract_qp_grid_with_idr_slice() {
 fn test_extract_qp_grid_non_idr_slice() {
     let sps = create_test_sps(1920, 1080);
     let nal = create_test_nal_unit(crate::NalUnitType::NonIdrSlice);
-    let result = extract_qp_grid(&[nal], &sps, 30);
+    let result = extract_qp_grid(&[nal], &sps);
     assert!(result.is_ok());
     let qp_grid = result.unwrap();
     // 1920/16 * 1080/16 = 120 * 67 = 8040 macroblocks
@@ -141,24 +141,25 @@ fn test_extract_qp_grid_non_idr_slice() {
 }
 
 #[test]
-fn test_extract_qp_grid_base_qp_variations() {
+fn test_extract_qp_grid_of_an_undecodable_slice_is_all_missing() {
     let sps = create_test_sps(320, 240);
     let nal = create_test_nal_unit(crate::NalUnitType::IdrSlice);
 
-    for base_qp in [0i16, 10, 26, 40, 51] {
-        let result = extract_qp_grid(std::slice::from_ref(&nal), &sps, base_qp);
-        assert!(result.is_ok());
-    }
+    // A slice NAL unit without parameter sets: nothing decoded, every cell missing.
+    let qp_grid = extract_qp_grid(std::slice::from_ref(&nal), &sps).unwrap();
+    assert!(qp_grid.qp.iter().all(|&q| q == QP_MISSING));
+    assert_eq!(qp_grid.missing, QP_MISSING);
 }
 
 #[test]
 fn test_extract_qp_grid_non_slice_nal() {
     let sps = create_test_sps(640, 480);
     let nal = create_test_nal_unit(crate::NalUnitType::Sps);
-    let result = extract_qp_grid(&[nal], &sps, 26);
+    let result = extract_qp_grid(&[nal], &sps);
     assert!(result.is_ok());
-    // Should use base_qp for all macroblocks since there's no slice
+    // No slice: no decoded macroblock, every cell missing (no base QP fill, #1130).
     let qp_grid = result.unwrap();
+    assert!(qp_grid.qp.iter().all(|&q| q == QP_MISSING));
     assert_eq!(qp_grid.grid_w, 40);
     assert_eq!(qp_grid.grid_h, 30);
 }
@@ -187,15 +188,16 @@ fn test_extract_mv_grid_with_slice() {
 }
 
 #[test]
-fn test_extract_mv_grid_intra_slice() {
+fn test_extract_mv_grid_of_an_unparsed_idr_slice_has_no_modes() {
     let sps = create_test_sps(320, 240);
     let nal = create_test_nal_unit(crate::NalUnitType::IdrSlice);
     let result = extract_mv_grid(&[nal], &sps);
     assert!(result.is_ok());
     let mv_grid = result.unwrap();
     let modes = mv_grid.mode.as_ref().unwrap();
-    // All blocks should be Intra for IDR slice
-    assert!(modes.iter().all(|m| *m == BlockMode::Intra));
+    // The slice header does not parse (no parameter sets): no block is reported as Intra
+    // from the NAL unit type alone (#1130).
+    assert!(modes.iter().all(|m| *m == BlockMode::None));
 }
 
 #[test]
@@ -206,8 +208,8 @@ fn test_extract_partition_grid_empty_nal_units() {
     let partition_grid = result.unwrap();
     assert_eq!(partition_grid.coded_width, 640);
     assert_eq!(partition_grid.coded_height, 480);
-    // Should have scaffold blocks
-    assert!(!partition_grid.blocks.is_empty());
+    // No scaffold blocks for macroblocks that were not decoded (#1130).
+    assert!(partition_grid.blocks.is_empty());
 }
 
 #[test]
@@ -241,14 +243,14 @@ fn test_macroblock_struct() {
         y: 0,
         mb_type: MbType::I16x16,
         skip: false,
-        qp: 26,
-        mv_l0: None,
-        mv_l1: None,
+        qp: Some(26),
+        mvd_l0: None,
+        mvd_l1: None,
         ref_idx_l0: None,
         ref_idx_l1: None,
     };
     assert_eq!(mb.mb_addr, 0);
-    assert_eq!(mb.qp, 26);
+    assert_eq!(mb.qp, Some(26));
     assert!(!mb.skip);
     assert!(mb.mb_type.is_intra());
 }
@@ -261,14 +263,14 @@ fn test_macroblock_with_motion_vectors() {
         y: 0,
         mb_type: MbType::PLuma,
         skip: false,
-        qp: 26,
-        mv_l0: Some(MotionVector::new(4, 8)),
-        mv_l1: None,
+        qp: Some(26),
+        mvd_l0: Some(MotionVector::new(4, 8)),
+        mvd_l1: None,
         ref_idx_l0: Some(0),
         ref_idx_l1: None,
     };
-    assert_eq!(mb.mv_l0.unwrap().x, 4);
-    assert_eq!(mb.mv_l0.unwrap().y, 8);
+    assert_eq!(mb.mvd_l0.unwrap().x, 4);
+    assert_eq!(mb.mvd_l0.unwrap().y, 8);
     assert_eq!(mb.ref_idx_l0.unwrap(), 0);
 }
 
@@ -276,7 +278,7 @@ fn test_macroblock_with_motion_vectors() {
 fn test_extract_qp_grid_small_resolution() {
     let sps = create_test_sps(160, 120);
     let nal = create_test_nal_unit(crate::NalUnitType::IdrSlice);
-    let result = extract_qp_grid(&[nal], &sps, 20);
+    let result = extract_qp_grid(&[nal], &sps);
     assert!(result.is_ok());
     let qp_grid = result.unwrap();
     // 160/16 * 120/16 = 10 * 7 = 70 macroblocks (round up)
@@ -351,7 +353,7 @@ fn test_extract_qp_grid_all_slice_types() {
     ];
     for nal_type in slice_types {
         let nal = create_test_nal_unit(nal_type);
-        let result = extract_qp_grid(&[nal], &sps, 26);
+        let result = extract_qp_grid(&[nal], &sps);
         assert!(result.is_ok(), "Failed for {:?}", nal_type);
     }
 }

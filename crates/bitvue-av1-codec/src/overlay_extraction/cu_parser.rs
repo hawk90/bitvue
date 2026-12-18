@@ -233,9 +233,9 @@ pub(crate) fn decode_frame(
     }
 
     let outcome = DecodeOutcome {
-        superblocks_total,
-        superblocks_decoded,
-        padding_conformant,
+        units_total: superblocks_total,
+        units_decoded: superblocks_decoded,
+        end_conformant: padding_conformant,
     };
     tracing::debug!(
         "Parsed {} coding units from tile data ({:?})",

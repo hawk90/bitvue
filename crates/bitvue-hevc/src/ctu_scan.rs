@@ -36,6 +36,23 @@ pub struct SliceScan {
     pub reached_end: bool,
 }
 
+/// One coding unit the scan read: its cu_skip_flag, and pred_mode_flag when it is not skipped
+/// (the scan stops there).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScannedCu {
+    /// Luma position of the coding block (x0, y0).
+    pub x: u32,
+    pub y: u32,
+    /// log2CbSize.
+    pub log2_size: u8,
+    /// cqtDepth (CtDepth).
+    pub depth: u8,
+    /// cu_skip_flag.
+    pub skip: bool,
+    /// pred_mode_flag (true: MODE_INTRA) of a coding unit that is not skipped.
+    pub intra: Option<bool>,
+}
+
 /// Why a slice segment was not scanned, or the scan broke off.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScanError {
@@ -97,7 +114,10 @@ impl Contexts {
     }
 }
 
-/// rangeTabLps (Table 9-52).
+/// rangeTabLps (Table 9-52, the same as H.264 Table 9-44). Rows 41 and 42 used to read
+/// [17, 21, 24, 28] and [16, 20, 23, 26]; with them 7 slice segments of hevc_test and
+/// sample_hevc ran into a desync (end_of_slice_segment_flag 0 at the last CTB) that the right
+/// values remove (#1130).
 #[rustfmt::skip]
 static RANGE_TAB_LPS: [[u8; 4]; 64] = [
     [128,176,208,240],[128,167,197,227],[128,158,187,216],[123,150,178,205],
@@ -110,7 +130,7 @@ static RANGE_TAB_LPS: [[u8; 4]; 64] = [
     [ 33, 41, 48, 56],[ 32, 39, 46, 53],[ 30, 37, 43, 50],[ 29, 35, 41, 48],
     [ 27, 33, 39, 45],[ 26, 31, 37, 43],[ 24, 30, 35, 41],[ 23, 28, 33, 39],
     [ 22, 27, 32, 37],[ 21, 26, 30, 35],[ 20, 24, 29, 33],[ 19, 23, 27, 31],
-    [ 18, 22, 26, 30],[ 17, 21, 24, 28],[ 16, 20, 23, 26],[ 15, 19, 22, 25],
+    [ 18, 22, 26, 30],[ 17, 21, 25, 28],[ 16, 20, 23, 27],[ 15, 19, 22, 25],
     [ 14, 18, 21, 24],[ 14, 17, 20, 23],[ 13, 16, 19, 22],[ 12, 15, 18, 21],
     [ 12, 14, 17, 20],[ 11, 14, 16, 19],[ 11, 13, 15, 18],[ 10, 12, 15, 17],
     [ 10, 12, 14, 16],[  9, 11, 13, 15],[  9, 11, 12, 14],[  8, 10, 12, 14],
@@ -296,6 +316,8 @@ struct Scanner<'a> {
     /// ChromaArrayType != 0.
     chroma: bool,
     bit_depth: (u8, u8),
+    /// Every coding unit read so far, in decoding order.
+    cus: Vec<ScannedCu>,
 }
 
 impl Scanner<'_> {
@@ -463,8 +485,18 @@ impl Scanner<'_> {
             }
         }
 
+        let mut cu = ScannedCu {
+            x: x0,
+            y: y0,
+            log2_size: log2 as u8,
+            depth,
+            skip,
+            intra: None,
+        };
         if !skip {
             let intra = self.engine.decision(&mut self.ctx.pred_mode)?;
+            cu.intra = Some(intra);
+            self.cus.push(cu);
             return Ok(Tree::Stopped { intra });
         }
         // merge_idx: TR cMax MaxNumMergeCand - 1, first bin context coded, the rest bypass
@@ -474,6 +506,7 @@ impl Scanner<'_> {
                 v += 1;
             }
         }
+        self.cus.push(cu);
         Ok(Tree::AllSkip)
     }
 }
@@ -530,7 +563,9 @@ impl<'a> Scanner<'a> {
             min_cb_log2,
             width_in_ctbs,
             slice_addr: first_ctb,
-            depth: vec![0; min_cbs],
+            // Decoder state, not output: CtDepth is read only for available neighbours that were
+            // decoded (9.3.4.2.2).
+            depth: vec![0; min_cbs], // fill-lint: allow (decoder state)
             skip: vec![false; min_cbs],
             width_in_min_cbs,
             transquant_bypass: pps.transquant_bypass_enabled_flag,
@@ -539,6 +574,7 @@ impl<'a> Scanner<'a> {
             sao: (header.slice_sao_luma_flag, header.slice_sao_chroma_flag),
             chroma,
             bit_depth: (sps.bit_depth_luma(), sps.bit_depth_chroma()),
+            cus: Vec::new(),
         };
         Ok((s, total, qp))
     }
@@ -553,6 +589,32 @@ pub fn scan_slice(
     data: &[u8],
     data_offset: usize,
 ) -> Result<SliceScan, ScanError> {
+    scan_slice_cus(sps, pps, header, data, data_offset).0
+}
+
+/// [`scan_slice`], and every coding unit it read before it ended or broke off, in decoding order:
+/// the skipped ones, and the first one that is not skipped with its pred_mode_flag. A coding unit
+/// is listed once all of its syntax the scan follows has been read.
+pub fn scan_slice_cus(
+    sps: &Sps,
+    pps: &Pps,
+    header: &SliceHeader,
+    data: &[u8],
+    data_offset: usize,
+) -> (Result<SliceScan, ScanError>, Vec<ScannedCu>) {
+    let mut cus = Vec::new();
+    let scan = scan_slice_into(sps, pps, header, data, data_offset, &mut cus);
+    (scan, cus)
+}
+
+fn scan_slice_into(
+    sps: &Sps,
+    pps: &Pps,
+    header: &SliceHeader,
+    data: &[u8],
+    data_offset: usize,
+    cus: &mut Vec<ScannedCu>,
+) -> Result<SliceScan, ScanError> {
     let init_type = cabac_init_type(header)?;
     if pps.tiles_enabled_flag {
         return Err(ScanError::Unsupported("tiles"));
@@ -563,8 +625,22 @@ pub fn scan_slice(
 
     let first_ctb = header.slice_segment_address;
     let (mut s, total, qp) = Scanner::for_slice(sps, pps, header, data, data_offset, init_type)?;
-    let (width_in_ctbs, ctb_log2) = (s.width_in_ctbs, s.ctb_log2);
     let wpp = pps.entropy_coding_sync_enabled_flag;
+    let scan = scan_ctus(&mut s, data, (first_ctb, total), qp, init_type, wpp);
+    cus.append(&mut s.cus);
+    scan
+}
+
+/// The CTU loop of slice_segment_data() (7.3.8.1) from `first_ctb`.
+fn scan_ctus<'a>(
+    s: &mut Scanner<'a>,
+    data: &'a [u8],
+    (first_ctb, total): (u32, u32),
+    qp: i32,
+    init_type: usize,
+    wpp: bool,
+) -> Result<SliceScan, ScanError> {
+    let (width_in_ctbs, ctb_log2) = (s.width_in_ctbs, s.ctb_log2);
     let mut wpp_saved: Option<Contexts> = None;
     let mut ctus = Vec::new();
     let mut addr = first_ctb;

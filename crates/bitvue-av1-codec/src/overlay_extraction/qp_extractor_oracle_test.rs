@@ -195,7 +195,7 @@ fn every_qp_grid_cell_is_the_qindex_of_the_block_over_it() {
             }
             assert_eq!(grid.qp, want, "{at}");
             let decoded = &frame.decoded.as_ref().unwrap().outcome;
-            if decoded.superblocks_decoded == decoded.superblocks_total {
+            if decoded.units_decoded == decoded.units_total {
                 assert!(
                     !want.contains(&-1),
                     "{at}: a fully decoded frame covers every cell"

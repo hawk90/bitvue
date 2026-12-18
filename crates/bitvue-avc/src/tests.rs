@@ -1555,8 +1555,8 @@ fn test_extract_qp_grid_with_empty_nal_units() {
         vui_parameters_present_flag: false,
         vui_parameters: None,
     };
-    let result = extract_qp_grid(nal_units, &sps, 26); // Valid base QP
-                                                       // Empty NAL units should return error or empty grid
+    let result = extract_qp_grid(nal_units, &sps);
+    // Empty NAL units should return error or empty grid
     assert!(result.is_ok() || result.is_err());
 }
 

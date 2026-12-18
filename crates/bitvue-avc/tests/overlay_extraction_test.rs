@@ -66,7 +66,7 @@ fn test_extract_qp_grid_basic() {
     let sps = create_minimal_sps();
 
     let nal_units = [];
-    let result = overlay_extraction::extract_qp_grid(&nal_units, &sps, 26);
+    let result = overlay_extraction::extract_qp_grid(&nal_units, &sps);
 
     assert!(result.is_ok());
 
@@ -111,9 +111,9 @@ fn test_macroblock_creation() {
         y: 0,
         mb_type: overlay_extraction::MbType::I16x16,
         skip: false,
-        qp: 26,
-        mv_l0: None,
-        mv_l1: None,
+        qp: Some(26),
+        mvd_l0: None,
+        mvd_l1: None,
         ref_idx_l0: None,
         ref_idx_l1: None,
     };
@@ -122,7 +122,7 @@ fn test_macroblock_creation() {
     assert_eq!(mb.x, 0);
     assert_eq!(mb.y, 0);
     assert_eq!(mb.mb_type, overlay_extraction::MbType::I16x16);
-    assert_eq!(mb.qp, 26);
+    assert_eq!(mb.qp, Some(26));
 }
 
 #[test]
@@ -234,16 +234,16 @@ fn test_macroblock_with_motion_vector() {
         y: 16,
         mb_type: overlay_extraction::MbType::PLuma,
         skip: false,
-        qp: 26,
-        mv_l0: Some(mv),
-        mv_l1: None,
+        qp: Some(26),
+        mvd_l0: Some(mv),
+        mvd_l1: None,
         ref_idx_l0: Some(0),
         ref_idx_l1: None,
     };
 
-    assert!(mb.mv_l0.is_some());
-    assert_eq!(mb.mv_l0.unwrap().x, 5);
-    assert_eq!(mb.mv_l0.unwrap().y, -3);
+    assert!(mb.mvd_l0.is_some());
+    assert_eq!(mb.mvd_l0.unwrap().x, 5);
+    assert_eq!(mb.mvd_l0.unwrap().y, -3);
     assert!(mb.ref_idx_l0.is_some());
     assert_eq!(mb.ref_idx_l0.unwrap(), 0);
 }
@@ -256,9 +256,9 @@ fn test_macroblock_skip() {
         y: 0,
         mb_type: overlay_extraction::MbType::PSkip,
         skip: true,
-        qp: 26,
-        mv_l0: None,
-        mv_l1: None,
+        qp: Some(26),
+        mvd_l0: None,
+        mvd_l1: None,
         ref_idx_l0: None,
         ref_idx_l1: None,
     };
@@ -275,9 +275,9 @@ fn test_macroblock_intra() {
         y: 0,
         mb_type: overlay_extraction::MbType::I16x16,
         skip: false,
-        qp: 26,
-        mv_l0: None,
-        mv_l1: None,
+        qp: Some(26),
+        mvd_l0: None,
+        mvd_l1: None,
         ref_idx_l0: None,
         ref_idx_l1: None,
     };
@@ -297,15 +297,15 @@ fn test_macroblock_bipred() {
         y: 0,
         mb_type: overlay_extraction::MbType::B16x16,
         skip: false,
-        qp: 26,
-        mv_l0: Some(mv_l0),
-        mv_l1: Some(mv_l1),
+        qp: Some(26),
+        mvd_l0: Some(mv_l0),
+        mvd_l1: Some(mv_l1),
         ref_idx_l0: Some(0),
         ref_idx_l1: Some(1),
     };
 
-    assert!(mb.mv_l0.is_some());
-    assert!(mb.mv_l1.is_some());
+    assert!(mb.mvd_l0.is_some());
+    assert!(mb.mvd_l1.is_some());
     assert!(mb.ref_idx_l0.is_some());
     assert!(mb.ref_idx_l1.is_some());
 }
@@ -321,9 +321,9 @@ fn test_macroblock_positions() {
             y,
             mb_type: overlay_extraction::MbType::I16x16,
             skip: false,
-            qp: 26,
-            mv_l0: None,
-            mv_l1: None,
+            qp: Some(26),
+            mvd_l0: None,
+            mvd_l1: None,
             ref_idx_l0: None,
             ref_idx_l1: None,
         };
@@ -344,9 +344,9 @@ fn test_macroblock_addresses() {
             y: 0,
             mb_type: overlay_extraction::MbType::I16x16,
             skip: false,
-            qp: 26,
-            mv_l0: None,
-            mv_l1: None,
+            qp: Some(26),
+            mvd_l0: None,
+            mvd_l1: None,
             ref_idx_l0: None,
             ref_idx_l1: None,
         };
@@ -366,14 +366,14 @@ fn test_qp_values() {
             y: 0,
             mb_type: overlay_extraction::MbType::I16x16,
             skip: false,
-            qp,
-            mv_l0: None,
-            mv_l1: None,
+            qp: Some(qp),
+            mvd_l0: None,
+            mvd_l1: None,
             ref_idx_l0: None,
             ref_idx_l1: None,
         };
 
-        assert_eq!(mb.qp, qp);
+        assert_eq!(mb.qp, Some(qp));
     }
 }
 
@@ -395,7 +395,7 @@ fn test_various_resolutions() {
 
         let nal_units = [];
 
-        let qp_result = overlay_extraction::extract_qp_grid(&nal_units, &sps, 26);
+        let qp_result = overlay_extraction::extract_qp_grid(&nal_units, &sps);
         assert!(qp_result.is_ok());
 
         let mv_result = overlay_extraction::extract_mv_grid(&nal_units, &sps);
@@ -512,9 +512,9 @@ fn test_macroblock_with_ipcm() {
         y: 0,
         mb_type: overlay_extraction::MbType::IPCM,
         skip: false,
-        qp: 26,
-        mv_l0: None,
-        mv_l1: None,
+        qp: Some(26),
+        mvd_l0: None,
+        mvd_l1: None,
         ref_idx_l0: None,
         ref_idx_l1: None,
     };
@@ -531,9 +531,9 @@ fn test_macroblock_bdirect() {
         y: 0,
         mb_type: overlay_extraction::MbType::BDirect,
         skip: false,
-        qp: 26,
-        mv_l0: None,
-        mv_l1: None,
+        qp: Some(26),
+        mvd_l0: None,
+        mvd_l1: None,
         ref_idx_l0: None,
         ref_idx_l1: None,
     };
@@ -560,9 +560,9 @@ fn test_all_b_macroblock_types() {
             y: 0,
             mb_type,
             skip: mb_type == overlay_extraction::MbType::BSkip,
-            qp: 26,
-            mv_l0: None,
-            mv_l1: None,
+            qp: Some(26),
+            mvd_l0: None,
+            mvd_l1: None,
             ref_idx_l0: None,
             ref_idx_l1: None,
         };
@@ -586,9 +586,9 @@ fn test_all_p_macroblock_types() {
             y: 0,
             mb_type,
             skip: mb_type == overlay_extraction::MbType::PSkip,
-            qp: 26,
-            mv_l0: None,
-            mv_l1: None,
+            qp: Some(26),
+            mvd_l0: None,
+            mvd_l1: None,
             ref_idx_l0: None,
             ref_idx_l1: None,
         };
@@ -612,9 +612,9 @@ fn test_all_i_macroblock_types() {
             y: 0,
             mb_type,
             skip: false,
-            qp: 26,
-            mv_l0: None,
-            mv_l1: None,
+            qp: Some(26),
+            mvd_l0: None,
+            mvd_l1: None,
             ref_idx_l0: None,
             ref_idx_l1: None,
         };

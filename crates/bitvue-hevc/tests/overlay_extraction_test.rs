@@ -84,7 +84,7 @@ fn test_extract_qp_grid_basic() {
     let sps = create_minimal_sps();
 
     let nal_units = [];
-    let result = overlay_extraction::extract_qp_grid(&nal_units, &sps, 26);
+    let result = overlay_extraction::extract_qp_grid(&nal_units, &sps);
 
     assert!(result.is_ok());
 
@@ -189,7 +189,7 @@ fn test_qp_grid_with_keyframe() {
     let sps = create_minimal_sps();
 
     let nal_units = [];
-    let result = overlay_extraction::extract_qp_grid(&nal_units, &sps, 80);
+    let result = overlay_extraction::extract_qp_grid(&nal_units, &sps);
     assert!(result.is_ok());
 }
 
@@ -198,7 +198,7 @@ fn test_qp_grid_with_interframe() {
     let sps = create_minimal_sps();
 
     let nal_units = [];
-    let result = overlay_extraction::extract_qp_grid(&nal_units, &sps, 120);
+    let result = overlay_extraction::extract_qp_grid(&nal_units, &sps);
     assert!(result.is_ok());
 }
 
@@ -218,7 +218,7 @@ fn test_various_resolutions() {
 
         let nal_units = [];
 
-        let qp_result = overlay_extraction::extract_qp_grid(&nal_units, &sps, 100);
+        let qp_result = overlay_extraction::extract_qp_grid(&nal_units, &sps);
         assert!(qp_result.is_ok());
 
         let mv_result = overlay_extraction::extract_mv_grid(&nal_units, &sps);
@@ -237,7 +237,7 @@ fn test_qp_range() {
         let sps = create_minimal_sps();
         let nal_units = [];
 
-        let result = overlay_extraction::extract_qp_grid(&nal_units, &sps, base_qp);
+        let result = overlay_extraction::extract_qp_grid(&nal_units, &sps);
         assert!(result.is_ok());
     }
 }
@@ -390,7 +390,7 @@ fn test_qp_values_valid_range() {
         let sps = create_minimal_sps();
         let nal_units = [];
 
-        let result = overlay_extraction::extract_qp_grid(&nal_units, &sps, qp);
+        let result = overlay_extraction::extract_qp_grid(&nal_units, &sps);
         assert!(result.is_ok());
     }
 }
@@ -488,14 +488,14 @@ fn test_cu_size_variants() {
             y: 0,
             size,
             pred_mode: overlay_extraction::PredMode::Intra,
-            part_mode: overlay_extraction::PartMode::Part2Nx2N,
+            part_mode: Some(overlay_extraction::PartMode::Part2Nx2N),
             intra_mode: None,
-            qp: 26,
+            qp: Some(26),
             mv_l0: None,
             mv_l1: None,
             ref_idx_l0: None,
             ref_idx_l1: None,
-            transform_size: 4,
+            transform_size: Some(4),
             depth: 0,
         };
 
@@ -513,14 +513,14 @@ fn test_cu_depth_values() {
             y: 0,
             size: 64,
             pred_mode: overlay_extraction::PredMode::Intra,
-            part_mode: overlay_extraction::PartMode::Part2Nx2N,
+            part_mode: Some(overlay_extraction::PartMode::Part2Nx2N),
             intra_mode: None,
-            qp: 26,
+            qp: Some(26),
             mv_l0: None,
             mv_l1: None,
             ref_idx_l0: None,
             ref_idx_l1: None,
-            transform_size: 4,
+            transform_size: Some(4),
             depth,
         };
 
@@ -538,14 +538,14 @@ fn test_cu_positions() {
             y,
             size: 64,
             pred_mode: overlay_extraction::PredMode::Intra,
-            part_mode: overlay_extraction::PartMode::Part2Nx2N,
+            part_mode: Some(overlay_extraction::PartMode::Part2Nx2N),
             intra_mode: None,
-            qp: 26,
+            qp: Some(26),
             mv_l0: None,
             mv_l1: None,
             ref_idx_l0: None,
             ref_idx_l1: None,
-            transform_size: 4,
+            transform_size: Some(4),
             depth: 0,
         };
 
@@ -563,14 +563,14 @@ fn test_cu_with_motion_vector() {
         y: 0,
         size: 64,
         pred_mode: overlay_extraction::PredMode::Inter,
-        part_mode: overlay_extraction::PartMode::Part2Nx2N,
+        part_mode: Some(overlay_extraction::PartMode::Part2Nx2N),
         intra_mode: None,
-        qp: 26,
+        qp: Some(26),
         mv_l0: Some(mv),
         mv_l1: None,
         ref_idx_l0: Some(0),
         ref_idx_l1: None,
-        transform_size: 8,
+        transform_size: Some(8),
         depth: 0,
     };
 
@@ -585,14 +585,14 @@ fn test_cu_skip_mode() {
         y: 0,
         size: 64,
         pred_mode: overlay_extraction::PredMode::Skip,
-        part_mode: overlay_extraction::PartMode::Part2Nx2N,
+        part_mode: Some(overlay_extraction::PartMode::Part2Nx2N),
         intra_mode: None,
-        qp: 26,
+        qp: Some(26),
         mv_l0: None,
         mv_l1: None,
         ref_idx_l0: None,
         ref_idx_l1: None,
-        transform_size: 4,
+        transform_size: Some(4),
         depth: 0,
     };
 
@@ -607,14 +607,14 @@ fn test_cu_intra_mode() {
         y: 0,
         size: 32,
         pred_mode: overlay_extraction::PredMode::Intra,
-        part_mode: overlay_extraction::PartMode::NxN,
+        part_mode: Some(overlay_extraction::PartMode::NxN),
         intra_mode: Some(intra_mode),
-        qp: 26,
+        qp: Some(26),
         mv_l0: None,
         mv_l1: None,
         ref_idx_l0: None,
         ref_idx_l1: None,
-        transform_size: 4,
+        transform_size: Some(4),
         depth: 1,
     };
 
@@ -636,14 +636,14 @@ fn test_ctu_add_cu() {
         y: 0,
         size: 64,
         pred_mode: overlay_extraction::PredMode::Intra,
-        part_mode: overlay_extraction::PartMode::Part2Nx2N,
+        part_mode: Some(overlay_extraction::PartMode::Part2Nx2N),
         intra_mode: None,
-        qp: 26,
+        qp: Some(26),
         mv_l0: None,
         mv_l1: None,
         ref_idx_l0: None,
         ref_idx_l1: None,
-        transform_size: 4,
+        transform_size: Some(4),
         depth: 0,
     };
 

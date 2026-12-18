@@ -53,38 +53,44 @@ impl MbType {
     }
 }
 
-/// H.264 Macroblock information
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// One macroblock as the slice-data walk read it. Only macroblocks the walk actually read are
+/// ever built: a macroblock the walk did not reach has no `Macroblock` at all (#1130).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Macroblock {
-    /// Macroblock address (scan order)
+    /// Macroblock address (CurrMbAddr)
     pub mb_addr: u32,
     /// Macroblock position in pixels
     pub x: u32,
     pub y: u32,
-    /// Macroblock type
+    /// Macroblock type (mb_type, or P_Skip / B_Skip)
     pub mb_type: MbType,
     /// Skip flag
     pub skip: bool,
-    /// QP value (for this macroblock)
-    pub qp: i16,
-    /// Motion vectors (for INTER blocks)
-    /// [mv_l0, mv_l1] where each is (x, y) in quarter-pel units
-    pub mv_l0: Option<MotionVector>,
-    pub mv_l1: Option<MotionVector>,
-    /// Reference frame indices
+    /// QP_Y (7-37). `None` when the macroblock has an mb_qp_delta the walk did not read (it
+    /// stops at the first macroblock whose syntax it does not follow). A skipped macroblock, or
+    /// one without mb_qp_delta, has QP_Y,PRED (mb_qp_delta inferred 0, 7.4.5).
+    pub qp: Option<i16>,
+    /// mvd_l0 of the first macroblock / sub-macroblock partition (7.4.5.1): the coded
+    /// difference, not the motion vector, whose predictor (8.4.1.3) is not derived here.
+    pub mvd_l0: Option<MotionVector>,
+    /// mvd_l1 of the first partition that uses list 1.
+    pub mvd_l1: Option<MotionVector>,
+    /// ref_idx_l0 of the first partition that uses list 0 (0 for P_Skip, 8.4.1.1, and when the
+    /// syntax element is absent because only one reference is active, 7.4.5.1).
     pub ref_idx_l0: Option<i8>,
+    /// ref_idx_l1 of the first partition that uses list 1.
     pub ref_idx_l1: Option<i8>,
 }
 
 impl Macroblock {
     /// Macroblock `mb_addr` of a picture `pic_width_in_mbs` macroblocks wide, at its pixel
-    /// position, with no motion vector or reference index.
+    /// position, with no motion data.
     pub(super) fn at(
         mb_addr: u32,
         pic_width_in_mbs: u32,
         mb_type: MbType,
         skip: bool,
-        qp: i16,
+        qp: Option<i16>,
     ) -> Self {
         Self {
             mb_addr,
@@ -93,29 +99,16 @@ impl Macroblock {
             mb_type,
             skip,
             qp,
-            mv_l0: None,
-            mv_l1: None,
+            mvd_l0: None,
+            mvd_l1: None,
             ref_idx_l0: None,
             ref_idx_l1: None,
         }
     }
-
-    /// Macroblocks `addrs` of one type, not skipped, with one QP and no motion data: what a
-    /// walk gives the macroblocks it does not read.
-    pub(super) fn uniform(
-        addrs: std::ops::Range<u32>,
-        pic_width_in_mbs: u32,
-        mb_type: MbType,
-        qp: i16,
-    ) -> Vec<Self> {
-        addrs
-            .map(|mb_addr| Self::at(mb_addr, pic_width_in_mbs, mb_type, false, qp))
-            .collect()
-    }
 }
 
 /// Motion vector for H.264 (quarter-pel precision)
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MotionVector {
     /// Horizontal component (quarter-pel units)
     pub x: i32,

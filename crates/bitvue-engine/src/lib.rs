@@ -12,6 +12,7 @@ pub mod annex_b;
 pub mod bitreader;
 pub mod codec;
 pub mod codec_error;
+pub mod decode_provenance; // #1130: Provenance shared by every codec's overlay extraction
 pub mod error;
 pub mod frame;
 pub mod limits;

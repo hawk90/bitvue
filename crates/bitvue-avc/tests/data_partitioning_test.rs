@@ -729,8 +729,14 @@ fn overlay_reads_partition_a_without_residual() {
     let (_, _, _, _, types) = extract_mb_type_grid(&only_a, &sps).unwrap();
     // PLuma 3, PSkip 10
     assert_eq!(types, [Some(3), Some(10), Some(10), Some(10)]);
+    // The mvd (3, -2) is not the motion vector (that needs the MV prediction of 8.4.1.3, not
+    // derived): the MV grid reports the mode and leaves the vector missing (#1130).
     let mv = extract_mv_grid(&only_a, &sps).unwrap();
-    assert_eq!((mv.mv_l0[0].dx_qpel, mv.mv_l0[0].dy_qpel), (3, -2));
+    assert!(mv.mv_l0[0].is_missing());
+    assert_eq!(
+        mv.mode.unwrap()[0],
+        bitvue_engine::mv_overlay::BlockMode::Inter
+    );
 }
 
 /// The partitions B / C of that slice next to it add no macroblocks (#958: they have no slice
@@ -755,7 +761,7 @@ fn overlay_skips_partitions_b_c_and_non_primary_slices() {
     assert_eq!(types, [Some(3), Some(10), Some(10), Some(10)]);
     let mv = extract_mv_grid(&nals, &sps).unwrap();
     assert_eq!(mv.mv_l0.len(), 4);
-    let qp = bitvue_avc::extract_qp_grid(&nals, &sps, 26).unwrap();
+    let qp = bitvue_avc::extract_qp_grid(&nals, &sps).unwrap();
     assert_eq!(qp.qp.len(), 4);
 }
 

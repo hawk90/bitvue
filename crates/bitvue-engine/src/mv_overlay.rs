@@ -135,8 +135,9 @@ pub struct MVGrid {
 impl MVGrid {
     /// Create a new MV grid
     ///
-    /// Automatically fills in missing MVs with default values if the input
-    /// vectors don't match the expected grid size.
+    /// Vectors shorter than the grid are padded with [`MotionVector::MISSING`] and, for the
+    /// modes, [`BlockMode::None`]: a block the caller gave no value for has no value, it is not a
+    /// zero-motion inter block (#1130). Longer vectors are cut to the grid.
     pub fn new(
         coded_width: u32,
         coded_height: u32,
@@ -150,16 +151,18 @@ impl MVGrid {
         let grid_h = coded_height.div_ceil(block_h);
         let expected_len = (grid_w * grid_h) as usize;
 
-        // Log before filling so the counts are accurate
         let l0_missing = expected_len.saturating_sub(mv_l0.len());
         if l0_missing > 0 {
-            tracing::debug!("MVGrid: filling {} missing L0 MVs with ZERO", l0_missing);
+            tracing::debug!(
+                "MVGrid: {} blocks without an L0 MV marked missing",
+                l0_missing
+            );
         }
 
-        mv_l0.resize(expected_len, MotionVector::ZERO);
+        mv_l0.resize(expected_len, MotionVector::MISSING);
         mv_l1.resize(expected_len, MotionVector::MISSING);
         if let Some(ref mut m) = mode {
-            m.resize(expected_len, BlockMode::Inter);
+            m.resize(expected_len, BlockMode::None);
         }
 
         Self {

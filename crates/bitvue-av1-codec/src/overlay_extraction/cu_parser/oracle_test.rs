@@ -1722,10 +1722,7 @@ fn a_frame_mixing_lossless_and_lossy_segments_reads_like_dav1d_until_its_data_ru
         1,
     )
     .remove(0);
-    assert_eq!(
-        (outcome.superblocks_decoded, outcome.superblocks_total),
-        (3, 4)
-    );
+    assert_eq!((outcome.units_decoded, outcome.units_total), (3, 4));
     assert!(
         trace_matches(&trace, &(19_331, 0xba90_1deb_ffc4_f76f)),
         "{} symbols",

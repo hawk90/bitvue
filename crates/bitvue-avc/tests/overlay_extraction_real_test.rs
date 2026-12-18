@@ -19,6 +19,7 @@ use bitvue_avc::overlay_extraction::{
 };
 use bitvue_avc::sps::{ChromaFormat, ProfileIdc, Sps};
 use bitvue_engine::partition_grid::PartitionType;
+use bitvue_engine::qp_heatmap::QP_MISSING;
 
 /// Create a minimal SPS for testing
 fn create_test_sps() -> Sps {
@@ -93,23 +94,20 @@ fn create_test_slice_nal(is_idr: bool) -> NalUnit {
 fn test_extract_qp_grid_empty_nal_units() {
     let nal_units: Vec<NalUnit> = vec![];
     let sps = create_test_sps();
-    let missing = 26;
-
-    let result = extract_qp_grid(&nal_units, &sps, missing);
+    let result = extract_qp_grid(&nal_units, &sps);
     assert!(result.is_ok());
 
     let grid = result.unwrap();
-    // Should use missing value for all macroblocks when no NAL units
+    // No NAL units: every macroblock is missing, none carries a made-up QP (#1130).
     assert!(!grid.qp.is_empty());
+    assert!(grid.qp.iter().all(|&q| q == QP_MISSING));
 }
 
 #[test]
 fn test_extract_qp_grid_with_idr_slice() {
     let nal_units = vec![create_test_slice_nal(true)];
     let sps = create_test_sps();
-    let missing = -1;
-
-    let result = extract_qp_grid(&nal_units, &sps, missing);
+    let result = extract_qp_grid(&nal_units, &sps);
     assert!(result.is_ok());
 
     let grid = result.unwrap();
@@ -125,13 +123,11 @@ fn test_extract_qp_grid_with_idr_slice() {
 fn test_extract_qp_grid_missing_value() {
     let nal_units = vec![create_test_slice_nal(false)];
     let sps = create_test_sps();
-    let missing = 28;
-
-    let result = extract_qp_grid(&nal_units, &sps, missing);
+    let result = extract_qp_grid(&nal_units, &sps);
     assert!(result.is_ok());
 
     let grid = result.unwrap();
-    assert_eq!(grid.missing, missing);
+    assert_eq!(grid.missing, QP_MISSING);
 }
 
 #[test]
@@ -185,8 +181,8 @@ fn test_extract_partition_grid_empty_nal_units() {
     assert!(result.is_ok());
 
     let grid = result.unwrap();
-    // Should fill with scaffold blocks when empty
-    assert!(!grid.blocks.is_empty());
+    // No slices: no block, rather than scaffold blocks posing as a partitioning (#1130).
+    assert!(grid.blocks.is_empty());
 }
 
 #[test]
@@ -197,8 +193,10 @@ fn test_extract_partition_grid_with_idr_slice() {
     let result = extract_partition_grid(&nal_units, &sps);
     assert!(result.is_ok());
 
+    // An IDR slice: the walk stops at its first macroblock (intra mb_pred is not read), so at
+    // most that one has a block; nothing is filled in for the rest (#1130).
     let grid = result.unwrap();
-    assert!(!grid.blocks.is_empty());
+    assert!(grid.blocks.len() <= 1);
 }
 
 #[test]
@@ -301,9 +299,9 @@ fn test_macroblock_structure() {
         y: 320,
         mb_type: MbType::I16x16,
         skip: false,
-        qp: 30,
-        mv_l0: None,
-        mv_l1: None,
+        qp: Some(30),
+        mvd_l0: None,
+        mvd_l1: None,
         ref_idx_l0: None,
         ref_idx_l1: None,
     };
@@ -311,7 +309,7 @@ fn test_macroblock_structure() {
     assert_eq!(mb.mb_addr, 100);
     assert_eq!(mb.x, 160);
     assert_eq!(mb.y, 320);
-    assert_eq!(mb.qp, 30);
+    assert_eq!(mb.qp, Some(30));
     assert!(!mb.skip);
     assert!(mb.mb_type.is_intra());
 }
@@ -327,17 +325,17 @@ fn test_macroblock_inter_with_mvs() {
         y: 0,
         mb_type: MbType::B16x16,
         skip: false,
-        qp: 26,
-        mv_l0: Some(mv_l0),
-        mv_l1: Some(mv_l1),
+        qp: Some(26),
+        mvd_l0: Some(mv_l0),
+        mvd_l1: Some(mv_l1),
         ref_idx_l0: Some(0),
         ref_idx_l1: Some(1),
     };
 
-    assert!(mb.mv_l0.is_some());
-    assert!(mb.mv_l1.is_some());
-    assert_eq!(mb.mv_l0.unwrap().x, 4);
-    assert_eq!(mb.mv_l1.unwrap().y, 6);
+    assert!(mb.mvd_l0.is_some());
+    assert!(mb.mvd_l1.is_some());
+    assert_eq!(mb.mvd_l0.unwrap().x, 4);
+    assert_eq!(mb.mvd_l1.unwrap().y, 6);
     assert_eq!(mb.ref_idx_l0, Some(0));
     assert_eq!(mb.ref_idx_l1, Some(1));
     assert!(!mb.mb_type.is_intra());
@@ -351,16 +349,16 @@ fn test_macroblock_skip() {
         y: 160,
         mb_type: MbType::PSkip,
         skip: true,
-        qp: 26,
-        mv_l0: None,
-        mv_l1: None,
+        qp: Some(26),
+        mvd_l0: None,
+        mvd_l1: None,
         ref_idx_l0: None,
         ref_idx_l1: None,
     };
 
     assert!(mb.skip);
     assert!(mb.mb_type.is_skip());
-    assert_eq!(mb.qp, 26); // Skip blocks still have QP
+    assert_eq!(mb.qp, Some(26)); // Skip blocks still have QP
 }
 
 #[test]
@@ -371,9 +369,7 @@ fn test_extract_qp_grid_small_resolution() {
     sps.pic_height_in_map_units_minus1 = 14; // 240 / 16 - 1
 
     let nal_units = vec![create_test_slice_nal(true)];
-    let missing = 24;
-
-    let result = extract_qp_grid(&nal_units, &sps, missing);
+    let result = extract_qp_grid(&nal_units, &sps);
     assert!(result.is_ok());
 
     let grid = result.unwrap();
@@ -428,7 +424,7 @@ fn test_multiple_nal_units() {
     ];
     let sps = create_test_sps();
 
-    let qp_result = extract_qp_grid(&nal_units, &sps, 28);
+    let qp_result = extract_qp_grid(&nal_units, &sps);
     assert!(qp_result.is_ok());
 
     let part_result = extract_partition_grid(&nal_units, &sps);
@@ -440,18 +436,14 @@ fn test_multiple_nal_units() {
 }
 
 #[test]
-fn test_extract_with_various_missing_values() {
+fn test_extract_qp_grid_missing_marker_is_no_qp() {
     let nal_units = vec![create_test_slice_nal(true)];
     let sps = create_test_sps();
 
-    let missing_values = vec![0i16, 10, 20, 26, 30, 40, 51];
-
-    for missing in missing_values {
-        let result = extract_qp_grid(&nal_units, &sps, missing);
-        assert!(result.is_ok());
-        let grid = result.unwrap();
-        assert_eq!(grid.missing, missing);
-    }
+    // The missing marker is QP_MISSING, never a QP a macroblock can have (#1130).
+    let grid = extract_qp_grid(&nal_units, &sps).unwrap();
+    assert_eq!(grid.missing, QP_MISSING);
+    assert!(!(-12..=51).contains(&grid.missing));
 }
 
 #[test]
