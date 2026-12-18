@@ -72,6 +72,7 @@ fn default_slice_header() -> SliceHeader {
     SliceHeader {
         first_mb_in_slice: 0,
         slice_type: SliceType::I,
+        slice_type_raw: 2,
         pic_parameter_set_id: 0,
         colour_plane_id: 0,
         frame_num: 0,
@@ -94,6 +95,7 @@ fn default_slice_header() -> SliceHeader {
         ref_pic_list_modification_l1: RefPicListModification {
             modifications: vec![],
         },
+        pred_weight_table: None,
         dec_ref_pic_marking: DecRefPicMarking {
             no_output_of_prior_pics_flag: false,
             long_term_reference_flag: false,

@@ -269,6 +269,7 @@ fn test_slice_header_fields() {
     let slice = SliceHeader {
         first_mb_in_slice: 100,
         slice_type: SliceType::P,
+        slice_type_raw: 0,
         pic_parameter_set_id: 5,
         colour_plane_id: 0,
         frame_num: 50,
@@ -287,6 +288,7 @@ fn test_slice_header_fields() {
         ref_pic_list_modification_flag_l1: false,
         ref_pic_list_modification_l0: Default::default(),
         ref_pic_list_modification_l1: Default::default(),
+        pred_weight_table: None,
         dec_ref_pic_marking: Default::default(),
         cabac_init_idc: 0,
         slice_qp_delta: 5,

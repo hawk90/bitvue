@@ -94,6 +94,7 @@ fn create_test_slice_header(frame_num: u32) -> SliceHeader {
     SliceHeader {
         first_mb_in_slice: 0,
         slice_type: SliceType::I,
+        slice_type_raw: 2,
         pic_parameter_set_id: 0,
         colour_plane_id: 0,
         frame_num,
@@ -112,6 +113,7 @@ fn create_test_slice_header(frame_num: u32) -> SliceHeader {
         ref_pic_list_modification_flag_l1: false,
         ref_pic_list_modification_l0: RefPicListModification::default(),
         ref_pic_list_modification_l1: RefPicListModification::default(),
+        pred_weight_table: None,
         dec_ref_pic_marking: DecRefPicMarking::default(),
         cabac_init_idc: 0,
         slice_qp_delta: 0,
@@ -862,6 +864,7 @@ fn create_vui_with_timing(time_scale: u32, num_units_in_tick: u32) -> VuiParamet
         bitstream_restriction_flag: false,
         max_num_reorder_frames: 0,
         max_dec_frame_buffering: 0,
+        ..Default::default()
     }
 }
 
@@ -894,6 +897,7 @@ fn create_vui_without_timing() -> VuiParameters {
         bitstream_restriction_flag: false,
         max_num_reorder_frames: 0,
         max_dec_frame_buffering: 0,
+        ..Default::default()
     }
 }
 

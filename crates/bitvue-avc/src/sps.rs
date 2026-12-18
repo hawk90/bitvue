@@ -196,6 +196,21 @@ pub struct VuiParameters {
     pub pic_struct_present_flag: bool,
     /// bitstream_restriction_flag
     pub bitstream_restriction_flag: bool,
+    /// motion_vectors_over_pic_boundaries_flag (if bitstream_restriction_flag)
+    #[serde(default)]
+    pub motion_vectors_over_pic_boundaries_flag: bool,
+    /// max_bytes_per_pic_denom (if bitstream_restriction_flag)
+    #[serde(default)]
+    pub max_bytes_per_pic_denom: u32,
+    /// max_bits_per_mb_denom (if bitstream_restriction_flag)
+    #[serde(default)]
+    pub max_bits_per_mb_denom: u32,
+    /// log2_max_mv_length_horizontal (if bitstream_restriction_flag)
+    #[serde(default)]
+    pub log2_max_mv_length_horizontal: u32,
+    /// log2_max_mv_length_vertical (if bitstream_restriction_flag)
+    #[serde(default)]
+    pub log2_max_mv_length_vertical: u32,
     /// max_num_reorder_frames
     pub max_num_reorder_frames: u32,
     /// max_dec_frame_buffering
@@ -755,11 +770,11 @@ fn parse_vui(reader: &mut BitReader) -> Result<VuiParameters> {
     vui.bitstream_restriction_flag = reader.read_flag()?;
 
     if vui.bitstream_restriction_flag {
-        let _motion_vectors_over_pic_boundaries_flag = reader.read_flag()?;
-        let _max_bytes_per_pic_denom = reader.read_ue()?;
-        let _max_bits_per_mb_denom = reader.read_ue()?;
-        let _log2_max_mv_length_horizontal = reader.read_ue()?;
-        let _log2_max_mv_length_vertical = reader.read_ue()?;
+        vui.motion_vectors_over_pic_boundaries_flag = reader.read_flag()?;
+        vui.max_bytes_per_pic_denom = reader.read_ue()?;
+        vui.max_bits_per_mb_denom = reader.read_ue()?;
+        vui.log2_max_mv_length_horizontal = reader.read_ue()?;
+        vui.log2_max_mv_length_vertical = reader.read_ue()?;
 
         // SECURITY: Validate frame buffer parameters to prevent excessive allocation
         const MAX_NUM_REORDER_FRAMES: u32 = 16;

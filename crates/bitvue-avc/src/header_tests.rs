@@ -10,7 +10,7 @@ use crate::frames::{avc_frame_to_unit_node, extract_annex_b_frames, AvcFrame, Av
 use crate::nal::NalUnitType;
 use crate::pps::{parse_pps, Pps};
 use crate::sei::{parse_sei, SeiParsedData, SeiPayloadType};
-use crate::slice::{parse_slice_header, SliceHeader, SliceType};
+use crate::slice::{parse_slice_header, PredWeight, PredWeightTable, SliceHeader, SliceType};
 use crate::sps::{parse_sps, ChromaFormat, ProfileIdc, Sps};
 use crate::test_support::{baseline_sps, pps, Bits, PpsFields};
 use std::collections::HashMap;
@@ -316,6 +316,17 @@ fn vui_bounds_chroma_location_and_frame_buffering() {
             v.max_dec_frame_buffering
         ),
         (64, 64, 16, 32)
+    );
+    // The bitstream restriction fields before them are kept too (#1119: they were read past).
+    assert_eq!(
+        (
+            v.motion_vectors_over_pic_boundaries_flag,
+            v.max_bytes_per_pic_denom,
+            v.max_bits_per_mb_denom,
+            v.log2_max_mv_length_horizontal,
+            v.log2_max_mv_length_vertical
+        ),
+        (true, 2, 1, 16, 16)
     );
     for (v, field) in [
         (
@@ -630,7 +641,8 @@ fn mmco_list_stops_at_1000_operations() {
             (1, 0, 0),
             (2, 0, 1),
             (3, 2, 3),
-            (4, 0, 0),
+            // max_long_term_frame_idx_plus1 is kept (#1119: it was read past).
+            (4, 0, 3),
             (5, 0, 0),
             (6, 0, 5)
         ]
@@ -654,6 +666,18 @@ fn weight_entry(b: &mut Bits, chroma: bool) {
     b.u(1, 1).se(-3).se(5);
     if chroma {
         b.u(1, 1).se(1).se(-1).se(2).se(-2);
+    }
+}
+
+/// The entry `weight_entry` writes.
+fn weight(chroma: bool) -> PredWeight {
+    PredWeight {
+        luma_weight_flag: true,
+        luma_weight: -3,
+        luma_offset: 5,
+        chroma_weight_flag: chroma,
+        chroma_weight: if chroma { [1, 2] } else { [0, 0] },
+        chroma_offset: if chroma { [-1, -2] } else { [0, 0] },
     }
 }
 
@@ -698,6 +722,18 @@ fn pred_weight_table_is_skipped_for_p_and_b_slices_with_and_without_chroma() {
             "P, chroma {chroma}"
         );
         assert_eq!(h.disable_deblocking_filter_idc, 1);
+        // The table is kept (#1119: it was read past).
+        let set = weight(chroma);
+        assert_eq!(
+            h.pred_weight_table,
+            Some(PredWeightTable {
+                luma_log2_weight_denom: 2,
+                chroma_log2_weight_denom: u32::from(chroma),
+                l0: vec![set.clone(), PredWeight::default()],
+                l1: vec![],
+            }),
+            "P, chroma {chroma}"
+        );
 
         // B: l0 one entry, l1 two entries.
         let mut b = Bits::default();
@@ -721,6 +757,12 @@ fn pred_weight_table_is_skipped_for_p_and_b_slices_with_and_without_chroma() {
                 h.slice_beta_offset_div2
             ),
             (1, 7, 0, 1, -1),
+            "B, chroma {chroma}"
+        );
+        let t = h.pred_weight_table.unwrap();
+        assert_eq!(
+            (t.l0, t.l1),
+            (vec![set.clone()], vec![set.clone(), set]),
             "B, chroma {chroma}"
         );
     }
@@ -762,6 +804,19 @@ fn slice_type_wraps_modulo_5() {
         assert_eq!(t.is_b(), raw % 5 == 1);
     }
     assert_eq!(SliceType::from_u32(u32::MAX), SliceType::P);
+}
+
+/// slice_type 5..=9 (every slice of the picture has this type) is kept as coded (#1119: only
+/// slice_type % 5 was).
+#[test]
+fn slice_type_is_kept_as_coded() {
+    let m = maps(baseline_sps(2, 1), pps(PpsFields::default()));
+    for raw in [2u64, 7] {
+        let mut b = Bits::default();
+        b.ue(0).ue(raw).ue(0).u(4, 0).ue(0).u(1, 0).u(1, 0).se(0);
+        let h = header(&m, NalUnitType::IdrSlice, 1, &mut b).unwrap();
+        assert_eq!((h.slice_type, h.slice_type_raw), (SliceType::I, raw as u32));
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

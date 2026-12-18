@@ -189,6 +189,7 @@ fn test_slice_header_default_fields() {
     let header = SliceHeader {
         first_mb_in_slice: 0,
         slice_type: SliceType::I,
+        slice_type_raw: 2,
         pic_parameter_set_id: 0,
         colour_plane_id: 0,
         frame_num: 0,
@@ -207,6 +208,7 @@ fn test_slice_header_default_fields() {
         ref_pic_list_modification_flag_l1: false,
         ref_pic_list_modification_l0: RefPicListModification::default(),
         ref_pic_list_modification_l1: RefPicListModification::default(),
+        pred_weight_table: None,
         dec_ref_pic_marking: DecRefPicMarking::default(),
         cabac_init_idc: 0,
         slice_qp_delta: 0,
@@ -227,6 +229,7 @@ fn test_slice_header_with_values() {
     let header = SliceHeader {
         first_mb_in_slice: 10,
         slice_type: SliceType::P,
+        slice_type_raw: 0,
         pic_parameter_set_id: 5,
         colour_plane_id: 1,
         frame_num: 100,
@@ -249,6 +252,7 @@ fn test_slice_header_with_values() {
         ref_pic_list_modification_l1: RefPicListModification {
             modifications: vec![(1, 200)],
         },
+        pred_weight_table: None,
         dec_ref_pic_marking: DecRefPicMarking {
             no_output_of_prior_pics_flag: true,
             long_term_reference_flag: false,
@@ -482,6 +486,7 @@ fn test_slice_header_clone() {
     let header = SliceHeader {
         first_mb_in_slice: 5,
         slice_type: SliceType::B,
+        slice_type_raw: 1,
         pic_parameter_set_id: 2,
         ..default_slice_header()
     };
@@ -496,6 +501,7 @@ fn test_slice_header_debug() {
     let header = SliceHeader {
         first_mb_in_slice: 0,
         slice_type: SliceType::I,
+        slice_type_raw: 2,
         pic_parameter_set_id: 0,
         ..default_slice_header()
     };
@@ -519,6 +525,7 @@ fn test_slice_header_all_false_flags() {
     let header = SliceHeader {
         first_mb_in_slice: 0,
         slice_type: SliceType::I,
+        slice_type_raw: 2,
         pic_parameter_set_id: 0,
         colour_plane_id: 0,
         frame_num: 0,
@@ -537,6 +544,7 @@ fn test_slice_header_all_false_flags() {
         ref_pic_list_modification_flag_l1: false,
         ref_pic_list_modification_l0: RefPicListModification::default(),
         ref_pic_list_modification_l1: RefPicListModification::default(),
+        pred_weight_table: None,
         dec_ref_pic_marking: DecRefPicMarking::default(),
         cabac_init_idc: 0,
         slice_qp_delta: 0,
@@ -585,6 +593,7 @@ fn default_slice_header() -> SliceHeader {
     SliceHeader {
         first_mb_in_slice: 0,
         slice_type: SliceType::I,
+        slice_type_raw: 2,
         pic_parameter_set_id: 0,
         colour_plane_id: 0,
         frame_num: 0,
@@ -603,6 +612,7 @@ fn default_slice_header() -> SliceHeader {
         ref_pic_list_modification_flag_l1: false,
         ref_pic_list_modification_l0: RefPicListModification::default(),
         ref_pic_list_modification_l1: RefPicListModification::default(),
+        pred_weight_table: None,
         dec_ref_pic_marking: DecRefPicMarking::default(),
         cabac_init_idc: 0,
         slice_qp_delta: 0,

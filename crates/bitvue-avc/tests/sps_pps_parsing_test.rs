@@ -93,6 +93,7 @@ fn create_minimal_slice_header() -> SliceHeader {
     SliceHeader {
         first_mb_in_slice: 0,
         slice_type: SliceType::I,
+        slice_type_raw: 2,
         pic_parameter_set_id: 0,
         colour_plane_id: 0,
         frame_num: 0,
@@ -111,6 +112,7 @@ fn create_minimal_slice_header() -> SliceHeader {
         ref_pic_list_modification_flag_l1: false,
         ref_pic_list_modification_l0: Default::default(),
         ref_pic_list_modification_l1: Default::default(),
+        pred_weight_table: None,
         dec_ref_pic_marking: Default::default(),
         cabac_init_idc: 0,
         slice_qp_delta: 0,
