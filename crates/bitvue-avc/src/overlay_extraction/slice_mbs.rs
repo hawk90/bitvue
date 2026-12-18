@@ -1,418 +1,580 @@
-//! Slice-data walk that turns a slice NAL into macroblocks.
+//! Slice-data walk that turns a slice NAL unit into the macroblocks it actually read.
+//!
+//! The walk follows slice_data() (7.3.4) only as far as it implements the syntax, and reports
+//! only the macroblocks it read. It used to pad every slice up to the end of the picture with
+//! macroblocks of a type guessed from the slice type and the slice QP, and a slice whose header
+//! did not parse with macroblocks guessed from the NAL unit type (#1130): a frame that was not
+//! decoded looked like a uniform frame.
+//!
+//! CAVLC: every mb_skip_run, and the macroblock_layer() of every inter macroblock (P and B,
+//! including P_8x8 / B_8x8 sub_mb_pred) up to and including mb_qp_delta. The walk stops after an
+//! intra macroblock's mb_type (mb_pred of intra macroblocks is not read) and after the
+//! mb_qp_delta of a macroblock whose residual() is in the NAL unit (residual blocks are not
+//! parsed, #1105). In a slice data partition A the residual is in partitions B and C, so the walk
+//! can read every inter macroblock of the slice.
+//!
+//! CABAC: see [`super::cabac`]; only leading skipped macroblocks.
+//!
+//! Not walked at all (no macroblocks): MBAFF frames (mb_field_decoding_flag and macroblock-pair
+//! addressing), slice groups (FMO: NextMbAddress needs the map), SI slices.
 
 use crate::bitreader::BitReader;
 use crate::nal::{NalUnit, NalUnitType};
 use crate::pps::Pps;
-use crate::slice::{parse_partition_a_header_reader, parse_slice_header_reader, SliceType};
+use crate::slice::{
+    parse_partition_a_header_reader, parse_slice_header_reader, SliceHeader, SliceType,
+};
 use crate::sps::Sps;
 use bitvue_engine::BitvueError;
 use std::collections::HashMap;
 
-use super::cabac::*;
-use super::cavlc::*;
+use super::cabac::walk_cabac_skip_run;
+use super::cavlc::inter_cbp;
 use super::types::*;
 
-/// Parse macroblocks from slice data.
+/// What the walk read from one slice.
+#[derive(Debug, Clone)]
+pub(super) struct SliceWalk {
+    /// The slice header.
+    pub(super) header: SliceHeader,
+    /// PicWidthInMbs and PicSizeInMbs of the picture the slice belongs to (7-13, 7-19).
+    pub(super) pic_width_in_mbs: u32,
+    pub(super) pic_size_in_mbs: u32,
+    /// The macroblocks read, in decoding order from first_mb_in_slice (consecutive addresses).
+    /// A macroblock the walk did not reach is not here.
+    pub(super) mbs: Vec<Macroblock>,
+    /// Every macroblock of the slice was read and the slice data ends at
+    /// rbsp_slice_trailing_bits() (CAVLC: more_rbsp_data() false exactly at the
+    /// rbsp_stop_one_bit; CABAC: end_of_slice_flag 1 with the stop bit as the last bit read).
+    pub(super) complete: bool,
+}
+
+/// Walk the slice data of `nal` (a coded slice or slice data partition A) with the parameter
+/// sets in `sps_map` / `pps_map`.
 ///
-/// Parses the slice header to determine slice type and entropy mode, then:
-/// - For CAVLC-coded P slices: extracts skip/non-skip MB classification and
-///   motion vectors for P_L0_16x16 blocks.
-/// - For CABAC or I slices: classifies MBs by slice type without MV data.
-///
-/// Note: CAVLC residual parsing is not implemented, so after the first
-/// non-skip MB the scan stops and remaining MBs get type-based defaults.
+/// An error when the slice header does not parse, its parameter sets are missing, or the slice
+/// is of a kind the walk does not follow (MBAFF, slice groups, SI): no macroblock of it is
+/// decoded, and none is made up.
 pub(super) fn parse_slice_macroblocks(
     nal: &NalUnit,
     sps_map: &HashMap<u8, Sps>,
     pps_map: &HashMap<u8, Pps>,
-    fallback_sps: &Sps,
-    fallback_qp: i16,
-) -> Result<Vec<Macroblock>, BitvueError> {
+) -> Result<SliceWalk, BitvueError> {
     let nal_type = nal.header.nal_unit_type;
     let nal_ref_idc = nal.header.nal_ref_idc;
+    let err = |what: String| BitvueError::Decode(what);
 
-    // Parse the real slice header to get slice type, QP, and entropy mode. A slice data
-    // partition A has slice_id after it (7.3.2.9.1), and its macroblock layers leave the
-    // residual to partitions B and C (category 3 and 4 syntax elements, 7.2).
+    // A slice data partition A has slice_id after its header (7.3.2.9.1), and its macroblock
+    // layers leave the residual to partitions B and C (category 3 and 4 syntax elements, 7.2).
     let partition_a = nal_type == NalUnitType::SliceDataA;
     let mut reader = BitReader::new(&nal.payload);
-    let parsed = if partition_a {
+    let header = if partition_a {
         parse_partition_a_header_reader(&mut reader, sps_map, pps_map, nal_ref_idc).map(|(h, _)| h)
     } else {
         parse_slice_header_reader(&mut reader, sps_map, pps_map, nal_type, nal_ref_idc)
-    };
-    let header = match parsed {
-        Ok(h) => h,
-        Err(_) => {
-            // Fall back to dimension-based scaffold
-            return Ok(build_scaffold_mbs(nal_type, fallback_sps, fallback_qp));
-        }
-    };
-    let residual_in_nal = !partition_a;
+    }
+    .map_err(|e| err(format!("slice header: {e}")))?;
+    let pps = pps_map
+        .get(&header.pic_parameter_set_id)
+        .ok_or_else(|| err(format!("no PPS {}", header.pic_parameter_set_id)))?;
+    let sps = sps_map
+        .get(&pps.seq_parameter_set_id)
+        .ok_or_else(|| err(format!("no SPS {}", pps.seq_parameter_set_id)))?;
 
-    let pps = match pps_map.get(&header.pic_parameter_set_id) {
-        Some(p) => p,
-        None => {
-            // Unlike the slice-header-parse-failure fallback above, the header (and its real
-            // slice_type) is already known here -- build_typed_mbs uses it to distinguish
-            // B-slices (B16x16) from P-slices (PLuma), which build_scaffold_mbs can't do (it
-            // only sees nal_type, which conflates every non-IDR slice into PLuma regardless of
-            // whether it's actually a B slice).
-            let pic_width_in_mbs = fallback_sps.pic_width_in_mbs_minus1 + 1;
-            let total_mbs = pic_width_in_mbs * (fallback_sps.pic_height_in_map_units_minus1 + 1);
-            return Ok(build_typed_mbs(
-                header.slice_type,
-                0,
-                total_mbs,
-                pic_width_in_mbs,
-                fallback_qp,
-            ));
-        }
-    };
-    let sps = match sps_map.get(&pps.seq_parameter_set_id) {
-        Some(s) => s,
-        None => fallback_sps,
-    };
-
-    // header.qp() saturates; the parser already holds SliceQPY to -QpBdOffsetY..=51.
-    let slice_qp = header.qp(pps).clamp(0, 51) as i16;
-    let pic_width_in_mbs = sps.pic_width_in_mbs_minus1 + 1;
-    let pic_height_in_mbs = sps.pic_height_in_map_units_minus1 + 1;
-    let total_mbs = pic_width_in_mbs * pic_height_in_mbs;
-    let slice_type = header.slice_type;
-
-    // CABAC: decode mb_skip_flag for each MB using the correct context model.
-    // Full residual/MV decoding is not implemented, but skip classification is correct.
-    if pps.entropy_coding_mode_flag {
-        // The reader is positioned at the first byte after the slice header.
-        // Extract remaining bytes for the CABAC decoder.
-        let bit_offset = reader.bit_position();
-        let byte_offset = bit_offset / 8;
-        let payload_after_header = nal.payload.get(byte_offset..).unwrap_or(&[]);
-        return Ok(parse_cabac_slice_mbs(
-            payload_after_header,
-            header.first_mb_in_slice,
-            total_mbs,
-            pic_width_in_mbs,
-            slice_qp,
-            slice_type,
-            header.cabac_init_idc,
-        ));
+    let (pic_width_in_mbs, pic_height_in_mbs) = picture_size_in_mbs(sps, header.field_pic_flag);
+    let pic_size_in_mbs = pic_width_in_mbs
+        .checked_mul(pic_height_in_mbs)
+        .ok_or_else(|| err("PicSizeInMbs overflows u32".into()))?;
+    if sps.mb_adaptive_frame_field_flag && !header.field_pic_flag {
+        return Err(err("MBAFF frame: not walked".into()));
+    }
+    if pps.num_slice_groups_minus1 > 0 {
+        return Err(err("slice groups: not walked".into()));
+    }
+    if header.slice_type == SliceType::Si {
+        return Err(err("SI slice: not walked".into()));
     }
 
-    // CAVLC parsing
-    let slice = CavlcSlice {
-        slice_type,
-        num_ref_l0: header.num_ref_idx_l0_active_minus1,
-        residual_in_nal,
-        total_mbs,
+    // SliceQPY (7-30); the header parser holds it to -QpBdOffsetY..=51.
+    let slice_qp = header.qp(pps);
+    let first_mb = header.first_mb_in_slice;
+    let mut walk = SliceWalk {
+        header: header.clone(),
         pic_width_in_mbs,
-        slice_qp,
+        pic_size_in_mbs,
+        mbs: Vec::new(),
+        complete: false,
     };
-    Ok(parse_cavlc_slice_mbs(
-        &mut reader,
-        &slice,
-        header.first_mb_in_slice,
-    ))
+    if first_mb >= pic_size_in_mbs {
+        return Ok(walk);
+    }
+
+    if pps.entropy_coding_mode_flag {
+        if header.slice_type.is_intra() {
+            return Ok(walk);
+        }
+        // cabac_alignment_one_bit until byte aligned (7.3.4); the header parser stops before them.
+        while !reader.is_byte_aligned() {
+            if !reader.read_bit().unwrap_or(false) {
+                return Ok(walk);
+            }
+        }
+        let start = reader.bit_position() / 8;
+        let qp = slice_qp as i16;
+        let mbs = &mut walk.mbs;
+        walk.complete = walk_cabac_skip_run(
+            &nal.payload,
+            start,
+            first_mb,
+            pic_size_in_mbs,
+            header.slice_type.is_b(),
+            header.cabac_init_idc,
+            slice_qp,
+            |mb_addr| mbs.push(skipped_mb(mb_addr, pic_width_in_mbs, &header, qp)),
+        );
+        return Ok(walk);
+    }
+
+    let slice = CavlcSlice {
+        slice_type: header.slice_type,
+        num_ref: [
+            header.num_ref_idx_l0_active_minus1,
+            header.num_ref_idx_l1_active_minus1,
+        ],
+        residual_in_nal: !partition_a,
+        chroma_array_type: chroma_array_type(sps),
+        transform_8x8_mode: pps.transform_8x8_mode_flag,
+        direct_8x8_inference: sps.direct_8x8_inference_flag,
+        qp_bd_offset: 6 * i32::from(sps.bit_depth_luma_minus8),
+        pic_width_in_mbs,
+        pic_size_in_mbs,
+        header: &header,
+    };
+    walk.complete = walk_cavlc_slice(&mut reader, &slice, first_mb, slice_qp, &mut walk.mbs);
+    Ok(walk)
+}
+
+/// PicWidthInMbs and PicHeightInMbs (7-13, 7-17, 7-18) of a frame or field picture.
+pub(super) fn picture_size_in_mbs(sps: &Sps, field_pic_flag: bool) -> (u32, u32) {
+    let width = sps.pic_width_in_mbs_minus1.saturating_add(1);
+    let map_units = sps.pic_height_in_map_units_minus1.saturating_add(1);
+    let frame_height = if sps.frame_mbs_only_flag {
+        map_units
+    } else {
+        map_units.saturating_mul(2)
+    };
+    let height = if field_pic_flag {
+        frame_height / 2
+    } else {
+        frame_height
+    };
+    (width, height)
+}
+
+/// ChromaArrayType (7.4.2.1.1).
+fn chroma_array_type(sps: &Sps) -> u8 {
+    if sps.separate_colour_plane_flag {
+        0
+    } else {
+        sps.chroma_format_idc as u8
+    }
+}
+
+/// A skipped macroblock (P_Skip or B_Skip) at QP_Y,PRED. P_Skip predicts from refIdxL0 0
+/// (8.4.1.1); B_Skip's references come from direct prediction, which is not derived.
+fn skipped_mb(mb_addr: u32, pic_width_in_mbs: u32, header: &SliceHeader, qp: i16) -> Macroblock {
+    if header.slice_type.is_b() {
+        Macroblock::at(mb_addr, pic_width_in_mbs, MbType::BSkip, true, Some(qp))
+    } else {
+        Macroblock {
+            ref_idx_l0: Some(0),
+            ..Macroblock::at(mb_addr, pic_width_in_mbs, MbType::PSkip, true, Some(qp))
+        }
+    }
 }
 
 /// What the CAVLC macroblock walk needs from the slice header and its parameter sets.
-#[derive(Clone, Copy)]
-struct CavlcSlice {
+struct CavlcSlice<'a> {
     slice_type: SliceType,
-    num_ref_l0: u32,
+    /// num_ref_idx_l0_active_minus1, num_ref_idx_l1_active_minus1.
+    num_ref: [u32; 2],
     /// False in a slice data partition A: the residual is in partitions B and C.
     residual_in_nal: bool,
-    total_mbs: u32,
+    chroma_array_type: u8,
+    transform_8x8_mode: bool,
+    direct_8x8_inference: bool,
+    /// QpBdOffsetY (7-4).
+    qp_bd_offset: i32,
     pic_width_in_mbs: u32,
-    slice_qp: i16,
+    pic_size_in_mbs: u32,
+    header: &'a SliceHeader,
 }
 
-/// CAVLC slice_data() (7.3.4) from `first_mb`: mb_skip_run, then for each non-skipped
-/// macroblock mb_type and the L0 mb_pred()/sub_mb_pred() of a P_L0_16x16, P_L0_L0_16x8/8x16
-/// or P_8x8/P_8x8ref0 macroblock. The walk stops at a read failure, at any other macroblock
-/// type, or at a residual it cannot skip; the macroblocks after that get slice-type defaults.
-fn parse_cavlc_slice_mbs(
+/// How reading one macroblock_layer() ended.
+enum MbRead {
+    /// Read to its end: the walk goes on.
+    Next(Macroblock),
+    /// The macroblock's fields are known (`qp` may be `None`), but the walk cannot go past it.
+    Last(Macroblock),
+    /// A syntax element did not read or is out of its range: the macroblock is not reported.
+    Failed,
+}
+
+/// CAVLC slice_data() (7.3.4) from `first_mb` (below PicSizeInMbs). Pushes every macroblock it
+/// reads onto `mbs` and returns whether the slice data was read to its end.
+fn walk_cavlc_slice(
     reader: &mut BitReader,
     slice: &CavlcSlice,
     first_mb: u32,
-) -> Vec<Macroblock> {
-    let CavlcSlice {
-        slice_type,
-        num_ref_l0,
-        residual_in_nal,
-        total_mbs,
-        pic_width_in_mbs,
-        slice_qp,
-    } = *slice;
-    let mut mbs = Vec::with_capacity(total_mbs as usize);
+    slice_qp: i32,
+    mbs: &mut Vec<Macroblock>,
+) -> bool {
+    let total = slice.pic_size_in_mbs;
     let mut mb_addr = first_mb;
-
-    while mb_addr < total_mbs {
-        // For P/B slices: read mb_skip_run (ue)
-        if !slice_type.is_intra() {
-            let mb_skip_run = match reader.read_ue() {
-                Ok(v) => v,
-                Err(_) => break,
+    // QP_Y,PRED: SliceQPY for the first macroblock of the slice (7.4.5).
+    let mut qp = slice_qp;
+    loop {
+        if !slice.slice_type.is_intra() {
+            let Ok(run) = reader.read_ue() else {
+                return false;
             };
-            push_skip_run(&mut mbs, &mut mb_addr, mb_skip_run, slice);
-            if mb_addr >= total_mbs {
-                break;
+            // mb_skip_run ranges over 0..=PicSizeInMbs - CurrMbAddr (7.4.4).
+            if run > total - mb_addr {
+                return false;
+            }
+            for _ in 0..run {
+                mbs.push(skipped_mb(
+                    mb_addr,
+                    slice.pic_width_in_mbs,
+                    slice.header,
+                    qp as i16,
+                ));
+                mb_addr += 1;
+            }
+            if run > 0 && !reader.more_rbsp_data() {
+                return ends_at_trailing_bits(reader);
             }
         }
-
-        // Parse mb_type for this non-skip MB
-        let mb_type_raw = match reader.read_ue() {
-            Ok(v) => v,
-            Err(_) => break,
-        };
-        let mb_type = decode_p_mb_type(mb_type_raw, slice_type);
-        let mb = Macroblock::at(mb_addr, pic_width_in_mbs, mb_type, false, slice_qp);
-
-        let prediction = match mb_type_raw {
-            _ if slice_type.is_intra() => None,
-            0 => Some(read_p_l0_16x16_pred(reader, num_ref_l0)),
-            1 | 2 => Some(read_p_l0_16x8_8x16_pred(reader, num_ref_l0)),
-            3 | 4 => Some(read_p_8x8_sub_mb_pred(reader, num_ref_l0)),
-            _ => None,
-        };
-        let Some(prediction) = prediction else {
-            // Non-P16x16/P16x8/P8x16/P8x8 non-skip MB: emit without MV, cannot parse further.
-            mbs.push(mb);
-            mb_addr += 1;
-            break;
-        };
-        let Some((mv, ref_idx)) = prediction else {
-            break;
-        };
-
-        // Emit this MB then try to advance past its CAVLC residuals.
-        // CBP index 0 means no coded blocks (CBP=0): most common in P-frames.
-        // If skip succeeds we continue parsing; otherwise scaffold the rest.
-        mbs.push(Macroblock {
-            mv_l0: Some(mv),
-            ref_idx_l0: Some(ref_idx.min(127) as i8),
-            ..mb
-        });
+        if mb_addr >= total {
+            // more data than macroblocks left in the picture
+            return false;
+        }
+        match cavlc_macroblock(reader, slice, mb_addr, &mut qp) {
+            MbRead::Next(mb) => mbs.push(mb),
+            MbRead::Last(mb) => {
+                mbs.push(mb);
+                return false;
+            }
+            MbRead::Failed => return false,
+        }
         mb_addr += 1;
-        if !try_skip_cavlc_residuals(reader, residual_in_nal) {
-            break;
+        if !reader.more_rbsp_data() {
+            return ends_at_trailing_bits(reader);
         }
     }
-
-    // Fill remaining MBs with slice-type defaults (no MV data)
-    mbs.extend(Macroblock::uniform(
-        mb_addr..total_mbs,
-        pic_width_in_mbs,
-        slice_default_mb_type(slice_type),
-        slice_qp,
-    ));
-
-    mbs
 }
 
-/// The `mb_skip_run` skipped macroblocks (P_Skip or B_Skip) from `*mb_addr`, up to the end of
-/// the picture.
-fn push_skip_run(
-    mbs: &mut Vec<Macroblock>,
-    mb_addr: &mut u32,
-    mb_skip_run: u32,
-    slice: &CavlcSlice,
-) {
-    let skip_type = if slice.slice_type.is_b() {
-        MbType::BSkip
-    } else {
-        MbType::PSkip
-    };
-    for _ in 0..mb_skip_run {
-        if *mb_addr >= slice.total_mbs {
-            return;
-        }
-        mbs.push(Macroblock::at(
-            *mb_addr,
-            slice.pic_width_in_mbs,
-            skip_type,
-            true,
-            slice.slice_qp,
-        ));
-        *mb_addr += 1;
-    }
+/// more_rbsp_data() is false: the slice data ends here if the reader stands exactly at the
+/// rbsp_stop_one_bit, not past it.
+fn ends_at_trailing_bits(reader: &BitReader) -> bool {
+    reader
+        .expect_rbsp_trailing_bits("slice_data()", crate::error::AvcError::BitstreamError)
+        .is_ok()
 }
 
-/// ref_idx_l0 as te(v) (9.1.2) with range `num_ref_l0` (num_ref_idx_l0_active_minus1): absent
-/// (0) for range 0, one inverted bit for range 1, ue(v) otherwise. `None` on a read failure.
-fn read_te_ref_idx(reader: &mut BitReader, num_ref_l0: u32) -> Option<u32> {
-    if num_ref_l0 == 0 {
-        Some(0)
-    } else if num_ref_l0 == 1 {
-        reader.read_bit().ok().map(|b| if b { 0 } else { 1 })
-    } else {
-        reader.read_ue().ok()
-    }
+/// Prediction list use of a macroblock or sub-macroblock partition (Tables 7-13, 7-14, 7-18).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pred {
+    L0,
+    L1,
+    Bi,
+    Direct,
 }
 
-/// One mvd_l0 pair: horizontal then vertical, se(v). `None` on a read failure.
-fn read_mvd_pair(reader: &mut BitReader) -> Option<(i32, i32)> {
-    let mvd_x = reader.read_se().ok()?;
-    let mvd_y = reader.read_se().ok()?;
-    Some((mvd_x, mvd_y))
-}
-
-/// mb_pred() of P_L0_16x16 (7.3.5.1): ref_idx_l0[0], then mvd_l0[0]. Returns the MVD and the
-/// reference index; `None` on a read failure.
-fn read_p_l0_16x16_pred(reader: &mut BitReader, num_ref_l0: u32) -> Option<(MotionVector, u32)> {
-    // te(num_ref_l0): read reference index
-    let ref_idx = read_te_ref_idx(reader, num_ref_l0)?;
-    // mvd_l0[0][0]: horizontal then vertical, SE-coded
-    let (mvd_x, mvd_y) = read_mvd_pair(reader)?;
-    Some((MotionVector::new(mvd_x, mvd_y), ref_idx))
-}
-
-/// mb_pred() of P_L0_L0_16x8 / P_L0_L0_8x16 (7.3.5.1): two ref_idx_l0, then two mvd_l0 pairs.
-/// Returns the mean of the two MVDs and the first reference index; `None` on a read failure.
-fn read_p_l0_16x8_8x16_pred(
-    reader: &mut BitReader,
-    num_ref_l0: u32,
-) -> Option<(MotionVector, u32)> {
-    // Read 2 reference indices (te() per partition).
-    let mut ref_idxs = [0u32; 2];
-    for slot in &mut ref_idxs {
-        *slot = read_te_ref_idx(reader, num_ref_l0)?;
-    }
-    // Read 2 MVD pairs.
-    let mut sum_x = 0i32;
-    let mut sum_y = 0i32;
-    for _ in 0..2 {
-        let (mvd_x, mvd_y) = read_mvd_pair(reader)?;
-        sum_x += mvd_x;
-        sum_y += mvd_y;
-    }
-    Some((MotionVector::new(sum_x / 2, sum_y / 2), ref_idxs[0]))
-}
-
-/// sub_mb_pred() of P_8x8 / P_8x8ref0 (7.3.5.2): four sub_mb_type, four ref_idx_l0, then the
-/// mvd_l0 pairs of every sub-macroblock partition. Returns the mean of the MVDs and the first
-/// reference index; `None` on a read failure.
-fn read_p_8x8_sub_mb_pred(reader: &mut BitReader, num_ref_l0: u32) -> Option<(MotionVector, u32)> {
-    // Read 4 sub_mb_type values (ue each).
-    let mut sub_mb_types = [0u32; 4];
-    for smt in &mut sub_mb_types {
-        *smt = reader.read_ue().ok()?;
-    }
-    // Read 4 reference indices (te() each). Skip if B-slice (L1 sub_mb_types
-    // would also need reading, but we only track L0 for simplicity).
-    let mut first_ref = 0u32;
-    for i in 0..4 {
-        let ref_idx = read_te_ref_idx(reader, num_ref_l0)?;
-        if i == 0 {
-            first_ref = ref_idx;
+impl Pred {
+    fn uses(self, list: usize) -> bool {
+        match self {
+            Pred::L0 => list == 0,
+            Pred::L1 => list == 1,
+            Pred::Bi => true,
+            Pred::Direct => false,
         }
     }
-    // Read MVDs: count per sub-partition depends on sub_mb_type.
-    let mut sum_x = 0i32;
-    let mut sum_y = 0i32;
-    let mut total_mvd_count = 0i32;
-    for &smt in &sub_mb_types {
-        for _ in 0..p_sub_mb_partition_count(smt) {
-            let (mvd_x, mvd_y) = read_mvd_pair(reader)?;
-            sum_x += mvd_x;
-            sum_y += mvd_y;
-            total_mvd_count += 1;
+}
+
+/// What mb_pred() / sub_mb_pred() of an inter mb_type reads.
+enum InterSyntax {
+    /// mb_pred() with these partitions (Pred::Direct for B_Direct_16x16: nothing is read).
+    Parts(Vec<Pred>),
+    /// sub_mb_pred() (P_8x8, P_8x8ref0, B_8x8); `ref0` for P_8x8ref0 (no ref_idx_l0).
+    Sub { ref0: bool },
+}
+
+/// mb_type of a P or SP slice (Table 7-13, then Table 7-11 from 5).
+fn p_mb_type(raw: u32) -> Option<(MbType, Option<InterSyntax>)> {
+    let parts = |n| Some(InterSyntax::Parts(vec![Pred::L0; n]));
+    Some(match raw {
+        0 => (MbType::PLuma, parts(1)),
+        1 | 2 => (MbType::PLuma, parts(2)),
+        3 => (MbType::P8x8, Some(InterSyntax::Sub { ref0: false })),
+        4 => (MbType::P8x8, Some(InterSyntax::Sub { ref0: true })),
+        _ => (i_mb_type(raw - 5)?, None),
+    })
+}
+
+/// mb_type of a B slice (Table 7-14, then Table 7-11 from 23).
+fn b_mb_type(raw: u32) -> Option<(MbType, Option<InterSyntax>)> {
+    use Pred::*;
+    // Partition predictions of mb_type 4..=21, two per pair (16x8, 8x16).
+    const PAIRS: [(Pred, Pred); 9] = [
+        (L0, L0),
+        (L1, L1),
+        (L0, L1),
+        (L1, L0),
+        (L0, Bi),
+        (L1, Bi),
+        (Bi, L0),
+        (Bi, L1),
+        (Bi, Bi),
+    ];
+    Some(match raw {
+        0 => (MbType::BDirect, Some(InterSyntax::Parts(vec![Direct]))),
+        1..=3 => {
+            let p = [L0, L1, Bi][raw as usize - 1];
+            (MbType::B16x16, Some(InterSyntax::Parts(vec![p])))
         }
-    }
-    let avg_x = if total_mvd_count > 0 {
-        sum_x / total_mvd_count
-    } else {
-        0
-    };
-    let avg_y = if total_mvd_count > 0 {
-        sum_y / total_mvd_count
-    } else {
-        0
-    };
-    Some((MotionVector::new(avg_x, avg_y), first_ref))
+        4..=21 => {
+            let (a, b) = PAIRS[(raw as usize - 4) / 2];
+            let t = if raw.is_multiple_of(2) {
+                MbType::B16x8
+            } else {
+                MbType::B8x16
+            };
+            (t, Some(InterSyntax::Parts(vec![a, b])))
+        }
+        22 => (MbType::B8x8, Some(InterSyntax::Sub { ref0: false })),
+        _ => (i_mb_type(raw - 23)?, None),
+    })
 }
 
-/// NumSubMbPart of a P sub_mb_type (Table 7-17): P_L0_8x8=0 → 1, P_L0_8x4=1 → 2,
-/// P_L0_4x8=2 → 2, P_L0_4x4=3 → 4.
-fn p_sub_mb_partition_count(sub_mb_type: u32) -> u32 {
-    match sub_mb_type {
-        0 => 1,
-        1 | 2 => 2,
-        3 => 4,
-        _ => 1, // unknown: treat as 1 to avoid stalling
-    }
-}
-
-/// The macroblock type given to the macroblocks a walk could not read: I16x16 in I and SI
-/// slices, B16x16 in B slices, PLuma otherwise.
-pub(super) fn slice_default_mb_type(slice_type: SliceType) -> MbType {
-    match slice_type {
-        SliceType::I | SliceType::Si => MbType::I16x16,
-        SliceType::B => MbType::B16x16,
-        _ => MbType::PLuma,
+/// mb_type of an I macroblock (Table 7-11): I_NxN, I_16x16_*, I_PCM.
+fn i_mb_type(raw: u32) -> Option<MbType> {
+    match raw {
+        0 => Some(MbType::I4x4),
+        1..=24 => Some(MbType::I16x16),
+        25 => Some(MbType::IPCM),
+        _ => None,
     }
 }
 
-/// Decode P-slice mb_type from raw ue value.
-pub(super) fn decode_p_mb_type(raw: u32, slice_type: SliceType) -> MbType {
-    if slice_type.is_intra() {
-        // I slice mb_type table
+/// Prediction and NumSubMbPart of a sub_mb_type (Tables 7-17, 7-18).
+fn sub_mb_type(b_slice: bool, raw: u32) -> Option<(Pred, u32)> {
+    use Pred::*;
+    if !b_slice {
         return match raw {
-            0 => MbType::I4x4,
-            25 => MbType::IPCM,
-            _ => MbType::I16x16,
-        };
-    }
-    // P slice: 0=P16x16, 1=P16x8, 2=P8x16, 3=P8x8, 4=P8x8ref0, 5+=I
-    // B slice: 0=BDirect, 1=B16x16, 2=B16x8, 3=B8x16, 4=B8x8, 5+=I
-    if slice_type.is_b() {
-        return match raw {
-            0 => MbType::BDirect,
-            1 => MbType::B16x16,
-            2..=22 => MbType::B16x8,
-            23 => MbType::B8x8,
-            _ => MbType::I16x16,
+            0 => Some((L0, 1)),
+            1 | 2 => Some((L0, 2)),
+            3 => Some((L0, 4)),
+            _ => None,
         };
     }
     match raw {
-        0 => MbType::PLuma,     // P_L0_16x16
-        1 | 2 => MbType::PLuma, // P_L0_L0_16x8 / 8x16
-        3 | 4 => MbType::P8x8,
-        _ => MbType::I16x16, // I MB in P slice (raw >= 5, subtract 5 for I table)
+        0 => Some((Direct, 4)),
+        1 => Some((L0, 1)),
+        2 => Some((L1, 1)),
+        3 => Some((Bi, 1)),
+        4 | 5 => Some((L0, 2)),
+        6 | 7 => Some((L1, 2)),
+        8 | 9 => Some((Bi, 2)),
+        10 => Some((L0, 4)),
+        11 => Some((L1, 4)),
+        12 => Some((Bi, 4)),
+        _ => None,
     }
 }
 
-// ---------------------------------------------------------------------------
-// Minimal H.264 CABAC decoder — used for mb_skip_flag detection in P/B slices.
-// Full residual decoding is not implemented; we only read skip flags so that
-// CABAC-coded slices report correct skip/non-skip MB classification.
-// ---------------------------------------------------------------------------
-
-/// Build scaffold MBs based only on NAL unit type (no slice header parsed).
-pub(super) fn build_scaffold_mbs(nal_type: NalUnitType, sps: &Sps, qp: i16) -> Vec<Macroblock> {
-    let pic_width_in_mbs = sps.pic_width_in_mbs_minus1 + 1;
-    let total_mbs = pic_width_in_mbs * (sps.pic_height_in_map_units_minus1 + 1);
-    let mb_type = if nal_type == NalUnitType::IdrSlice {
-        MbType::I16x16
+/// ref_idx_lX as te(v) (9.1.2) with range `num_ref_minus1`: one inverted bit for range 1,
+/// ue(v) otherwise. `None` on a read failure or a value above the range.
+fn read_te_ref_idx(reader: &mut BitReader, num_ref_minus1: u32) -> Option<u32> {
+    let v = if num_ref_minus1 == 1 {
+        u32::from(!reader.read_bit().ok()?)
     } else {
-        MbType::PLuma
+        reader.read_ue().ok()?
     };
-    Macroblock::uniform(0..total_mbs, pic_width_in_mbs, mb_type, qp)
+    (v <= num_ref_minus1).then_some(v)
 }
 
-/// Build MBs using correct slice type (no MV data).
-pub(super) fn build_typed_mbs(
-    slice_type: SliceType,
-    first_mb: u32,
-    total_mbs: u32,
-    width: u32,
-    qp: i16,
-) -> Vec<Macroblock> {
-    Macroblock::uniform(
-        first_mb..total_mbs,
-        width,
-        slice_default_mb_type(slice_type),
-        qp,
-    )
+/// One mvd_lX pair: horizontal then vertical, se(v). `None` on a read failure.
+fn read_mvd_pair(reader: &mut BitReader) -> Option<MotionVector> {
+    let x = reader.read_se().ok()?;
+    let y = reader.read_se().ok()?;
+    Some(MotionVector::new(x, y))
+}
+
+/// What mb_pred() / sub_mb_pred() gave the macroblock: first ref_idx and mvd per list.
+#[derive(Default)]
+struct Motion {
+    ref_idx: [Option<i8>; 2],
+    mvd: [Option<MotionVector>; 2],
+    /// noSubMbPartSizeLessThan8x8Flag (7.3.5).
+    no_sub_lt_8x8: bool,
+}
+
+/// ref_idx_lX of `preds`, each present when more than one reference is active (7.3.5.1, frame
+/// or field picture without MBAFF: mb_field_decoding_flag equals field_pic_flag); an absent one
+/// is 0 (7.4.5.1). Returns the first.
+fn read_ref_idxs(
+    reader: &mut BitReader,
+    preds: &[Pred],
+    list: usize,
+    num_ref_minus1: u32,
+    read: bool,
+) -> Option<Option<i8>> {
+    let mut first = None;
+    for _ in preds.iter().filter(|p| p.uses(list)) {
+        let v = if read && num_ref_minus1 > 0 {
+            read_te_ref_idx(reader, num_ref_minus1)?
+        } else {
+            0
+        };
+        first.get_or_insert(v.min(127) as i8);
+    }
+    Some(first)
+}
+
+/// mb_pred() of an inter macroblock with partitions `preds` (7.3.5.1).
+fn read_mb_pred(reader: &mut BitReader, slice: &CavlcSlice, preds: &[Pred]) -> Option<Motion> {
+    let mut m = Motion {
+        no_sub_lt_8x8: true,
+        ..Motion::default()
+    };
+    for list in 0..2 {
+        m.ref_idx[list] = read_ref_idxs(reader, preds, list, slice.num_ref[list], true)?;
+    }
+    for (list, first) in m.mvd.iter_mut().enumerate() {
+        for _ in preds.iter().filter(|p| p.uses(list)) {
+            let mvd = read_mvd_pair(reader)?;
+            first.get_or_insert(mvd);
+        }
+    }
+    Some(m)
+}
+
+/// sub_mb_pred() (7.3.5.2).
+fn read_sub_mb_pred(reader: &mut BitReader, slice: &CavlcSlice, ref0: bool) -> Option<Motion> {
+    let b_slice = slice.slice_type.is_b();
+    let mut subs = [(Pred::L0, 1u32); 4];
+    for s in &mut subs {
+        *s = sub_mb_type(b_slice, reader.read_ue().ok()?)?;
+    }
+    let preds: Vec<Pred> = subs.iter().map(|s| s.0).collect();
+    let mut m = Motion {
+        no_sub_lt_8x8: subs.iter().all(|&(p, n)| {
+            if p == Pred::Direct {
+                slice.direct_8x8_inference
+            } else {
+                n == 1
+            }
+        }),
+        ..Motion::default()
+    };
+    for list in 0..2 {
+        // P_8x8ref0 has no ref_idx_l0: every one is 0 (7.4.5.1).
+        let read = !(ref0 && list == 0);
+        m.ref_idx[list] = read_ref_idxs(reader, &preds, list, slice.num_ref[list], read)?;
+    }
+    for (list, first) in m.mvd.iter_mut().enumerate() {
+        for &(_, parts) in subs.iter().filter(|(p, _)| p.uses(list)) {
+            for _ in 0..parts {
+                let mvd = read_mvd_pair(reader)?;
+                first.get_or_insert(mvd);
+            }
+        }
+    }
+    Some(m)
+}
+
+/// macroblock_layer() (7.3.5) of a CAVLC macroblock at `mb_addr`, non-MBAFF. `qp` is QP_Y,PRED
+/// on entry and the macroblock's QP_Y after it, when known.
+fn cavlc_macroblock(
+    reader: &mut BitReader,
+    slice: &CavlcSlice,
+    mb_addr: u32,
+    qp: &mut i32,
+) -> MbRead {
+    let Ok(raw) = reader.read_ue() else {
+        return MbRead::Failed;
+    };
+    let typed = match slice.slice_type {
+        SliceType::I => i_mb_type(raw).map(|t| (t, None)),
+        SliceType::B => b_mb_type(raw),
+        _ => p_mb_type(raw),
+    };
+    let Some((mb_type, syntax)) = typed else {
+        return MbRead::Failed;
+    };
+    let mb = Macroblock::at(mb_addr, slice.pic_width_in_mbs, mb_type, false, None);
+    let Some(syntax) = syntax else {
+        // Intra: mb_pred() of intra macroblocks and I_PCM samples are not read.
+        return MbRead::Last(mb);
+    };
+    let motion = match &syntax {
+        InterSyntax::Parts(preds) => read_mb_pred(reader, slice, preds),
+        InterSyntax::Sub { ref0 } => read_sub_mb_pred(reader, slice, *ref0),
+    };
+    let Some(motion) = motion else {
+        return MbRead::Failed;
+    };
+    let mb = Macroblock {
+        mvd_l0: motion.mvd[0],
+        mvd_l1: motion.mvd[1],
+        ref_idx_l0: motion.ref_idx[0],
+        ref_idx_l1: motion.ref_idx[1],
+        ..mb
+    };
+
+    // coded_block_pattern me(v) (9.1.2), inter column.
+    let Some((cbp_luma, cbp_chroma)) = reader
+        .read_ue()
+        .ok()
+        .and_then(|code| inter_cbp(code, slice.chroma_array_type))
+    else {
+        return MbRead::Failed;
+    };
+    let direct_16x16 = mb_type == MbType::BDirect;
+    if cbp_luma > 0
+        && slice.transform_8x8_mode
+        && motion.no_sub_lt_8x8
+        && (!direct_16x16 || slice.direct_8x8_inference)
+        && reader.read_bit().is_err()
+    {
+        return MbRead::Failed; // transform_size_8x8_flag
+    }
+    if cbp_luma == 0 && cbp_chroma == 0 {
+        // No mb_qp_delta: inferred 0 (7.4.5), QP_Y = QP_Y,PRED. No residual.
+        return MbRead::Next(Macroblock {
+            qp: Some(*qp as i16),
+            ..mb
+        });
+    }
+    let Ok(delta) = reader.read_se() else {
+        return MbRead::Failed;
+    };
+    // mb_qp_delta ranges over -(26 + QpBdOffsetY / 2)..=25 + QpBdOffsetY / 2 (7.4.5).
+    let off = slice.qp_bd_offset;
+    if delta < -(26 + off / 2) || delta > 25 + off / 2 {
+        return MbRead::Failed;
+    }
+    // 7-37
+    *qp = (*qp + delta + 52 + 2 * off).rem_euclid(52 + off) - off;
+    let mb = Macroblock {
+        qp: Some(*qp as i16),
+        ..mb
+    };
+    if slice.residual_in_nal {
+        // residual() follows; its blocks are not parsed.
+        MbRead::Last(mb)
+    } else {
+        MbRead::Next(mb)
+    }
 }

@@ -1,12 +1,25 @@
-//! Overlay grid extraction: the public `extract_*_grid` entry points.
+//! Overlay grid extraction: the public `extract_*_grid` entry points and the picture's
+//! [`Provenance`].
+//!
+//! Every grid is built from one walk of the picture's slices ([`walk_picture`]): a cell holds a
+//! value only when the walk read that macroblock (placed by its address, so slices in any order
+//! and of any number land where they belong). A macroblock the walk did not read is `None`,
+//! [`QP_MISSING`], [`CoreMV::MISSING`] / [`BlockMode::None`], or has no partition block: nothing
+//! is filled in with the slice QP, a base QP, zero motion or a guessed type (#1130).
+//! [`frame_provenance`] says how much of the picture that is.
+//!
+//! `nal_units` is meant to be one picture (access unit). Its SPS / PPS NAL units are used; `sps`
+//! is used when the slices' SPS is not among them. A macroblock read by two slices (two
+//! pictures passed, or overlapping slices) keeps the first and the picture is not verified.
 
 use crate::nal::{NalUnit, NalUnitType};
 use crate::pps::{parse_pps, Pps};
 use crate::sps::Sps;
 use bitvue_engine::{
+    decode_provenance::{DecodeOutcome, Provenance},
     mv_overlay::{BlockMode, MVGrid, MotionVector as CoreMV},
-    partition_grid::{PartitionBlock, PartitionGrid, PartitionType},
-    qp_heatmap::QPGrid,
+    partition_grid::{PartitionBlock, PartitionGrid},
+    qp_heatmap::{QPGrid, QP_MISSING},
     BitvueError,
 };
 use std::collections::HashMap;
@@ -43,145 +56,195 @@ pub(super) fn build_parameter_maps(nal_units: &[NalUnit]) -> (HashMap<u8, Sps>, 
     (sps_map, pps_map)
 }
 
-/// Grid width and height in macroblocks and their product, or an error when the product
-/// overflows u32.
-fn grid_size(sps: &Sps) -> Result<(u32, u32, usize), BitvueError> {
-    let grid_w = sps.pic_width_in_mbs_minus1 + 1;
-    let grid_h = sps.pic_height_in_map_units_minus1 + 1;
-    let total_blocks = grid_w.checked_mul(grid_h).ok_or_else(|| {
-        BitvueError::Decode(format!("Grid dimensions too large: {}x{}", grid_w, grid_h))
-    })? as usize;
-    Ok((grid_w, grid_h, total_blocks))
+/// The macroblocks of one picture by address, as far as the slice walks read them.
+pub(super) struct PictureWalk {
+    /// PicWidthInMbs, PicHeightInMbs.
+    pub(super) width_mbs: u32,
+    pub(super) height_mbs: u32,
+    /// One entry per macroblock address; `None` where no walk read the macroblock.
+    pub(super) mbs: Vec<Option<Macroblock>>,
+    pub(super) outcome: DecodeOutcome,
 }
 
-/// The macroblocks of every slice NAL unit of `nal_units` in stream order, read with the
-/// parameter sets among them; `fallback_qp` is the QP of the macroblocks of a slice whose
-/// header does not parse.
-fn slice_macroblocks(nal_units: &[NalUnit], sps: &Sps, fallback_qp: i16) -> Vec<Macroblock> {
-    let (sps_map, pps_map) = build_parameter_maps(nal_units);
-    let mut mbs = Vec::new();
-    for nal in nal_units {
-        if nal.header.nal_unit_type.has_slice_header() {
-            match parse_slice_macroblocks(nal, &sps_map, &pps_map, sps, fallback_qp) {
-                Ok(slice) => mbs.extend(slice),
-                Err(e) => abseil::vlog!(1, "Failed to parse macroblocks: {}", e),
+/// Walk every slice of `nal_units` (see the module docs).
+pub(super) fn walk_picture(nal_units: &[NalUnit], sps: &Sps) -> Result<PictureWalk, BitvueError> {
+    let (mut sps_map, pps_map) = build_parameter_maps(nal_units);
+    sps_map
+        .entry(sps.seq_parameter_set_id)
+        .or_insert_with(|| sps.clone());
+
+    let mut walks = Vec::new();
+    let mut slice_failed = false;
+    for nal in nal_units
+        .iter()
+        .filter(|n| n.header.nal_unit_type.has_slice_header())
+    {
+        match parse_slice_macroblocks(nal, &sps_map, &pps_map) {
+            // A redundant coded picture's slices (7.4.3) and the colour planes 1 and 2 of a
+            // separate_colour_plane_flag picture are not the primary luma picture.
+            Ok(w) if w.header.redundant_pic_cnt > 0 || w.header.colour_plane_id > 0 => {}
+            Ok(w) => walks.push(w),
+            Err(e) => {
+                abseil::vlog!(1, "slice not walked: {}", e);
+                slice_failed = true;
             }
         }
     }
-    mbs
-}
 
-/// One value per macroblock of the picture: `values` cut to `total_blocks` or filled up with
-/// `missing`.
-fn per_macroblock<T: Clone>(mut values: Vec<T>, total_blocks: usize, missing: T) -> Vec<T> {
-    values.resize(total_blocks, missing);
-    values
-}
+    let (width_mbs, height_mbs) = match walks.first() {
+        Some(w) => (w.pic_width_in_mbs, w.pic_size_in_mbs / w.pic_width_in_mbs),
+        None => picture_size_in_mbs(sps, false),
+    };
+    let total = grid_cells(width_mbs, height_mbs)?;
 
-/// Extract QP Grid from H.264 bitstream
-///
-/// Parses macroblocks from slice data and extracts QP values.
-pub fn extract_qp_grid(
-    nal_units: &[NalUnit],
-    sps: &Sps,
-    base_qp: i16,
-) -> Result<QPGrid, BitvueError> {
-    let (grid_w, grid_h, total_blocks) = grid_size(sps)?;
-    let mut qp: Vec<i16> = slice_macroblocks(nal_units, sps, base_qp)
-        .iter()
-        .map(|mb| mb.qp)
-        .collect();
-    // No macroblocks: base_qp everywhere. More than the picture holds are kept.
-    if qp.is_empty() {
-        qp = vec![base_qp; total_blocks];
-    }
-    Ok(QPGrid::new(grid_w, grid_h, 16, 16, qp, base_qp))
-}
-
-/// Extract MV Grid from H.264 bitstream
-///
-/// Parses macroblocks from slice data and extracts motion vectors.
-pub fn extract_mv_grid(nal_units: &[NalUnit], sps: &Sps) -> Result<MVGrid, BitvueError> {
-    let mb_width = (sps.pic_width_in_mbs_minus1 + 1) * 16;
-    let mb_height = (sps.pic_height_in_map_units_minus1 + 1) * 16;
-    let (_, _, total_blocks) = grid_size(sps)?;
-
-    let mbs = slice_macroblocks(nal_units, sps, 26);
-    let mut mv_l0 = Vec::with_capacity(total_blocks.max(mbs.len()));
-    let mut mv_l1 = Vec::with_capacity(total_blocks.max(mbs.len()));
-    let mut modes = Vec::with_capacity(total_blocks.max(mbs.len()));
-    for mb in &mbs {
-        if mb.mb_type.is_intra() {
-            mv_l0.push(CoreMV::MISSING);
-            mv_l1.push(CoreMV::MISSING);
-            modes.push(BlockMode::Intra);
-        } else {
-            mv_l0.push(mb.mv_l0.map_or(CoreMV::ZERO, |mv| CoreMV::new(mv.x, mv.y)));
-            mv_l1.push(
-                mb.mv_l1
-                    .map_or(CoreMV::MISSING, |mv| CoreMV::new(mv.x, mv.y)),
-            );
-            modes.push(BlockMode::Inter);
+    let mut mbs: Vec<Option<Macroblock>> = vec![None; total];
+    let mut end_conformant = !walks.is_empty() && !slice_failed;
+    for walk in walks {
+        if walk.pic_width_in_mbs != width_mbs || walk.pic_size_in_mbs as usize != total {
+            end_conformant = false; // a slice of another picture size
+            continue;
+        }
+        end_conformant &= walk.complete;
+        for mb in walk.mbs {
+            match &mut mbs[mb.mb_addr as usize] {
+                Some(_) => end_conformant = false,
+                slot => *slot = Some(mb),
+            }
         }
     }
-    // Macroblocks no slice covers: zero L0 MV, inter. MVGrid::new cuts any extra.
-    if mv_l0.len() < total_blocks {
-        mv_l0.resize(total_blocks, CoreMV::ZERO);
-        mv_l1.resize(total_blocks, CoreMV::MISSING);
-        modes.resize(total_blocks, BlockMode::Inter);
-    }
+    let outcome = DecodeOutcome {
+        units_total: total as u32,
+        units_decoded: mbs.iter().filter(|m| m.is_some()).count() as u32,
+        end_conformant,
+    };
+    Ok(PictureWalk {
+        width_mbs,
+        height_mbs,
+        mbs,
+        outcome,
+    })
+}
 
+/// `width` x `height` macroblocks, or an error when the count overflows u32 or exceeds
+/// [`bitvue_engine::limits::MAX_GRID_BLOCKS`].
+fn grid_cells(width: u32, height: u32) -> Result<usize, BitvueError> {
+    let total = width.checked_mul(height).ok_or_else(|| {
+        BitvueError::Decode(format!("Grid dimensions too large: {}x{}", width, height))
+    })? as usize;
+    if total > bitvue_engine::limits::MAX_GRID_BLOCKS {
+        return Err(BitvueError::Decode(format!(
+            "Grid of {width}x{height} macroblocks exceeds {} blocks",
+            bitvue_engine::limits::MAX_GRID_BLOCKS
+        )));
+    }
+    Ok(total)
+}
+
+/// What the walk got through for the picture of `nal_units`: macroblocks in the picture,
+/// macroblocks read, and whether every slice walked ended at its rbsp_slice_trailing_bits()
+/// (with no slice failing to parse and no macroblock read twice).
+pub fn decode_outcome(nal_units: &[NalUnit], sps: &Sps) -> Result<DecodeOutcome, BitvueError> {
+    Ok(walk_picture(nal_units, sps)?.outcome)
+}
+
+/// The [`Provenance`] of the grids of the picture of `nal_units`, from the same walk every
+/// `extract_*_grid` uses:
+///
+/// - Verified: every macroblock read, and every slice's data ends where 7.3.4 says (CAVLC:
+///   more_rbsp_data() false exactly at the rbsp_stop_one_bit; CABAC: end_of_slice_flag 1 with the
+///   stop bit as the last bit read). The walk reads no residual, so this is only reachable for
+///   pictures whose coded macroblocks have no residual in the NAL unit (or for partition A).
+/// - Unverified: some macroblocks read, the rest stopped at (intra mb_pred, residual, CABAC
+///   coded macroblock, an MBAFF / FMO / SI slice, a desync).
+/// - Scaffold: no macroblock read (no slices, headers that do not parse, CABAC I slices, a
+///   picture size the grids refuse).
+pub fn frame_provenance(nal_units: &[NalUnit], sps: &Sps) -> Provenance {
+    decode_outcome(nal_units, sps).map_or(Provenance::Scaffold, |o| o.provenance())
+}
+
+/// Extract QP Grid from H.264 bitstream: QP_Y of every macroblock the walk read, [`QP_MISSING`]
+/// elsewhere (the grid's `missing` marker).
+pub fn extract_qp_grid(nal_units: &[NalUnit], sps: &Sps) -> Result<QPGrid, BitvueError> {
+    let pic = walk_picture(nal_units, sps)?;
+    let qp = pic
+        .mbs
+        .iter()
+        .map(|mb| mb.as_ref().and_then(|mb| mb.qp).unwrap_or(QP_MISSING))
+        .collect();
+    Ok(QPGrid::new(
+        pic.width_mbs,
+        pic.height_mbs,
+        16,
+        16,
+        qp,
+        QP_MISSING,
+    ))
+}
+
+/// Extract MV Grid from H.264 bitstream: the block mode of every macroblock the walk read
+/// ([`BlockMode::None`] elsewhere). Every motion vector is [`CoreMV::MISSING`]: the walk reads
+/// mvd_lX, and the MV needs the predictor (8.4.1.3) and, for skipped and direct macroblocks,
+/// the derivation of 8.4.1.1 / 8.4.1.2, neither of which is done here.
+pub fn extract_mv_grid(nal_units: &[NalUnit], sps: &Sps) -> Result<MVGrid, BitvueError> {
+    let pic = walk_picture(nal_units, sps)?;
+    let modes = pic
+        .mbs
+        .iter()
+        .map(|mb| match mb {
+            None => BlockMode::None,
+            Some(mb) if mb.mb_type.is_intra() => BlockMode::Intra,
+            Some(mb) if mb.skip => BlockMode::Skip,
+            Some(_) => BlockMode::Inter,
+        })
+        .collect::<Vec<_>>();
+    let missing = vec![CoreMV::MISSING; modes.len()];
     Ok(MVGrid::new(
-        mb_width,
-        mb_height,
+        pic.width_mbs * 16,
+        pic.height_mbs * 16,
         16,
         16,
-        mv_l0,
-        mv_l1,
+        missing.clone(),
+        missing,
         Some(modes),
     ))
 }
 
 /// Extract Prediction Mode Grid from H.264 bitstream.
 ///
-/// Returns a flat grid (one entry per 16×16 macroblock) with mode values:
+/// Returns a flat grid (one entry per 16×16 macroblock) with mode values, `None` for a
+/// macroblock the walk did not read:
 ///   0 = Intra (I4×4, I16×16, IPCM)
 ///   1 = Inter (P/B non-skip)
 ///   2 = Skip  (P_Skip, B_Skip)
 pub fn extract_prediction_mode_grid(nal_units: &[NalUnit], sps: &Sps) -> U8GridResult {
-    let (grid_w, grid_h, total_blocks) = grid_size(sps)?;
-    let modes = slice_macroblocks(nal_units, sps, 26)
+    let pic = walk_picture(nal_units, sps)?;
+    let modes = pic
+        .mbs
         .iter()
         .map(|mb| {
-            Some(if mb.mb_type.is_skip() {
-                2u8 // Skip
-            } else if mb.mb_type.is_intra() {
-                0u8 // Intra
-            } else {
-                1u8 // Inter
+            mb.as_ref().map(|mb| {
+                if mb.mb_type.is_skip() {
+                    2u8
+                } else if mb.mb_type.is_intra() {
+                    0u8
+                } else {
+                    1u8
+                }
             })
         })
         .collect();
-    Ok((
-        grid_w * 16,
-        grid_h * 16,
-        16,
-        16,
-        per_macroblock(modes, total_blocks, None),
-    ))
+    Ok((pic.width_mbs * 16, pic.height_mbs * 16, 16, 16, modes))
 }
 
-/// Extract Partition Grid from H.264 bitstream
-///
-/// Parses macroblocks from slice data and creates a partition grid.
+/// Extract Partition Grid from H.264 bitstream: one block per macroblock the walk read, none
+/// where it read nothing.
 pub fn extract_partition_grid(
     nal_units: &[NalUnit],
     sps: &Sps,
 ) -> Result<PartitionGrid, BitvueError> {
-    let (pic_width_in_mbs, pic_height_in_mbs, _) = grid_size(sps)?;
-
-    let mut grid = PartitionGrid::new(pic_width_in_mbs * 16, pic_height_in_mbs * 16, 16);
-    for mb in &slice_macroblocks(nal_units, sps, 26) {
+    let pic = walk_picture(nal_units, sps)?;
+    let mut grid = PartitionGrid::new(pic.width_mbs * 16, pic.height_mbs * 16, 16);
+    for mb in pic.mbs.iter().flatten() {
         grid.add_block(PartitionBlock::new(
             mb.x,
             mb.y,
@@ -191,23 +254,6 @@ pub fn extract_partition_grid(
             0,
         ));
     }
-
-    // Fill with scaffold blocks if empty
-    if grid.blocks.is_empty() {
-        for mb_y in 0..pic_height_in_mbs {
-            for mb_x in 0..pic_width_in_mbs {
-                grid.add_block(PartitionBlock::new(
-                    mb_x * 16,
-                    mb_y * 16,
-                    16,
-                    16,
-                    PartitionType::None,
-                    0,
-                ));
-            }
-        }
-    }
-
     Ok(grid)
 }
 
@@ -232,41 +278,34 @@ fn mb_type_index(mb_type: MbType) -> u8 {
 /// Extract MB Type Grid from H.264 bitstream
 ///
 /// Returns a 16×16 macroblock-resolution grid where each cell contains the
-/// numeric index of the MbType enum value (or None for missing blocks):
+/// numeric index of the MbType enum value (or None for a macroblock the walk did not read):
 ///   I4x4=0, I16x16=1, IPCM=2, PLuma=3, P8x8=4, BDirect=5,
 ///   B16x16=6, B16x8=7, B8x16=8, B8x8=9, PSkip=10, BSkip=11
 pub fn extract_mb_type_grid(nal_units: &[NalUnit], sps: &Sps) -> U8GridResult {
-    let (grid_w, grid_h, total_blocks) = grid_size(sps)?;
-    let mb_types = slice_macroblocks(nal_units, sps, 26)
+    let pic = walk_picture(nal_units, sps)?;
+    let types = pic
+        .mbs
         .iter()
-        .map(|mb| Some(mb_type_index(mb.mb_type)))
+        .map(|mb| mb.as_ref().map(|mb| mb_type_index(mb.mb_type)))
         .collect();
-    Ok((
-        grid_w * 16,
-        grid_h * 16,
-        16,
-        16,
-        per_macroblock(mb_types, total_blocks, None),
-    ))
+    Ok((pic.width_mbs * 16, pic.height_mbs * 16, 16, 16, types))
 }
 
 /// Extract Reference Index Grid from H.264 bitstream
 ///
-/// Returns a 16×16 macroblock-resolution grid with L0 and L1 reference frame
-/// indices per block.  None means the macroblock is intra or the list is
-/// not used.
+/// Returns a 16×16 macroblock-resolution grid with the L0 and L1 reference index of the first
+/// partition per macroblock. `None` means the macroblock does not use the list, its reference
+/// comes from direct prediction (B_Skip, B_Direct), or the walk did not read it: the MB type
+/// grid tells these apart.
 pub fn extract_ref_idx_grid(nal_units: &[NalUnit], sps: &Sps) -> I8DualGridResult {
-    let (grid_w, grid_h, total_blocks) = grid_size(sps)?;
-    let (l0, l1): (Vec<_>, Vec<_>) = slice_macroblocks(nal_units, sps, 26)
+    let pic = walk_picture(nal_units, sps)?;
+    let (l0, l1) = pic
+        .mbs
         .iter()
-        .map(|mb| (mb.ref_idx_l0, mb.ref_idx_l1))
+        .map(|mb| match mb {
+            Some(mb) => (mb.ref_idx_l0, mb.ref_idx_l1),
+            None => (None, None),
+        })
         .unzip();
-    Ok((
-        grid_w * 16,
-        grid_h * 16,
-        16,
-        16,
-        per_macroblock(l0, total_blocks, None),
-        per_macroblock(l1, total_blocks, None),
-    ))
+    Ok((pic.width_mbs * 16, pic.height_mbs * 16, 16, 16, l0, l1))
 }
