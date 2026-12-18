@@ -110,20 +110,18 @@ impl<'a> BitReader<'a> {
         self.inner.is_byte_aligned()
     }
 
-    /// more_rbsp_data() (7.2): true if an rbsp_stop_one_bit lies after the current position, i.e.
-    /// the last 1 bit of the RBSP is not the next bit to read.
-    ///
-    /// Everything is counted from the current byte: `remaining_data()` starts at the byte holding
-    /// the read position, and `position() % 8` bits of that byte are already consumed.
+    /// more_rbsp_data() (7.2): true if a bit other than the rbsp_stop_one_bit (the last 1 bit of
+    /// the RBSP; trailing zero bytes and cabac_zero_words after it are ignored) is left.
     pub fn more_rbsp_data(&self) -> bool {
-        let rest = self.inner.remaining_data();
-        let consumed_in_byte = (self.inner.position() % 8) as usize;
-        let Some(last) = rest.iter().rposition(|&b| b != 0) else {
-            return false;
-        };
-        // Bit index (from the start of `rest`, MSB first) of the last 1 bit: the stop bit.
-        let stop_bit = last * 8 + 7 - rest[last].trailing_zeros() as usize;
-        stop_bit > consumed_in_byte
+        self.inner.more_rbsp_data()
+    }
+
+    /// rbsp_trailing_bits() (7.3.2.11) at the current position: the syntax structure `what` was
+    /// read to its last bit and only its rbsp_stop_one_bit and zero bits follow. Otherwise an
+    /// error built by `err` names `what`, the end position and the stop bit position, so a parser
+    /// that skipped or over-read an element fails instead of returning misaligned values.
+    pub fn expect_rbsp_trailing_bits(&self, what: &str, err: fn(String) -> AvcError) -> Result<()> {
+        self.inner.expect_rbsp_trailing_bits_with(what, err)
     }
 }
 
