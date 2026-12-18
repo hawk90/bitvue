@@ -588,6 +588,8 @@ mod tests {
                 general_non_packed_constraint_flag: true,
                 general_frame_only_constraint_flag: true,
                 general_level_idc: 0, // Level unspecified
+                general_constraint_flags: 0,
+                sub_layers: Vec::new(),
             },
             sps_seq_parameter_set_id: 0,
             chroma_format_idc: ChromaFormat::Chroma420,
@@ -616,6 +618,7 @@ mod tests {
             amp_enabled_flag: false,
             sample_adaptive_offset_enabled_flag: false,
             pcm_enabled_flag: false,
+            pcm: None,
             num_short_term_ref_pic_sets: 0,
             long_term_ref_pics_present_flag: false,
             num_long_term_ref_pics_sps: 0,

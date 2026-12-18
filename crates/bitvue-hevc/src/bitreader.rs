@@ -202,6 +202,22 @@ impl<'a> BitReader<'a> {
     }
 }
 
+/// The extension_data_flag bits of a parameter set (vps_extension_data_flag,
+/// sps_extension_data_flag, pps_extension_data_flag): every bit from the reader's position up to
+/// the rbsp_stop_one_bit, the last bit equal to 1 of `rbsp` (more_rbsp_data(), 7.2). Nothing is
+/// read when the reader is at or past it.
+pub(crate) fn read_extension_data_flags(reader: &mut BitReader, rbsp: &[u8]) -> Result<Vec<bool>> {
+    let stop = rbsp
+        .iter()
+        .rposition(|&b| b != 0)
+        .map(|i| i as u64 * 8 + 7 - u64::from(rbsp[i].trailing_zeros()));
+    let mut flags = Vec::new();
+    while stop.is_some_and(|stop| reader.position() < stop) {
+        flags.push(reader.read_bit()?);
+    }
+    Ok(flags)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -49,7 +49,9 @@ fn create_test_vps() -> Vps {
         timing_info: None,
         vps_num_hrd_parameters: 0,
         hrd: Vec::new(),
+        layer_id_included_flag: Vec::new(),
         vps_extension_flag: false,
+        vps_extension_data_flag: Vec::new(),
     }
 }
 

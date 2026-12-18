@@ -18,6 +18,23 @@ pub struct ShortTermRefPicSet {
     pub delta_poc_s1: Vec<i32>,
     /// UsedByCurrPicS1.
     pub used_by_curr_pic_s1: Vec<bool>,
+    /// The syntax a predicted set is coded with (inter_ref_pic_set_prediction_flag 1).
+    #[serde(default)]
+    pub prediction: Option<InterRpsPrediction>,
+}
+
+/// The syntax elements of a short-term RPS predicted from another one (7.3.7,
+/// inter_ref_pic_set_prediction_flag 1).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InterRpsPrediction {
+    /// Coded in a slice header only; 0 in the SPS.
+    pub delta_idx_minus1: u32,
+    pub delta_rps_sign: bool,
+    pub abs_delta_rps_minus1: u32,
+    /// used_by_curr_pic_flag[j], j in 0..=NumDeltaPocs[RefRpsIdx].
+    pub used_by_curr_pic_flag: Vec<bool>,
+    /// use_delta_flag[j]: coded when used_by_curr_pic_flag[j] is 0, else inferred 1.
+    pub use_delta_flag: Vec<bool>,
 }
 
 impl ShortTermRefPicSet {
@@ -118,8 +135,10 @@ fn parse_predicted(
 ) -> Result<ShortTermRefPicSet> {
     // RefRpsIdx = stRpsIdx - (delta_idx_minus1 + 1); delta_idx_minus1 is only coded in a slice
     // header and is 0 otherwise (7.4.8).
+    let mut syntax = InterRpsPrediction::default();
     let delta_idx = if in_slice_header {
         let delta_idx_minus1 = reader.read_ue()?;
+        syntax.delta_idx_minus1 = delta_idx_minus1;
         if delta_idx_minus1 as usize >= idx {
             return Err(HevcError::InvalidData(format!(
                 "delta_idx_minus1 {} exceeds maximum {}",
@@ -133,8 +152,11 @@ fn parse_predicted(
     };
     let reference = &sets[idx - delta_idx];
     let negative = reader.read_bit()?;
-    let abs_delta_rps =
-        (reader.read_ue_at_most("abs_delta_rps_minus1", MAX_DELTA_POC_MINUS1)? as i32) + 1;
+    let abs_delta_rps_minus1 =
+        reader.read_ue_at_most("abs_delta_rps_minus1", MAX_DELTA_POC_MINUS1)?;
+    syntax.delta_rps_sign = negative;
+    syntax.abs_delta_rps_minus1 = abs_delta_rps_minus1;
+    let abs_delta_rps = abs_delta_rps_minus1 as i32 + 1;
     let delta_rps = if negative {
         -abs_delta_rps
     } else {
@@ -153,8 +175,11 @@ fn parse_predicted(
     }
 
     let neg = reference.num_negative_pics();
+    syntax.used_by_curr_pic_flag = used.clone();
+    syntax.use_delta_flag = use_delta.clone();
     let mut set = ShortTermRefPicSet {
         inter_ref_pic_set_prediction_flag: true,
+        prediction: Some(syntax),
         ..ShortTermRefPicSet::default()
     };
     // 7-61

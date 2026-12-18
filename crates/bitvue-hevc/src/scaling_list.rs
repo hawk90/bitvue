@@ -13,6 +13,12 @@ pub struct ScalingListData {
     pub lists: [[Vec<u8>; 6]; 4],
     /// scaling_list_dc_coef_minus8 + 8 for sizeId 2 and 3 (16 where not coded).
     pub dc: [[u8; 6]; 2],
+    /// scaling_list_pred_mode_flag[sizeId][matrixId] (false where not coded).
+    #[serde(default)]
+    pub pred_mode_flag: [[bool; 6]; 4],
+    /// scaling_list_pred_matrix_id_delta[sizeId][matrixId] (coded when pred_mode_flag is 0).
+    #[serde(default)]
+    pub pred_matrix_id_delta: [[u8; 6]; 4],
 }
 
 /// Default lists of Table 7-5 / 7-6 in coding order.
@@ -44,6 +50,7 @@ pub fn parse_scaling_list_data(reader: &mut BitReader) -> Result<ScalingListData
         let step = if size_id == 3 { 3 } else { 1 };
         for matrix_id in (0..6).step_by(step) {
             let pred_mode = reader.read_bit()?;
+            data.pred_mode_flag[size_id][matrix_id] = pred_mode;
             if !pred_mode {
                 // scaling_list_pred_matrix_id_delta: 0..=matrixId (0..=matrixId / 3 for sizeId 3).
                 // 0 means the default list, otherwise a copy of refMatrixId (7-42).
@@ -55,6 +62,7 @@ pub fn parse_scaling_list_data(reader: &mut BitReader) -> Result<ScalingListData
                         size_id, matrix_id, delta, max
                     )));
                 }
+                data.pred_matrix_id_delta[size_id][matrix_id] = delta as u8;
                 if delta == 0 {
                     data.lists[size_id][matrix_id] = default_list(size_id, matrix_id);
                 } else {

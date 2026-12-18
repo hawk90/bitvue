@@ -57,16 +57,16 @@ pub use overlay_extraction::{
 };
 pub use pps::{
     parse_pps, ColourMappingResidual, ColourMappingTable, DeltaDlt, DepthLookupTable, Pps,
-    Pps3dExtension, PpsMultilayerExtension, PpsSccExtension, RefLocOffset,
+    Pps3dExtension, PpsMultilayerExtension, PpsRangeExtension, PpsSccExtension, RefLocOffset,
 };
 pub use scaling_list::ScalingListData;
 use serde::{Deserialize, Serialize};
 pub use slice::{RefPicListEntry, SliceHeader, SliceType};
 pub use sps::{
-    parse_sps, BitstreamRestriction, ProfileTierLevel, Sps, Sps3dExtension, SpsExtension,
-    SpsRangeExtension, SpsSccExtension, VuiParameters,
+    parse_sps, BitstreamRestriction, PcmParameters, ProfileTierLevel, Sps, Sps3dExtension,
+    SpsExtension, SpsRangeExtension, SpsSccExtension, VuiParameters,
 };
-pub use st_ref_pic_set::ShortTermRefPicSet;
+pub use st_ref_pic_set::{InterRpsPrediction, ShortTermRefPicSet};
 use std::collections::HashMap;
 
 // Re-export ChromaFormat from bitvue_engine for backward compatibility

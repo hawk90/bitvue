@@ -31,6 +31,8 @@ fn create_minimal_sps() -> Sps {
             general_non_packed_constraint_flag: true,
             general_frame_only_constraint_flag: true,
             general_level_idc: 120,
+            general_constraint_flags: 0,
+            sub_layers: Vec::new(),
         },
         sps_seq_parameter_set_id: 0,
         chroma_format_idc: ChromaFormat::Chroma420,
@@ -59,6 +61,7 @@ fn create_minimal_sps() -> Sps {
         amp_enabled_flag: false,
         sample_adaptive_offset_enabled_flag: false,
         pcm_enabled_flag: false,
+        pcm: None,
         num_short_term_ref_pic_sets: 0,
         long_term_ref_pics_present_flag: false,
         num_long_term_ref_pics_sps: 0,
@@ -300,6 +303,7 @@ fn test_slice_header_pred_weight_table() {
         luma_offset_l1: vec![5],
         chroma_weight_l1: vec![[35, 45], [55, 65]],
         chroma_offset_l1: vec![[6, 7], [8, 9]],
+        ..Default::default()
     };
 
     let header = SliceHeader {

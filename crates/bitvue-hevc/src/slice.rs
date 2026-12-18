@@ -79,6 +79,18 @@ pub struct PredWeightTable {
     pub luma_log2_weight_denom: u8,
     /// Delta chroma log2 weight denominator.
     pub delta_chroma_log2_weight_denom: i8,
+    /// luma_weight_l0_flag[i] (false where not coded).
+    #[serde(default)]
+    pub luma_weight_l0_flag: Vec<bool>,
+    /// chroma_weight_l0_flag[i] (false where not coded, all false when ChromaArrayType is 0).
+    #[serde(default)]
+    pub chroma_weight_l0_flag: Vec<bool>,
+    /// luma_weight_l1_flag[i] (B slices).
+    #[serde(default)]
+    pub luma_weight_l1_flag: Vec<bool>,
+    /// chroma_weight_l1_flag[i] (B slices).
+    #[serde(default)]
+    pub chroma_weight_l1_flag: Vec<bool>,
     /// Luma weights for L0.
     pub luma_weight_l0: Vec<i16>,
     /// Luma offsets for L0.
@@ -125,6 +137,9 @@ pub struct SliceHeader {
     pub slice_segment_address: u32,
     /// Slice type (B, P, I).
     pub slice_type: SliceType,
+    /// slice_reserved_flag[i], i in 0..num_extra_slice_header_bits.
+    #[serde(default)]
+    pub slice_reserved_flag: Vec<bool>,
     /// Picture output flag.
     pub pic_output_flag: bool,
     /// Colour plane ID (for separate colour planes).
@@ -145,6 +160,9 @@ pub struct SliceHeader {
     pub slice_sao_luma_flag: bool,
     /// Slice SAO chroma flag.
     pub slice_sao_chroma_flag: bool,
+    /// num_ref_idx_active_override_flag (P and B slices).
+    #[serde(default)]
+    pub num_ref_idx_active_override_flag: bool,
     /// Number of reference pictures in list 0 active.
     pub num_ref_idx_l0_active_minus1: u8,
     /// Number of reference pictures in list 1 active.
@@ -196,6 +214,9 @@ pub struct SliceHeader {
     pub slice_loop_filter_across_slices_enabled_flag: bool,
     /// Number of entry point offsets.
     pub num_entry_point_offsets: u32,
+    /// offset_len_minus1 (coded when num_entry_point_offsets > 0).
+    #[serde(default)]
+    pub offset_len_minus1: u8,
     /// Entry point offset minus 1.
     pub entry_point_offset_minus1: Vec<u32>,
     /// st_ref_pic_set(num_short_term_ref_pic_sets) coded in the slice header
@@ -220,9 +241,12 @@ pub struct SliceHeader {
     /// NumPicTotalCurr (7-55): pictures of the RPS used by the current picture.
     #[serde(default)]
     pub num_pic_total_curr: u32,
-    /// slice_segment_header_extension_length (the data bytes are skipped).
+    /// slice_segment_header_extension_length.
     #[serde(default)]
     pub slice_segment_header_extension_length: u32,
+    /// slice_segment_header_extension_data_byte[i].
+    #[serde(default)]
+    pub slice_segment_header_extension_data_byte: Vec<u8>,
 }
 
 impl Default for SliceHeader {
@@ -234,6 +258,7 @@ impl Default for SliceHeader {
             dependent_slice_segment_flag: false,
             slice_segment_address: 0,
             slice_type: SliceType::I,
+            slice_reserved_flag: Vec::new(),
             pic_output_flag: true,
             colour_plane_id: 0,
             slice_pic_order_cnt_lsb: 0,
@@ -244,6 +269,7 @@ impl Default for SliceHeader {
             slice_temporal_mvp_enabled_flag: false,
             slice_sao_luma_flag: false,
             slice_sao_chroma_flag: false,
+            num_ref_idx_active_override_flag: false,
             num_ref_idx_l0_active_minus1: 0,
             num_ref_idx_l1_active_minus1: 0,
             ref_pic_list_modification: None,
@@ -267,6 +293,7 @@ impl Default for SliceHeader {
             slice_tc_offset_div2: 0,
             slice_loop_filter_across_slices_enabled_flag: false,
             num_entry_point_offsets: 0,
+            offset_len_minus1: 0,
             entry_point_offset_minus1: Vec::new(),
             st_ref_pic_set: None,
             lt_idx_sps: Vec::new(),
@@ -276,6 +303,7 @@ impl Default for SliceHeader {
             delta_poc_msb_cycle_lt: Vec::new(),
             num_pic_total_curr: 0,
             slice_segment_header_extension_length: 0,
+            slice_segment_header_extension_data_byte: Vec::new(),
         }
     }
 }
@@ -569,7 +597,10 @@ fn parse_header_fields(
             dependent_slice_segment_flag: true,
             slice_segment_address: header.slice_segment_address,
             num_entry_point_offsets: 0,
+            offset_len_minus1: 0,
             entry_point_offset_minus1: Vec::new(),
+            slice_segment_header_extension_length: 0,
+            slice_segment_header_extension_data_byte: Vec::new(),
             ..prev.clone()
         };
     } else {
@@ -599,7 +630,7 @@ fn parse_independent_slice_fields(
     nal_type: NalUnitType,
 ) -> Result<()> {
     for _ in 0..pps.num_extra_slice_header_bits {
-        let _ = reader.read_bit()?;
+        header.slice_reserved_flag.push(reader.read_bit()?);
     }
 
     // slice_type (ue(v))
@@ -669,6 +700,7 @@ fn parse_entry_point_offsets(reader: &mut BitReader, header: &mut SliceHeader) -
                 offset_len_minus1
             )));
         }
+        header.offset_len_minus1 = offset_len_minus1 as u8;
         let offset_bits = offset_len_minus1 as u8 + 1;
 
         for _ in 0..header.num_entry_point_offsets {
@@ -694,7 +726,9 @@ fn parse_slice_segment_header_extension(
             length
         )));
     }
-    reader.skip_bits(u64::from(length) * 8)?;
+    header.slice_segment_header_extension_data_byte = (0..length)
+        .map(|_| Ok(reader.read_bits(8)? as u8))
+        .collect::<Result<_>>()?;
     header.slice_segment_header_extension_length = length;
     Ok(())
 }
@@ -826,7 +860,8 @@ fn parse_inter_fields(
     pps: &Pps,
 ) -> Result<()> {
     let is_b = header.slice_type == SliceType::B;
-    if reader.read_bit()? {
+    header.num_ref_idx_active_override_flag = reader.read_bit()?;
+    if header.num_ref_idx_active_override_flag {
         // num_ref_idx_active_override_flag: num_ref_idx_lX_active_minus1 0..=14
         header.num_ref_idx_l0_active_minus1 =
             reader.read_ue_at_most("num_ref_idx_l0_active_minus1", 14)? as u8;
@@ -979,6 +1014,13 @@ fn parse_pred_weight_table(
         } else {
             vec![false; n]
         };
+        if list == 0 {
+            t.luma_weight_l0_flag = luma_flags.clone();
+            t.chroma_weight_l0_flag = chroma_flags.clone();
+        } else {
+            t.luma_weight_l1_flag = luma_flags.clone();
+            t.chroma_weight_l1_flag = chroma_flags.clone();
+        }
         let (lw, lo, cw, co) = parse_pred_weights(
             reader,
             &luma_flags,
@@ -1106,6 +1148,10 @@ fn parse_qp_and_filter_fields(
     if pps.deblocking_filter_override_enabled_flag {
         header.deblocking_filter_override_flag = reader.read_bit()?;
     }
+    // Absent offsets are inferred from the PPS, also when an override disables the filter
+    // (7.4.7.1).
+    header.slice_beta_offset_div2 = pps.pps_beta_offset_div2;
+    header.slice_tc_offset_div2 = pps.pps_tc_offset_div2;
     if header.deblocking_filter_override_flag {
         header.slice_deblocking_filter_disabled_flag = reader.read_bit()?;
         if !header.slice_deblocking_filter_disabled_flag {
@@ -1115,10 +1161,11 @@ fn parse_qp_and_filter_fields(
         }
     } else {
         header.slice_deblocking_filter_disabled_flag = pps.pps_deblocking_filter_disabled_flag;
-        header.slice_beta_offset_div2 = pps.pps_beta_offset_div2;
-        header.slice_tc_offset_div2 = pps.pps_tc_offset_div2;
     }
 
+    // Inferred equal to pps_loop_filter_across_slices_enabled_flag when absent (7.4.7.1).
+    header.slice_loop_filter_across_slices_enabled_flag =
+        pps.pps_loop_filter_across_slices_enabled_flag;
     if pps.pps_loop_filter_across_slices_enabled_flag
         && (header.slice_sao_luma_flag
             || header.slice_sao_chroma_flag

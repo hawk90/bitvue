@@ -27,6 +27,8 @@ fn create_minimal_profile_tier_level() -> ProfileTierLevel {
         general_non_packed_constraint_flag: true,
         general_frame_only_constraint_flag: true,
         general_level_idc: 120,
+        general_constraint_flags: 0,
+        sub_layers: Vec::new(),
     }
 }
 
@@ -64,6 +66,7 @@ fn create_minimal_sps() -> Sps {
         amp_enabled_flag: false,
         sample_adaptive_offset_enabled_flag: false,
         pcm_enabled_flag: false,
+        pcm: None,
         num_short_term_ref_pic_sets: 0,
         long_term_ref_pics_present_flag: false,
         num_long_term_ref_pics_sps: 0,
@@ -133,6 +136,8 @@ fn test_sps_profile_main() {
             general_non_packed_constraint_flag: true,
             general_frame_only_constraint_flag: true,
             general_level_idc: 120,
+            general_constraint_flags: 0,
+            sub_layers: Vec::new(),
         },
         ..create_minimal_sps()
     };
@@ -153,6 +158,8 @@ fn test_sps_profile_main10() {
             general_non_packed_constraint_flag: true,
             general_frame_only_constraint_flag: true,
             general_level_idc: 120,
+            general_constraint_flags: 0,
+            sub_layers: Vec::new(),
         },
         ..create_minimal_sps()
     };
@@ -406,6 +413,7 @@ fn test_sps_transform_depths() {
 fn test_sps_pcm_enabled_flag() {
     let sps = Sps {
         pcm_enabled_flag: true,
+        pcm: None,
         ..create_minimal_sps()
     };
 
@@ -503,6 +511,8 @@ fn test_sps_profile_tier_level_flags() {
         general_non_packed_constraint_flag: true,
         general_frame_only_constraint_flag: true,
         general_level_idc: 120,
+        general_constraint_flags: 0,
+        sub_layers: Vec::new(),
     };
 
     assert!(ptl.general_progressive_source_flag);
@@ -523,6 +533,8 @@ fn test_sps_profile_compatibility_flags() {
         general_non_packed_constraint_flag: true,
         general_frame_only_constraint_flag: true,
         general_level_idc: 120,
+        general_constraint_flags: 0,
+        sub_layers: Vec::new(),
     };
 
     assert_eq!(ptl.general_profile_compatibility_flags, 0xFFFFFFFF);
@@ -540,6 +552,8 @@ fn test_sps_general_tier_flag() {
         general_non_packed_constraint_flag: true,
         general_frame_only_constraint_flag: true,
         general_level_idc: 120,
+        general_constraint_flags: 0,
+        sub_layers: Vec::new(),
     };
 
     assert!(ptl.general_tier_flag);
@@ -557,6 +571,8 @@ fn test_sps_general_profile_space() {
         general_non_packed_constraint_flag: true,
         general_frame_only_constraint_flag: true,
         general_level_idc: 120,
+        general_constraint_flags: 0,
+        sub_layers: Vec::new(),
     };
 
     assert_eq!(ptl.general_profile_space, 1);

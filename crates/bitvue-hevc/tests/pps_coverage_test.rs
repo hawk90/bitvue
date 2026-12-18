@@ -63,10 +63,13 @@ fn test_pps_create_minimal() {
         pps_multilayer_extension_flag: false,
         pps_3d_extension_flag: false,
         pps_scc_extension_flag: false,
+        pps_extension_4bits: 0,
+        range: None,
         chroma_qp_offset_list_enabled_flag: false,
         multilayer: None,
         three_d: None,
         scc: None,
+        pps_extension_data_flag: Vec::new(),
     };
 
     assert_eq!(pps.pps_pic_parameter_set_id, 0);
