@@ -119,6 +119,23 @@ impl<'a, E> WrappedBitReader<'a, E> {
     pub fn is_byte_aligned(&self) -> bool {
         self.inner.is_byte_aligned()
     }
+
+    /// `more_rbsp_data()` (7.2) of the wrapped data: see [`BitReader::more_rbsp_data`].
+    #[inline]
+    pub fn more_rbsp_data(&self) -> bool {
+        self.inner.more_rbsp_data()
+    }
+
+    /// The syntax structure `what` ends at the rbsp_stop_one_bit of the wrapped data: see
+    /// [`BitReader::check_rbsp_trailing_bits`]. The message goes into the domain error by `err`.
+    #[inline]
+    pub fn expect_rbsp_trailing_bits_with(
+        &self,
+        what: &str,
+        err: impl FnOnce(String) -> E,
+    ) -> std::result::Result<(), E> {
+        self.inner.check_rbsp_trailing_bits(what).map_err(err)
+    }
 }
 
 impl<'a, E: BlanketBitReaderError> WrappedBitReader<'a, E> {

@@ -231,6 +231,8 @@ pub fn parse_pps(data: &[u8]) -> Result<Pps> {
         )?;
     }
 
+    reader.expect_rbsp_trailing_bits("PPS", AvcError::InvalidPps)?;
+
     Ok(Pps {
         pic_parameter_set_id,
         seq_parameter_set_id,

@@ -652,8 +652,9 @@ mod tests {
         // constrained_intra_pred, transform_skip, cu_qp_delta flags; pps_cb/cr_qp_offset se(0);
         // chroma offsets, weighted pred/bipred, transquant bypass, tiles, WPP, loop filter
         // across slices, deblocking control, scaling list, lists modification flags;
-        // log2_parallel_merge_level_minus2 ue(0); header extension, pps_extension_present flags
-        bits.push_str("000110000000000001001");
+        // log2_parallel_merge_level_minus2 ue(0); header extension, pps_extension_present flags;
+        // rbsp_stop_one_bit
+        bits.push_str("0001100000000001001");
         while bits.len() % 8 != 0 {
             bits.push('0');
         }

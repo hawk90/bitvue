@@ -647,6 +647,7 @@ pub fn parse_sps(data: &[u8]) -> Result<Sps> {
         vui_parameters_present_flag,
         vui_parameters,
     };
+    reader.expect_rbsp_trailing_bits("SPS", AvcError::InvalidSps)?;
     if sps.frame_cropping_flag {
         sps.check_cropping()?;
     }

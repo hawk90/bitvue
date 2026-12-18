@@ -294,8 +294,10 @@ pub fn parse_vps(data: &[u8]) -> Result<Vps> {
     // vps_extension_flag (1 bit)
     vps.vps_extension_flag = reader.read_bit()?;
     if vps.vps_extension_flag {
-        vps.vps_extension_data_flag = read_extension_data_flags(&mut reader, data)?;
+        vps.vps_extension_data_flag = read_extension_data_flags(&mut reader)?;
     }
+
+    reader.expect_rbsp_trailing_bits("VPS")?;
 
     Ok(vps)
 }

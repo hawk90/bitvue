@@ -570,11 +570,12 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
     let bit_depth_chroma = bit_depth_chroma_minus8 + 8;
     let sps_extension = parse_sps_extension(
         &mut reader,
-        rbsp,
         chroma_format_idc == ChromaFormat::Monochrome,
         bit_depth_luma,
         bit_depth_chroma,
     )?;
+
+    reader.expect_rbsp_trailing_bits("SPS")?;
 
     Ok(Sps {
         sps_video_parameter_set_id,
@@ -819,7 +820,6 @@ fn parse_vui_parameters(
 /// bits (7.3.2.2.1).
 fn parse_sps_extension(
     reader: &mut BitReader,
-    rbsp: &[u8],
     monochrome: bool,
     bit_depth_luma: u8,
     bit_depth_chroma: u8,
@@ -865,7 +865,7 @@ fn parse_sps_extension(
         )?);
     }
     if ext.sps_extension_4bits != 0 {
-        ext.sps_extension_data_flag = read_extension_data_flags(reader, rbsp)?;
+        ext.sps_extension_data_flag = read_extension_data_flags(reader)?;
     }
     Ok(ext)
 }

@@ -145,9 +145,10 @@ impl<'a> BitReader<'a> {
         Ok(())
     }
 
-    /// Check for more RBSP data.
+    /// `more_rbsp_data()` (H.266 7.2) of the reader's own data: a bit other than the
+    /// rbsp_stop_one_bit (its last 1 bit) is left.
     pub fn more_rbsp_data(&self) -> bool {
-        self.has_more_data() && self.remaining_bits() > 0
+        self.inner.more_rbsp_data()
     }
 
     /// Peek at next n bits without consuming them.
@@ -201,30 +202,19 @@ impl<'a> BitReader<'a> {
     /// `rbsp_trailing_bits()` at the current position and nothing but zero bits after it: the
     /// syntax structure was read to its last bit (H.266 7.3.2.21).
     pub fn expect_rbsp_trailing_bits(&self, data: &[u8], what: &str) -> Result<()> {
-        match rbsp_stop_bit_position(data) {
-            Some(stop) if stop == self.position() => Ok(()),
-            Some(stop) => Err(VvcError::InvalidData(format!(
-                "{what}: syntax ends at bit {} but rbsp_stop_one_bit is at bit {stop}",
-                self.position()
-            ))),
-            None => Err(VvcError::InvalidData(format!(
-                "{what}: no rbsp_stop_one_bit"
-            ))),
-        }
+        bitvue_engine::check_rbsp_trailing_bits(data, self.position(), what)
+            .map_err(VvcError::InvalidData)
     }
 
     /// `more_rbsp_data()` (H.266 7.2): a bit other than the rbsp_stop_one_bit is left.
     pub fn more_rbsp_data_in(&self, data: &[u8]) -> bool {
-        rbsp_stop_bit_position(data).is_some_and(|stop| self.position() < stop)
+        bitvue_engine::more_rbsp_data(data, self.position())
     }
 }
 
 /// Bit position of the last bit equal to 1 in `data` (the rbsp_stop_one_bit of an RBSP whose
 /// trailing zero bytes are ignored), or `None` when every bit is 0.
-pub fn rbsp_stop_bit_position(data: &[u8]) -> Option<u64> {
-    let (i, byte) = data.iter().enumerate().rev().find(|(_, b)| **b != 0)?;
-    Some(i as u64 * 8 + 7 - u64::from(byte.trailing_zeros()))
-}
+pub use bitvue_engine::rbsp_stop_bit_position;
 
 /// Range check of a decoded syntax element value.
 pub fn check_range(name: &str, v: i64, min: i64, max: i64) -> Result<()> {

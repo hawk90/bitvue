@@ -402,11 +402,12 @@ fn x265_vps_hrd_clip_matches_ffmpeg() {
     assert!(base_vps.hrd.is_empty() && !base_vps.vps_extension_flag);
 }
 
-/// The parse needs every bit up to vps_extension_flag and no more: the prefix of `rbsp` that
-/// ends inside the byte holding it is the first to parse. `flag_bit`: the position of
-/// vps_extension_flag in the RBSP (trace_headers position - 16).
+/// The parse needs every bit up to vps_extension_flag and the rbsp_stop_one_bit after it, and
+/// no more: the prefix of `rbsp` that ends inside the byte holding the stop bit is the first to
+/// parse (#1129: a prefix that cuts the stop bit off fails the rbsp_trailing_bits() check).
+/// `flag_bit`: the position of vps_extension_flag in the RBSP (trace_headers position - 16).
 fn check_prefixes(rbsp: &[u8], flag_bit: usize) {
-    let needed = flag_bit / 8 + 1;
+    let needed = (flag_bit + 1) / 8 + 1;
     for len in 0..=rbsp.len() {
         let r = parse_vps(&rbsp[..len]);
         assert_eq!(r.is_ok(), len >= needed, "len {len}: {r:?}");

@@ -499,9 +499,11 @@ pub fn parse_pps(data: &[u8]) -> Result<Pps> {
     if pps.pps_extension_present_flag {
         parse_pps_extensions(&mut reader, &mut pps)?;
         if pps.pps_extension_4bits != 0 {
-            pps.pps_extension_data_flag = read_extension_data_flags(&mut reader, data)?;
+            pps.pps_extension_data_flag = read_extension_data_flags(&mut reader)?;
         }
     }
+
+    reader.expect_rbsp_trailing_bits("PPS")?;
 
     Ok(pps)
 }
