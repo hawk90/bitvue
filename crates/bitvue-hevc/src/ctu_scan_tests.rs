@@ -677,3 +677,47 @@ fn ctb_sizes_outside_16_to_64_are_not_scanned() {
         );
     }
 }
+
+/// rangeTabLps is pinned to Table 9-52 here: the encoder above uses the same table, so the
+/// round-trip tests cannot catch a wrong entry, and FFmpeg prints no per-CU data for HEVC to
+/// compare scans with. The values were checked against FFmpeg 9.1's `ff_h264_cabac_tables`
+/// (libavcodec, the table both its H.264 and HEVC decoders use) and are the same as
+/// bitvue-avc's Table 9-44, which `crates/bitvue-avc/tests/ffmpeg_mb_oracle_test.rs` checks
+/// against FFmpeg's macroblock decode. Rows 41 and 42 read [17, 21, 24, 28] and [16, 20, 23, 26]
+/// before #1130.
+#[test]
+fn range_tab_lps_is_table_9_52() {
+    // Table 9-52, rows pStateIdx 0..=63, columns qRangeIdx 0..=3, as the spec prints it.
+    #[rustfmt::skip]
+    const TABLE_9_52: [[u8; 4]; 64] = [
+        [128, 176, 208, 240], [128, 167, 197, 227], [128, 158, 187, 216], [123, 150, 178, 205],
+        [116, 142, 169, 195], [111, 135, 160, 185], [105, 128, 152, 175], [100, 122, 144, 166],
+        [95, 116, 137, 158], [90, 110, 130, 150], [85, 104, 123, 142], [81, 99, 117, 135],
+        [77, 94, 111, 128], [73, 89, 105, 122], [69, 85, 100, 116], [66, 80, 95, 110],
+        [62, 76, 90, 104], [59, 72, 86, 99], [56, 69, 81, 94], [53, 65, 77, 89],
+        [51, 62, 73, 85], [48, 59, 69, 80], [46, 56, 66, 76], [43, 53, 63, 72],
+        [41, 50, 59, 69], [39, 48, 56, 65], [37, 45, 54, 62], [35, 43, 51, 59],
+        [33, 41, 48, 56], [32, 39, 46, 53], [30, 37, 43, 50], [29, 35, 41, 48],
+        [27, 33, 39, 45], [26, 31, 37, 43], [24, 30, 35, 41], [23, 28, 33, 39],
+        [22, 27, 32, 37], [21, 26, 30, 35], [20, 24, 29, 33], [19, 23, 27, 31],
+        [18, 22, 26, 30], [17, 21, 25, 28], [16, 20, 23, 27], [15, 19, 22, 25],
+        [14, 18, 21, 24], [14, 17, 20, 23], [13, 16, 19, 22], [12, 15, 18, 21],
+        [12, 14, 17, 20], [11, 14, 16, 19], [11, 13, 15, 18], [10, 12, 15, 17],
+        [10, 12, 14, 16], [9, 11, 13, 15], [9, 11, 12, 14], [8, 10, 12, 14],
+        [8, 9, 11, 13], [7, 9, 11, 12], [7, 9, 10, 12], [7, 8, 10, 11],
+        [6, 8, 9, 11], [6, 7, 9, 10], [6, 7, 8, 9], [2, 2, 2, 2],
+    ];
+    for (p, (ours, spec)) in RANGE_TAB_LPS.iter().zip(TABLE_9_52.iter()).enumerate() {
+        assert_eq!(ours, spec, "rangeTabLps[{p}]");
+    }
+    // Every column falls (or stays) with pStateIdx and every row rises with qRangeIdx.
+    for p in 0..64 {
+        assert!(RANGE_TAB_LPS[p].windows(2).all(|w| w[0] <= w[1]), "row {p}");
+        if p > 0 {
+            assert!(
+                (0..4).all(|q| RANGE_TAB_LPS[p][q] <= RANGE_TAB_LPS[p - 1][q]),
+                "row {p}"
+            );
+        }
+    }
+}
