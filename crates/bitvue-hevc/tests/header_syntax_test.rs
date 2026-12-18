@@ -255,6 +255,8 @@ struct PpsCfg {
     tiles: Option<(u64, u64)>,
     /// pps_deblocking_filter_disabled_flag (deblocking_filter_control_present_flag set).
     deblocking_disabled: bool,
+    /// pps_beta_offset_div2, pps_tc_offset_div2 (written when the filter is not disabled).
+    deblocking_offsets: (i64, i64),
     /// transform_skip_enabled_flag; with `chroma_qp_offset_list` the range extension then has
     /// log2_max_transform_skip_block_size_minus2.
     transform_skip: bool,
@@ -289,7 +291,7 @@ fn pps_rbsp(p: &PpsCfg) -> Vec<u8> {
         w.flag(p.deblocking_override_enabled)
             .flag(p.deblocking_disabled);
         if !p.deblocking_disabled {
-            w.se(0).se(0); // beta/tc 0
+            w.se(p.deblocking_offsets.0).se(p.deblocking_offsets.1);
         }
     }
     match &p.scaling_list_data {
@@ -1339,6 +1341,82 @@ fn monochrome_slices_have_no_chroma_fields() {
     assert_eq!(h.slice_qp_delta, 1);
 }
 
+/// P slice with one reference from the SPS up to slice_qp_delta 0, for the filter fields after it.
+fn p_slice_to_qp_delta() -> BitWriter {
+    let mut w = trail_slice(1, 3);
+    w.flag(true); // RPS from the SPS
+    w.flag(false); // no override: l0 1 ref
+    w.ue(0).se(0); // five_minus_max_num_merge_cand, slice_qp_delta
+    w
+}
+
+/// slice_deblocking_filter_disabled_flag 1 under an override: slice_beta_offset_div2 and
+/// slice_tc_offset_div2 are absent and inferred from the PPS (7.4.7.1), not left 0.
+#[test]
+fn absent_slice_deblocking_offsets_are_inferred_from_the_pps() {
+    let sps = SpsCfg {
+        st_rps: vec![explicit(&[(0, true)], &[])],
+        ..SpsCfg::default()
+    };
+    let pps = PpsCfg {
+        deblocking_override_enabled: true,
+        deblocking_offsets: (-3, 4),
+        ..PpsCfg::default()
+    };
+    let mut w = p_slice_to_qp_delta();
+    w.flag(true).flag(true); // override, disabled: no offsets
+    let h = header(&sps, &pps, NalUnitType::TrailR, &mut w).unwrap();
+    assert!(h.deblocking_filter_override_flag && h.slice_deblocking_filter_disabled_flag);
+    assert_eq!((h.slice_beta_offset_div2, h.slice_tc_offset_div2), (-3, 4));
+
+    let mut w = p_slice_to_qp_delta();
+    w.flag(false); // no override: the PPS values
+    let h = header(&sps, &pps, NalUnitType::TrailR, &mut w).unwrap();
+    assert!(!h.slice_deblocking_filter_disabled_flag);
+    assert_eq!((h.slice_beta_offset_div2, h.slice_tc_offset_div2), (-3, 4));
+
+    let mut w = p_slice_to_qp_delta();
+    w.flag(true).flag(false).se(5).se(-6); // override with coded offsets
+    let h = header(&sps, &pps, NalUnitType::TrailR, &mut w).unwrap();
+    assert_eq!((h.slice_beta_offset_div2, h.slice_tc_offset_div2), (5, -6));
+}
+
+/// slice_loop_filter_across_slices_enabled_flag is coded only when the PPS flag is set and SAO
+/// or deblocking is on; when absent it is inferred equal to
+/// pps_loop_filter_across_slices_enabled_flag (7.4.7.1), not left 0.
+#[test]
+fn absent_slice_loop_filter_across_slices_flag_is_inferred_from_the_pps() {
+    let sps = SpsCfg {
+        st_rps: vec![explicit(&[(0, true)], &[])],
+        ..SpsCfg::default()
+    };
+    // PPS flag 1, deblocking disabled in the PPS and no SAO: the slice flag is absent.
+    let pps = PpsCfg {
+        loop_filter_across_slices: true,
+        deblocking_disabled: true,
+        ..PpsCfg::default()
+    };
+    let mut w = p_slice_to_qp_delta();
+    let h = header(&sps, &pps, NalUnitType::TrailR, &mut w).unwrap();
+    assert!(h.slice_deblocking_filter_disabled_flag);
+    assert!(h.slice_loop_filter_across_slices_enabled_flag);
+
+    // Deblocking on: the flag is coded, 0 here.
+    let pps = PpsCfg {
+        loop_filter_across_slices: true,
+        ..PpsCfg::default()
+    };
+    let mut w = p_slice_to_qp_delta();
+    w.flag(false);
+    let h = header(&sps, &pps, NalUnitType::TrailR, &mut w).unwrap();
+    assert!(!h.slice_loop_filter_across_slices_enabled_flag);
+
+    // PPS flag 0: absent and 0.
+    let mut w = p_slice_to_qp_delta();
+    let h = header(&sps, &PpsCfg::default(), NalUnitType::TrailR, &mut w).unwrap();
+    assert!(!h.slice_loop_filter_across_slices_enabled_flag);
+}
+
 /// collocated_ref_idx: read when the collocated list has more than one picture, and at most
 /// num_ref_idx_lX_active_minus1 of that list.
 #[test]
@@ -1941,8 +2019,8 @@ fn tiled_pictures_read_entry_points_and_uniform_tiles_have_no_sizes() {
 /// pps_deblocking_filter_disabled_flag 1: no pps_beta / pps_tc offsets (7.3.2.3.1). A slice
 /// without deblocking_filter_override_flag takes the PPS values; one with it and
 /// slice_deblocking_filter_disabled_flag 1 has no offsets either. Without SAO and with
-/// deblocking off, slice_loop_filter_across_slices_enabled_flag is not coded; SAO chroma alone
-/// is enough to code it.
+/// deblocking off, slice_loop_filter_across_slices_enabled_flag is not coded and takes the PPS
+/// flag (1 here); SAO chroma alone is enough to code it (0 here).
 #[test]
 fn disabled_deblocking_has_no_offsets_in_the_pps_or_the_slice() {
     let pps = PpsCfg {
@@ -1983,11 +2061,11 @@ fn disabled_deblocking_has_no_offsets_in_the_pps_or_the_slice() {
                 w.flag(false);
             }
         }
-        w.flag(true); // slice_loop_filter_across_slices_enabled_flag, if coded
+        w.flag(false); // slice_loop_filter_across_slices_enabled_flag, if coded
         w
     };
-    // Inherited from the PPS: disabled, so without SAO the loop filter flag is not coded and the
-    // header ends one bit earlier (the 1 written for it is the stop bit instead).
+    // Inherited from the PPS: disabled, so without SAO the loop filter flag is not coded and is
+    // inferred from the PPS.
     let h = header(
         &s,
         &pps,
@@ -1996,7 +2074,7 @@ fn disabled_deblocking_has_no_offsets_in_the_pps_or_the_slice() {
     )
     .unwrap();
     assert!(h.slice_deblocking_filter_disabled_flag && !h.deblocking_filter_override_flag);
-    assert!(!h.slice_loop_filter_across_slices_enabled_flag);
+    assert!(h.slice_loop_filter_across_slices_enabled_flag);
     // Overridden, still disabled: no beta / tc.
     let h = header(
         &s,
@@ -2007,7 +2085,7 @@ fn disabled_deblocking_has_no_offsets_in_the_pps_or_the_slice() {
     .unwrap();
     assert!(h.deblocking_filter_override_flag && h.slice_deblocking_filter_disabled_flag);
     assert_eq!((h.slice_beta_offset_div2, h.slice_tc_offset_div2), (0, 0));
-    assert!(!h.slice_loop_filter_across_slices_enabled_flag);
+    assert!(h.slice_loop_filter_across_slices_enabled_flag);
     // Overridden and enabled: beta / tc, and the loop filter flag.
     let h = header(
         &s,
@@ -2017,12 +2095,12 @@ fn disabled_deblocking_has_no_offsets_in_the_pps_or_the_slice() {
     )
     .unwrap();
     assert_eq!((h.slice_beta_offset_div2, h.slice_tc_offset_div2), (-2, 4));
-    assert!(h.slice_loop_filter_across_slices_enabled_flag);
+    assert!(!h.slice_loop_filter_across_slices_enabled_flag);
     // SAO chroma only, deblocking disabled: the loop filter flag is coded.
     for sao in [(false, true), (true, false)] {
         let h = header(&s, &pps, NalUnitType::IdrNLp, &mut idr(sao, Some(true))).unwrap();
         assert_eq!((h.slice_sao_luma_flag, h.slice_sao_chroma_flag), sao);
-        assert!(h.slice_loop_filter_across_slices_enabled_flag, "{sao:?}");
+        assert!(!h.slice_loop_filter_across_slices_enabled_flag, "{sao:?}");
     }
 }
 

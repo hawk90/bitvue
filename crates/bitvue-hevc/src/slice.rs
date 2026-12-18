@@ -1148,6 +1148,10 @@ fn parse_qp_and_filter_fields(
     if pps.deblocking_filter_override_enabled_flag {
         header.deblocking_filter_override_flag = reader.read_bit()?;
     }
+    // Absent offsets are inferred from the PPS, also when an override disables the filter
+    // (7.4.7.1).
+    header.slice_beta_offset_div2 = pps.pps_beta_offset_div2;
+    header.slice_tc_offset_div2 = pps.pps_tc_offset_div2;
     if header.deblocking_filter_override_flag {
         header.slice_deblocking_filter_disabled_flag = reader.read_bit()?;
         if !header.slice_deblocking_filter_disabled_flag {
@@ -1157,10 +1161,11 @@ fn parse_qp_and_filter_fields(
         }
     } else {
         header.slice_deblocking_filter_disabled_flag = pps.pps_deblocking_filter_disabled_flag;
-        header.slice_beta_offset_div2 = pps.pps_beta_offset_div2;
-        header.slice_tc_offset_div2 = pps.pps_tc_offset_div2;
     }
 
+    // Inferred equal to pps_loop_filter_across_slices_enabled_flag when absent (7.4.7.1).
+    header.slice_loop_filter_across_slices_enabled_flag =
+        pps.pps_loop_filter_across_slices_enabled_flag;
     if pps.pps_loop_filter_across_slices_enabled_flag
         && (header.slice_sao_luma_flag
             || header.slice_sao_chroma_flag
