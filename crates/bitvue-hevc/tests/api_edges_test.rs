@@ -777,13 +777,13 @@ fn grid_sizes_past_u32_are_an_error() {
     let too_large = |e: BitvueError| matches!(e, BitvueError::Decode(m) if m.contains("Grid dimensions too large"));
     assert!(too_large(extract_qp_grid(&[], &sps).unwrap_err()));
     assert!(too_large(extract_mv_grid(&[], &sps).unwrap_err()));
-    // The largest SPS parse_sps accepts is fine.
+    // The largest SPS parse_sps accepts: its CTU grid fits MAX_GRID_BLOCKS, its 16x16 MV grid
+    // (1024 x 1024 blocks) does not, as for H.264.
     sps.pic_width_in_luma_samples = 16384;
     sps.pic_height_in_luma_samples = 16384;
     let qp = extract_qp_grid(&[], &sps).unwrap();
     assert_eq!(qp.qp.len(), (qp.grid_w * qp.grid_h) as usize);
-    let mv = extract_mv_grid(&[], &sps).unwrap();
-    assert_eq!(mv.mv_l0.len(), 1024 * 1024);
+    assert!(extract_mv_grid(&[], &sps).is_err());
 }
 
 /// The P frames of the static clip are all skip (x265 CSV, see ctu_scan_test): the MV grid

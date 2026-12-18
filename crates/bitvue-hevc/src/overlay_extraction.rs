@@ -32,6 +32,7 @@ use crate::pps::Pps;
 use crate::slice::{SliceHeader, SliceType};
 use crate::sps::Sps;
 pub use bitvue_engine::decode_provenance::{DecodeOutcome, Provenance};
+use bitvue_engine::limits::MAX_GRID_BLOCKS;
 use bitvue_engine::{
     mv_overlay::{BlockMode, MVGrid, MotionVector as CoreMV},
     partition_grid::{PartitionBlock, PartitionGrid, PartitionType},
@@ -533,13 +534,19 @@ fn pps_map(nal_units: &[NalUnit]) -> HashMap<u8, Pps> {
 }
 
 /// `width` x `height` in `block` x `block` blocks: (grid_w, grid_h, grid_w * grid_h), an error
-/// when the count does not fit a u32.
+/// when the count does not fit a u32 or is over [`MAX_GRID_BLOCKS`], the grid size limit the
+/// H.264 grids have too (8K in 16x16 blocks is 129,600).
 fn grid_size(width: u32, height: u32, block: u32) -> Result<(u32, u32, usize), BitvueError> {
     let grid_w = width.div_ceil(block);
     let grid_h = height.div_ceil(block);
     let total = grid_w.checked_mul(grid_h).ok_or_else(|| {
         BitvueError::Decode(format!("Grid dimensions too large: {}x{}", grid_w, grid_h))
     })? as usize;
+    if total > MAX_GRID_BLOCKS {
+        return Err(BitvueError::Decode(format!(
+            "Grid of {grid_w}x{grid_h} blocks exceeds {MAX_GRID_BLOCKS} blocks"
+        )));
+    }
     Ok((grid_w, grid_h, total))
 }
 
@@ -682,6 +689,35 @@ mod tests {
                 assert!(!o.end_conformant);
             }
         }
+    }
+
+    /// The grids are capped at MAX_GRID_BLOCKS blocks, like the H.264 grids: 8K is within it in
+    /// 16x16 MV blocks, a picture one 16x16 block over it is not, for every grid.
+    #[test]
+    fn grids_are_capped_at_max_grid_blocks() {
+        let fits = create_test_sps(7680, 4320);
+        assert_eq!(extract_mv_grid(&[], &fits).unwrap().mv_l0.len(), 480 * 270);
+        assert!(extract_qp_grid(&[], &fits).is_ok());
+        // 512 x 512 16x16 blocks is the cap; one more row is over.
+        let at_cap = create_test_sps(512 * 16, 512 * 16);
+        assert_eq!(
+            extract_mv_grid(&[], &at_cap).unwrap().mv_l0.len(),
+            MAX_GRID_BLOCKS
+        );
+        let over = create_test_sps(512 * 16, 513 * 16);
+        let capped = |e: BitvueError| matches!(e, BitvueError::Decode(m) if m.contains("exceeds"));
+        assert!(capped(extract_mv_grid(&[], &over).unwrap_err()));
+        // The CTU grids: 16x16 CTBs (log2 4) over the cap.
+        let mut small_ctb = create_test_sps(512 * 16, 513 * 16);
+        small_ctb.log2_min_luma_coding_block_size_minus3 = 0;
+        small_ctb.log2_diff_max_min_luma_coding_block_size = 1;
+        assert!(capped(extract_qp_grid(&[], &small_ctb).unwrap_err()));
+        assert!(capped(extract_partition_grid(&[], &small_ctb).unwrap_err()));
+        assert!(capped(
+            extract_prediction_mode_grid(&[], &small_ctb).unwrap_err()
+        ));
+        assert!(capped(decode_outcome(&[], &small_ctb).unwrap_err()));
+        assert_eq!(frame_provenance(&[], &small_ctb), Provenance::Scaffold);
     }
 
     #[test]
