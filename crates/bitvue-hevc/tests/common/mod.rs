@@ -233,8 +233,14 @@ fn write_profile(w: &mut W, p: &ProfileView, sub: Option<usize>) {
     } else if compatible(2) {
         fixed(w, "reserved_zero_7bits", 7, &mut take);
         flag(w, "one_picture_only_constraint_flag", &mut take);
-        fixed(w, "reserved_zero_35bits", 24, &mut take);
-        fixed(w, "reserved_zero_35bits", 11, &mut take);
+        // FFmpeg names these sub_layer_reserved_zero_43bits in the sub-layer branch.
+        let name = if sub.is_some() {
+            "reserved_zero_43bits"
+        } else {
+            "reserved_zero_35bits"
+        };
+        fixed(w, name, 24, &mut take);
+        fixed(w, name, 11, &mut take);
     } else {
         fixed(w, "reserved_zero_43bits", 24, &mut take);
         fixed(w, "reserved_zero_43bits", 19, &mut take);
