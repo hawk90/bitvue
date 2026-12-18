@@ -393,9 +393,14 @@ jobs:
           ffmpeg -version | head -1
       - name: FFmpeg (macOS)
         if: runner.os == 'macOS'
+        # pkg-config reports the versioned keg (`Cellar/ffmpeg/<version>/lib`) and ffmpeg-sys-next
+        # bakes it into its cached build output; a Homebrew revision bump (9.1 -> 9.1_1) removed
+        # that path and linking failed with `library 'avutil' not found`, as with dav1d (#594).
+        # FFMPEG_DIR makes the build script use Homebrew's version-independent `opt/ffmpeg` link.
         run: |
           brew install ffmpeg
           ffmpeg -version | head -1
+          echo "FFMPEG_DIR=$(brew --prefix ffmpeg)" >> "$GITHUB_ENV"
       - name: Test bitvue-decode with ffmpeg
         run: cargo test -p bitvue-decode --features ffmpeg --no-fail-fast
       - name: Clippy bitvue-decode with ffmpeg
