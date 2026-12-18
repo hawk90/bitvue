@@ -10,7 +10,7 @@
 #![allow(dead_code)]
 
 use bitvue_avc::slice::{PredWeight, RefPicListModification};
-use bitvue_avc::sps::VuiParameters;
+use bitvue_avc::sps::{HrdParameters, VuiParameters};
 use bitvue_avc::{ChromaFormat, NalUnitType, Pps, SliceHeader, Sps};
 
 /// One traced syntax element: bit position in the NAL unit, name, value.
@@ -108,7 +108,32 @@ impl W {
     }
 }
 
-/// `MSB-first bits of `bytes`, the first `n` of them.
+/// Insert emulation prevention bytes (7.4.1) into a NAL unit.
+pub fn add_emulation_prevention(nal: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(nal.len() + 4);
+    let mut zeros = 0;
+    for &b in nal {
+        if zeros >= 2 && b <= 3 {
+            out.push(3);
+            zeros = 0;
+        }
+        out.push(b);
+        zeros = if b == 0 { zeros + 1 } else { 0 };
+    }
+    out
+}
+
+/// NAL units (with headers, RBSP form) as an Annex B byte stream.
+pub fn annex_b(nals: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for n in nals {
+        out.extend_from_slice(&[0, 0, 0, 1]);
+        out.extend(add_emulation_prevention(n));
+    }
+    out
+}
+
+/// MSB-first bits of `bytes`, the first `n` of them.
 pub fn bits_of(bytes: &[u8], n: usize) -> Vec<bool> {
     (0..n)
         .map(|i| (bytes[i / 8] >> (7 - i % 8)) & 1 == 1)
@@ -120,8 +145,79 @@ pub fn bits_of(bytes: &[u8], n: usize) -> Vec<bool> {
 pub const CHROMA_INFO_PROFILES: [u8; 13] =
     [100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135];
 
-/// `seq_parameter_set_rbsp()` with its NAL unit header. The parser keeps neither the scaling
-/// lists nor the HRD parameters (no clip has them), and not reserved_zero_2bits (written 0).
+/// `count` `{prefix}_scaling_list_present_flag[i]` and the lists present (7.3.2.1.1, 7.3.2.2):
+/// a list's delta_scale values as kept, which must end where nextScale becomes 0 or at the
+/// list's size.
+pub fn write_scaling_lists(w: &mut W, prefix: &str, count: usize, lists: &[Option<Vec<i32>>]) {
+    assert_eq!(lists.len(), count, "{prefix} scaling lists");
+    for (i, list) in lists.iter().enumerate() {
+        w.f(
+            format!("{prefix}_scaling_list_present_flag[{i}]"),
+            list.is_some(),
+        );
+        let Some(deltas) = list else { continue };
+        let size = if i < 6 { 16 } else { 64 };
+        let mut scale = 8;
+        for (j, d) in deltas.iter().enumerate() {
+            assert!(
+                scale != 0 && j < size,
+                "{prefix} list {i}: delta {j} past the end"
+            );
+            w.se(format!("delta_scale[{j}]"), (*d).into());
+            scale = (scale + d + 256) % 256;
+        }
+        assert!(
+            scale == 0 || deltas.len() == size,
+            "{prefix} list {i}: cut short"
+        );
+    }
+}
+
+/// `hrd_parameters()` (E.1.2).
+pub fn write_hrd(w: &mut W, h: &HrdParameters) {
+    w.ue("cpb_cnt_minus1", h.cpb_cnt_minus1.into());
+    w.u("bit_rate_scale", 4, h.bit_rate_scale.into());
+    w.u("cpb_size_scale", 4, h.cpb_size_scale.into());
+    let n = h.cpb_cnt_minus1 as usize + 1;
+    assert_eq!(
+        (
+            h.bit_rate_value_minus1.len(),
+            h.cpb_size_value_minus1.len(),
+            h.cbr_flag.len()
+        ),
+        (n, n, n)
+    );
+    for i in 0..n {
+        w.ue(
+            format!("bit_rate_value_minus1[{i}]"),
+            h.bit_rate_value_minus1[i].into(),
+        );
+        w.ue(
+            format!("cpb_size_value_minus1[{i}]"),
+            h.cpb_size_value_minus1[i].into(),
+        );
+        w.f(format!("cbr_flag[{i}]"), h.cbr_flag[i]);
+    }
+    w.u(
+        "initial_cpb_removal_delay_length_minus1",
+        5,
+        h.initial_cpb_removal_delay_length_minus1.into(),
+    );
+    w.u(
+        "cpb_removal_delay_length_minus1",
+        5,
+        h.cpb_removal_delay_length_minus1.into(),
+    );
+    w.u(
+        "dpb_output_delay_length_minus1",
+        5,
+        h.dpb_output_delay_length_minus1.into(),
+    );
+    w.u("time_offset_length", 5, h.time_offset_length.into());
+}
+
+/// `seq_parameter_set_rbsp()` with its NAL unit header. The parser does not keep
+/// reserved_zero_2bits (written 0).
 pub fn write_sps(w: &mut W, nal_ref_idc: u8, s: &Sps) {
     w.nal_header(nal_ref_idc, NalUnitType::Sps);
     let profile_idc = s.profile_idc as u8;
@@ -150,10 +246,14 @@ pub fn write_sps(w: &mut W, nal_ref_idc: u8, s: &Sps) {
             "seq_scaling_matrix_present_flag",
             s.seq_scaling_matrix_present_flag,
         );
-        assert!(
-            !s.seq_scaling_matrix_present_flag,
-            "the parser does not keep SPS scaling lists"
-        );
+        if s.seq_scaling_matrix_present_flag {
+            let n = if s.chroma_format_idc == ChromaFormat::Yuv444 {
+                12
+            } else {
+                8
+            };
+            write_scaling_lists(w, "seq", n, &s.seq_scaling_lists);
+        }
     }
     w.ue(
         "log2_max_frame_num_minus4",
@@ -286,14 +386,19 @@ pub fn write_vui(w: &mut W, v: &VuiParameters) {
         "nal_hrd_parameters_present_flag",
         v.nal_hrd_parameters_present_flag,
     );
+    if v.nal_hrd_parameters_present_flag {
+        write_hrd(w, v.nal_hrd_parameters.as_ref().expect("NAL HRD kept"));
+    }
     w.f(
         "vcl_hrd_parameters_present_flag",
         v.vcl_hrd_parameters_present_flag,
     );
-    assert!(
-        !v.nal_hrd_parameters_present_flag && !v.vcl_hrd_parameters_present_flag,
-        "the parser does not keep HRD parameters"
-    );
+    if v.vcl_hrd_parameters_present_flag {
+        write_hrd(w, v.vcl_hrd_parameters.as_ref().expect("VCL HRD kept"));
+    }
+    if v.nal_hrd_parameters_present_flag || v.vcl_hrd_parameters_present_flag {
+        w.f("low_delay_hrd_flag", v.low_delay_hrd_flag);
+    }
     w.f("pic_struct_present_flag", v.pic_struct_present_flag);
     w.f("bitstream_restriction_flag", v.bitstream_restriction_flag);
     if v.bitstream_restriction_flag {
@@ -316,9 +421,10 @@ pub fn write_vui(w: &mut W, v: &VuiParameters) {
     }
 }
 
-/// `pic_parameter_set_rbsp()` with its NAL unit header. Like FFmpeg's writer, the fields after
-/// redundant_pic_cnt_present_flag are written when one of them differs from its inferred value.
-pub fn write_pps(w: &mut W, nal_ref_idc: u8, p: &Pps) {
+/// `pic_parameter_set_rbsp()` with its NAL unit header, for an SPS of `chroma_format_idc`. Like
+/// FFmpeg's writer, the fields after redundant_pic_cnt_present_flag are written when one of
+/// them differs from its inferred value.
+pub fn write_pps(w: &mut W, nal_ref_idc: u8, p: &Pps, chroma_format_idc: ChromaFormat) {
     w.nal_header(nal_ref_idc, NalUnitType::Pps);
     w.ue("pic_parameter_set_id", p.pic_parameter_set_id.into());
     w.ue("seq_parameter_set_id", p.seq_parameter_set_id.into());
@@ -363,10 +469,15 @@ pub fn write_pps(w: &mut W, nal_ref_idc: u8, p: &Pps) {
             "pic_scaling_matrix_present_flag",
             p.pic_scaling_matrix_present_flag,
         );
-        assert!(
-            !p.pic_scaling_matrix_present_flag,
-            "the parser does not keep PPS scaling lists"
-        );
+        if p.pic_scaling_matrix_present_flag {
+            let per_8x8 = if chroma_format_idc == ChromaFormat::Yuv444 {
+                6
+            } else {
+                2
+            };
+            let n = 6 + per_8x8 * usize::from(p.transform_8x8_mode_flag);
+            write_scaling_lists(w, "pic", n, &p.pic_scaling_lists);
+        }
         w.se(
             "second_chroma_qp_index_offset",
             p.second_chroma_qp_index_offset.into(),
@@ -608,6 +719,8 @@ pub fn write_slice_header(
 pub struct TraceBlock {
     pub nal_index: usize,
     pub kind: String,
+    /// The clip stem after the kind (`--label` blocks), else empty.
+    pub label: String,
     pub lines: Vec<TraceLine>,
 }
 
@@ -619,6 +732,7 @@ pub fn read_trace_fixture(text: &str) -> Vec<TraceBlock> {
             out.push(TraceBlock {
                 nal_index: parts[1].parse().unwrap(),
                 kind: parts[2].to_string(),
+                label: parts.get(3).unwrap_or(&"").to_string(),
                 lines: Vec::new(),
             });
         } else if parts.len() == 3 {
