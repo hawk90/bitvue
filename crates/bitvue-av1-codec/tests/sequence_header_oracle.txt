@@ -1,0 +1,3364 @@
+obus av1_aomenc_114x136_palette.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,1172
+@ av1_aomenc_114x136_palette.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 6
+49 frame_height_bits_minus_1 7
+53 max_frame_width_minus_1 113
+60 max_frame_height_minus_1 135
+68 frame_id_numbers_present_flag 0
+69 use_128x128_superblock 0
+70 enable_filter_intra 0
+71 enable_intra_edge_filter 0
+72 enable_interintra_compound 0
+73 enable_masked_compound 1
+74 enable_warped_motion 1
+75 enable_dual_filter 0
+76 enable_order_hint 1
+77 enable_jnt_comp 0
+78 enable_ref_frame_mvs 1
+79 seq_choose_screen_content_tools 1
+80 seq_choose_integer_mv 1
+81 order_hint_bits_minus_1 6
+84 enable_superres 0
+85 enable_cdef 0
+86 enable_restoration 0
+87 high_bitdepth 0
+88 mono_chrome 0
+89 color_description_present_flag 0
+90 color_range 0
+91 chroma_sample_position 0
+93 separate_uv_delta_q 0
+94 film_grain_params_present 0
+95 trailing_one_bit 1
+obus av1_aomenc_114x136_palette.ivf 1 2,0,1,-,-,0 6,0,1,-,-,388
+obus av1_aomenc_128x128_422_sb128.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,1126
+@ av1_aomenc_128x128_422_sb128.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 2
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 6
+49 frame_height_bits_minus_1 6
+53 max_frame_width_minus_1 127
+60 max_frame_height_minus_1 127
+67 frame_id_numbers_present_flag 0
+68 use_128x128_superblock 1
+69 enable_filter_intra 1
+70 enable_intra_edge_filter 1
+71 enable_interintra_compound 0
+72 enable_masked_compound 1
+73 enable_warped_motion 1
+74 enable_dual_filter 0
+75 enable_order_hint 1
+76 enable_jnt_comp 0
+77 enable_ref_frame_mvs 1
+78 seq_choose_screen_content_tools 1
+79 seq_choose_integer_mv 1
+80 order_hint_bits_minus_1 6
+83 enable_superres 0
+84 enable_cdef 1
+85 enable_restoration 1
+86 high_bitdepth 0
+87 mono_chrome 0
+88 color_description_present_flag 0
+89 color_range 0
+90 separate_uv_delta_q 0
+91 film_grain_params_present 0
+92 trailing_one_bit 1
+93 trailing_zero_bit 0
+94 trailing_zero_bit 0
+95 trailing_zero_bit 0
+obus av1_aomenc_128x128_422_sb128.ivf 1 2,0,1,-,-,0 6,0,1,-,-,19
+obus av1_aomenc_128x128_422_sb128.ivf 2 2,0,1,-,-,0 6,0,1,-,-,19
+obus av1_aomenc_128x128_444_sb128.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,1273
+@ av1_aomenc_128x128_444_sb128.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 1
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 6
+49 frame_height_bits_minus_1 6
+53 max_frame_width_minus_1 127
+60 max_frame_height_minus_1 127
+67 frame_id_numbers_present_flag 0
+68 use_128x128_superblock 1
+69 enable_filter_intra 1
+70 enable_intra_edge_filter 1
+71 enable_interintra_compound 0
+72 enable_masked_compound 1
+73 enable_warped_motion 1
+74 enable_dual_filter 0
+75 enable_order_hint 1
+76 enable_jnt_comp 0
+77 enable_ref_frame_mvs 1
+78 seq_choose_screen_content_tools 1
+79 seq_choose_integer_mv 1
+80 order_hint_bits_minus_1 6
+83 enable_superres 0
+84 enable_cdef 1
+85 enable_restoration 1
+86 high_bitdepth 0
+87 color_description_present_flag 0
+88 color_range 0
+89 separate_uv_delta_q 0
+90 film_grain_params_present 0
+91 trailing_one_bit 1
+92 trailing_zero_bit 0
+93 trailing_zero_bit 0
+94 trailing_zero_bit 0
+95 trailing_zero_bit 0
+obus av1_aomenc_128x128_444_sb128.ivf 1 2,0,1,-,-,0 6,0,1,-,-,19
+obus av1_aomenc_128x128_444_sb128.ivf 2 2,0,1,-,-,0 6,0,1,-,-,19
+obus av1_aomenc_136x72_obmc_warp.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,682
+@ av1_aomenc_136x72_obmc_warp.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 7
+49 frame_height_bits_minus_1 6
+53 max_frame_width_minus_1 135
+61 max_frame_height_minus_1 71
+68 frame_id_numbers_present_flag 0
+69 use_128x128_superblock 0
+70 enable_filter_intra 1
+71 enable_intra_edge_filter 1
+72 enable_interintra_compound 1
+73 enable_masked_compound 1
+74 enable_warped_motion 1
+75 enable_dual_filter 0
+76 enable_order_hint 1
+77 enable_jnt_comp 0
+78 enable_ref_frame_mvs 1
+79 seq_choose_screen_content_tools 1
+80 seq_choose_integer_mv 1
+81 order_hint_bits_minus_1 6
+84 enable_superres 0
+85 enable_cdef 1
+86 enable_restoration 1
+87 high_bitdepth 0
+88 mono_chrome 0
+89 color_description_present_flag 0
+90 color_range 0
+91 chroma_sample_position 0
+93 separate_uv_delta_q 0
+94 film_grain_params_present 0
+95 trailing_one_bit 1
+obus av1_aomenc_136x72_obmc_warp.ivf 1 2,0,1,-,-,0 6,0,1,-,-,347 6,0,1,-,-,162 6,0,1,-,-,87
+obus av1_aomenc_136x72_obmc_warp.ivf 2 2,0,1,-,-,0 6,0,1,-,-,80
+obus av1_aomenc_136x72_obmc_warp.ivf 3 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_136x72_obmc_warp.ivf 4 2,0,1,-,-,0 6,0,1,-,-,80 6,0,1,-,-,78
+obus av1_aomenc_136x72_obmc_warp.ivf 5 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_136x72_obmc_warp.ivf 6 2,0,1,-,-,0 6,0,1,-,-,67
+obus av1_aomenc_136x72_obmc_warp.ivf 7 2,0,1,-,-,0 6,0,1,-,-,20
+obus av1_aomenc_194x72.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,1094
+@ av1_aomenc_194x72.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 7
+49 frame_height_bits_minus_1 6
+53 max_frame_width_minus_1 193
+61 max_frame_height_minus_1 71
+68 frame_id_numbers_present_flag 0
+69 use_128x128_superblock 0
+70 enable_filter_intra 1
+71 enable_intra_edge_filter 1
+72 enable_interintra_compound 0
+73 enable_masked_compound 1
+74 enable_warped_motion 1
+75 enable_dual_filter 0
+76 enable_order_hint 1
+77 enable_jnt_comp 0
+78 enable_ref_frame_mvs 1
+79 seq_choose_screen_content_tools 1
+80 seq_choose_integer_mv 1
+81 order_hint_bits_minus_1 6
+84 enable_superres 0
+85 enable_cdef 1
+86 enable_restoration 1
+87 high_bitdepth 0
+88 mono_chrome 0
+89 color_description_present_flag 0
+90 color_range 0
+91 chroma_sample_position 0
+93 separate_uv_delta_q 0
+94 film_grain_params_present 0
+95 trailing_one_bit 1
+obus av1_aomenc_194x72.ivf 1 2,0,1,-,-,0 6,0,1,-,-,840 6,0,1,-,-,504 6,0,1,-,-,296 6,0,1,-,-,271
+obus av1_aomenc_194x72.ivf 2 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_194x72.ivf 3 2,0,1,-,-,0 6,0,1,-,-,249
+obus av1_aomenc_194x72.ivf 4 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_194x72.ivf 5 2,0,1,-,-,0 6,0,1,-,-,278 6,0,1,-,-,234
+obus av1_aomenc_194x72.ivf 6 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_194x72.ivf 7 2,0,1,-,-,0 6,0,1,-,-,240
+obus av1_aomenc_194x72.ivf 8 2,0,1,-,-,0 6,0,1,-,-,20
+obus av1_aomenc_194x72.ivf 9 2,0,1,-,-,0 6,0,1,-,-,322
+obus av1_aomenc_1x1_420.ivf 0 2,0,1,-,-,0 1,0,1,-,-,5 6,0,1,-,-,13
+@ av1_aomenc_1x1_420.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 5
+16 seq_profile 0
+19 still_picture 1
+20 reduced_still_picture_header 1
+21 seq_level_idx[0] 0
+26 frame_width_bits_minus_1 0
+30 frame_height_bits_minus_1 0
+34 max_frame_width_minus_1 0
+35 max_frame_height_minus_1 0
+36 use_128x128_superblock 0
+37 enable_filter_intra 1
+38 enable_intra_edge_filter 1
+39 enable_superres 0
+40 enable_cdef 1
+41 enable_restoration 1
+42 high_bitdepth 0
+43 mono_chrome 0
+44 color_description_present_flag 0
+45 color_range 0
+46 chroma_sample_position 0
+48 separate_uv_delta_q 0
+49 film_grain_params_present 0
+50 trailing_one_bit 1
+51 trailing_zero_bit 0
+52 trailing_zero_bit 0
+53 trailing_zero_bit 0
+54 trailing_zero_bit 0
+55 trailing_zero_bit 0
+obus av1_aomenc_1x1_422.ivf 0 2,0,1,-,-,0 1,0,1,-,-,5 6,0,1,-,-,13
+@ av1_aomenc_1x1_422.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 5
+16 seq_profile 2
+19 still_picture 1
+20 reduced_still_picture_header 1
+21 seq_level_idx[0] 0
+26 frame_width_bits_minus_1 0
+30 frame_height_bits_minus_1 0
+34 max_frame_width_minus_1 0
+35 max_frame_height_minus_1 0
+36 use_128x128_superblock 0
+37 enable_filter_intra 1
+38 enable_intra_edge_filter 1
+39 enable_superres 0
+40 enable_cdef 1
+41 enable_restoration 1
+42 high_bitdepth 0
+43 mono_chrome 0
+44 color_description_present_flag 0
+45 color_range 0
+46 separate_uv_delta_q 0
+47 film_grain_params_present 0
+48 trailing_one_bit 1
+49 trailing_zero_bit 0
+50 trailing_zero_bit 0
+51 trailing_zero_bit 0
+52 trailing_zero_bit 0
+53 trailing_zero_bit 0
+54 trailing_zero_bit 0
+55 trailing_zero_bit 0
+obus av1_aomenc_1x1_444.ivf 0 2,0,1,-,-,0 1,0,1,-,-,4 6,0,1,-,-,16
+@ av1_aomenc_1x1_444.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 4
+16 seq_profile 1
+19 still_picture 1
+20 reduced_still_picture_header 1
+21 seq_level_idx[0] 0
+26 frame_width_bits_minus_1 0
+30 frame_height_bits_minus_1 0
+34 max_frame_width_minus_1 0
+35 max_frame_height_minus_1 0
+36 use_128x128_superblock 0
+37 enable_filter_intra 1
+38 enable_intra_edge_filter 1
+39 enable_superres 0
+40 enable_cdef 1
+41 enable_restoration 1
+42 high_bitdepth 0
+43 color_description_present_flag 0
+44 color_range 0
+45 separate_uv_delta_q 0
+46 film_grain_params_present 0
+47 trailing_one_bit 1
+obus av1_aomenc_1x17_420.ivf 0 2,0,1,-,-,0 1,0,1,-,-,5 6,0,1,-,-,22
+@ av1_aomenc_1x17_420.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 5
+16 seq_profile 0
+19 still_picture 1
+20 reduced_still_picture_header 1
+21 seq_level_idx[0] 0
+26 frame_width_bits_minus_1 0
+30 frame_height_bits_minus_1 4
+34 max_frame_width_minus_1 0
+35 max_frame_height_minus_1 16
+40 use_128x128_superblock 0
+41 enable_filter_intra 1
+42 enable_intra_edge_filter 1
+43 enable_superres 0
+44 enable_cdef 1
+45 enable_restoration 1
+46 high_bitdepth 0
+47 mono_chrome 0
+48 color_description_present_flag 0
+49 color_range 0
+50 chroma_sample_position 0
+52 separate_uv_delta_q 0
+53 film_grain_params_present 0
+54 trailing_one_bit 1
+55 trailing_zero_bit 0
+obus av1_aomenc_1x17_422.ivf 0 2,0,1,-,-,0 1,0,1,-,-,5 6,0,1,-,-,22
+@ av1_aomenc_1x17_422.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 5
+16 seq_profile 2
+19 still_picture 1
+20 reduced_still_picture_header 1
+21 seq_level_idx[0] 0
+26 frame_width_bits_minus_1 0
+30 frame_height_bits_minus_1 4
+34 max_frame_width_minus_1 0
+35 max_frame_height_minus_1 16
+40 use_128x128_superblock 0
+41 enable_filter_intra 1
+42 enable_intra_edge_filter 1
+43 enable_superres 0
+44 enable_cdef 1
+45 enable_restoration 1
+46 high_bitdepth 0
+47 mono_chrome 0
+48 color_description_present_flag 0
+49 color_range 0
+50 separate_uv_delta_q 0
+51 film_grain_params_present 0
+52 trailing_one_bit 1
+53 trailing_zero_bit 0
+54 trailing_zero_bit 0
+55 trailing_zero_bit 0
+obus av1_aomenc_1x17_444.ivf 0 2,0,1,-,-,0 1,0,1,-,-,5 6,0,1,-,-,37
+@ av1_aomenc_1x17_444.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 5
+16 seq_profile 1
+19 still_picture 1
+20 reduced_still_picture_header 1
+21 seq_level_idx[0] 0
+26 frame_width_bits_minus_1 0
+30 frame_height_bits_minus_1 4
+34 max_frame_width_minus_1 0
+35 max_frame_height_minus_1 16
+40 use_128x128_superblock 0
+41 enable_filter_intra 1
+42 enable_intra_edge_filter 1
+43 enable_superres 0
+44 enable_cdef 1
+45 enable_restoration 1
+46 high_bitdepth 0
+47 color_description_present_flag 0
+48 color_range 0
+49 separate_uv_delta_q 0
+50 film_grain_params_present 0
+51 trailing_one_bit 1
+52 trailing_zero_bit 0
+53 trailing_zero_bit 0
+54 trailing_zero_bit 0
+55 trailing_zero_bit 0
+obus av1_aomenc_24x24_422_lossless.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,761
+@ av1_aomenc_24x24_422_lossless.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 2
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 4
+49 frame_height_bits_minus_1 4
+53 max_frame_width_minus_1 23
+58 max_frame_height_minus_1 23
+63 frame_id_numbers_present_flag 0
+64 use_128x128_superblock 0
+65 enable_filter_intra 1
+66 enable_intra_edge_filter 1
+67 enable_interintra_compound 0
+68 enable_masked_compound 1
+69 enable_warped_motion 1
+70 enable_dual_filter 0
+71 enable_order_hint 1
+72 enable_jnt_comp 0
+73 enable_ref_frame_mvs 1
+74 seq_choose_screen_content_tools 1
+75 seq_choose_integer_mv 1
+76 order_hint_bits_minus_1 6
+79 enable_superres 0
+80 enable_cdef 1
+81 enable_restoration 1
+82 high_bitdepth 0
+83 mono_chrome 0
+84 color_description_present_flag 0
+85 color_range 0
+86 separate_uv_delta_q 0
+87 film_grain_params_present 0
+88 trailing_one_bit 1
+89 trailing_zero_bit 0
+90 trailing_zero_bit 0
+91 trailing_zero_bit 0
+92 trailing_zero_bit 0
+93 trailing_zero_bit 0
+94 trailing_zero_bit 0
+95 trailing_zero_bit 0
+obus av1_aomenc_24x24_422_lossless.ivf 1 2,0,1,-,-,0 6,0,1,-,-,12
+obus av1_aomenc_24x24_444_lossless.ivf 0 2,0,1,-,-,0 1,0,1,-,-,9 6,0,1,-,-,1086
+@ av1_aomenc_24x24_444_lossless.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 9
+16 seq_profile 1
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 4
+49 frame_height_bits_minus_1 4
+53 max_frame_width_minus_1 23
+58 max_frame_height_minus_1 23
+63 frame_id_numbers_present_flag 0
+64 use_128x128_superblock 0
+65 enable_filter_intra 1
+66 enable_intra_edge_filter 1
+67 enable_interintra_compound 0
+68 enable_masked_compound 1
+69 enable_warped_motion 1
+70 enable_dual_filter 0
+71 enable_order_hint 1
+72 enable_jnt_comp 0
+73 enable_ref_frame_mvs 1
+74 seq_choose_screen_content_tools 1
+75 seq_choose_integer_mv 1
+76 order_hint_bits_minus_1 6
+79 enable_superres 0
+80 enable_cdef 1
+81 enable_restoration 1
+82 high_bitdepth 0
+83 color_description_present_flag 0
+84 color_range 0
+85 separate_uv_delta_q 0
+86 film_grain_params_present 0
+87 trailing_one_bit 1
+obus av1_aomenc_24x24_444_lossless.ivf 1 2,0,1,-,-,0 6,0,1,-,-,12
+obus av1_aomenc_256x144_mono.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,959
+@ av1_aomenc_256x144_mono.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 7
+49 frame_height_bits_minus_1 7
+53 max_frame_width_minus_1 255
+61 max_frame_height_minus_1 143
+69 frame_id_numbers_present_flag 0
+70 use_128x128_superblock 1
+71 enable_filter_intra 1
+72 enable_intra_edge_filter 1
+73 enable_interintra_compound 1
+74 enable_masked_compound 1
+75 enable_warped_motion 1
+76 enable_dual_filter 0
+77 enable_order_hint 1
+78 enable_jnt_comp 1
+79 enable_ref_frame_mvs 1
+80 seq_choose_screen_content_tools 1
+81 seq_choose_integer_mv 1
+82 order_hint_bits_minus_1 6
+85 enable_superres 0
+86 enable_cdef 1
+87 enable_restoration 1
+88 high_bitdepth 0
+89 mono_chrome 1
+90 color_description_present_flag 0
+91 color_range 0
+92 film_grain_params_present 0
+93 trailing_one_bit 1
+94 trailing_zero_bit 0
+95 trailing_zero_bit 0
+obus av1_aomenc_256x144_mono.ivf 1 2,0,1,-,-,0 6,0,1,-,-,565 6,0,1,-,-,457
+obus av1_aomenc_256x144_mono.ivf 2 2,0,1,-,-,0 6,0,1,-,-,412
+obus av1_aomenc_256x144_mono.ivf 3 2,0,1,-,-,0 6,0,1,-,-,16
+obus av1_aomenc_33x1_420.ivf 0 2,0,1,-,-,0 1,0,1,-,-,5 6,0,1,-,-,26
+@ av1_aomenc_33x1_420.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 5
+16 seq_profile 0
+19 still_picture 1
+20 reduced_still_picture_header 1
+21 seq_level_idx[0] 0
+26 frame_width_bits_minus_1 5
+30 frame_height_bits_minus_1 0
+34 max_frame_width_minus_1 32
+40 max_frame_height_minus_1 0
+41 use_128x128_superblock 0
+42 enable_filter_intra 1
+43 enable_intra_edge_filter 1
+44 enable_superres 0
+45 enable_cdef 1
+46 enable_restoration 1
+47 high_bitdepth 0
+48 mono_chrome 0
+49 color_description_present_flag 0
+50 color_range 0
+51 chroma_sample_position 0
+53 separate_uv_delta_q 0
+54 film_grain_params_present 0
+55 trailing_one_bit 1
+obus av1_aomenc_33x1_422.ivf 0 2,0,1,-,-,0 1,0,1,-,-,5 6,0,1,-,-,32
+@ av1_aomenc_33x1_422.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 5
+16 seq_profile 2
+19 still_picture 1
+20 reduced_still_picture_header 1
+21 seq_level_idx[0] 0
+26 frame_width_bits_minus_1 5
+30 frame_height_bits_minus_1 0
+34 max_frame_width_minus_1 32
+40 max_frame_height_minus_1 0
+41 use_128x128_superblock 0
+42 enable_filter_intra 1
+43 enable_intra_edge_filter 1
+44 enable_superres 0
+45 enable_cdef 1
+46 enable_restoration 1
+47 high_bitdepth 0
+48 mono_chrome 0
+49 color_description_present_flag 0
+50 color_range 0
+51 separate_uv_delta_q 0
+52 film_grain_params_present 0
+53 trailing_one_bit 1
+54 trailing_zero_bit 0
+55 trailing_zero_bit 0
+obus av1_aomenc_33x1_444.ivf 0 2,0,1,-,-,0 1,0,1,-,-,5 6,0,1,-,-,42
+@ av1_aomenc_33x1_444.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 5
+16 seq_profile 1
+19 still_picture 1
+20 reduced_still_picture_header 1
+21 seq_level_idx[0] 0
+26 frame_width_bits_minus_1 5
+30 frame_height_bits_minus_1 0
+34 max_frame_width_minus_1 32
+40 max_frame_height_minus_1 0
+41 use_128x128_superblock 0
+42 enable_filter_intra 1
+43 enable_intra_edge_filter 1
+44 enable_superres 0
+45 enable_cdef 1
+46 enable_restoration 1
+47 high_bitdepth 0
+48 color_description_present_flag 0
+49 color_range 0
+50 separate_uv_delta_q 0
+51 film_grain_params_present 0
+52 trailing_one_bit 1
+53 trailing_zero_bit 0
+54 trailing_zero_bit 0
+55 trailing_zero_bit 0
+obus av1_aomenc_33x17_420_10bit.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,647
+@ av1_aomenc_33x17_420_10bit.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 5
+49 frame_height_bits_minus_1 4
+53 max_frame_width_minus_1 32
+59 max_frame_height_minus_1 16
+64 frame_id_numbers_present_flag 0
+65 use_128x128_superblock 0
+66 enable_filter_intra 1
+67 enable_intra_edge_filter 1
+68 enable_interintra_compound 0
+69 enable_masked_compound 1
+70 enable_warped_motion 1
+71 enable_dual_filter 0
+72 enable_order_hint 1
+73 enable_jnt_comp 0
+74 enable_ref_frame_mvs 1
+75 seq_choose_screen_content_tools 1
+76 seq_choose_integer_mv 1
+77 order_hint_bits_minus_1 6
+80 enable_superres 0
+81 enable_cdef 1
+82 enable_restoration 1
+83 high_bitdepth 1
+84 mono_chrome 0
+85 color_description_present_flag 0
+86 color_range 0
+87 chroma_sample_position 0
+89 separate_uv_delta_q 0
+90 film_grain_params_present 0
+91 trailing_one_bit 1
+92 trailing_zero_bit 0
+93 trailing_zero_bit 0
+94 trailing_zero_bit 0
+95 trailing_zero_bit 0
+obus av1_aomenc_33x17_420_10bit.ivf 1 2,0,1,-,-,0 6,0,1,-,-,19
+obus av1_aomenc_33x17_420_10bit.ivf 2 2,0,1,-,-,0 6,0,1,-,-,19
+obus av1_aomenc_33x17_420.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,564
+@ av1_aomenc_33x17_420.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 5
+49 frame_height_bits_minus_1 4
+53 max_frame_width_minus_1 32
+59 max_frame_height_minus_1 16
+64 frame_id_numbers_present_flag 0
+65 use_128x128_superblock 0
+66 enable_filter_intra 1
+67 enable_intra_edge_filter 1
+68 enable_interintra_compound 0
+69 enable_masked_compound 1
+70 enable_warped_motion 1
+71 enable_dual_filter 0
+72 enable_order_hint 1
+73 enable_jnt_comp 0
+74 enable_ref_frame_mvs 1
+75 seq_choose_screen_content_tools 1
+76 seq_choose_integer_mv 1
+77 order_hint_bits_minus_1 6
+80 enable_superres 0
+81 enable_cdef 1
+82 enable_restoration 1
+83 high_bitdepth 0
+84 mono_chrome 0
+85 color_description_present_flag 0
+86 color_range 0
+87 chroma_sample_position 0
+89 separate_uv_delta_q 0
+90 film_grain_params_present 0
+91 trailing_one_bit 1
+92 trailing_zero_bit 0
+93 trailing_zero_bit 0
+94 trailing_zero_bit 0
+95 trailing_zero_bit 0
+obus av1_aomenc_33x17_420.ivf 1 2,0,1,-,-,0 6,0,1,-,-,20
+obus av1_aomenc_33x17_420.ivf 2 2,0,1,-,-,0 6,0,1,-,-,18
+obus av1_aomenc_33x17_422.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,656
+@ av1_aomenc_33x17_422.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 2
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 5
+49 frame_height_bits_minus_1 4
+53 max_frame_width_minus_1 32
+59 max_frame_height_minus_1 16
+64 frame_id_numbers_present_flag 0
+65 use_128x128_superblock 0
+66 enable_filter_intra 1
+67 enable_intra_edge_filter 1
+68 enable_interintra_compound 0
+69 enable_masked_compound 1
+70 enable_warped_motion 1
+71 enable_dual_filter 0
+72 enable_order_hint 1
+73 enable_jnt_comp 0
+74 enable_ref_frame_mvs 1
+75 seq_choose_screen_content_tools 1
+76 seq_choose_integer_mv 1
+77 order_hint_bits_minus_1 6
+80 enable_superres 0
+81 enable_cdef 1
+82 enable_restoration 1
+83 high_bitdepth 0
+84 mono_chrome 0
+85 color_description_present_flag 0
+86 color_range 0
+87 separate_uv_delta_q 0
+88 film_grain_params_present 0
+89 trailing_one_bit 1
+90 trailing_zero_bit 0
+91 trailing_zero_bit 0
+92 trailing_zero_bit 0
+93 trailing_zero_bit 0
+94 trailing_zero_bit 0
+95 trailing_zero_bit 0
+obus av1_aomenc_33x17_422.ivf 1 2,0,1,-,-,0 6,0,1,-,-,20
+obus av1_aomenc_33x17_422.ivf 2 2,0,1,-,-,0 6,0,1,-,-,18
+obus av1_aomenc_33x17_444.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,771
+@ av1_aomenc_33x17_444.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 1
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 5
+49 frame_height_bits_minus_1 4
+53 max_frame_width_minus_1 32
+59 max_frame_height_minus_1 16
+64 frame_id_numbers_present_flag 0
+65 use_128x128_superblock 0
+66 enable_filter_intra 1
+67 enable_intra_edge_filter 1
+68 enable_interintra_compound 0
+69 enable_masked_compound 1
+70 enable_warped_motion 1
+71 enable_dual_filter 0
+72 enable_order_hint 1
+73 enable_jnt_comp 0
+74 enable_ref_frame_mvs 1
+75 seq_choose_screen_content_tools 1
+76 seq_choose_integer_mv 1
+77 order_hint_bits_minus_1 6
+80 enable_superres 0
+81 enable_cdef 1
+82 enable_restoration 1
+83 high_bitdepth 0
+84 color_description_present_flag 0
+85 color_range 0
+86 separate_uv_delta_q 0
+87 film_grain_params_present 0
+88 trailing_one_bit 1
+89 trailing_zero_bit 0
+90 trailing_zero_bit 0
+91 trailing_zero_bit 0
+92 trailing_zero_bit 0
+93 trailing_zero_bit 0
+94 trailing_zero_bit 0
+95 trailing_zero_bit 0
+obus av1_aomenc_33x17_444.ivf 1 2,0,1,-,-,0 6,0,1,-,-,20
+obus av1_aomenc_33x17_444.ivf 2 2,0,1,-,-,0 6,0,1,-,-,18
+obus av1_aomenc_33x17_mono.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,367
+@ av1_aomenc_33x17_mono.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 5
+49 frame_height_bits_minus_1 4
+53 max_frame_width_minus_1 32
+59 max_frame_height_minus_1 16
+64 frame_id_numbers_present_flag 0
+65 use_128x128_superblock 0
+66 enable_filter_intra 1
+67 enable_intra_edge_filter 1
+68 enable_interintra_compound 0
+69 enable_masked_compound 1
+70 enable_warped_motion 1
+71 enable_dual_filter 0
+72 enable_order_hint 1
+73 enable_jnt_comp 0
+74 enable_ref_frame_mvs 1
+75 seq_choose_screen_content_tools 1
+76 seq_choose_integer_mv 1
+77 order_hint_bits_minus_1 6
+80 enable_superres 0
+81 enable_cdef 1
+82 enable_restoration 1
+83 high_bitdepth 0
+84 mono_chrome 1
+85 color_description_present_flag 0
+86 color_range 0
+87 film_grain_params_present 0
+88 trailing_one_bit 1
+89 trailing_zero_bit 0
+90 trailing_zero_bit 0
+91 trailing_zero_bit 0
+92 trailing_zero_bit 0
+93 trailing_zero_bit 0
+94 trailing_zero_bit 0
+95 trailing_zero_bit 0
+obus av1_aomenc_33x17_mono.ivf 1 2,0,1,-,-,0 6,0,1,-,-,18
+obus av1_aomenc_33x17_mono.ivf 2 2,0,1,-,-,0 6,0,1,-,-,16
+obus av1_aomenc_33x17_render.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,568
+@ av1_aomenc_33x17_render.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 5
+49 frame_height_bits_minus_1 4
+53 max_frame_width_minus_1 32
+59 max_frame_height_minus_1 16
+64 frame_id_numbers_present_flag 0
+65 use_128x128_superblock 0
+66 enable_filter_intra 1
+67 enable_intra_edge_filter 1
+68 enable_interintra_compound 0
+69 enable_masked_compound 1
+70 enable_warped_motion 1
+71 enable_dual_filter 0
+72 enable_order_hint 1
+73 enable_jnt_comp 0
+74 enable_ref_frame_mvs 1
+75 seq_choose_screen_content_tools 1
+76 seq_choose_integer_mv 1
+77 order_hint_bits_minus_1 6
+80 enable_superres 0
+81 enable_cdef 1
+82 enable_restoration 1
+83 high_bitdepth 0
+84 mono_chrome 0
+85 color_description_present_flag 0
+86 color_range 0
+87 chroma_sample_position 0
+89 separate_uv_delta_q 0
+90 film_grain_params_present 0
+91 trailing_one_bit 1
+92 trailing_zero_bit 0
+93 trailing_zero_bit 0
+94 trailing_zero_bit 0
+95 trailing_zero_bit 0
+obus av1_aomenc_33x17_render.ivf 1 2,0,1,-,-,0 6,0,1,-,-,20
+obus av1_aomenc_33x17_render.ivf 2 2,0,1,-,-,0 6,0,1,-,-,18
+obus av1_aomenc_352x288_mono_lr.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,1122
+@ av1_aomenc_352x288_mono_lr.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 8
+49 frame_height_bits_minus_1 8
+53 max_frame_width_minus_1 351
+62 max_frame_height_minus_1 287
+71 frame_id_numbers_present_flag 0
+72 use_128x128_superblock 1
+73 enable_filter_intra 1
+74 enable_intra_edge_filter 1
+75 enable_interintra_compound 1
+76 enable_masked_compound 1
+77 enable_warped_motion 1
+78 enable_dual_filter 0
+79 enable_order_hint 1
+80 enable_jnt_comp 1
+81 enable_ref_frame_mvs 1
+82 seq_choose_screen_content_tools 1
+83 seq_choose_integer_mv 1
+84 order_hint_bits_minus_1 6
+87 enable_superres 0
+88 enable_cdef 1
+89 enable_restoration 1
+90 high_bitdepth 0
+91 mono_chrome 1
+92 color_description_present_flag 0
+93 color_range 0
+94 film_grain_params_present 0
+95 trailing_one_bit 1
+obus av1_aomenc_352x288_mono_lr.ivf 1 2,0,1,-,-,0 6,0,1,-,-,662
+obus av1_aomenc_352x288_mono_lr.ivf 2 2,0,1,-,-,0 6,0,1,-,-,464
+obus av1_aomenc_72x40_420_palette.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,403
+@ av1_aomenc_72x40_420_palette.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 6
+49 frame_height_bits_minus_1 5
+53 max_frame_width_minus_1 71
+60 max_frame_height_minus_1 39
+66 frame_id_numbers_present_flag 0
+67 use_128x128_superblock 0
+68 enable_filter_intra 1
+69 enable_intra_edge_filter 1
+70 enable_interintra_compound 0
+71 enable_masked_compound 1
+72 enable_warped_motion 1
+73 enable_dual_filter 0
+74 enable_order_hint 1
+75 enable_jnt_comp 0
+76 enable_ref_frame_mvs 1
+77 seq_choose_screen_content_tools 1
+78 seq_choose_integer_mv 1
+79 order_hint_bits_minus_1 6
+82 enable_superres 0
+83 enable_cdef 1
+84 enable_restoration 1
+85 high_bitdepth 0
+86 mono_chrome 0
+87 color_description_present_flag 0
+88 color_range 0
+89 chroma_sample_position 0
+91 separate_uv_delta_q 0
+92 film_grain_params_present 0
+93 trailing_one_bit 1
+94 trailing_zero_bit 0
+95 trailing_zero_bit 0
+obus av1_aomenc_72x40_420_palette.ivf 1 2,0,1,-,-,0 6,0,1,-,-,19
+obus av1_aomenc_72x40_422_palette.ivf 0 2,0,1,-,-,0 1,0,1,-,-,6 6,0,1,-,-,505
+@ av1_aomenc_72x40_422_palette.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 6
+16 seq_profile 2
+19 still_picture 1
+20 reduced_still_picture_header 1
+21 seq_level_idx[0] 0
+26 frame_width_bits_minus_1 6
+30 frame_height_bits_minus_1 5
+34 max_frame_width_minus_1 71
+41 max_frame_height_minus_1 39
+47 use_128x128_superblock 0
+48 enable_filter_intra 1
+49 enable_intra_edge_filter 1
+50 enable_superres 0
+51 enable_cdef 1
+52 enable_restoration 1
+53 high_bitdepth 0
+54 mono_chrome 0
+55 color_description_present_flag 0
+56 color_range 0
+57 separate_uv_delta_q 0
+58 film_grain_params_present 0
+59 trailing_one_bit 1
+60 trailing_zero_bit 0
+61 trailing_zero_bit 0
+62 trailing_zero_bit 0
+63 trailing_zero_bit 0
+obus av1_aomenc_72x40_444_palette.ivf 0 2,0,1,-,-,0 1,0,1,-,-,6 6,0,1,-,-,650
+@ av1_aomenc_72x40_444_palette.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 6
+16 seq_profile 1
+19 still_picture 1
+20 reduced_still_picture_header 1
+21 seq_level_idx[0] 0
+26 frame_width_bits_minus_1 6
+30 frame_height_bits_minus_1 5
+34 max_frame_width_minus_1 71
+41 max_frame_height_minus_1 39
+47 use_128x128_superblock 0
+48 enable_filter_intra 1
+49 enable_intra_edge_filter 1
+50 enable_superres 0
+51 enable_cdef 1
+52 enable_restoration 1
+53 high_bitdepth 0
+54 color_description_present_flag 0
+55 color_range 0
+56 separate_uv_delta_q 0
+57 film_grain_params_present 0
+58 trailing_one_bit 1
+59 trailing_zero_bit 0
+60 trailing_zero_bit 0
+61 trailing_zero_bit 0
+62 trailing_zero_bit 0
+63 trailing_zero_bit 0
+obus av1_aomenc_76x44_screen.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,485
+@ av1_aomenc_76x44_screen.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 6
+49 frame_height_bits_minus_1 5
+53 max_frame_width_minus_1 75
+60 max_frame_height_minus_1 43
+66 frame_id_numbers_present_flag 0
+67 use_128x128_superblock 0
+68 enable_filter_intra 1
+69 enable_intra_edge_filter 1
+70 enable_interintra_compound 0
+71 enable_masked_compound 1
+72 enable_warped_motion 1
+73 enable_dual_filter 0
+74 enable_order_hint 1
+75 enable_jnt_comp 0
+76 enable_ref_frame_mvs 1
+77 seq_choose_screen_content_tools 1
+78 seq_choose_integer_mv 1
+79 order_hint_bits_minus_1 6
+82 enable_superres 0
+83 enable_cdef 1
+84 enable_restoration 1
+85 high_bitdepth 0
+86 mono_chrome 0
+87 color_description_present_flag 0
+88 color_range 0
+89 chroma_sample_position 0
+91 separate_uv_delta_q 0
+92 film_grain_params_present 0
+93 trailing_one_bit 1
+94 trailing_zero_bit 0
+95 trailing_zero_bit 0
+obus av1_aomenc_76x44_screen.ivf 1 2,0,1,-,-,0 6,0,1,-,-,83 6,0,1,-,-,63 6,0,1,-,-,20 6,0,1,-,-,20
+obus av1_aomenc_76x44_screen.ivf 2 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_76x44_screen.ivf 3 2,0,1,-,-,0 6,0,1,-,-,39
+obus av1_aomenc_76x44_screen.ivf 4 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_76x44_screen.ivf 5 2,0,1,-,-,0 6,0,1,-,-,20 6,0,1,-,-,19
+obus av1_aomenc_76x44_screen.ivf 6 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_76x44_screen.ivf 7 2,0,1,-,-,0 6,0,1,-,-,19
+obus av1_aomenc_76x44_screen.ivf 8 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_76x44_screen.ivf 9 2,0,1,-,-,0 6,0,1,-,-,21
+obus av1_aomenc_98x50_422.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,766
+@ av1_aomenc_98x50_422.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 2
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 6
+49 frame_height_bits_minus_1 5
+53 max_frame_width_minus_1 97
+60 max_frame_height_minus_1 49
+66 frame_id_numbers_present_flag 0
+67 use_128x128_superblock 0
+68 enable_filter_intra 1
+69 enable_intra_edge_filter 1
+70 enable_interintra_compound 0
+71 enable_masked_compound 1
+72 enable_warped_motion 1
+73 enable_dual_filter 0
+74 enable_order_hint 1
+75 enable_jnt_comp 0
+76 enable_ref_frame_mvs 1
+77 seq_choose_screen_content_tools 1
+78 seq_choose_integer_mv 1
+79 order_hint_bits_minus_1 6
+82 enable_superres 0
+83 enable_cdef 1
+84 enable_restoration 1
+85 high_bitdepth 0
+86 mono_chrome 0
+87 color_description_present_flag 0
+88 color_range 0
+89 separate_uv_delta_q 0
+90 film_grain_params_present 0
+91 trailing_one_bit 1
+92 trailing_zero_bit 0
+93 trailing_zero_bit 0
+94 trailing_zero_bit 0
+95 trailing_zero_bit 0
+obus av1_aomenc_98x50_422.ivf 1 2,0,1,-,-,0 6,0,1,-,-,158 6,0,1,-,-,116 6,0,1,-,-,69
+obus av1_aomenc_98x50_422.ivf 2 2,0,1,-,-,0 6,0,1,-,-,70
+obus av1_aomenc_98x50_422.ivf 3 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_98x50_422.ivf 4 2,0,1,-,-,0 6,0,1,-,-,74 6,0,1,-,-,63
+obus av1_aomenc_98x50_422.ivf 5 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_98x50_422.ivf 6 2,0,1,-,-,0 6,0,1,-,-,67
+obus av1_aomenc_98x50_422.ivf 7 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_98x50_444.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,1027
+@ av1_aomenc_98x50_444.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 1
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 6
+49 frame_height_bits_minus_1 5
+53 max_frame_width_minus_1 97
+60 max_frame_height_minus_1 49
+66 frame_id_numbers_present_flag 0
+67 use_128x128_superblock 0
+68 enable_filter_intra 1
+69 enable_intra_edge_filter 1
+70 enable_interintra_compound 0
+71 enable_masked_compound 1
+72 enable_warped_motion 1
+73 enable_dual_filter 0
+74 enable_order_hint 1
+75 enable_jnt_comp 0
+76 enable_ref_frame_mvs 1
+77 seq_choose_screen_content_tools 1
+78 seq_choose_integer_mv 1
+79 order_hint_bits_minus_1 6
+82 enable_superres 0
+83 enable_cdef 1
+84 enable_restoration 1
+85 high_bitdepth 0
+86 color_description_present_flag 0
+87 color_range 0
+88 separate_uv_delta_q 0
+89 film_grain_params_present 0
+90 trailing_one_bit 1
+91 trailing_zero_bit 0
+92 trailing_zero_bit 0
+93 trailing_zero_bit 0
+94 trailing_zero_bit 0
+95 trailing_zero_bit 0
+obus av1_aomenc_98x50_444.ivf 1 2,0,1,-,-,0 6,0,1,-,-,184 6,0,1,-,-,102 6,0,1,-,-,74
+obus av1_aomenc_98x50_444.ivf 2 2,0,1,-,-,0 6,0,1,-,-,62
+obus av1_aomenc_98x50_444.ivf 3 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_98x50_444.ivf 4 2,0,1,-,-,0 6,0,1,-,-,79 6,0,1,-,-,64
+obus av1_aomenc_98x50_444.ivf 5 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_98x50_444.ivf 6 2,0,1,-,-,0 6,0,1,-,-,64
+obus av1_aomenc_98x50_444.ivf 7 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_decoder_model_underflow.ivf 0 2,0,1,-,-,0 1,0,1,-,-,29 6,0,1,-,-,1744
+@ av1_aomenc_decoder_model_underflow.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 29
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 1
+22 num_units_in_display_tick 1
+54 time_scale 30
+86 equal_picture_interval 0
+87 decoder_model_info_present_flag 1
+88 buffer_delay_length_minus_1 15
+93 num_units_in_decoding_tick 1
+125 buffer_removal_time_length_minus_1 9
+130 frame_presentation_time_length_minus_1 9
+135 initial_display_delay_present_flag 1
+136 operating_points_cnt_minus_1 0
+141 operating_point_idc[0] 0
+153 seq_level_idx[0] 0
+158 decoder_model_present_for_this_op[0] 1
+159 decoder_buffer_delay[0] 600
+175 encoder_buffer_delay[0] 600
+191 low_delay_mode_flag[0] 0
+192 initial_display_delay_present_for_this_op[0] 1
+193 initial_display_delay_minus_1[0] 7
+197 frame_width_bits_minus_1 6
+201 frame_height_bits_minus_1 6
+205 max_frame_width_minus_1 127
+212 max_frame_height_minus_1 127
+219 frame_id_numbers_present_flag 0
+220 use_128x128_superblock 0
+221 enable_filter_intra 1
+222 enable_intra_edge_filter 1
+223 enable_interintra_compound 0
+224 enable_masked_compound 1
+225 enable_warped_motion 1
+226 enable_dual_filter 0
+227 enable_order_hint 1
+228 enable_jnt_comp 0
+229 enable_ref_frame_mvs 1
+230 seq_choose_screen_content_tools 1
+231 seq_choose_integer_mv 1
+232 order_hint_bits_minus_1 6
+235 enable_superres 0
+236 enable_cdef 1
+237 enable_restoration 1
+238 high_bitdepth 0
+239 mono_chrome 0
+240 color_description_present_flag 0
+241 color_range 0
+242 chroma_sample_position 0
+244 separate_uv_delta_q 0
+245 film_grain_params_present 0
+246 trailing_one_bit 1
+247 trailing_zero_bit 0
+obus av1_aomenc_decoder_model_underflow.ivf 1 2,0,1,-,-,0 6,0,1,-,-,535
+obus av1_aomenc_decoder_model_underflow.ivf 2 2,0,1,-,-,0 6,0,1,-,-,425
+obus av1_aomenc_decoder_model.ivf 0 2,0,1,-,-,0 1,0,1,-,-,29 6,0,1,-,-,1744
+@ av1_aomenc_decoder_model.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 29
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 1
+22 num_units_in_display_tick 1
+54 time_scale 30
+86 equal_picture_interval 0
+87 decoder_model_info_present_flag 1
+88 buffer_delay_length_minus_1 15
+93 num_units_in_decoding_tick 1
+125 buffer_removal_time_length_minus_1 9
+130 frame_presentation_time_length_minus_1 9
+135 initial_display_delay_present_flag 1
+136 operating_points_cnt_minus_1 0
+141 operating_point_idc[0] 0
+153 seq_level_idx[0] 0
+158 decoder_model_present_for_this_op[0] 1
+159 decoder_buffer_delay[0] 45000
+175 encoder_buffer_delay[0] 45000
+191 low_delay_mode_flag[0] 0
+192 initial_display_delay_present_for_this_op[0] 1
+193 initial_display_delay_minus_1[0] 7
+197 frame_width_bits_minus_1 6
+201 frame_height_bits_minus_1 6
+205 max_frame_width_minus_1 127
+212 max_frame_height_minus_1 127
+219 frame_id_numbers_present_flag 0
+220 use_128x128_superblock 0
+221 enable_filter_intra 1
+222 enable_intra_edge_filter 1
+223 enable_interintra_compound 0
+224 enable_masked_compound 1
+225 enable_warped_motion 1
+226 enable_dual_filter 0
+227 enable_order_hint 1
+228 enable_jnt_comp 0
+229 enable_ref_frame_mvs 1
+230 seq_choose_screen_content_tools 1
+231 seq_choose_integer_mv 1
+232 order_hint_bits_minus_1 6
+235 enable_superres 0
+236 enable_cdef 1
+237 enable_restoration 1
+238 high_bitdepth 0
+239 mono_chrome 0
+240 color_description_present_flag 0
+241 color_range 0
+242 chroma_sample_position 0
+244 separate_uv_delta_q 0
+245 film_grain_params_present 0
+246 trailing_one_bit 1
+247 trailing_zero_bit 0
+obus av1_aomenc_decoder_model.ivf 1 2,0,1,-,-,0 6,0,1,-,-,535
+obus av1_aomenc_decoder_model.ivf 2 2,0,1,-,-,0 6,0,1,-,-,425
+obus av1_aomenc_delta_lf.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,1270
+@ av1_aomenc_delta_lf.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 7
+49 frame_height_bits_minus_1 6
+53 max_frame_width_minus_1 191
+61 max_frame_height_minus_1 127
+68 frame_id_numbers_present_flag 0
+69 use_128x128_superblock 0
+70 enable_filter_intra 1
+71 enable_intra_edge_filter 1
+72 enable_interintra_compound 0
+73 enable_masked_compound 1
+74 enable_warped_motion 1
+75 enable_dual_filter 0
+76 enable_order_hint 1
+77 enable_jnt_comp 0
+78 enable_ref_frame_mvs 1
+79 seq_choose_screen_content_tools 1
+80 seq_choose_integer_mv 1
+81 order_hint_bits_minus_1 6
+84 enable_superres 0
+85 enable_cdef 1
+86 enable_restoration 1
+87 high_bitdepth 0
+88 mono_chrome 0
+89 color_description_present_flag 0
+90 color_range 0
+91 chroma_sample_position 0
+93 separate_uv_delta_q 0
+94 film_grain_params_present 0
+95 trailing_one_bit 1
+obus av1_aomenc_delta_lf.ivf 1 2,0,1,-,-,0 6,0,1,-,-,1025 6,0,1,-,-,625 6,0,1,-,-,511
+obus av1_aomenc_delta_lf.ivf 2 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_delta_lf.ivf 3 2,0,1,-,-,0 6,0,1,-,-,473
+obus av1_aomenc_delta_lf.ivf 4 2,0,1,-,-,0 6,0,1,-,-,19
+obus av1_aomenc_delta_lf.ivf 5 2,0,1,-,-,0 6,0,1,-,-,606
+obus av1_aomenc_deltaq_segmentation.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,1411
+@ av1_aomenc_deltaq_segmentation.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 7
+49 frame_height_bits_minus_1 6
+53 max_frame_width_minus_1 191
+61 max_frame_height_minus_1 127
+68 frame_id_numbers_present_flag 0
+69 use_128x128_superblock 0
+70 enable_filter_intra 1
+71 enable_intra_edge_filter 1
+72 enable_interintra_compound 0
+73 enable_masked_compound 1
+74 enable_warped_motion 1
+75 enable_dual_filter 0
+76 enable_order_hint 1
+77 enable_jnt_comp 0
+78 enable_ref_frame_mvs 1
+79 seq_choose_screen_content_tools 1
+80 seq_choose_integer_mv 1
+81 order_hint_bits_minus_1 6
+84 enable_superres 0
+85 enable_cdef 1
+86 enable_restoration 1
+87 high_bitdepth 0
+88 mono_chrome 0
+89 color_description_present_flag 0
+90 color_range 0
+91 chroma_sample_position 0
+93 separate_uv_delta_q 0
+94 film_grain_params_present 0
+95 trailing_one_bit 1
+obus av1_aomenc_deltaq_segmentation.ivf 1 2,0,1,-,-,0 6,0,1,-,-,1115 6,0,1,-,-,631 6,0,1,-,-,510
+obus av1_aomenc_deltaq_segmentation.ivf 2 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_deltaq_segmentation.ivf 3 2,0,1,-,-,0 6,0,1,-,-,479
+obus av1_aomenc_deltaq_segmentation.ivf 4 2,0,1,-,-,0 6,0,1,-,-,20
+obus av1_aomenc_deltaq_segmentation.ivf 5 2,0,1,-,-,0 6,0,1,-,-,751
+obus av1_aomenc_filmgrain_cfl.ivf 0 2,0,1,-,-,0 1,0,1,-,-,11 6,0,1,-,-,2917
+@ av1_aomenc_filmgrain_cfl.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 11
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 8
+49 frame_height_bits_minus_1 8
+53 max_frame_width_minus_1 351
+62 max_frame_height_minus_1 287
+71 frame_id_numbers_present_flag 0
+72 use_128x128_superblock 0
+73 enable_filter_intra 1
+74 enable_intra_edge_filter 1
+75 enable_interintra_compound 0
+76 enable_masked_compound 1
+77 enable_warped_motion 1
+78 enable_dual_filter 0
+79 enable_order_hint 1
+80 enable_jnt_comp 0
+81 enable_ref_frame_mvs 1
+82 seq_choose_screen_content_tools 1
+83 seq_choose_integer_mv 1
+84 order_hint_bits_minus_1 6
+87 enable_superres 0
+88 enable_cdef 1
+89 enable_restoration 1
+90 high_bitdepth 0
+91 mono_chrome 0
+92 color_description_present_flag 0
+93 color_range 0
+94 chroma_sample_position 0
+96 separate_uv_delta_q 0
+97 film_grain_params_present 1
+98 trailing_one_bit 1
+99 trailing_zero_bit 0
+100 trailing_zero_bit 0
+101 trailing_zero_bit 0
+102 trailing_zero_bit 0
+103 trailing_zero_bit 0
+obus av1_aomenc_filmgrain_cfl.ivf 1 2,0,1,-,-,0 6,0,1,-,-,2369 6,0,1,-,-,1779 6,0,1,-,-,1532 6,0,1,-,-,1277
+obus av1_aomenc_filmgrain_cfl.ivf 2 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_filmgrain_cfl.ivf 3 2,0,1,-,-,0 6,0,1,-,-,1250
+obus av1_aomenc_filmgrain_cfl.ivf 4 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_filmgrain_cfl.ivf 5 2,0,1,-,-,0 6,0,1,-,-,1447 6,0,1,-,-,1259
+obus av1_aomenc_filmgrain_cfl.ivf 6 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_filmgrain_cfl.ivf 7 2,0,1,-,-,0 6,0,1,-,-,1246
+obus av1_aomenc_filmgrain_cfl.ivf 8 2,0,1,-,-,0 6,0,1,-,-,68
+obus av1_aomenc_filmgrain_cfl.ivf 9 2,0,1,-,-,0 6,0,1,-,-,1564
+obus av1_aomenc_filmgrain_luma.ivf 0 2,0,1,-,-,0 1,0,1,-,-,11 6,0,1,-,-,2930
+@ av1_aomenc_filmgrain_luma.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 11
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 8
+49 frame_height_bits_minus_1 8
+53 max_frame_width_minus_1 351
+62 max_frame_height_minus_1 287
+71 frame_id_numbers_present_flag 0
+72 use_128x128_superblock 0
+73 enable_filter_intra 1
+74 enable_intra_edge_filter 1
+75 enable_interintra_compound 0
+76 enable_masked_compound 1
+77 enable_warped_motion 1
+78 enable_dual_filter 0
+79 enable_order_hint 1
+80 enable_jnt_comp 0
+81 enable_ref_frame_mvs 1
+82 seq_choose_screen_content_tools 1
+83 seq_choose_integer_mv 1
+84 order_hint_bits_minus_1 6
+87 enable_superres 0
+88 enable_cdef 1
+89 enable_restoration 1
+90 high_bitdepth 0
+91 mono_chrome 0
+92 color_description_present_flag 0
+93 color_range 0
+94 chroma_sample_position 0
+96 separate_uv_delta_q 0
+97 film_grain_params_present 1
+98 trailing_one_bit 1
+99 trailing_zero_bit 0
+100 trailing_zero_bit 0
+101 trailing_zero_bit 0
+102 trailing_zero_bit 0
+103 trailing_zero_bit 0
+obus av1_aomenc_filmgrain_luma.ivf 1 2,0,1,-,-,0 6,0,1,-,-,2369 6,0,1,-,-,1792 6,0,1,-,-,1545 6,0,1,-,-,1290
+obus av1_aomenc_filmgrain_luma.ivf 2 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_filmgrain_luma.ivf 3 2,0,1,-,-,0 6,0,1,-,-,1263
+obus av1_aomenc_filmgrain_luma.ivf 4 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_filmgrain_luma.ivf 5 2,0,1,-,-,0 6,0,1,-,-,1460 6,0,1,-,-,1272
+obus av1_aomenc_filmgrain_luma.ivf 6 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_filmgrain_luma.ivf 7 2,0,1,-,-,0 6,0,1,-,-,1259
+obus av1_aomenc_filmgrain_luma.ivf 8 2,0,1,-,-,0 6,0,1,-,-,81
+obus av1_aomenc_filmgrain_luma.ivf 9 2,0,1,-,-,0 6,0,1,-,-,1577
+obus av1_aomenc_filmgrain.ivf 0 2,0,1,-,-,0 1,0,1,-,-,11 6,0,1,-,-,2998
+@ av1_aomenc_filmgrain.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 11
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 8
+49 frame_height_bits_minus_1 8
+53 max_frame_width_minus_1 351
+62 max_frame_height_minus_1 287
+71 frame_id_numbers_present_flag 0
+72 use_128x128_superblock 0
+73 enable_filter_intra 1
+74 enable_intra_edge_filter 1
+75 enable_interintra_compound 0
+76 enable_masked_compound 1
+77 enable_warped_motion 1
+78 enable_dual_filter 0
+79 enable_order_hint 1
+80 enable_jnt_comp 0
+81 enable_ref_frame_mvs 1
+82 seq_choose_screen_content_tools 1
+83 seq_choose_integer_mv 1
+84 order_hint_bits_minus_1 6
+87 enable_superres 0
+88 enable_cdef 1
+89 enable_restoration 1
+90 high_bitdepth 0
+91 mono_chrome 0
+92 color_description_present_flag 0
+93 color_range 0
+94 chroma_sample_position 0
+96 separate_uv_delta_q 0
+97 film_grain_params_present 1
+98 trailing_one_bit 1
+99 trailing_zero_bit 0
+100 trailing_zero_bit 0
+101 trailing_zero_bit 0
+102 trailing_zero_bit 0
+103 trailing_zero_bit 0
+obus av1_aomenc_filmgrain.ivf 1 2,0,1,-,-,0 6,0,1,-,-,2369 6,0,1,-,-,1738 6,0,1,-,-,1490 6,0,1,-,-,1236
+obus av1_aomenc_filmgrain.ivf 2 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_filmgrain.ivf 3 2,0,1,-,-,0 6,0,1,-,-,1208
+obus av1_aomenc_filmgrain.ivf 4 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_filmgrain.ivf 5 2,0,1,-,-,0 6,0,1,-,-,1405 6,0,1,-,-,1217
+obus av1_aomenc_filmgrain.ivf 6 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_filmgrain.ivf 7 2,0,1,-,-,0 6,0,1,-,-,1204
+obus av1_aomenc_filmgrain.ivf 8 2,0,1,-,-,0 6,0,1,-,-,26
+obus av1_aomenc_filmgrain.ivf 9 2,0,1,-,-,0 6,0,1,-,-,1522
+obus av1_aomenc_globalmotion.ivf 0 2,0,1,-,-,0 1,0,1,-,-,11 6,0,1,-,-,5576
+@ av1_aomenc_globalmotion.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 11
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 8
+49 frame_height_bits_minus_1 8
+53 max_frame_width_minus_1 351
+62 max_frame_height_minus_1 287
+71 frame_id_numbers_present_flag 0
+72 use_128x128_superblock 0
+73 enable_filter_intra 1
+74 enable_intra_edge_filter 1
+75 enable_interintra_compound 1
+76 enable_masked_compound 1
+77 enable_warped_motion 1
+78 enable_dual_filter 0
+79 enable_order_hint 1
+80 enable_jnt_comp 0
+81 enable_ref_frame_mvs 1
+82 seq_choose_screen_content_tools 1
+83 seq_choose_integer_mv 1
+84 order_hint_bits_minus_1 6
+87 enable_superres 0
+88 enable_cdef 1
+89 enable_restoration 1
+90 high_bitdepth 0
+91 mono_chrome 0
+92 color_description_present_flag 0
+93 color_range 0
+94 chroma_sample_position 0
+96 separate_uv_delta_q 0
+97 film_grain_params_present 0
+98 trailing_one_bit 1
+99 trailing_zero_bit 0
+100 trailing_zero_bit 0
+101 trailing_zero_bit 0
+102 trailing_zero_bit 0
+103 trailing_zero_bit 0
+obus av1_aomenc_globalmotion.ivf 1 2,0,1,-,-,0 6,0,1,-,-,1054
+obus av1_aomenc_globalmotion.ivf 2 2,0,1,-,-,0 6,0,1,-,-,942
+obus av1_aomenc_globalmotion.ivf 3 2,0,1,-,-,0 6,0,1,-,-,857
+obus av1_aomenc_globalmotion.ivf 4 2,0,1,-,-,0 6,0,1,-,-,956
+obus av1_aomenc_globalmotion.ivf 5 2,0,1,-,-,0 6,0,1,-,-,710
+obus av1_aomenc_globalmotion.ivf 6 2,0,1,-,-,0 6,0,1,-,-,1014
+obus av1_aomenc_globalmotion.ivf 7 2,0,1,-,-,0 6,0,1,-,-,869
+obus av1_aomenc_globalmotion.ivf 8 2,0,1,-,-,0 6,0,1,-,-,932
+obus av1_aomenc_globalmotion.ivf 9 2,0,1,-,-,0 6,0,1,-,-,967
+obus av1_aomenc_globalmotion.ivf 10 2,0,1,-,-,0 6,0,1,-,-,949
+obus av1_aomenc_globalmotion.ivf 11 2,0,1,-,-,0 6,0,1,-,-,803
+obus av1_aomenc_globalmotion.ivf 12 2,0,1,-,-,0 6,0,1,-,-,1165
+obus av1_aomenc_globalmotion.ivf 13 2,0,1,-,-,0 6,0,1,-,-,897
+obus av1_aomenc_globalmotion.ivf 14 2,0,1,-,-,0 6,0,1,-,-,1014
+obus av1_aomenc_globalmotion.ivf 15 2,0,1,-,-,0 6,0,1,-,-,937
+obus av1_aomenc_globalmotion.ivf 16 2,0,1,-,-,0 6,0,1,-,-,1180
+obus av1_aomenc_globalmotion.ivf 17 2,0,1,-,-,0 6,0,1,-,-,938
+obus av1_aomenc_globalmotion.ivf 18 2,0,1,-,-,0 6,0,1,-,-,1078
+obus av1_aomenc_globalmotion.ivf 19 2,0,1,-,-,0 6,0,1,-,-,960
+obus av1_aomenc_globalmotion.ivf 20 2,0,1,-,-,0 6,0,1,-,-,1187
+obus av1_aomenc_globalmotion.ivf 21 2,0,1,-,-,0 6,0,1,-,-,1007
+obus av1_aomenc_globalmotion.ivf 22 2,0,1,-,-,0 6,0,1,-,-,985
+obus av1_aomenc_globalmotion.ivf 23 2,0,1,-,-,0 6,0,1,-,-,1038
+obus av1_aomenc_globalmotion.ivf 24 2,0,1,-,-,0 6,0,1,-,-,1194
+obus av1_aomenc_globalmotion.ivf 25 2,0,1,-,-,0 6,0,1,-,-,985
+obus av1_aomenc_globalmotion.ivf 26 2,0,1,-,-,0 6,0,1,-,-,1049
+obus av1_aomenc_globalmotion.ivf 27 2,0,1,-,-,0 6,0,1,-,-,969
+obus av1_aomenc_globalmotion.ivf 28 2,0,1,-,-,0 6,0,1,-,-,1195
+obus av1_aomenc_globalmotion.ivf 29 2,0,1,-,-,0 6,0,1,-,-,1077
+obus av1_aomenc_intrabc_glyphs.ivf 0 2,0,1,-,-,0 1,0,1,-,-,11 6,0,1,-,-,2167
+@ av1_aomenc_intrabc_glyphs.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 11
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 8
+49 frame_height_bits_minus_1 7
+53 max_frame_width_minus_1 319
+62 max_frame_height_minus_1 191
+70 frame_id_numbers_present_flag 0
+71 use_128x128_superblock 0
+72 enable_filter_intra 1
+73 enable_intra_edge_filter 1
+74 enable_interintra_compound 0
+75 enable_masked_compound 1
+76 enable_warped_motion 1
+77 enable_dual_filter 0
+78 enable_order_hint 1
+79 enable_jnt_comp 0
+80 enable_ref_frame_mvs 1
+81 seq_choose_screen_content_tools 1
+82 seq_choose_integer_mv 1
+83 order_hint_bits_minus_1 6
+86 enable_superres 0
+87 enable_cdef 1
+88 enable_restoration 1
+89 high_bitdepth 0
+90 mono_chrome 0
+91 color_description_present_flag 0
+92 color_range 0
+93 chroma_sample_position 0
+95 separate_uv_delta_q 0
+96 film_grain_params_present 0
+97 trailing_one_bit 1
+98 trailing_zero_bit 0
+99 trailing_zero_bit 0
+100 trailing_zero_bit 0
+101 trailing_zero_bit 0
+102 trailing_zero_bit 0
+103 trailing_zero_bit 0
+obus av1_aomenc_intrabc_glyphs.ivf 1 2,0,1,-,-,0 1,0,1,-,-,11 6,0,1,-,-,2167
+@ av1_aomenc_intrabc_glyphs.ivf 1 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 11
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 8
+49 frame_height_bits_minus_1 7
+53 max_frame_width_minus_1 319
+62 max_frame_height_minus_1 191
+70 frame_id_numbers_present_flag 0
+71 use_128x128_superblock 0
+72 enable_filter_intra 1
+73 enable_intra_edge_filter 1
+74 enable_interintra_compound 0
+75 enable_masked_compound 1
+76 enable_warped_motion 1
+77 enable_dual_filter 0
+78 enable_order_hint 1
+79 enable_jnt_comp 0
+80 enable_ref_frame_mvs 1
+81 seq_choose_screen_content_tools 1
+82 seq_choose_integer_mv 1
+83 order_hint_bits_minus_1 6
+86 enable_superres 0
+87 enable_cdef 1
+88 enable_restoration 1
+89 high_bitdepth 0
+90 mono_chrome 0
+91 color_description_present_flag 0
+92 color_range 0
+93 chroma_sample_position 0
+95 separate_uv_delta_q 0
+96 film_grain_params_present 0
+97 trailing_one_bit 1
+98 trailing_zero_bit 0
+99 trailing_zero_bit 0
+100 trailing_zero_bit 0
+101 trailing_zero_bit 0
+102 trailing_zero_bit 0
+103 trailing_zero_bit 0
+obus av1_aomenc_lossless_segq_all_zero.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,1494
+@ av1_aomenc_lossless_segq_all_zero.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 5
+49 frame_height_bits_minus_1 5
+53 max_frame_width_minus_1 63
+59 max_frame_height_minus_1 63
+65 frame_id_numbers_present_flag 0
+66 use_128x128_superblock 0
+67 enable_filter_intra 1
+68 enable_intra_edge_filter 1
+69 enable_interintra_compound 0
+70 enable_masked_compound 1
+71 enable_warped_motion 1
+72 enable_dual_filter 0
+73 enable_order_hint 1
+74 enable_jnt_comp 0
+75 enable_ref_frame_mvs 1
+76 seq_choose_screen_content_tools 1
+77 seq_choose_integer_mv 1
+78 order_hint_bits_minus_1 6
+81 enable_superres 0
+82 enable_cdef 1
+83 enable_restoration 1
+84 high_bitdepth 0
+85 mono_chrome 0
+86 color_description_present_flag 0
+87 color_range 0
+88 chroma_sample_position 0
+90 separate_uv_delta_q 0
+91 film_grain_params_present 0
+92 trailing_one_bit 1
+93 trailing_zero_bit 0
+94 trailing_zero_bit 0
+95 trailing_zero_bit 0
+obus av1_aomenc_lossless_segq_all_zero.ivf 1 2,0,1,-,-,0 6,0,1,-,-,1305 6,0,1,-,-,973 6,0,1,-,-,978
+obus av1_aomenc_lossless_segq_all_zero.ivf 2 2,0,1,-,-,0 6,0,1,-,-,652
+obus av1_aomenc_lossless_segq_all_zero.ivf 3 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_lossless_segq_all_zero.ivf 4 2,0,1,-,-,0 6,0,1,-,-,732 6,0,1,-,-,965
+obus av1_aomenc_lossless_segq_all_zero.ivf 5 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_lossless_segq_all_zero.ivf 6 2,0,1,-,-,0 6,0,1,-,-,824
+obus av1_aomenc_lossless_segq_all_zero.ivf 7 2,0,1,-,-,0 6,0,1,-,-,12
+obus av1_aomenc_lossless_segq_lossy_segment.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,1494
+@ av1_aomenc_lossless_segq_lossy_segment.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 5
+49 frame_height_bits_minus_1 5
+53 max_frame_width_minus_1 63
+59 max_frame_height_minus_1 63
+65 frame_id_numbers_present_flag 0
+66 use_128x128_superblock 0
+67 enable_filter_intra 1
+68 enable_intra_edge_filter 1
+69 enable_interintra_compound 0
+70 enable_masked_compound 1
+71 enable_warped_motion 1
+72 enable_dual_filter 0
+73 enable_order_hint 1
+74 enable_jnt_comp 0
+75 enable_ref_frame_mvs 1
+76 seq_choose_screen_content_tools 1
+77 seq_choose_integer_mv 1
+78 order_hint_bits_minus_1 6
+81 enable_superres 0
+82 enable_cdef 1
+83 enable_restoration 1
+84 high_bitdepth 0
+85 mono_chrome 0
+86 color_description_present_flag 0
+87 color_range 0
+88 chroma_sample_position 0
+90 separate_uv_delta_q 0
+91 film_grain_params_present 0
+92 trailing_one_bit 1
+93 trailing_zero_bit 0
+94 trailing_zero_bit 0
+95 trailing_zero_bit 0
+obus av1_aomenc_lossless_segq_lossy_segment.ivf 1 2,0,1,-,-,0 6,0,1,-,-,1305 6,0,1,-,-,973 6,0,1,-,-,978
+obus av1_aomenc_lossless_segq_lossy_segment.ivf 2 2,0,1,-,-,0 6,0,1,-,-,653
+obus av1_aomenc_lossless_segq_lossy_segment.ivf 3 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_lossless_segq_lossy_segment.ivf 4 2,0,1,-,-,0 6,0,1,-,-,733 6,0,1,-,-,966
+obus av1_aomenc_lossless_segq_lossy_segment.ivf 5 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_lossless_segq_lossy_segment.ivf 6 2,0,1,-,-,0 6,0,1,-,-,824
+obus av1_aomenc_lossless_segq_lossy_segment.ivf 7 2,0,1,-,-,0 6,0,1,-,-,12
+obus av1_aomenc_lossless_segq_mixed.ivf 0 2,0,1,-,-,0 1,0,1,-,-,6 6,0,1,-,-,2864
+@ av1_aomenc_lossless_segq_mixed.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 6
+16 seq_profile 0
+19 still_picture 1
+20 reduced_still_picture_header 1
+21 seq_level_idx[0] 0
+26 frame_width_bits_minus_1 6
+30 frame_height_bits_minus_1 6
+34 max_frame_width_minus_1 127
+41 max_frame_height_minus_1 127
+48 use_128x128_superblock 0
+49 enable_filter_intra 1
+50 enable_intra_edge_filter 1
+51 enable_superres 0
+52 enable_cdef 1
+53 enable_restoration 1
+54 high_bitdepth 0
+55 mono_chrome 0
+56 color_description_present_flag 0
+57 color_range 0
+58 chroma_sample_position 0
+60 separate_uv_delta_q 0
+61 film_grain_params_present 0
+62 trailing_one_bit 1
+63 trailing_zero_bit 0
+obus av1_aomenc_lossless_testsrc2.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,2801
+@ av1_aomenc_lossless_testsrc2.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 6
+49 frame_height_bits_minus_1 6
+53 max_frame_width_minus_1 127
+60 max_frame_height_minus_1 127
+67 frame_id_numbers_present_flag 0
+68 use_128x128_superblock 0
+69 enable_filter_intra 1
+70 enable_intra_edge_filter 1
+71 enable_interintra_compound 1
+72 enable_masked_compound 1
+73 enable_warped_motion 1
+74 enable_dual_filter 0
+75 enable_order_hint 1
+76 enable_jnt_comp 0
+77 enable_ref_frame_mvs 1
+78 seq_choose_screen_content_tools 1
+79 seq_choose_integer_mv 1
+80 order_hint_bits_minus_1 6
+83 enable_superres 0
+84 enable_cdef 1
+85 enable_restoration 1
+86 high_bitdepth 0
+87 mono_chrome 0
+88 color_description_present_flag 0
+89 color_range 0
+90 chroma_sample_position 0
+92 separate_uv_delta_q 0
+93 film_grain_params_present 0
+94 trailing_one_bit 1
+95 trailing_zero_bit 0
+obus av1_aomenc_lossless_testsrc2.ivf 1 2,0,1,-,-,0 6,0,1,-,-,4290
+obus av1_aomenc_lossless_testsrc2.ivf 2 2,0,1,-,-,0 6,0,1,-,-,3891
+obus av1_aomenc_lossless_tiled.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,383
+@ av1_aomenc_lossless_tiled.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 6
+49 frame_height_bits_minus_1 6
+53 max_frame_width_minus_1 127
+60 max_frame_height_minus_1 127
+67 frame_id_numbers_present_flag 0
+68 use_128x128_superblock 0
+69 enable_filter_intra 1
+70 enable_intra_edge_filter 1
+71 enable_interintra_compound 1
+72 enable_masked_compound 1
+73 enable_warped_motion 1
+74 enable_dual_filter 0
+75 enable_order_hint 1
+76 enable_jnt_comp 0
+77 enable_ref_frame_mvs 1
+78 seq_choose_screen_content_tools 1
+79 seq_choose_integer_mv 1
+80 order_hint_bits_minus_1 6
+83 enable_superres 0
+84 enable_cdef 1
+85 enable_restoration 1
+86 high_bitdepth 0
+87 mono_chrome 0
+88 color_description_present_flag 0
+89 color_range 0
+90 chroma_sample_position 0
+92 separate_uv_delta_q 0
+93 film_grain_params_present 0
+94 trailing_one_bit 1
+95 trailing_zero_bit 0
+obus av1_aomenc_lossless_tiled.ivf 1 2,0,1,-,-,0 6,0,1,-,-,14
+obus av1_aomenc_lossless_tiled.ivf 2 2,0,1,-,-,0 6,0,1,-,-,14
+obus av1_aomenc_segmentation_palette.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,2091
+@ av1_aomenc_segmentation_palette.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 6
+49 frame_height_bits_minus_1 6
+53 max_frame_width_minus_1 127
+60 max_frame_height_minus_1 127
+67 frame_id_numbers_present_flag 0
+68 use_128x128_superblock 0
+69 enable_filter_intra 1
+70 enable_intra_edge_filter 1
+71 enable_interintra_compound 0
+72 enable_masked_compound 1
+73 enable_warped_motion 1
+74 enable_dual_filter 0
+75 enable_order_hint 1
+76 enable_jnt_comp 0
+77 enable_ref_frame_mvs 1
+78 seq_choose_screen_content_tools 1
+79 seq_choose_integer_mv 1
+80 order_hint_bits_minus_1 6
+83 enable_superres 0
+84 enable_cdef 1
+85 enable_restoration 1
+86 high_bitdepth 0
+87 mono_chrome 0
+88 color_description_present_flag 0
+89 color_range 0
+90 chroma_sample_position 0
+92 separate_uv_delta_q 0
+93 film_grain_params_present 0
+94 trailing_one_bit 1
+95 trailing_zero_bit 0
+obus av1_aomenc_segmentation_palette.ivf 1 2,0,1,-,-,0 6,0,1,-,-,545
+obus av1_aomenc_segmentation_palette.ivf 2 2,0,1,-,-,0 6,0,1,-,-,517
+obus av1_aomenc_segmentation_palette.ivf 3 2,0,1,-,-,0 6,0,1,-,-,431
+obus av1_aomenc_segmentation_palette.ivf 4 2,0,1,-,-,0 6,0,1,-,-,506
+obus av1_aomenc_segmentation_palette.ivf 5 2,0,1,-,-,0 6,0,1,-,-,492
+obus av1_aomenc_segmentation_palette.ivf 6 2,0,1,-,-,0 6,0,1,-,-,429
+obus av1_aomenc_segmentation_palette.ivf 7 2,0,1,-,-,0 6,0,1,-,-,448
+obus av1_aomenc_skipmode_palette.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,366
+@ av1_aomenc_skipmode_palette.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 6
+49 frame_height_bits_minus_1 6
+53 max_frame_width_minus_1 127
+60 max_frame_height_minus_1 127
+67 frame_id_numbers_present_flag 0
+68 use_128x128_superblock 0
+69 enable_filter_intra 1
+70 enable_intra_edge_filter 1
+71 enable_interintra_compound 1
+72 enable_masked_compound 1
+73 enable_warped_motion 1
+74 enable_dual_filter 0
+75 enable_order_hint 1
+76 enable_jnt_comp 0
+77 enable_ref_frame_mvs 1
+78 seq_choose_screen_content_tools 1
+79 seq_choose_integer_mv 1
+80 order_hint_bits_minus_1 6
+83 enable_superres 0
+84 enable_cdef 1
+85 enable_restoration 1
+86 high_bitdepth 0
+87 mono_chrome 0
+88 color_description_present_flag 0
+89 color_range 0
+90 chroma_sample_position 0
+92 separate_uv_delta_q 0
+93 film_grain_params_present 0
+94 trailing_one_bit 1
+95 trailing_zero_bit 0
+obus av1_aomenc_skipmode_palette.ivf 1 2,0,1,-,-,0 6,0,1,-,-,19
+obus av1_aomenc_skipmode_palette.ivf 2 2,0,1,-,-,0 6,0,1,-,-,18
+obus av1_aomenc_skipmode_palette.ivf 3 2,0,1,-,-,0 6,0,1,-,-,18
+obus av1_aomenc_skipmode_palette.ivf 4 2,0,1,-,-,0 6,0,1,-,-,18
+obus av1_aomenc_skipmode_palette.ivf 5 2,0,1,-,-,0 6,0,1,-,-,18
+obus av1_aomenc_skipmode_palette.ivf 6 2,0,1,-,-,0 6,0,1,-,-,18
+obus av1_aomenc_skipmode_palette.ivf 7 2,0,1,-,-,0 6,0,1,-,-,18
+obus av1_aomenc_superres_random.ivf 0 2,0,1,-,-,0 1,0,1,-,-,11 6,0,1,-,-,6703
+@ av1_aomenc_superres_random.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 11
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 8
+49 frame_height_bits_minus_1 8
+53 max_frame_width_minus_1 351
+62 max_frame_height_minus_1 287
+71 frame_id_numbers_present_flag 0
+72 use_128x128_superblock 1
+73 enable_filter_intra 1
+74 enable_intra_edge_filter 1
+75 enable_interintra_compound 0
+76 enable_masked_compound 1
+77 enable_warped_motion 1
+78 enable_dual_filter 0
+79 enable_order_hint 1
+80 enable_jnt_comp 0
+81 enable_ref_frame_mvs 1
+82 seq_choose_screen_content_tools 1
+83 seq_choose_integer_mv 1
+84 order_hint_bits_minus_1 6
+87 enable_superres 1
+88 enable_cdef 1
+89 enable_restoration 1
+90 high_bitdepth 0
+91 mono_chrome 0
+92 color_description_present_flag 0
+93 color_range 0
+94 chroma_sample_position 0
+96 separate_uv_delta_q 0
+97 film_grain_params_present 0
+98 trailing_one_bit 1
+99 trailing_zero_bit 0
+100 trailing_zero_bit 0
+101 trailing_zero_bit 0
+102 trailing_zero_bit 0
+103 trailing_zero_bit 0
+obus av1_aomenc_superres_random.ivf 1 2,0,1,-,-,0 6,0,1,-,-,3858 6,0,1,-,-,1958 6,0,1,-,-,2810 6,0,1,-,-,2065 6,0,1,-,-,1141
+obus av1_aomenc_superres_random.ivf 2 2,0,1,-,-,0 6,0,1,-,-,1985
+obus av1_aomenc_superres_random.ivf 3 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres_random.ivf 4 2,0,1,-,-,0 6,0,1,-,-,1181 6,0,1,-,-,1762
+obus av1_aomenc_superres_random.ivf 5 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres_random.ivf 6 2,0,1,-,-,0 6,0,1,-,-,749
+obus av1_aomenc_superres_random.ivf 7 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres_random.ivf 8 2,0,1,-,-,0 6,0,1,-,-,2210 6,0,1,-,-,705
+obus av1_aomenc_superres_random.ivf 9 2,0,1,-,-,0 6,0,1,-,-,1169
+obus av1_aomenc_superres_random.ivf 10 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres_random.ivf 11 2,0,1,-,-,0 6,0,1,-,-,2049 6,0,1,-,-,1680
+obus av1_aomenc_superres_random.ivf 12 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres_random.ivf 13 2,0,1,-,-,0 6,0,1,-,-,1096
+obus av1_aomenc_superres_random.ivf 14 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres_random.ivf 15 2,0,1,-,-,0 6,0,1,-,-,2069 6,0,1,-,-,1542 6,0,1,-,-,1334
+obus av1_aomenc_superres_random.ivf 16 2,0,1,-,-,0 6,0,1,-,-,701
+obus av1_aomenc_superres_random.ivf 17 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres_random.ivf 18 2,0,1,-,-,0 6,0,1,-,-,1424 6,0,1,-,-,1261
+obus av1_aomenc_superres_random.ivf 19 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres_random.ivf 20 2,0,1,-,-,0 6,0,1,-,-,1055
+obus av1_aomenc_superres_random.ivf 21 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres_random.ivf 22 2,0,1,-,-,0 6,0,1,-,-,932 6,0,1,-,-,1925
+obus av1_aomenc_superres_random.ivf 23 2,0,1,-,-,0 6,0,1,-,-,1015
+obus av1_aomenc_superres_random.ivf 24 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres_random.ivf 25 2,0,1,-,-,0 6,0,1,-,-,1386 6,0,1,-,-,1371
+obus av1_aomenc_superres_random.ivf 26 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres_random.ivf 27 2,0,1,-,-,0 6,0,1,-,-,2287
+obus av1_aomenc_superres_random.ivf 28 2,0,1,-,-,0 6,0,1,-,-,753
+obus av1_aomenc_superres_random.ivf 29 2,0,1,-,-,0 6,0,1,-,-,1304
+obus av1_aomenc_superres.ivf 0 2,0,1,-,-,0 1,0,1,-,-,11 6,0,1,-,-,8369
+@ av1_aomenc_superres.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 11
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 8
+49 frame_height_bits_minus_1 8
+53 max_frame_width_minus_1 351
+62 max_frame_height_minus_1 287
+71 frame_id_numbers_present_flag 0
+72 use_128x128_superblock 1
+73 enable_filter_intra 1
+74 enable_intra_edge_filter 1
+75 enable_interintra_compound 0
+76 enable_masked_compound 1
+77 enable_warped_motion 1
+78 enable_dual_filter 0
+79 enable_order_hint 1
+80 enable_jnt_comp 0
+81 enable_ref_frame_mvs 1
+82 seq_choose_screen_content_tools 1
+83 seq_choose_integer_mv 1
+84 order_hint_bits_minus_1 6
+87 enable_superres 1
+88 enable_cdef 1
+89 enable_restoration 1
+90 high_bitdepth 0
+91 mono_chrome 0
+92 color_description_present_flag 0
+93 color_range 0
+94 chroma_sample_position 0
+96 separate_uv_delta_q 0
+97 film_grain_params_present 0
+98 trailing_one_bit 1
+99 trailing_zero_bit 0
+100 trailing_zero_bit 0
+101 trailing_zero_bit 0
+102 trailing_zero_bit 0
+103 trailing_zero_bit 0
+obus av1_aomenc_superres.ivf 1 2,0,1,-,-,0 6,0,1,-,-,5412 6,0,1,-,-,3325 6,0,1,-,-,2470 6,0,1,-,-,1968 6,0,1,-,-,1716
+obus av1_aomenc_superres.ivf 2 2,0,1,-,-,0 6,0,1,-,-,1777
+obus av1_aomenc_superres.ivf 3 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres.ivf 4 2,0,1,-,-,0 6,0,1,-,-,1817 6,0,1,-,-,1644
+obus av1_aomenc_superres.ivf 5 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres.ivf 6 2,0,1,-,-,0 6,0,1,-,-,1656
+obus av1_aomenc_superres.ivf 7 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres.ivf 8 2,0,1,-,-,0 6,0,1,-,-,2013 6,0,1,-,-,1607
+obus av1_aomenc_superres.ivf 9 2,0,1,-,-,0 6,0,1,-,-,1673
+obus av1_aomenc_superres.ivf 10 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres.ivf 11 2,0,1,-,-,0 6,0,1,-,-,1848 6,0,1,-,-,1753
+obus av1_aomenc_superres.ivf 12 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres.ivf 13 2,0,1,-,-,0 6,0,1,-,-,1627
+obus av1_aomenc_superres.ivf 14 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres.ivf 15 2,0,1,-,-,0 6,0,1,-,-,2347 6,0,1,-,-,2027 6,0,1,-,-,1700
+obus av1_aomenc_superres.ivf 16 2,0,1,-,-,0 6,0,1,-,-,1665
+obus av1_aomenc_superres.ivf 17 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres.ivf 18 2,0,1,-,-,0 6,0,1,-,-,1996 6,0,1,-,-,1708
+obus av1_aomenc_superres.ivf 19 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres.ivf 20 2,0,1,-,-,0 6,0,1,-,-,1740
+obus av1_aomenc_superres.ivf 21 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres.ivf 22 2,0,1,-,-,0 6,0,1,-,-,2093 6,0,1,-,-,1782
+obus av1_aomenc_superres.ivf 23 2,0,1,-,-,0 6,0,1,-,-,1816
+obus av1_aomenc_superres.ivf 24 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres.ivf 25 2,0,1,-,-,0 6,0,1,-,-,1946 6,0,1,-,-,1658
+obus av1_aomenc_superres.ivf 26 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres.ivf 27 2,0,1,-,-,0 6,0,1,-,-,1660
+obus av1_aomenc_superres.ivf 28 2,0,1,-,-,0 6,0,1,-,-,645
+obus av1_aomenc_superres.ivf 29 2,0,1,-,-,0 6,0,1,-,-,1861
+obus av1_aomenc_superres12.ivf 0 2,0,1,-,-,0 1,0,1,-,-,11 6,0,1,-,-,6486
+@ av1_aomenc_superres12.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 11
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 8
+49 frame_height_bits_minus_1 8
+53 max_frame_width_minus_1 351
+62 max_frame_height_minus_1 287
+71 frame_id_numbers_present_flag 0
+72 use_128x128_superblock 1
+73 enable_filter_intra 1
+74 enable_intra_edge_filter 1
+75 enable_interintra_compound 0
+76 enable_masked_compound 1
+77 enable_warped_motion 1
+78 enable_dual_filter 0
+79 enable_order_hint 1
+80 enable_jnt_comp 0
+81 enable_ref_frame_mvs 1
+82 seq_choose_screen_content_tools 1
+83 seq_choose_integer_mv 1
+84 order_hint_bits_minus_1 6
+87 enable_superres 1
+88 enable_cdef 1
+89 enable_restoration 1
+90 high_bitdepth 0
+91 mono_chrome 0
+92 color_description_present_flag 0
+93 color_range 0
+94 chroma_sample_position 0
+96 separate_uv_delta_q 0
+97 film_grain_params_present 0
+98 trailing_one_bit 1
+99 trailing_zero_bit 0
+100 trailing_zero_bit 0
+101 trailing_zero_bit 0
+102 trailing_zero_bit 0
+103 trailing_zero_bit 0
+obus av1_aomenc_superres12.ivf 1 2,0,1,-,-,0 6,0,1,-,-,4047 6,0,1,-,-,2539 6,0,1,-,-,1778 6,0,1,-,-,1490 6,0,1,-,-,1422
+obus av1_aomenc_superres12.ivf 2 2,0,1,-,-,0 6,0,1,-,-,1305
+obus av1_aomenc_superres12.ivf 3 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres12.ivf 4 2,0,1,-,-,0 6,0,1,-,-,1327 6,0,1,-,-,1192
+obus av1_aomenc_superres12.ivf 5 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres12.ivf 6 2,0,1,-,-,0 6,0,1,-,-,1227
+obus av1_aomenc_superres12.ivf 7 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres12.ivf 8 2,0,1,-,-,0 6,0,1,-,-,1515 6,0,1,-,-,1174
+obus av1_aomenc_superres12.ivf 9 2,0,1,-,-,0 6,0,1,-,-,1138
+obus av1_aomenc_superres12.ivf 10 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres12.ivf 11 2,0,1,-,-,0 6,0,1,-,-,1340 6,0,1,-,-,1225
+obus av1_aomenc_superres12.ivf 12 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres12.ivf 13 2,0,1,-,-,0 6,0,1,-,-,1116
+obus av1_aomenc_superres12.ivf 14 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres12.ivf 15 2,0,1,-,-,0 6,0,1,-,-,1780 6,0,1,-,-,1527 6,0,1,-,-,1249
+obus av1_aomenc_superres12.ivf 16 2,0,1,-,-,0 6,0,1,-,-,1214
+obus av1_aomenc_superres12.ivf 17 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres12.ivf 18 2,0,1,-,-,0 6,0,1,-,-,1445 6,0,1,-,-,1213
+obus av1_aomenc_superres12.ivf 19 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres12.ivf 20 2,0,1,-,-,0 6,0,1,-,-,1281
+obus av1_aomenc_superres12.ivf 21 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres12.ivf 22 2,0,1,-,-,0 6,0,1,-,-,1515 6,0,1,-,-,1318
+obus av1_aomenc_superres12.ivf 23 2,0,1,-,-,0 6,0,1,-,-,1279
+obus av1_aomenc_superres12.ivf 24 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres12.ivf 25 2,0,1,-,-,0 6,0,1,-,-,1362 6,0,1,-,-,1154
+obus av1_aomenc_superres12.ivf 26 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_superres12.ivf 27 2,0,1,-,-,0 6,0,1,-,-,1128
+obus av1_aomenc_superres12.ivf 28 2,0,1,-,-,0 6,0,1,-,-,622
+obus av1_aomenc_superres12.ivf 29 2,0,1,-,-,0 6,0,1,-,-,1438
+obus av1_aomenc_testsrc2.ivf 0 2,0,1,-,-,0 1,0,1,-,-,11 6,0,1,-,-,3715
+@ av1_aomenc_testsrc2.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 11
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 8
+49 frame_height_bits_minus_1 7
+53 max_frame_width_minus_1 319
+62 max_frame_height_minus_1 239
+70 frame_id_numbers_present_flag 0
+71 use_128x128_superblock 1
+72 enable_filter_intra 1
+73 enable_intra_edge_filter 1
+74 enable_interintra_compound 1
+75 enable_masked_compound 1
+76 enable_warped_motion 1
+77 enable_dual_filter 0
+78 enable_order_hint 1
+79 enable_jnt_comp 1
+80 enable_ref_frame_mvs 1
+81 seq_choose_screen_content_tools 1
+82 seq_choose_integer_mv 1
+83 order_hint_bits_minus_1 6
+86 enable_superres 0
+87 enable_cdef 1
+88 enable_restoration 1
+89 high_bitdepth 0
+90 mono_chrome 0
+91 color_description_present_flag 0
+92 color_range 0
+93 chroma_sample_position 0
+95 separate_uv_delta_q 0
+96 film_grain_params_present 0
+97 trailing_one_bit 1
+98 trailing_zero_bit 0
+99 trailing_zero_bit 0
+100 trailing_zero_bit 0
+101 trailing_zero_bit 0
+102 trailing_zero_bit 0
+103 trailing_zero_bit 0
+obus av1_aomenc_testsrc2.ivf 1 2,0,1,-,-,0 6,0,1,-,-,2199 6,0,1,-,-,1492 6,0,1,-,-,1345 6,0,1,-,-,1118
+obus av1_aomenc_testsrc2.ivf 2 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_testsrc2.ivf 3 2,0,1,-,-,0 6,0,1,-,-,1029
+obus av1_aomenc_testsrc2.ivf 4 2,0,1,-,-,0 6,0,1,-,-,1034
+obus av1_aomenc_testsrc2.ivf 5 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_testsrc2.ivf 6 2,0,1,-,-,0 6,0,1,-,-,1235 6,0,1,-,-,1038
+obus av1_aomenc_testsrc2.ivf 7 2,0,1,-,-,0 6,0,1,-,-,968
+obus av1_aomenc_testsrc2.ivf 8 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_aomenc_testsrc2.ivf 9 2,0,1,-,-,0 6,0,1,-,-,945
+obus av1_aomenc_testsrc2.ivf 10 2,0,1,-,-,0 6,0,1,-,-,927
+obus av1_aomenc_testsrc2.ivf 11 2,0,1,-,-,0 6,0,1,-,-,20
+obus av1_aomenc_tilegroups.ivf 0 2,0,1,-,-,0 1,0,1,-,-,11 3,0,1,-,-,14 4,0,1,-,-,956 4,0,1,-,-,902
+@ av1_aomenc_tilegroups.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 11
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 8
+49 frame_height_bits_minus_1 7
+53 max_frame_width_minus_1 319
+62 max_frame_height_minus_1 239
+70 frame_id_numbers_present_flag 0
+71 use_128x128_superblock 0
+72 enable_filter_intra 1
+73 enable_intra_edge_filter 1
+74 enable_interintra_compound 0
+75 enable_masked_compound 1
+76 enable_warped_motion 1
+77 enable_dual_filter 0
+78 enable_order_hint 1
+79 enable_jnt_comp 0
+80 enable_ref_frame_mvs 1
+81 seq_choose_screen_content_tools 1
+82 seq_choose_integer_mv 1
+83 order_hint_bits_minus_1 6
+86 enable_superres 0
+87 enable_cdef 1
+88 enable_restoration 1
+89 high_bitdepth 0
+90 mono_chrome 0
+91 color_description_present_flag 0
+92 color_range 0
+93 chroma_sample_position 0
+95 separate_uv_delta_q 0
+96 film_grain_params_present 0
+97 trailing_one_bit 1
+98 trailing_zero_bit 0
+99 trailing_zero_bit 0
+100 trailing_zero_bit 0
+101 trailing_zero_bit 0
+102 trailing_zero_bit 0
+103 trailing_zero_bit 0
+obus av1_aomenc_tilegroups.ivf 1 2,0,1,-,-,0 3,0,1,-,-,18 4,0,1,-,-,204 4,0,1,-,-,427
+obus av1_aomenc_tilegroups.ivf 2 2,0,1,-,-,0 3,0,1,-,-,20 4,0,1,-,-,337 4,0,1,-,-,540
+obus av1_aomenc_tilegroups.ivf 3 2,0,1,-,-,0 3,0,1,-,-,18 4,0,1,-,-,155 4,0,1,-,-,361
+obus av1_aomenc_tilegroups.ivf 4 2,0,1,-,-,0 3,0,1,-,-,20 4,0,1,-,-,208 4,0,1,-,-,410
+obus av1_aomenc_tilegroups.ivf 5 2,0,1,-,-,0 3,0,1,-,-,19 4,0,1,-,-,250 4,0,1,-,-,371
+obus av1_aomenc_tilegroups.ivf 6 2,0,1,-,-,0 3,0,1,-,-,20 4,0,1,-,-,278 4,0,1,-,-,497
+obus av1_aomenc_tilegroups.ivf 7 2,0,1,-,-,0 3,0,1,-,-,18 4,0,1,-,-,114 4,0,1,-,-,366
+obus av1_aomenc_tilegroups.ivf 8 2,0,1,-,-,0 3,0,1,-,-,18 4,0,1,-,-,163 4,0,1,-,-,422
+obus av1_aomenc_tilegroups.ivf 9 2,0,1,-,-,0 3,0,1,-,-,18 4,0,1,-,-,88 4,0,1,-,-,312
+obus av1_aomenc_tilegroups.ivf 10 2,0,1,-,-,0 3,0,1,-,-,18 4,0,1,-,-,215 4,0,1,-,-,359
+obus av1_aomenc_tilegroups.ivf 11 2,0,1,-,-,0 3,0,1,-,-,18 4,0,1,-,-,94 4,0,1,-,-,306
+obus av1_aomenc_tiles5.ivf 0 2,0,1,-,-,0 1,0,1,-,-,11 6,0,1,-,-,2160
+@ av1_aomenc_tiles5.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 11
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 8
+49 frame_height_bits_minus_1 7
+53 max_frame_width_minus_1 319
+62 max_frame_height_minus_1 239
+70 frame_id_numbers_present_flag 0
+71 use_128x128_superblock 0
+72 enable_filter_intra 1
+73 enable_intra_edge_filter 1
+74 enable_interintra_compound 0
+75 enable_masked_compound 1
+76 enable_warped_motion 1
+77 enable_dual_filter 0
+78 enable_order_hint 1
+79 enable_jnt_comp 0
+80 enable_ref_frame_mvs 1
+81 seq_choose_screen_content_tools 1
+82 seq_choose_integer_mv 1
+83 order_hint_bits_minus_1 6
+86 enable_superres 0
+87 enable_cdef 1
+88 enable_restoration 1
+89 high_bitdepth 0
+90 mono_chrome 0
+91 color_description_present_flag 0
+92 color_range 0
+93 chroma_sample_position 0
+95 separate_uv_delta_q 0
+96 film_grain_params_present 0
+97 trailing_one_bit 1
+98 trailing_zero_bit 0
+99 trailing_zero_bit 0
+100 trailing_zero_bit 0
+101 trailing_zero_bit 0
+102 trailing_zero_bit 0
+103 trailing_zero_bit 0
+obus av1_aomenc_tiles5.ivf 1 2,0,1,-,-,0 6,0,1,-,-,735
+obus av1_aomenc_tiles5.ivf 2 2,0,1,-,-,0 6,0,1,-,-,1020
+obus av1_aomenc_tiles5.ivf 3 2,0,1,-,-,0 6,0,1,-,-,614
+obus av1_aomenc_tiles5.ivf 4 2,0,1,-,-,0 6,0,1,-,-,699
+obus av1_aomenc_tiles5.ivf 5 2,0,1,-,-,0 6,0,1,-,-,653
+obus av1_aomenc_tiles5.ivf 6 2,0,1,-,-,0 6,0,1,-,-,856
+obus av1_aomenc_tiles5.ivf 7 2,0,1,-,-,0 6,0,1,-,-,538
+obus av1_aomenc_tiles5.ivf 8 2,0,1,-,-,0 6,0,1,-,-,693
+obus av1_aomenc_tiles5.ivf 9 2,0,1,-,-,0 6,0,1,-,-,470
+obus av1_aomenc_tiles5.ivf 10 2,0,1,-,-,0 6,0,1,-,-,649
+obus av1_aomenc_tiles5.ivf 11 2,0,1,-,-,0 6,0,1,-,-,471
+obus av1_aomenc_timing_constant.ivf 0 2,0,1,-,-,0 1,0,1,-,-,19 6,0,1,-,-,2207
+@ av1_aomenc_timing_constant.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 19
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 1
+22 num_units_in_display_tick 1
+54 time_scale 30
+86 equal_picture_interval 1
+87 num_ticks_per_picture_minus_1 0
+88 decoder_model_info_present_flag 0
+89 initial_display_delay_present_flag 1
+90 operating_points_cnt_minus_1 0
+95 operating_point_idc[0] 0
+107 seq_level_idx[0] 0
+112 initial_display_delay_present_for_this_op[0] 1
+113 initial_display_delay_minus_1[0] 7
+117 frame_width_bits_minus_1 6
+121 frame_height_bits_minus_1 6
+125 max_frame_width_minus_1 127
+132 max_frame_height_minus_1 127
+139 frame_id_numbers_present_flag 0
+140 use_128x128_superblock 0
+141 enable_filter_intra 1
+142 enable_intra_edge_filter 1
+143 enable_interintra_compound 0
+144 enable_masked_compound 1
+145 enable_warped_motion 1
+146 enable_dual_filter 0
+147 enable_order_hint 1
+148 enable_jnt_comp 0
+149 enable_ref_frame_mvs 1
+150 seq_choose_screen_content_tools 1
+151 seq_choose_integer_mv 1
+152 order_hint_bits_minus_1 6
+155 enable_superres 0
+156 enable_cdef 1
+157 enable_restoration 1
+158 high_bitdepth 0
+159 mono_chrome 0
+160 color_description_present_flag 0
+161 color_range 0
+162 chroma_sample_position 0
+164 separate_uv_delta_q 0
+165 film_grain_params_present 0
+166 trailing_one_bit 1
+167 trailing_zero_bit 0
+obus av1_aomenc_timing_constant.ivf 1 2,0,1,-,-,0 6,0,1,-,-,820
+obus av1_aomenc_timing_constant.ivf 2 2,0,1,-,-,0 6,0,1,-,-,819
+obus av1_aomenc_timing_constant.ivf 3 2,0,1,-,-,0 6,0,1,-,-,659
+obus av1_aomenc_timing_constant.ivf 4 2,0,1,-,-,0 6,0,1,-,-,635
+obus av1_aomenc_timing_constant.ivf 5 2,0,1,-,-,0 6,0,1,-,-,600
+obus av1_aomenc_timing_constant.ivf 6 2,0,1,-,-,0 6,0,1,-,-,542
+obus av1_aomenc_timing_constant.ivf 7 2,0,1,-,-,0 6,0,1,-,-,492
+obus av1_aomenc_timing_constant.ivf 8 2,0,1,-,-,0 6,0,1,-,-,556
+obus av1_aomenc_timing_constant.ivf 9 2,0,1,-,-,0 6,0,1,-,-,466
+obus av1_aomenc_timing_constant.ivf 10 2,0,1,-,-,0 6,0,1,-,-,552
+obus av1_aomenc_timing_constant.ivf 11 2,0,1,-,-,0 6,0,1,-,-,487
+obus av1_libaom_activemap_cyclic_refresh.ivf 0 2,0,1,-,-,0 1,0,1,-,-,10 6,0,1,-,-,2932
+@ av1_libaom_activemap_cyclic_refresh.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 10
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 7
+49 frame_height_bits_minus_1 6
+53 max_frame_width_minus_1 191
+61 max_frame_height_minus_1 127
+68 frame_id_numbers_present_flag 0
+69 use_128x128_superblock 0
+70 enable_filter_intra 1
+71 enable_intra_edge_filter 1
+72 enable_interintra_compound 0
+73 enable_masked_compound 1
+74 enable_warped_motion 1
+75 enable_dual_filter 0
+76 enable_order_hint 1
+77 enable_jnt_comp 0
+78 enable_ref_frame_mvs 1
+79 seq_choose_screen_content_tools 1
+80 seq_choose_integer_mv 1
+81 order_hint_bits_minus_1 6
+84 enable_superres 0
+85 enable_cdef 1
+86 enable_restoration 0
+87 high_bitdepth 0
+88 mono_chrome 0
+89 color_description_present_flag 0
+90 color_range 0
+91 chroma_sample_position 0
+93 separate_uv_delta_q 0
+94 film_grain_params_present 0
+95 trailing_one_bit 1
+obus av1_libaom_activemap_cyclic_refresh.ivf 1 2,0,1,-,-,0 6,0,1,-,-,402
+obus av1_libaom_activemap_cyclic_refresh.ivf 2 2,0,1,-,-,0 6,0,1,-,-,351
+obus av1_libaom_activemap_cyclic_refresh.ivf 3 2,0,1,-,-,0 6,0,1,-,-,205
+obus av1_libaom_activemap_cyclic_refresh.ivf 4 2,0,1,-,-,0 6,0,1,-,-,200
+obus av1_libaom_activemap_cyclic_refresh.ivf 5 2,0,1,-,-,0 6,0,1,-,-,154
+obus av1_libaom_activemap_cyclic_refresh.ivf 6 2,0,1,-,-,0 6,0,1,-,-,300
+obus av1_libaom_activemap_cyclic_refresh.ivf 7 2,0,1,-,-,0 6,0,1,-,-,143
+obus av1_libaom_activemap_cyclic_refresh.ivf 8 2,0,1,-,-,0 6,0,1,-,-,244
+obus av1_libaom_activemap_cyclic_refresh.ivf 9 2,0,1,-,-,0 6,0,1,-,-,158
+obus av1_libaom_activemap_cyclic_refresh.ivf 10 2,0,1,-,-,0 6,0,1,-,-,197
+obus av1_libaom_activemap_cyclic_refresh.ivf 11 2,0,1,-,-,0 6,0,1,-,-,251
+obus av1_libaom_activemap_cyclic_refresh.ivf 12 2,0,1,-,-,0 6,0,1,-,-,136
+obus av1_libaom_activemap_cyclic_refresh.ivf 13 2,0,1,-,-,0 6,0,1,-,-,221
+obus av1_rav1e_testsrc2.ivf 0 2,0,1,-,-,0 1,0,1,-,-,11 6,0,1,-,-,5534
+@ av1_rav1e_testsrc2.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 11
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 31
+45 seq_tier[0] 0
+46 frame_width_bits_minus_1 8
+50 frame_height_bits_minus_1 7
+54 max_frame_width_minus_1 319
+63 max_frame_height_minus_1 239
+71 frame_id_numbers_present_flag 0
+72 use_128x128_superblock 0
+73 enable_filter_intra 0
+74 enable_intra_edge_filter 1
+75 enable_interintra_compound 0
+76 enable_masked_compound 0
+77 enable_warped_motion 0
+78 enable_dual_filter 0
+79 enable_order_hint 1
+80 enable_jnt_comp 0
+81 enable_ref_frame_mvs 0
+82 seq_choose_screen_content_tools 0
+83 seq_force_screen_content_tools 0
+84 order_hint_bits_minus_1 5
+87 enable_superres 0
+88 enable_cdef 1
+89 enable_restoration 1
+90 high_bitdepth 0
+91 mono_chrome 0
+92 color_description_present_flag 0
+93 color_range 0
+94 chroma_sample_position 0
+96 separate_uv_delta_q 1
+97 film_grain_params_present 0
+98 trailing_one_bit 1
+99 trailing_zero_bit 0
+100 trailing_zero_bit 0
+101 trailing_zero_bit 0
+102 trailing_zero_bit 0
+103 trailing_zero_bit 0
+obus av1_rav1e_testsrc2.ivf 1 2,0,1,-,-,0 6,0,1,-,-,3118 6,0,1,-,-,1482 6,0,1,-,-,1050
+obus av1_rav1e_testsrc2.ivf 2 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_rav1e_testsrc2.ivf 3 2,0,1,-,-,0 6,0,1,-,-,969
+obus av1_rav1e_testsrc2.ivf 4 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_rav1e_testsrc2.ivf 5 2,0,1,-,-,0 6,0,1,-,-,2650 6,0,1,-,-,1425 6,0,1,-,-,1014
+obus av1_rav1e_testsrc2.ivf 6 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_rav1e_testsrc2.ivf 7 2,0,1,-,-,0 6,0,1,-,-,965
+obus av1_rav1e_testsrc2.ivf 8 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_rav1e_testsrc2.ivf 9 2,0,1,-,-,0 6,0,1,-,-,1680 6,0,1,-,-,1088
+obus av1_rav1e_testsrc2.ivf 10 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_rav1e_testsrc2.ivf 11 2,0,1,-,-,0 6,0,1,-,-,930
+obus av1_svtav1_intrabc_allowed.ivf 0 2,0,1,-,-,0 1,0,1,-,-,11 6,0,1,-,-,290
+@ av1_svtav1_intrabc_allowed.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 11
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 1
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 initial_display_delay_present_for_this_op[0] 1
+46 initial_display_delay_minus_1[0] 5
+50 frame_width_bits_minus_1 6
+54 frame_height_bits_minus_1 6
+58 max_frame_width_minus_1 127
+65 max_frame_height_minus_1 127
+72 frame_id_numbers_present_flag 0
+73 use_128x128_superblock 0
+74 enable_filter_intra 1
+75 enable_intra_edge_filter 1
+76 enable_interintra_compound 1
+77 enable_masked_compound 0
+78 enable_warped_motion 1
+79 enable_dual_filter 0
+80 enable_order_hint 1
+81 enable_jnt_comp 0
+82 enable_ref_frame_mvs 1
+83 seq_choose_screen_content_tools 1
+84 seq_choose_integer_mv 1
+85 order_hint_bits_minus_1 6
+88 enable_superres 0
+89 enable_cdef 1
+90 enable_restoration 1
+91 high_bitdepth 0
+92 mono_chrome 0
+93 color_description_present_flag 0
+94 color_range 0
+95 chroma_sample_position 0
+97 separate_uv_delta_q 0
+98 film_grain_params_present 0
+99 trailing_one_bit 1
+100 trailing_zero_bit 0
+101 trailing_zero_bit 0
+102 trailing_zero_bit 0
+103 trailing_zero_bit 0
+obus av1_svtav1_intrabc_allowed.ivf 1 2,0,1,-,-,0 6,0,1,-,-,19 6,0,1,-,-,19
+obus av1_svtav1_intrabc_allowed.ivf 2 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_svtav1_testsrc2.ivf 0 2,0,1,-,-,0 1,0,1,-,-,11 6,0,1,-,-,3304
+@ av1_svtav1_testsrc2.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 11
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 1
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 initial_display_delay_present_for_this_op[0] 1
+46 initial_display_delay_minus_1[0] 5
+50 frame_width_bits_minus_1 8
+54 frame_height_bits_minus_1 7
+58 max_frame_width_minus_1 319
+67 max_frame_height_minus_1 239
+75 frame_id_numbers_present_flag 0
+76 use_128x128_superblock 0
+77 enable_filter_intra 0
+78 enable_intra_edge_filter 1
+79 enable_interintra_compound 1
+80 enable_masked_compound 0
+81 enable_warped_motion 1
+82 enable_dual_filter 0
+83 enable_order_hint 1
+84 enable_jnt_comp 0
+85 enable_ref_frame_mvs 1
+86 seq_choose_screen_content_tools 1
+87 seq_choose_integer_mv 1
+88 order_hint_bits_minus_1 6
+91 enable_superres 0
+92 enable_cdef 1
+93 enable_restoration 1
+94 high_bitdepth 0
+95 mono_chrome 0
+96 color_description_present_flag 0
+97 color_range 0
+98 chroma_sample_position 0
+100 separate_uv_delta_q 0
+101 film_grain_params_present 0
+102 trailing_one_bit 1
+103 trailing_zero_bit 0
+obus av1_svtav1_testsrc2.ivf 1 2,0,1,-,-,0 6,0,1,-,-,2295 6,0,1,-,-,1815 6,0,1,-,-,1086 6,0,1,-,-,688
+obus av1_svtav1_testsrc2.ivf 2 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_svtav1_testsrc2.ivf 3 2,0,1,-,-,0 6,0,1,-,-,677
+obus av1_svtav1_testsrc2.ivf 4 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_svtav1_testsrc2.ivf 5 2,0,1,-,-,0 6,0,1,-,-,1134 6,0,1,-,-,781
+obus av1_svtav1_testsrc2.ivf 6 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_svtav1_testsrc2.ivf 7 2,0,1,-,-,0 6,0,1,-,-,823
+obus av1_svtav1_testsrc2.ivf 8 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_svtav1_testsrc2.ivf 9 2,0,1,-,-,0 6,0,1,-,-,1480 6,0,1,-,-,705
+obus av1_svtav1_testsrc2.ivf 10 2,0,1,-,-,0 3,0,1,-,-,1
+obus av1_svtav1_testsrc2.ivf 11 2,0,1,-,-,0 6,0,1,-,-,960
+obus av1_test.ivf 0 2,0,1,-,-,0 1,0,1,-,-,11 6,0,1,-,-,10597
+@ av1_test.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 11
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 0
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 frame_width_bits_minus_1 8
+49 frame_height_bits_minus_1 7
+53 max_frame_width_minus_1 319
+62 max_frame_height_minus_1 239
+70 frame_id_numbers_present_flag 0
+71 use_128x128_superblock 1
+72 enable_filter_intra 1
+73 enable_intra_edge_filter 1
+74 enable_interintra_compound 1
+75 enable_masked_compound 1
+76 enable_warped_motion 1
+77 enable_dual_filter 1
+78 enable_order_hint 1
+79 enable_jnt_comp 1
+80 enable_ref_frame_mvs 1
+81 seq_choose_screen_content_tools 1
+82 seq_choose_integer_mv 1
+83 order_hint_bits_minus_1 6
+86 enable_superres 0
+87 enable_cdef 1
+88 enable_restoration 1
+89 high_bitdepth 0
+90 mono_chrome 0
+91 color_description_present_flag 0
+92 color_range 0
+93 chroma_sample_position 0
+95 separate_uv_delta_q 0
+96 film_grain_params_present 0
+97 trailing_one_bit 1
+98 trailing_zero_bit 0
+99 trailing_zero_bit 0
+100 trailing_zero_bit 0
+101 trailing_zero_bit 0
+102 trailing_zero_bit 0
+103 trailing_zero_bit 0
+obus av1_test.ivf 1 2,0,1,-,-,0 6,0,1,-,-,4988 6,0,1,-,-,480
+obus av1_test.ivf 2 2,0,1,-,-,0 6,0,1,-,-,200
+obus av1_test.ivf 3 2,0,1,-,-,0 6,0,1,-,-,234
+obus av1_test.ivf 4 2,0,1,-,-,0 6,0,1,-,-,228
+obus av1_test.ivf 5 2,0,1,-,-,0 6,0,1,-,-,317
+obus av1_test.ivf 6 2,0,1,-,-,0 6,0,1,-,-,216
+obus av1_test.ivf 7 2,0,1,-,-,0 6,0,1,-,-,289
+obus av1_test.ivf 8 2,0,1,-,-,0 6,0,1,-,-,201
+obus av1_test.ivf 9 2,0,1,-,-,0 6,0,1,-,-,187
+obus av1_test.ivf 10 2,0,1,-,-,0 6,0,1,-,-,22
+obus av1_test.ivf 11 2,0,1,-,-,0 6,0,1,-,-,1055 6,0,1,-,-,347
+obus av1_test.ivf 12 2,0,1,-,-,0 6,0,1,-,-,270
+obus av1_test.ivf 13 2,0,1,-,-,0 6,0,1,-,-,266
+obus av1_test.ivf 14 2,0,1,-,-,0 6,0,1,-,-,294
+obus av1_test.ivf 15 2,0,1,-,-,0 6,0,1,-,-,447
+obus av1_test.ivf 16 2,0,1,-,-,0 6,0,1,-,-,332
+obus av1_test.ivf 17 2,0,1,-,-,0 6,0,1,-,-,331
+obus av1_test.ivf 18 2,0,1,-,-,0 6,0,1,-,-,302
+obus av1_test.ivf 19 2,0,1,-,-,0 6,0,1,-,-,280
+obus av1_test.ivf 20 2,0,1,-,-,0 6,0,1,-,-,21
+obus av1_test.ivf 21 2,0,1,-,-,0 6,0,1,-,-,1940 6,0,1,-,-,437
+obus av1_test.ivf 22 2,0,1,-,-,0 6,0,1,-,-,422
+obus av1_test.ivf 23 2,0,1,-,-,0 6,0,1,-,-,514
+obus av1_test.ivf 24 2,0,1,-,-,0 6,0,1,-,-,366
+obus av1_test.ivf 25 2,0,1,-,-,0 6,0,1,-,-,4519
+obus av1_test.ivf 26 2,0,1,-,-,0 6,0,1,-,-,299
+obus av1_test.ivf 27 2,0,1,-,-,0 6,0,1,-,-,246
+obus av1_test.ivf 28 2,0,1,-,-,0 6,0,1,-,-,270
+obus av1_test.ivf 29 2,0,1,-,-,0 6,0,1,-,-,346
+obus av1_test.ivf 30 2,0,1,-,-,0 6,0,1,-,-,21
+obus av1_test.ivf 31 2,0,1,-,-,0 6,0,1,-,-,1648 6,0,1,-,-,386
+obus av1_test.ivf 32 2,0,1,-,-,0 6,0,1,-,-,292
+obus av1_test.ivf 33 2,0,1,-,-,0 6,0,1,-,-,406
+obus av1_test.ivf 34 2,0,1,-,-,0 6,0,1,-,-,306
+obus av1_test.ivf 35 2,0,1,-,-,0 6,0,1,-,-,344
+obus av1_test.ivf 36 2,0,1,-,-,0 6,0,1,-,-,337
+obus av1_test.ivf 37 2,0,1,-,-,0 6,0,1,-,-,315
+obus av1_test.ivf 38 2,0,1,-,-,0 6,0,1,-,-,282
+obus av1_test.ivf 39 2,0,1,-,-,0 6,0,1,-,-,364
+obus av1_test.ivf 40 2,0,1,-,-,0 6,0,1,-,-,21
+obus av1_test.ivf 41 2,0,1,-,-,0 6,0,1,-,-,5784 6,0,1,-,-,384
+obus av1_test.ivf 42 2,0,1,-,-,0 6,0,1,-,-,418
+obus av1_test.ivf 43 2,0,1,-,-,0 6,0,1,-,-,417
+obus av1_test.ivf 44 2,0,1,-,-,0 6,0,1,-,-,306
+obus av1_test.ivf 45 2,0,1,-,-,0 6,0,1,-,-,495
+obus av1_test.ivf 46 2,0,1,-,-,0 6,0,1,-,-,426
+obus av1_test.ivf 47 2,0,1,-,-,0 6,0,1,-,-,412
+obus av1_test.ivf 48 2,0,1,-,-,0 6,0,1,-,-,361
+obus av1_test.ivf 49 2,0,1,-,-,0 6,0,1,-,-,421
+obus av1_test.ivf 50 2,0,1,-,-,0 6,0,1,-,-,21
+obus av1_test.ivf 51 2,0,1,-,-,0 6,0,1,-,-,1775 6,0,1,-,-,574
+obus av1_test.ivf 52 2,0,1,-,-,0 6,0,1,-,-,473
+obus av1_test.ivf 53 2,0,1,-,-,0 6,0,1,-,-,647
+obus av1_test.ivf 54 2,0,1,-,-,0 6,0,1,-,-,426
+obus av1_test.ivf 55 2,0,1,-,-,0 6,0,1,-,-,512
+obus av1_test.ivf 56 2,0,1,-,-,0 6,0,1,-,-,368
+obus av1_test.ivf 57 2,0,1,-,-,0 6,0,1,-,-,393
+obus av1_test.ivf 58 2,0,1,-,-,0 6,0,1,-,-,390
+obus av1_test.ivf 59 2,0,1,-,-,0 6,0,1,-,-,438
+obus av1_test.ivf 60 2,0,1,-,-,0 6,0,1,-,-,20
+obus av1_test.ivf 61 2,0,1,-,-,0 6,0,1,-,-,4463 6,0,1,-,-,588
+obus av1_test.ivf 62 2,0,1,-,-,0 6,0,1,-,-,409
+obus av1_test.ivf 63 2,0,1,-,-,0 6,0,1,-,-,362
+obus av1_test.ivf 64 2,0,1,-,-,0 6,0,1,-,-,707
+obus av1_test.ivf 65 2,0,1,-,-,0 6,0,1,-,-,549
+obus av1_test.ivf 66 2,0,1,-,-,0 6,0,1,-,-,451
+obus av1_test.ivf 67 2,0,1,-,-,0 6,0,1,-,-,510
+obus av1_test.ivf 68 2,0,1,-,-,0 6,0,1,-,-,443
+obus av1_test.ivf 69 2,0,1,-,-,0 6,0,1,-,-,429
+obus av1_test.ivf 70 2,0,1,-,-,0 6,0,1,-,-,22
+obus av1_test.ivf 71 2,0,1,-,-,0 6,0,1,-,-,1603 6,0,1,-,-,613
+obus av1_test.ivf 72 2,0,1,-,-,0 6,0,1,-,-,451
+obus av1_test.ivf 73 2,0,1,-,-,0 6,0,1,-,-,635
+obus av1_test.ivf 74 2,0,1,-,-,0 6,0,1,-,-,435
+obus av1_test.ivf 75 2,0,1,-,-,0 6,0,1,-,-,5573
+obus av1_test.ivf 76 2,0,1,-,-,0 6,0,1,-,-,503
+obus av1_test.ivf 77 2,0,1,-,-,0 6,0,1,-,-,306
+obus av1_test.ivf 78 2,0,1,-,-,0 6,0,1,-,-,299
+obus av1_test.ivf 79 2,0,1,-,-,0 6,0,1,-,-,437
+obus av1_test.ivf 80 2,0,1,-,-,0 6,0,1,-,-,20
+obus av1_test.ivf 81 2,0,1,-,-,0 6,0,1,-,-,2442 6,0,1,-,-,432
+obus av1_test.ivf 82 2,0,1,-,-,0 6,0,1,-,-,344
+obus av1_test.ivf 83 2,0,1,-,-,0 6,0,1,-,-,507
+obus av1_test.ivf 84 2,0,1,-,-,0 6,0,1,-,-,339
+obus av1_test.ivf 85 2,0,1,-,-,0 6,0,1,-,-,422
+obus av1_test.ivf 86 2,0,1,-,-,0 6,0,1,-,-,397
+obus av1_test.ivf 87 2,0,1,-,-,0 6,0,1,-,-,394
+obus av1_test.ivf 88 2,0,1,-,-,0 6,0,1,-,-,293
+obus av1_test.ivf 89 2,0,1,-,-,0 6,0,1,-,-,453
+obus av1_test.ivf 90 2,0,1,-,-,0 6,0,1,-,-,20
+obus av1_test.ivf 91 2,0,1,-,-,0 6,0,1,-,-,5874 6,0,1,-,-,529
+obus av1_test.ivf 92 2,0,1,-,-,0 6,0,1,-,-,430
+obus av1_test.ivf 93 2,0,1,-,-,0 6,0,1,-,-,508
+obus av1_test.ivf 94 2,0,1,-,-,0 6,0,1,-,-,369
+obus av1_test.ivf 95 2,0,1,-,-,0 6,0,1,-,-,573
+obus av1_test.ivf 96 2,0,1,-,-,0 6,0,1,-,-,449
+obus av1_test.ivf 97 2,0,1,-,-,0 6,0,1,-,-,445
+obus av1_test.ivf 98 2,0,1,-,-,0 6,0,1,-,-,387
+obus av1_test.ivf 99 2,0,1,-,-,0 6,0,1,-,-,522
+obus av1_test.ivf 100 2,0,1,-,-,0 6,0,1,-,-,21
+obus av1_test.ivf 101 2,0,1,-,-,0 6,0,1,-,-,1874 6,0,1,-,-,679
+obus av1_test.ivf 102 2,0,1,-,-,0 6,0,1,-,-,575
+obus av1_test.ivf 103 2,0,1,-,-,0 6,0,1,-,-,803
+obus av1_test.ivf 104 2,0,1,-,-,0 6,0,1,-,-,513
+obus av1_test.ivf 105 2,0,1,-,-,0 6,0,1,-,-,642
+obus av1_test.ivf 106 2,0,1,-,-,0 6,0,1,-,-,435
+obus av1_test.ivf 107 2,0,1,-,-,0 6,0,1,-,-,439
+obus av1_test.ivf 108 2,0,1,-,-,0 6,0,1,-,-,438
+obus av1_test.ivf 109 2,0,1,-,-,0 6,0,1,-,-,521
+obus av1_test.ivf 110 2,0,1,-,-,0 6,0,1,-,-,21
+obus av1_test.ivf 111 2,0,1,-,-,0 6,0,1,-,-,1151 6,0,1,-,-,597
+obus av1_test.ivf 112 2,0,1,-,-,0 6,0,1,-,-,420
+obus av1_test.ivf 113 2,0,1,-,-,0 6,0,1,-,-,415
+obus av1_test.ivf 114 2,0,1,-,-,0 6,0,1,-,-,427
+obus av1_test.ivf 115 2,0,1,-,-,0 6,0,1,-,-,598
+obus av1_test.ivf 116 2,0,1,-,-,0 6,0,1,-,-,525
+obus av1_test.ivf 117 2,0,1,-,-,0 6,0,1,-,-,594
+obus av1_test.ivf 118 2,0,1,-,-,0 6,0,1,-,-,549
+obus av1_test.ivf 119 2,0,1,-,-,0 6,0,1,-,-,544
+obus av1_test.ivf 120 2,0,1,-,-,0 6,0,1,-,-,20
+obus av1_test.ivf 121 2,0,1,-,-,0 6,0,1,-,-,3936 6,0,1,-,-,708
+obus av1_test.ivf 122 2,0,1,-,-,0 6,0,1,-,-,618
+obus av1_test.ivf 123 2,0,1,-,-,0 6,0,1,-,-,927
+obus av1_test.ivf 124 2,0,1,-,-,0 6,0,1,-,-,530
+obus av1_test.ivf 125 2,0,1,-,-,0 6,0,1,-,-,5976
+obus av1_test.ivf 126 2,0,1,-,-,0 6,0,1,-,-,609
+obus av1_test.ivf 127 2,0,1,-,-,0 6,0,1,-,-,369
+obus av1_test.ivf 128 2,0,1,-,-,0 6,0,1,-,-,464
+obus av1_test.ivf 129 2,0,1,-,-,0 6,0,1,-,-,408
+obus av1_test.ivf 130 2,0,1,-,-,0 6,0,1,-,-,20
+obus av1_test.ivf 131 2,0,1,-,-,0 6,0,1,-,-,2584 6,0,1,-,-,310
+obus av1_test.ivf 132 2,0,1,-,-,0 6,0,1,-,-,326
+obus av1_test.ivf 133 2,0,1,-,-,0 6,0,1,-,-,432
+obus av1_test.ivf 134 2,0,1,-,-,0 6,0,1,-,-,364
+obus av1_test.ivf 135 2,0,1,-,-,0 6,0,1,-,-,510
+obus av1_test.ivf 136 2,0,1,-,-,0 6,0,1,-,-,455
+obus av1_test.ivf 137 2,0,1,-,-,0 6,0,1,-,-,430
+obus av1_test.ivf 138 2,0,1,-,-,0 6,0,1,-,-,339
+obus av1_test.ivf 139 2,0,1,-,-,0 6,0,1,-,-,470
+obus av1_test.ivf 140 2,0,1,-,-,0 6,0,1,-,-,21
+obus av1_test.ivf 141 2,0,1,-,-,0 6,0,1,-,-,6518 6,0,1,-,-,495
+obus av1_test.ivf 142 2,0,1,-,-,0 6,0,1,-,-,491
+obus av1_test.ivf 143 2,0,1,-,-,0 6,0,1,-,-,539
+obus av1_test.ivf 144 2,0,1,-,-,0 6,0,1,-,-,386
+obus av1_test.ivf 145 2,0,1,-,-,0 6,0,1,-,-,632
+obus av1_test.ivf 146 2,0,1,-,-,0 6,0,1,-,-,495
+obus av1_test.ivf 147 2,0,1,-,-,0 6,0,1,-,-,497
+obus av1_test.ivf 148 2,0,1,-,-,0 6,0,1,-,-,438
+obus av1_test.ivf 149 2,0,1,-,-,0 6,0,1,-,-,519
+obus av1_test.ivf 150 2,0,1,-,-,0 6,0,1,-,-,21
+obus av1_test.ivf 151 2,0,1,-,-,0 6,0,1,-,-,1811 6,0,1,-,-,817
+obus av1_test.ivf 152 2,0,1,-,-,0 6,0,1,-,-,523
+obus av1_test.ivf 153 2,0,1,-,-,0 6,0,1,-,-,947
+obus av1_test.ivf 154 2,0,1,-,-,0 6,0,1,-,-,570
+obus av1_test.ivf 155 2,0,1,-,-,0 6,0,1,-,-,715
+obus av1_test.ivf 156 2,0,1,-,-,0 6,0,1,-,-,418
+obus av1_test.ivf 157 2,0,1,-,-,0 6,0,1,-,-,459
+obus av1_test.ivf 158 2,0,1,-,-,0 6,0,1,-,-,464
+obus av1_test.ivf 159 2,0,1,-,-,0 6,0,1,-,-,510
+obus av1_test.ivf 160 2,0,1,-,-,0 6,0,1,-,-,21
+obus av1_test.ivf 161 2,0,1,-,-,0 6,0,1,-,-,1182 6,0,1,-,-,627
+obus av1_test.ivf 162 2,0,1,-,-,0 6,0,1,-,-,448
+obus av1_test.ivf 163 2,0,1,-,-,0 6,0,1,-,-,445
+obus av1_test.ivf 164 2,0,1,-,-,0 6,0,1,-,-,454
+obus av1_test.ivf 165 2,0,1,-,-,0 6,0,1,-,-,636
+obus av1_test.ivf 166 2,0,1,-,-,0 6,0,1,-,-,501
+obus av1_test.ivf 167 2,0,1,-,-,0 6,0,1,-,-,623
+obus av1_test.ivf 168 2,0,1,-,-,0 6,0,1,-,-,599
+obus av1_test.ivf 169 2,0,1,-,-,0 6,0,1,-,-,546
+obus av1_test.ivf 170 2,0,1,-,-,0 6,0,1,-,-,26
+obus av1_test.ivf 171 2,0,1,-,-,0 6,0,1,-,-,1551 6,0,1,-,-,698
+obus av1_test.ivf 172 2,0,1,-,-,0 6,0,1,-,-,677
+obus av1_test.ivf 173 2,0,1,-,-,0 6,0,1,-,-,850
+obus av1_test.ivf 174 2,0,1,-,-,0 6,0,1,-,-,503
+obus av1_test.ivf 175 2,0,1,-,-,0 6,0,1,-,-,6304
+obus av1_test.ivf 176 2,0,1,-,-,0 6,0,1,-,-,528
+obus av1_test.ivf 177 2,0,1,-,-,0 6,0,1,-,-,387
+obus av1_test.ivf 178 2,0,1,-,-,0 6,0,1,-,-,365
+obus av1_test.ivf 179 2,0,1,-,-,0 6,0,1,-,-,500
+obus av1_test.ivf 180 2,0,1,-,-,0 6,0,1,-,-,20
+obus av1_test.ivf 181 2,0,1,-,-,0 6,0,1,-,-,3298 6,0,1,-,-,478
+obus av1_test.ivf 182 2,0,1,-,-,0 6,0,1,-,-,383
+obus av1_test.ivf 183 2,0,1,-,-,0 6,0,1,-,-,604
+obus av1_test.ivf 184 2,0,1,-,-,0 6,0,1,-,-,393
+obus av1_test.ivf 185 2,0,1,-,-,0 6,0,1,-,-,522
+obus av1_test.ivf 186 2,0,1,-,-,0 6,0,1,-,-,456
+obus av1_test.ivf 187 2,0,1,-,-,0 6,0,1,-,-,464
+obus av1_test.ivf 188 2,0,1,-,-,0 6,0,1,-,-,333
+obus av1_test.ivf 189 2,0,1,-,-,0 6,0,1,-,-,471
+obus av1_test.ivf 190 2,0,1,-,-,0 6,0,1,-,-,29
+obus av1_test.ivf 191 2,0,1,-,-,0 6,0,1,-,-,9307 6,0,1,-,-,470
+obus av1_test.ivf 192 2,0,1,-,-,0 6,0,1,-,-,1223
+obus av1_test.ivf 193 2,0,1,-,-,0 6,0,1,-,-,531
+obus av1_test.ivf 194 2,0,1,-,-,0 6,0,1,-,-,395
+obus av1_test.ivf 195 2,0,1,-,-,0 6,0,1,-,-,653
+obus av1_test.ivf 196 2,0,1,-,-,0 6,0,1,-,-,526
+obus av1_test.ivf 197 2,0,1,-,-,0 6,0,1,-,-,514
+obus av1_test.ivf 198 2,0,1,-,-,0 6,0,1,-,-,449
+obus av1_test.ivf 199 2,0,1,-,-,0 6,0,1,-,-,638
+obus av1_test.ivf 200 2,0,1,-,-,0 6,0,1,-,-,22
+obus av1_test.ivf 201 2,0,1,-,-,0 6,0,1,-,-,1822 6,0,1,-,-,1039
+obus av1_test.ivf 202 2,0,1,-,-,0 6,0,1,-,-,559
+obus av1_test.ivf 203 2,0,1,-,-,0 6,0,1,-,-,1015
+obus av1_test.ivf 204 2,0,1,-,-,0 6,0,1,-,-,580
+obus av1_test.ivf 205 2,0,1,-,-,0 6,0,1,-,-,656
+obus av1_test.ivf 206 2,0,1,-,-,0 6,0,1,-,-,430
+obus av1_test.ivf 207 2,0,1,-,-,0 6,0,1,-,-,487
+obus av1_test.ivf 208 2,0,1,-,-,0 6,0,1,-,-,471
+obus av1_test.ivf 209 2,0,1,-,-,0 6,0,1,-,-,541
+obus av1_test.ivf 210 2,0,1,-,-,0 6,0,1,-,-,26
+obus av1_test.ivf 211 2,0,1,-,-,0 6,0,1,-,-,1117 6,0,1,-,-,563
+obus av1_test.ivf 212 2,0,1,-,-,0 6,0,1,-,-,441
+obus av1_test.ivf 213 2,0,1,-,-,0 6,0,1,-,-,476
+obus av1_test.ivf 214 2,0,1,-,-,0 6,0,1,-,-,489
+obus av1_test.ivf 215 2,0,1,-,-,0 6,0,1,-,-,649
+obus av1_test.ivf 216 2,0,1,-,-,0 6,0,1,-,-,571
+obus av1_test.ivf 217 2,0,1,-,-,0 6,0,1,-,-,648
+obus av1_test.ivf 218 2,0,1,-,-,0 6,0,1,-,-,583
+obus av1_test.ivf 219 2,0,1,-,-,0 6,0,1,-,-,660
+obus av1_test.ivf 220 2,0,1,-,-,0 6,0,1,-,-,25
+obus av1_test.ivf 221 2,0,1,-,-,0 6,0,1,-,-,1572 6,0,1,-,-,841
+obus av1_test.ivf 222 2,0,1,-,-,0 6,0,1,-,-,644
+obus av1_test.ivf 223 2,0,1,-,-,0 6,0,1,-,-,800
+obus av1_test.ivf 224 2,0,1,-,-,0 6,0,1,-,-,526
+obus av1_test.ivf 225 2,0,1,-,-,0 6,0,1,-,-,6297
+obus av1_test.ivf 226 2,0,1,-,-,0 6,0,1,-,-,599
+obus av1_test.ivf 227 2,0,1,-,-,0 6,0,1,-,-,406
+obus av1_test.ivf 228 2,0,1,-,-,0 6,0,1,-,-,367
+obus av1_test.ivf 229 2,0,1,-,-,0 6,0,1,-,-,491
+obus av1_test.ivf 230 2,0,1,-,-,0 6,0,1,-,-,21
+obus av1_test.ivf 231 2,0,1,-,-,0 6,0,1,-,-,4014 6,0,1,-,-,449
+obus av1_test.ivf 232 2,0,1,-,-,0 6,0,1,-,-,365
+obus av1_test.ivf 233 2,0,1,-,-,0 6,0,1,-,-,610
+obus av1_test.ivf 234 2,0,1,-,-,0 6,0,1,-,-,392
+obus av1_test.ivf 235 2,0,1,-,-,0 6,0,1,-,-,474
+obus av1_test.ivf 236 2,0,1,-,-,0 6,0,1,-,-,462
+obus av1_test.ivf 237 2,0,1,-,-,0 6,0,1,-,-,436
+obus av1_test.ivf 238 2,0,1,-,-,0 6,0,1,-,-,355
+obus av1_test.ivf 239 2,0,1,-,-,0 6,0,1,-,-,513
+obus av1_test.ivf 240 2,0,1,-,-,0 6,0,1,-,-,20
+obus av1_test.ivf 241 2,0,1,-,-,0 6,0,1,-,-,515
+obus av1_test.ivf 242 2,0,1,-,-,0 6,0,1,-,-,530
+obus av1_test.ivf 243 2,0,1,-,-,0 6,0,1,-,-,551
+obus av1_test.ivf 244 2,0,1,-,-,0 6,0,1,-,-,397
+obus av1_test.ivf 245 2,0,1,-,-,0 6,0,1,-,-,750
+obus av1_test.ivf 246 2,0,1,-,-,0 6,0,1,-,-,582
+obus av1_test.ivf 247 2,0,1,-,-,0 6,0,1,-,-,538
+obus av1_test.ivf 248 2,0,1,-,-,0 6,0,1,-,-,549
+obus av1_test.ivf 249 2,0,1,-,-,0 6,0,1,-,-,524
+obus sample_av1.ivf 0 2,0,1,-,-,0 1,0,1,-,-,11 6,0,1,-,-,4639
+@ sample_av1.ivf 0 1
+0 obu_forbidden_bit 0
+1 obu_type 1
+5 obu_extension_flag 0
+6 obu_has_size_field 1
+7 obu_reserved_1bit 0
+8 obu_size 11
+16 seq_profile 0
+19 still_picture 0
+20 reduced_still_picture_header 0
+21 timing_info_present_flag 0
+22 initial_display_delay_present_flag 1
+23 operating_points_cnt_minus_1 0
+28 operating_point_idc[0] 0
+40 seq_level_idx[0] 0
+45 initial_display_delay_present_for_this_op[0] 1
+46 initial_display_delay_minus_1[0] 5
+50 frame_width_bits_minus_1 8
+54 frame_height_bits_minus_1 8
+58 max_frame_width_minus_1 351
+67 max_frame_height_minus_1 287
+76 frame_id_numbers_present_flag 0
+77 use_128x128_superblock 0
+78 enable_filter_intra 0
+79 enable_intra_edge_filter 1
+80 enable_interintra_compound 1
+81 enable_masked_compound 0
+82 enable_warped_motion 1
+83 enable_dual_filter 0
+84 enable_order_hint 1
+85 enable_jnt_comp 0
+86 enable_ref_frame_mvs 1
+87 seq_choose_screen_content_tools 1
+88 seq_choose_integer_mv 1
+89 order_hint_bits_minus_1 6
+92 enable_superres 0
+93 enable_cdef 1
+94 enable_restoration 1
+95 high_bitdepth 0
+96 mono_chrome 0
+97 color_description_present_flag 0
+98 color_range 0
+99 chroma_sample_position 0
+101 separate_uv_delta_q 0
+102 film_grain_params_present 0
+103 trailing_one_bit 1
+obus sample_av1.ivf 1 2,0,1,-,-,0 6,0,1,-,-,5340 6,0,1,-,-,5181 6,0,1,-,-,2757 6,0,1,-,-,2114 6,0,1,-,-,2070 6,0,1,-,-,1037
+obus sample_av1.ivf 2 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 3 2,0,1,-,-,0 6,0,1,-,-,1023
+obus sample_av1.ivf 4 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 5 2,0,1,-,-,0 6,0,1,-,-,2100 6,0,1,-,-,1132
+obus sample_av1.ivf 6 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 7 2,0,1,-,-,0 6,0,1,-,-,1124
+obus sample_av1.ivf 8 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 9 2,0,1,-,-,0 6,0,1,-,-,2336 6,0,1,-,-,2489 6,0,1,-,-,1026
+obus sample_av1.ivf 10 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 11 2,0,1,-,-,0 6,0,1,-,-,1141
+obus sample_av1.ivf 12 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 13 2,0,1,-,-,0 6,0,1,-,-,1844 6,0,1,-,-,1232
+obus sample_av1.ivf 14 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 15 2,0,1,-,-,0 6,0,1,-,-,1344
+obus sample_av1.ivf 16 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 17 2,0,1,-,-,0 6,0,1,-,-,2912 6,0,1,-,-,2135 6,0,1,-,-,1953 6,0,1,-,-,1171
+obus sample_av1.ivf 18 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 19 2,0,1,-,-,0 6,0,1,-,-,1087
+obus sample_av1.ivf 20 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 21 2,0,1,-,-,0 6,0,1,-,-,2376 6,0,1,-,-,1216
+obus sample_av1.ivf 22 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 23 2,0,1,-,-,0 6,0,1,-,-,1248
+obus sample_av1.ivf 24 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 25 2,0,1,-,-,0 6,0,1,-,-,2293 6,0,1,-,-,2257 6,0,1,-,-,1089
+obus sample_av1.ivf 26 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 27 2,0,1,-,-,0 6,0,1,-,-,1055
+obus sample_av1.ivf 28 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 29 2,0,1,-,-,0 6,0,1,-,-,2107 6,0,1,-,-,1121
+obus sample_av1.ivf 30 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 31 2,0,1,-,-,0 6,0,1,-,-,899
+obus sample_av1.ivf 32 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 33 2,0,1,-,-,0 6,0,1,-,-,4078 6,0,1,-,-,2990 6,0,1,-,-,2090 6,0,1,-,-,1850 6,0,1,-,-,965
+obus sample_av1.ivf 34 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 35 2,0,1,-,-,0 6,0,1,-,-,910
+obus sample_av1.ivf 36 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 37 2,0,1,-,-,0 6,0,1,-,-,2311 6,0,1,-,-,898
+obus sample_av1.ivf 38 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 39 2,0,1,-,-,0 6,0,1,-,-,936
+obus sample_av1.ivf 40 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 41 2,0,1,-,-,0 6,0,1,-,-,2310 6,0,1,-,-,1941 6,0,1,-,-,1067
+obus sample_av1.ivf 42 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 43 2,0,1,-,-,0 6,0,1,-,-,1043
+obus sample_av1.ivf 44 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 45 2,0,1,-,-,0 6,0,1,-,-,2119 6,0,1,-,-,1378
+obus sample_av1.ivf 46 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 47 2,0,1,-,-,0 6,0,1,-,-,1142
+obus sample_av1.ivf 48 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 49 2,0,1,-,-,0 6,0,1,-,-,2629 6,0,1,-,-,2010 6,0,1,-,-,1785 6,0,1,-,-,1012
+obus sample_av1.ivf 50 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 51 2,0,1,-,-,0 6,0,1,-,-,1146
+obus sample_av1.ivf 52 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 53 2,0,1,-,-,0 6,0,1,-,-,2032 6,0,1,-,-,1282
+obus sample_av1.ivf 54 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 55 2,0,1,-,-,0 6,0,1,-,-,1109
+obus sample_av1.ivf 56 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 57 2,0,1,-,-,0 6,0,1,-,-,2145 6,0,1,-,-,1025
+obus sample_av1.ivf 58 2,0,1,-,-,0 3,0,1,-,-,1
+obus sample_av1.ivf 59 2,0,1,-,-,0 6,0,1,-,-,1115

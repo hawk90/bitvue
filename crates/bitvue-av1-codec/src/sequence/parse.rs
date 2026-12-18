@@ -24,6 +24,7 @@ pub fn parse_sequence_header(data: &[u8]) -> Result<SequenceHeader> {
     let OperatingSection {
         timing_info,
         decoder_model_info,
+        initial_display_delay_present,
         operating_points,
     } = read_operating_section(&mut reader, reduced_still_picture_header)?;
 
@@ -83,6 +84,7 @@ pub fn parse_sequence_header(data: &[u8]) -> Result<SequenceHeader> {
         reduced_still_picture_header,
         timing_info,
         decoder_model_info,
+        initial_display_delay_present,
         operating_points,
         frame_width_bits_minus_1,
         frame_height_bits_minus_1,
@@ -118,6 +120,7 @@ pub fn parse_sequence_header(data: &[u8]) -> Result<SequenceHeader> {
 struct OperatingSection {
     timing_info: Option<TimingInfo>,
     decoder_model_info: Option<DecoderModelInfo>,
+    initial_display_delay_present: bool,
     operating_points: Vec<OperatingPoint>,
 }
 
@@ -127,6 +130,7 @@ fn read_operating_section(
 ) -> Result<OperatingSection> {
     let mut timing_info = None;
     let mut decoder_model_info = None;
+    let mut initial_display_delay_present = false;
     let mut operating_points = Vec::new();
 
     if reduced_still_picture_header {
@@ -154,7 +158,7 @@ fn read_operating_section(
         }
 
         // initial_display_delay_present_flag (1 bit)
-        let initial_display_delay_present = reader.read_bit()?;
+        initial_display_delay_present = reader.read_bit()?;
 
         // operating_points_cnt_minus_1 (5 bits)
         let operating_points_cnt = reader.read_bits(5)? as usize + 1;
@@ -170,6 +174,7 @@ fn read_operating_section(
     Ok(OperatingSection {
         timing_info,
         decoder_model_info,
+        initial_display_delay_present,
         operating_points,
     })
 }

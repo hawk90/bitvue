@@ -33,6 +33,7 @@ mod tests {
             bit_depth: 8,
             mono_chrome: false,
             num_planes: 3,
+            color_description_present: false,
             color_primaries: ColorPrimaries::Unspecified,
             transfer_characteristics: TransferCharacteristics::Unspecified,
             matrix_coefficients: MatrixCoefficients::Unspecified,
@@ -202,6 +203,22 @@ mod tests {
         );
     }
 
+    /// `initial_display_delay_present_flag` is kept: set with the only operating point opting out
+    /// is a different header from clear, though neither has a delay value (#1126).
+    #[test]
+    fn the_sequence_keeps_whether_it_announced_display_delays() {
+        let announced = parse_sequence_header(&header_with_clear_per_op_delay_flag()).unwrap();
+        assert!(announced.initial_display_delay_present);
+        let silent = parse_sequence_header(&header(None, None, (1, 0), (1, 0))).unwrap();
+        assert!(!silent.initial_display_delay_present);
+        assert_eq!(
+            announced.operating_points[0].initial_display_delay,
+            silent.operating_points[0].initial_display_delay
+        );
+        let with_value = parse_sequence_header(&header(Some(0), None, (1, 0), (1, 0))).unwrap();
+        assert!(with_value.initial_display_delay_present);
+    }
+
     #[test]
     fn the_initial_display_delay_of_an_operating_point_is_the_coded_value_plus_one() {
         let seq = parse_sequence_header(&header(Some(5), None, (1, 0), (1, 0))).unwrap();
@@ -284,6 +301,44 @@ mod tests {
             ChromaSamplePosition::Colocated
         );
         assert!(config.separate_uv_delta_q);
+    }
+
+    /// `color_description_present_flag` is kept: three coded "unspecified" descriptors (2) are
+    /// a different header from none coded, though they read the same (#1126).
+    #[test]
+    fn the_colour_config_keeps_whether_the_description_was_coded() {
+        let coded = parse_exact(
+            Av1Profile::Main,
+            &[
+                (0, 1),
+                (0, 1),
+                (1, 1),
+                (2, 8),
+                (2, 8),
+                (2, 8),
+                (0, 1),
+                (0, 2),
+                (0, 1),
+            ],
+        );
+        let absent = parse_exact(
+            Av1Profile::Main,
+            &[(0, 1), (0, 1), (0, 1), (0, 1), (0, 2), (0, 1)],
+        );
+        assert!(coded.color_description_present);
+        assert!(!absent.color_description_present);
+        assert_eq!(
+            (
+                coded.color_primaries,
+                coded.transfer_characteristics,
+                coded.matrix_coefficients
+            ),
+            (
+                absent.color_primaries,
+                absent.transfer_characteristics,
+                absent.matrix_coefficients
+            )
+        );
     }
 
     #[test]
