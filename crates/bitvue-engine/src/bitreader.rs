@@ -29,11 +29,13 @@
 mod codes;
 mod emulation;
 mod lsb;
+mod rbsp;
 mod wrapped;
 
 pub use codes::{ExpGolombReader, Leb128Reader, UvlcReader};
 pub use emulation::remove_emulation_prevention_bytes;
 pub use lsb::LsbBitReader;
+pub use rbsp::{check_rbsp_trailing_bits, more_rbsp_data, rbsp_stop_bit_position};
 pub use wrapped::{BlanketBitReaderError, EngineMappedBitReaderError, WrappedBitReader};
 
 use crate::{BitvueError, Result};
