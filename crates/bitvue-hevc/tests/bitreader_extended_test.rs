@@ -295,9 +295,11 @@ fn test_bitreader_more_rbsp_data_eof() {
     let data = [0b10000000]; // Single 1 bit followed by zeros
     let mut reader = BitReader::new(&data);
 
+    // The only 1 bit is the rbsp_stop_one_bit: no RBSP data before or after it
+    assert!(!reader.more_rbsp_data());
     reader.read_bit().unwrap();
-    // At this point, there's technically no more data
-    assert!(!reader.more_rbsp_data() || reader.remaining_bits() > 0);
+    assert!(!reader.more_rbsp_data());
+    assert!(reader.remaining_bits() > 0);
 }
 
 #[test]
@@ -308,9 +310,9 @@ fn test_bitreader_more_rbsp_data_after_alignment() {
     reader.read_bits(8).unwrap();
     reader.byte_align();
 
-    // After alignment, check if more data
-    let has_more = reader.more_rbsp_data();
-    assert_eq!(has_more, reader.has_more_data());
+    // Past the rbsp_stop_one_bit (bit 6, the last 1 bit): bits remain, but no RBSP data (#1129)
+    assert!(reader.has_more_data());
+    assert!(!reader.more_rbsp_data());
 }
 
 // ============================================================================

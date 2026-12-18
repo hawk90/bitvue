@@ -186,14 +186,19 @@ impl<'a> BitReader<'a> {
         Ok(())
     }
 
-    /// Check for more RBSP data (more_rbsp_data()).
+    /// more_rbsp_data() (7.2): true if a bit other than the rbsp_stop_one_bit (the last 1 bit of
+    /// the RBSP; trailing zero bytes and cabac_zero_words after it are ignored) is left.
     pub fn more_rbsp_data(&self) -> bool {
-        if !self.has_more_data() {
-            return false;
-        }
-        // There's more data if we're not at a trailing bit pattern
-        // This is a simplified check - full implementation would look ahead
-        self.remaining_bits() > 0
+        self.inner.more_rbsp_data()
+    }
+
+    /// rbsp_trailing_bits() (7.3.2.11) at the current position: the syntax structure `what` was
+    /// read to its last bit and only its rbsp_stop_one_bit and zero bits follow. Otherwise an
+    /// `InvalidData` error names `what`, the end position and the stop bit position, so a parser
+    /// that skipped or over-read an element fails instead of returning misaligned values.
+    pub fn expect_rbsp_trailing_bits(&self, what: &str) -> Result<()> {
+        self.inner
+            .expect_rbsp_trailing_bits_with(what, HevcError::InvalidData)
     }
 
     /// Peek at next n bits without consuming them.
@@ -204,15 +209,11 @@ impl<'a> BitReader<'a> {
 
 /// The extension_data_flag bits of a parameter set (vps_extension_data_flag,
 /// sps_extension_data_flag, pps_extension_data_flag): every bit from the reader's position up to
-/// the rbsp_stop_one_bit, the last bit equal to 1 of `rbsp` (more_rbsp_data(), 7.2). Nothing is
+/// the rbsp_stop_one_bit, the last bit equal to 1 of the RBSP (more_rbsp_data(), 7.2). Nothing is
 /// read when the reader is at or past it.
-pub(crate) fn read_extension_data_flags(reader: &mut BitReader, rbsp: &[u8]) -> Result<Vec<bool>> {
-    let stop = rbsp
-        .iter()
-        .rposition(|&b| b != 0)
-        .map(|i| i as u64 * 8 + 7 - u64::from(rbsp[i].trailing_zeros()));
+pub(crate) fn read_extension_data_flags(reader: &mut BitReader) -> Result<Vec<bool>> {
     let mut flags = Vec::new();
-    while stop.is_some_and(|stop| reader.position() < stop) {
+    while reader.more_rbsp_data() {
         flags.push(reader.read_bit()?);
     }
     Ok(flags)

@@ -55,6 +55,10 @@ const CLIPS: &[&str] = &[
 /// more syntax elements in the parsed structures: the Debug text of the old and new code was
 /// compared with the new fields removed, and the only other change is the EOF bit position of
 /// a VPS cut inside layer_id_included_flag (read bit by bit now, skipped before).
+/// Five `nal_prefix` digests re-recorded for #1129 (rbsp_trailing_bits end check): the Debug text
+/// of the old and new code differs in exactly five lines, each a parameter set prefix cut right
+/// after its last syntax element and before its rbsp_stop_one_bit, which parsed before and is now
+/// an "ends at bit N but rbsp_stop_one_bit is at bit M" error.
 const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_synthetic_pps_multilayer.hevc",
@@ -84,7 +88,7 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_synthetic_pps_multilayer.hevc",
         "nal_prefix",
-        0x4ed48aa822d23905,
+        0xa9af29042df6ed6a,
     ),
     (
         "hevc_synthetic_pps_multilayer.hevc",
@@ -288,7 +292,7 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_skip_corner_lossless_64x64.hevc",
         "nal_prefix",
-        0x121bd077a783e276,
+        0x251fbcffde00e1c9,
     ),
     (
         "hevc_x265_skip_corner_lossless_64x64.hevc",
@@ -411,7 +415,7 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_sps_rps_interpred_64x64.hevc",
         "nal_prefix",
-        0xc424a2856a074426,
+        0x997cd12dd4535762,
     ),
     (
         "hevc_x265_sps_rps_interpred_64x64.hevc",
@@ -430,7 +434,7 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_vps_hrd_64x64.hevc",
         "nal_prefix",
-        0xe0ab777f786a3c59,
+        0xc624e19911c41d59,
     ),
     (
         "hevc_x265_vps_hrd_64x64.hevc",
@@ -500,7 +504,7 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_weighted_pred_64x64.hevc",
         "nal_prefix",
-        0x548c4beaabb9a09b,
+        0xd24301848b653ae6,
     ),
     (
         "hevc_x265_weighted_pred_64x64.hevc",
