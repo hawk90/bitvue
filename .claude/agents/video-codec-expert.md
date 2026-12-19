@@ -81,7 +81,7 @@ CU → PU partitions (2Nx2N, 2NxN, Nx2N, NxN, AMP 2NxnU/2NxnD/nLx2N/nRx2N) and T
 - **Superblock Size**: 64x64
 - **Transform**: 4x4 to 32x32
 - **Loop Filter**: Adjustable per plane/segment
-- **Segmentation**: up to 8 segments with per-segment Q, loop filter, reference and skip features (Bitvue: segment IDs via `extract_qp_grid_with_data`)
+- **Segmentation**: up to 8 segments with per-segment Q, loop filter, reference and skip features (Bitvue: segment IDs are tile data, not decoded; the QP grid is known only when every segment shares the qindex)
 - **Reference Frames**: 8 reference slots, 3 active per frame (LAST, GOLDEN, ALTREF)
 
 **Frame Structure:**
