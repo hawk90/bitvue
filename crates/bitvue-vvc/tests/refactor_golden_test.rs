@@ -1,6 +1,7 @@
 //! Golden digests of the whole parser output on every H.266 clip, recorded before the long
 //! parse functions were split (#648): SPS/PPS (with `check_with_sps`), APS, picture headers,
-//! slice headers, the CTUs of every picture and the QP/MV/partition grids, as `Debug` text.
+//! slice headers, the CTUs of every picture, the QP/MV/partition grids and the decode outcome,
+//! as `Debug` text.
 //! The same walk runs on damaged copies of each clip (each NAL unit truncated or with a bit
 //! flipped, the byte stream cut short), so error paths are pinned too.
 //!
@@ -11,7 +12,7 @@ bitvue_test_alloc::install!();
 use bitvue_vvc::aps::parse_alf_aps;
 use bitvue_vvc::overlay_extraction::picture_slices;
 use bitvue_vvc::{
-    extract_mv_grid, extract_partition_grid, extract_qp_grid, parse_nal_units,
+    decode_outcome, extract_mv_grid, extract_partition_grid, extract_qp_grid, parse_nal_units,
     parse_picture_header, parse_pps, parse_slice_header, parse_sps,
     remove_emulation_prevention_bytes, NalUnit, NalUnitType, ParameterSets, PictureHeader,
 };
@@ -128,9 +129,10 @@ fn picture_walk(units: &[NalUnit], out: &mut String) {
             writeln!(out, "{i} slice {} {sh:?}", nal.offset).unwrap();
             writeln!(out, "{i} ctus {:?}", pic.ctus(nal, sh)).unwrap();
         }
-        writeln!(out, "{i} qp {:?}", extract_qp_grid(&window, &none, 26)).unwrap();
+        writeln!(out, "{i} qp {:?}", extract_qp_grid(&window, &none)).unwrap();
         writeln!(out, "{i} mv {:?}", extract_mv_grid(&window, &none)).unwrap();
         writeln!(out, "{i} part {:?}", extract_partition_grid(&window, &none)).unwrap();
+        writeln!(out, "{i} outcome {:?}", decode_outcome(&window, &none)).unwrap();
     }
 }
 
@@ -199,53 +201,53 @@ fn damaged(data: &[u8], units: &[NalUnit]) -> String {
 const GOLDEN: &[(&str, u64, u64)] = &[
     (
         "sample_176x144_9f_10bit.266",
-        0xc37ba8b1547c47d5,
-        0xf0c6199ad1a5c0f8,
+        0x258e1f129270a497,
+        0xcd6afc98ec2393d3,
     ),
     (
         "vvc_vvenc_128x64_pan_wpp_sao.266",
-        0x5798bb2488dae9b8,
-        0x591ee31332a091e9,
+        0x32c228feb37448b9,
+        0x11cf45ca6fd295bb,
     ),
     (
         "vvc_vvenc_128x64_tiles_wpp.266",
-        0xa24d097f5e8f5415,
-        0x9a70f10a44d40b33,
+        0x2a37a74f7153d405,
+        0x9f1d33e793107b91,
     ),
     (
         "vvc_vvenc_64x48_static_ra.266",
-        0x3f5518550f709f7a,
-        0x54d40ccc60166670,
+        0xba25ecbc5a671f4d,
+        0x71d59eab4f5c0ffe,
     ),
     (
         "vvc_vvenc_64x64_cra_rasl.266",
-        0x41d03d13768570be,
-        0x7560a4974c6917b4,
+        0xb21a299ceed3271c,
+        0x260a5286e3dc8925,
     ),
     (
         "vvc_vvenc_64x64_lowdelay.266",
-        0x0a06de8f6f124de6,
-        0x7d59e9eeb1239c96,
+        0xf0d27bab0de61c0a,
+        0x20bed092d38d47b6,
     ),
     (
         "vvc_vvenc_64x64_mono8_ctu32_lmcs.266",
-        0xc9d161fd3929556a,
-        0x71794fec4166cc63,
+        0xa65b8276ae14680f,
+        0x38238663715bcdf9,
     ),
     (
         "vvc_vvenc_64x64_pan_slow.266",
-        0x9561b9f428511abc,
-        0x75569f8bab3fe99b,
+        0xc1230ae0ebff1ad7,
+        0xb578d0c1a358432b,
     ),
     (
         "vvc_vvenc_70x38_confwin_hrd_vui_ctu128.266",
-        0x861fc690100e9f03,
-        0xb7c313e361a4c677,
+        0x51b91bd0c50ded68,
+        0xe1f740799941df95,
     ),
     (
         "vvc_vvenc_96x64_tiles_wpp_noep.266",
-        0x969873dd90e0d2a0,
-        0x39ca199bb2bd2782,
+        0xcb782b9514c7dc07,
+        0x412bfbd49c64691d,
     ),
 ];
 

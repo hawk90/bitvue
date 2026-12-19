@@ -6,12 +6,23 @@
 //! MVDs. Parsing stops at syntax not implemented (intra prediction modes, palette, residual
 //! coding) and resumes at the next substream (tile or WPP row). So:
 //!
-//! - QP: `SliceQpY` per CTU (7.4.8); `cu_qp_delta` is residual syntax and not applied.
+//! Nothing is filled in for what was not parsed (#1133, lesson L3):
+//!
+//! - QP: `cu_qp_delta` is residual syntax and never read, so QpY is known only where the spec
+//!   infers it: with `pps_cu_qp_delta_enabled_flag` 0, `CuQpDeltaVal` is 0 throughout and every
+//!   QpY of a slice is its `SliceQpY` (8.7.1). Elsewhere [`QP_MISSING`].
 //! - Prediction mode: the CUs actually parsed; I slices without IBC and palette are intra
 //!   throughout (inferred, 7.4.11.5); every other block is `BlockMode::None` (not known).
 //! - Motion vectors: not derived (merge candidates and MVP, 8.5.2, are not implemented); every
 //!   vector is `MISSING`. The parsed MVDs are on [`CodingUnit`].
-//! - Partitions: the parsed CUs; a CTU not parsed to its end also gets a whole-CTU block.
+//! - Partitions: the parsed CUs only; a CTU not parsed has no block.
+//!
+//! [`frame_provenance`] says what the grids of a picture are, from [`decode_outcome`] in CTUs:
+//! Verified when every CTU of the picture was parsed to its end and every substream ends with
+//! its terminating bit, the flush's final 1 bit and zero alignment bits exactly at the next
+//! entry point or at the slice's trailing bits (7.3.11.1, 9.3.5.6). The parser stops at the
+//! first coded CU (residual coding is not implemented), so only pictures whose CUs carry no
+//! residual and no intra prediction syntax can be Verified.
 
 use crate::aps::{parse_alf_aps, AlfAps};
 use crate::ctu::{self, CuMode, ParsedCu, Split, Tree};
@@ -21,11 +32,12 @@ use crate::slice::{
     parse_picture_header, parse_slice_header, ParameterSets, PictureHeader, SliceHeader, SliceType,
 };
 use crate::sps::{parse_sps, Sps};
+pub use bitvue_engine::decode_provenance::{DecodeOutcome, Provenance};
 use bitvue_engine::{
     limits::{MAX_GRID_BLOCKS, MAX_GRID_DIMENSION},
     mv_overlay::{BlockMode, MVGrid, MotionVector as CoreMV},
     partition_grid::{PartitionBlock, PartitionGrid, PartitionType},
-    qp_heatmap::QPGrid,
+    qp_heatmap::{QPGrid, QP_MISSING},
     BitvueError,
 };
 use serde::{Deserialize, Serialize};
@@ -162,6 +174,8 @@ pub struct PictureSlices<'a> {
     pub alf_aps: HashMap<u8, AlfAps>,
     /// Each coded slice NAL unit of the picture with its header, in decoding order.
     pub slices: Vec<(&'a NalUnit, SliceHeader)>,
+    /// Coded slice NAL units of the picture whose header did not parse (left out of `slices`).
+    pub failed_slices: usize,
 }
 
 impl PictureSlices<'_> {
@@ -192,6 +206,7 @@ pub fn picture_slices<'a>(
     let mut ph: Option<PictureHeader> = None;
     let mut slices: Vec<(&NalUnit, SliceHeader)> = Vec::new();
     let mut pps_id = None;
+    let mut failed_slices = 0;
     for nal in nal_units {
         match nal.nal_type() {
             NalUnitType::SpsNut => match parse_sps(&nal.payload) {
@@ -239,7 +254,10 @@ pub fn picture_slices<'a>(
                     pps_id = pps_id.or(id);
                     slices.push((nal, sh));
                 }
-                Err(e) => abseil::vlog!(1, "VVC overlay: slice header not parsed: {}", e),
+                Err(e) => {
+                    abseil::vlog!(1, "VVC overlay: slice header not parsed: {}", e);
+                    failed_slices += 1;
+                }
             },
             _ => {}
         }
@@ -251,6 +269,7 @@ pub fn picture_slices<'a>(
         ph,
         alf_aps: ps.alf_aps.clone(),
         slices,
+        failed_slices,
     })
 }
 
@@ -288,35 +307,126 @@ fn picture_ctus(pic: &PictureSlices) -> Vec<CodingTreeUnit> {
         .collect()
 }
 
-/// Extract the QP grid (one value per CTU) of the first picture in `nal_units`.
+/// What the CTU parser got through for the first picture in `nal_units`, in CTUs of the
+/// picture: those with at least one coding unit parsed, and whether every CTU was parsed to its
+/// end with every substream ending where 7.3.11.1 says (see the module documentation), no slice
+/// header failing to parse and no CTU in two slices.
+pub fn decode_outcome(
+    nal_units: &[NalUnit],
+    params: &ParameterSets,
+) -> Result<DecodeOutcome, BitvueError> {
+    let pic = picture_slices(nal_units, params).ok_or_else(no_picture)?;
+    picture_outcome(&pic)
+}
+
+/// [`decode_outcome`] of the slices of one picture.
 ///
-/// Each CTU gets its slice's `SliceQpY` (7.4.8); CTUs of slices that did not parse keep
-/// `base_qp`.
+/// Each CTU of the picture counts once however many slices hold it. No separate check that the
+/// slices cover the picture: a CTU parsed to its end always holds a coding unit (its coding tree
+/// covers it), so with every CTU complete `units_decoded` is the number of CTUs the slices
+/// cover, and `Verified` needs it to equal `units_total`. A CTU outside the picture is never
+/// complete (`ctu::parse_slice_data` stops before it).
+fn picture_outcome(pic: &PictureSlices) -> Result<DecodeOutcome, BitvueError> {
+    let ctu = pic.sps.ctu_size();
+    let (w, h) = pic.size();
+    let (gw, _gh, total) = grid_dims(w, h, ctu)?;
+    let mut seen = vec![false; total];
+    let mut decoded = vec![false; total];
+    let mut end_conformant = !pic.slices.is_empty() && pic.failed_slices == 0;
+    for c in picture_ctus(pic) {
+        end_conformant &= c.complete;
+        let i = (c.y / ctu * gw + c.x / ctu) as usize;
+        match seen.get_mut(i) {
+            Some(s) if !*s => *s = true,
+            Some(_) => end_conformant = false, // in two slices
+            None => continue,                  // outside the picture
+        }
+        decoded[i] |= !c.coding_units.is_empty();
+    }
+    Ok(DecodeOutcome {
+        units_total: total as u32,
+        units_decoded: decoded.iter().filter(|&&d| d).count() as u32,
+        end_conformant,
+    })
+}
+
+/// The [`Provenance`] of the grids of the first picture in `nal_units` (see the module
+/// documentation): Scaffold when no slice parses or no CTU was parsed.
+pub fn frame_provenance(nal_units: &[NalUnit], params: &ParameterSets) -> Provenance {
+    decode_outcome(nal_units, params).map_or(Provenance::Scaffold, |o| o.provenance())
+}
+
+/// Extract the QP grid (one value per CTU: QpY of its first coding unit) of the first picture in
+/// `nal_units`. QpY is known only where the spec gives it without the residual syntax
+/// (`cu_qp_delta_abs`), which the CTU parser does not read; every other CTU is [`QP_MISSING`]:
+///
+/// - `pps_cu_qp_delta_enabled_flag` 0: `CuQpDeltaVal` is 0 throughout, so every QpY of a slice
+///   is its `SliceQpY` (8.7.1), parsed or not.
+/// - Otherwise, a parsed coding unit before the one the parse stopped at read no
+///   `cu_qp_delta_abs` (it is skipped or has `cu_coded_flag` 0), so its QpY is `qPY_PRED`
+///   (8.7.1). The first coding unit of a CTU starts a quantization group whose `qPY_A` and
+///   `qPY_B` are `qPY_PREV` (the neighbours lie in other CTBs): `SliceQpY` at the start of a
+///   slice, tile or WPP row, else the QpY of the previous CTU's last coding unit, which is
+///   itself `SliceQpY` by the same argument, since the parse of a substream is a prefix. The
+///   exception is the first quantization group of a CTB row of a tile, which takes the QpY of
+///   the coding unit above (8.7.1) when that lies in the same slice and tile. So a CTU's
+///   QpY is `SliceQpY` when its first coding unit is not where the parse stopped (the CTU was
+///   parsed to its end, or holds a later coding unit) and the CTU above is in another slice or
+///   was parsed to its end. The tile condition is not checked: that only leaves known values
+///   out.
 pub fn extract_qp_grid(
     nal_units: &[NalUnit],
     params: &ParameterSets,
-    base_qp: i16,
 ) -> Result<QPGrid, BitvueError> {
     let pic = picture_slices(nal_units, params).ok_or_else(no_picture)?;
     let ctu = pic.sps.ctu_size();
     let (w, h) = pic.size();
     let (gw, _gh, total) = grid_dims(w, h, ctu)?;
-    let mut qp = vec![base_qp; total];
-    for (_, sh) in &pic.slices {
-        let q = sh
-            .slice_qp_y
-            .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
-        for a in sh.ctb_addrs() {
-            let (x, y) = (
-                a % sh.pic_width_in_ctbs.max(1),
-                a / sh.pic_width_in_ctbs.max(1),
-            );
-            if let Some(v) = qp.get_mut((y * gw + x) as usize) {
-                *v = q;
+    let mut qp = vec![QP_MISSING; total];
+    let slice_qp = |sh: &SliceHeader| {
+        sh.slice_qp_y
+            .clamp(i32::from(i16::MIN) + 1, i32::from(i16::MAX)) as i16
+    };
+    if !pic.pps.pps_cu_qp_delta_enabled_flag {
+        for (_, sh) in &pic.slices {
+            for a in sh.ctb_addrs() {
+                let (x, y) = (
+                    a % sh.pic_width_in_ctbs.max(1),
+                    a / sh.pic_width_in_ctbs.max(1),
+                );
+                if x < gw {
+                    if let Some(v) = qp.get_mut((y * gw + x) as usize) {
+                        *v = slice_qp(sh);
+                    }
+                }
+            }
+        }
+        return Ok(QPGrid::new(gw, ctu_rows(h, ctu), ctu, ctu, qp, QP_MISSING));
+    }
+    // (slice index, parsed to its end, first coding unit not where the parse stopped) by CTU.
+    let mut state: Vec<Option<(usize, bool, bool)>> = vec![None; total];
+    for (k, (nal, sh)) in pic.slices.iter().enumerate() {
+        for c in parse_slice_ctus(nal, sh, &pic) {
+            let i = (c.y / ctu * gw + c.x / ctu) as usize;
+            if let Some(v) = state.get_mut(i) {
+                let first_known = c.complete || c.coding_units.len() >= 2;
+                *v = Some((k, c.complete, first_known));
             }
         }
     }
-    Ok(QPGrid::new(gw, ctu_rows(h, ctu), ctu, ctu, qp, base_qp))
+    for i in 0..total {
+        let Some((k, _, true)) = state[i] else {
+            continue;
+        };
+        let above_ok = match i.checked_sub(gw as usize).map(|a| state[a]) {
+            Some(Some((ka, complete, _))) => ka != k || complete,
+            _ => true,
+        };
+        if above_ok {
+            qp[i] = slice_qp(&pic.slices[k].1);
+        }
+    }
+    Ok(QPGrid::new(gw, ctu_rows(h, ctu), ctu, ctu, qp, QP_MISSING))
 }
 
 fn ctu_rows(h: u32, ctu: u32) -> u32 {
@@ -365,8 +475,7 @@ pub fn extract_mv_grid(
     Ok(MVGrid::new(w, h, block, block, mv_l0, mv_l1, Some(modes)))
 }
 
-/// Extract the partition grid of the first picture in `nal_units`: the parsed CUs, and a
-/// whole-CTU block for every CTU not parsed to its end.
+/// Extract the partition grid of the first picture in `nal_units`: the parsed CUs only.
 pub fn extract_partition_grid(
     nal_units: &[NalUnit],
     params: &ParameterSets,
@@ -374,14 +483,9 @@ pub fn extract_partition_grid(
     let pic = picture_slices(nal_units, params).ok_or_else(no_picture)?;
     let (w, h) = pic.size();
     let ctu = pic.sps.ctu_size();
-    let (gw, _gh, total) = grid_dims(w, h, ctu)?;
+    grid_dims(w, h, ctu)?;
     let mut grid = PartitionGrid::new(w, h, ctu);
-    let mut complete = vec![false; total];
     for c in picture_ctus(&pic) {
-        let i = (c.y / ctu * gw + c.x / ctu) as usize;
-        if let Some(v) = complete.get_mut(i) {
-            *v = c.complete;
-        }
         for cu in &c.coding_units {
             let partition_type = match cu.split_mode {
                 SplitMode::None => PartitionType::None,
@@ -401,17 +505,6 @@ pub fn extract_partition_grid(
                 cu.tree_type,
             ));
         }
-    }
-    for i in (0..total).filter(|i| !complete[*i]) {
-        let (x, y) = (i as u32 % gw * ctu, i as u32 / gw * ctu);
-        grid.add_block(PartitionBlock::new(
-            x,
-            y,
-            ctu.min(w - x),
-            ctu.min(h - y),
-            PartitionType::None,
-            0,
-        ));
     }
     Ok(grid)
 }
@@ -533,6 +626,97 @@ fn coding_unit(p: &ParsedCu) -> CodingUnit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The NAL units of the first picture of a clip in test_data whose single slice is
+    /// Verified, with the parameter sets before it.
+    fn verified_picture() -> Vec<NalUnit> {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../test_data/vvc_vvenc_128x64_pan_wpp_sao.266"
+        );
+        let units = crate::parse_nal_units(&std::fs::read(path).unwrap()).unwrap();
+        let ps = ParameterSets::default();
+        for i in (0..units.len()).filter(|&i| units[i].nal_type().is_vcl()) {
+            let mut pic: Vec<NalUnit> = units[..i]
+                .iter()
+                .filter(|u| !u.nal_type().is_vcl())
+                .cloned()
+                .collect();
+            pic.push(units[i].clone());
+            if decode_outcome(&pic, &ps).is_ok_and(|o| o.is_verified()) {
+                return pic;
+            }
+        }
+        panic!("no Verified picture");
+    }
+
+    /// The same slice twice in one picture: every CTU is parsed to its end in both copies and
+    /// the picture is covered, but two slices hold each CTU, so it is not Verified, and each CTU
+    /// counts once.
+    #[test]
+    fn a_slice_held_twice_is_not_verified() {
+        let nals = verified_picture();
+        let pic = picture_slices(&nals, &ParameterSets::default()).unwrap();
+        let once = picture_outcome(&pic).unwrap();
+        assert!(once.is_verified());
+        let mut twice = pic.clone();
+        twice.slices.push(pic.slices[0].clone());
+        let o = picture_outcome(&twice).unwrap();
+        assert_eq!(o.units_decoded, once.units_decoded);
+        assert!(!o.end_conformant && !o.is_verified());
+    }
+
+    /// A slice whose CTBs lie partly outside the picture or leave part of it uncovered: not
+    /// Verified, and the CTUs outside count for nothing.
+    #[test]
+    fn a_slice_not_matching_the_picture_is_not_verified() {
+        let nals = verified_picture();
+        let pic = picture_slices(&nals, &ParameterSets::default()).unwrap();
+        let total = picture_outcome(&pic).unwrap().units_total;
+        let rect = |x1, y1| crate::pps::CtbRect {
+            x0: 0,
+            x1,
+            y0: 0,
+            y1,
+        };
+        let (w, h) = pic.size();
+        let ctu = pic.sps.ctu_size();
+        let (cols, rows) = (w.div_ceil(ctu), h.div_ceil(ctu));
+        for (r, what) in [
+            (rect(cols + 1, rows), "wider than the picture"),
+            (rect(cols, rows + 1), "taller than the picture"),
+            (
+                rect(cols.saturating_sub(1).max(1), rows),
+                "part of the picture",
+            ),
+        ] {
+            let mut bad = pic.clone();
+            bad.slices[0].1.ctb_rects = vec![r];
+            if bad.slices[0].1.ctb_addrs() == pic.slices[0].1.ctb_addrs() {
+                continue; // a one-CTU-wide picture has no smaller slice
+            }
+            let o = picture_outcome(&bad).unwrap();
+            assert_eq!(o.units_total, total, "{what}");
+            assert!(o.units_decoded <= total, "{what}");
+            assert!(!o.is_verified(), "{what}: {o:?}");
+        }
+    }
+
+    /// A coded slice NAL unit whose header does not parse leaves the picture not Verified even
+    /// when the slices that parse cover it.
+    #[test]
+    fn a_slice_header_that_does_not_parse_is_not_verified() {
+        let mut nals = verified_picture();
+        let mut broken = nals.last().unwrap().clone();
+        broken.payload.clear();
+        broken.raw_payload.clear();
+        nals.push(broken);
+        let pic = picture_slices(&nals, &ParameterSets::default()).unwrap();
+        assert_eq!((pic.slices.len(), pic.failed_slices), (1, 1));
+        let o = decode_outcome(&nals, &ParameterSets::default()).unwrap();
+        assert_eq!(o.units_decoded, o.units_total);
+        assert!(!o.is_verified());
+    }
 
     fn sh(offset: usize, entries: Vec<u32>) -> SliceHeader {
         SliceHeader {

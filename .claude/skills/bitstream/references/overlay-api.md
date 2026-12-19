@@ -64,9 +64,9 @@ let mv = extract_mv_grid_from_parsed(&parsed)?;
 
 | Crate | Functions | Notes |
 |---|---|---|
-| `bitvue_avc` | `extract_qp_grid(nals, sps, base_qp)`, `extract_mv_grid(nals, sps)`, `extract_partition_grid(nals, sps)`, `extract_prediction_mode_grid`, `extract_mb_type_grid`, `extract_ref_idx_grid` | 16×16 MB grid. The last three return tuples `(grid_w, grid_h, block_w, block_h, Vec<Option<_>>)` |
-| `bitvue_hevc` | `extract_qp_grid(nals, sps, base_qp)`, `extract_mv_grid`, `extract_partition_grid`, `extract_prediction_mode_grid` (tuple) | CTU from SPS |
-| `bitvue_vvc` | `extract_qp_grid(nals, sps, base_qp)`, `extract_mv_grid`, `extract_partition_grid` | MTT partitioning. Falls back to a synthetic H/V split pattern when parsing fails |
+| `bitvue_avc` | `extract_qp_grid(nals, sps)`, `extract_mv_grid(nals, sps)`, `extract_partition_grid(nals, sps)`, `extract_prediction_mode_grid`, `extract_mb_type_grid`, `extract_ref_idx_grid` | 16×16 MB grid. The last three return tuples `(grid_w, grid_h, block_w, block_h, Vec<Option<_>>)` |
+| `bitvue_hevc` | `extract_qp_grid(nals, sps)`, `extract_mv_grid`, `extract_partition_grid`, `extract_prediction_mode_grid` (tuple) | CTU from SPS |
+| `bitvue_vvc` | `extract_qp_grid(nals, &ParameterSets)`, `extract_mv_grid`, `extract_partition_grid`, `decode_outcome`, `frame_provenance` | CTU parse up to the first coded CU; cells not parsed are missing (`QP_MISSING`, `BlockMode::None`, no partition block). Verified = every CTU parsed and every substream ends at its entry point / trailing bits |
 
 None of these are called from the sidecar, CLI, or MCP; only the crate tests call them. Wiring one in means
 adding a sidecar command; see `request_dispatch.rs`.
@@ -75,7 +75,7 @@ adding a sidecar command; see `request_dispatch.rs`.
 
 | Crate | Functions | Fidelity |
 |---|---|---|
-| `bitvue_vp9` | `extract_qp_grid(&FrameHeader)`, `extract_qp_grid_with_data(&FrameHeader, Option<&[u8]>)`, `extract_mv_grid(&FrameHeader)`, `extract_partition_grid(&FrameHeader)`, `decode_segment_ids_from_tiles` | Superblock-level, derived from the frame header. Per-block data only via segment IDs (`_with_data`). The VP9 `MotionVector` (integer pel, per its doc) is copied straight into the quarter-pel `MotionVector`, so check the units before trusting MV magnitudes |
+| `bitvue_vp9` | `extract_qp_grid(&FrameHeader)`, `extract_mv_grid(&FrameHeader)`, `extract_partition_grid(&FrameHeader)`, `decode_outcome`, `frame_provenance` | No tile data decoded: always Scaffold. QP only when every segment shares the qindex (8.6.1), Intra only in key / intra-only frames, no MV, no partition block |
 | `bitvue_avs3` | `extract_qp_grid(&Avs3Frame, Option<&SequenceHeader>) -> Option<Avs3QpGrid>`, `extract_esao_map`, `extract_ccsao_map` | Picture-level proxy; real AEC decoding is pending (crate doc) |
 | `bitvue_jpegxs` | `extract_precinct_map`, `extract_dequant_map`, `extract_transform_map`, `extract_mct_info`, `extract_nlt_info` (take `&JpegXsFrame`) | Header-derived |
 | `bitvue_vc3` | `extract_mb_grid(&Vc3Frame) -> Option<MbGrid>` | Header-derived |

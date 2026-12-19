@@ -92,61 +92,12 @@ impl<'a> Vp9BoolDecoder<'a> {
         (0..n).fold(0u32, |acc, _| (acc << 1) | (self.read_bool(128) as u32))
     }
 
-    /// Decode a segment ID using the VP9 8-way segment tree.
-    ///
-    /// The tree is traversed using the 7-element `seg_tree_probs` array.
-    /// Segment 0 is the MPS (most probable symbol) at the root.
-    ///
-    /// ```text
-    ///          probs[0]
-    ///          /      \
-    ///         0     probs[1]
-    ///               /      \
-    ///          probs[2]   probs[3]
-    ///          /    \     /    \
-    ///         1      2   3   probs[4]
-    ///                        /    \
-    ///                      probs[5] (4→5→6)
-    ///                      /    \
-    ///                     5   probs[6]
-    ///                         /    \
-    ///                        6      7
-    /// ```
-    ///
-    /// Note: The exact tree topology matches the libvpx reference implementation.
-    pub fn read_segment_id(&mut self, probs: &[u8; 7]) -> u8 {
-        if !self.read_bool(probs[0]) {
-            return 0;
-        }
-        if !self.read_bool(probs[1]) {
-            return if !self.read_bool(probs[2]) { 1 } else { 2 };
-        }
-        if !self.read_bool(probs[3]) {
-            return if !self.read_bool(probs[4]) { 3 } else { 4 };
-        }
-        if !self.read_bool(probs[5]) {
-            return if !self.read_bool(probs[6]) { 5 } else { 6 };
-        }
-        7
-    }
-
     /// Returns the number of bytes consumed so far.
     pub fn bytes_consumed(&self) -> usize {
         // pos points past the last consumed byte; adjust for value buffer
         self.pos.saturating_sub(self.count.max(0) as usize / 8)
     }
 }
-
-/// Default segment tree probabilities (all 128 = fair coin).
-///
-/// Use these when the compressed header does not update the probabilities.
-pub const DEFAULT_SEG_TREE_PROBS: [u8; 7] = [128; 7];
-
-/// VP9 segment tree probabilities biased toward segment 0.
-///
-/// In many real-world VP9 streams most blocks belong to segment 0.
-/// A probability of 252 for the root makes segment 0 ≈ 98% likely.
-pub const BIASED_SEG_TREE_PROBS: [u8; 7] = [252, 128, 128, 128, 128, 128, 128];
 
 #[cfg(test)]
 mod tests {
@@ -169,24 +120,5 @@ mod tests {
         let mut dec = Vp9BoolDecoder::new(&data).unwrap();
         // prob=128 means 50/50; with value = 0xFFFF, it should read LPS (1) initially
         let _ = dec.read_literal(8); // just check it doesn't panic
-    }
-
-    #[test]
-    fn test_read_segment_id_all_zero_probs() {
-        // All probs = 1 (almost certain MPS = 0): should always return 0
-        let data = [0x00; 16];
-        let mut dec = Vp9BoolDecoder::new(&data).unwrap();
-        let seg = dec.read_segment_id(&[1, 1, 1, 1, 1, 1, 1]);
-        assert_eq!(seg, 0);
-    }
-
-    #[test]
-    fn test_read_segment_id_max_probs() {
-        // All probs = 254 (almost certain LPS = 1): traverses all the way to seg=7
-        let data = [0xFF; 16];
-        let mut dec = Vp9BoolDecoder::new(&data).unwrap();
-        // This should return 7 (all LPS path)
-        let _ = dec.read_segment_id(&[254, 254, 254, 254, 254, 254, 254]);
-        // Don't assert exact value since it depends on bool decoder accuracy
     }
 }

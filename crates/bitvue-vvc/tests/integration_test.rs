@@ -124,17 +124,22 @@ fn test_vvc_overlay_extraction() {
     let data = include_bytes!("../../../test_data/vvc_vvenc_64x64_lowdelay.266");
     let nal_units = parse_nal_units(data).unwrap();
     let params = bitvue_vvc::ParameterSets::default();
-    let qp = bitvue_vvc::extract_qp_grid(&nal_units, &params, 0).unwrap();
+    let qp = bitvue_vvc::extract_qp_grid(&nal_units, &params).unwrap();
     assert_eq!((qp.grid_w, qp.grid_h), (1, 1));
-    // The IDR slice: SliceQpY = 26 + pps_init_qp_minus26 + sh_qp_delta, not the base QP.
-    assert_ne!(qp.qp[0], 0);
+    // The IDR picture: cu_qp_delta is enabled and the parse stops at the first (intra) CU, so
+    // QpY is not known; it is missing, not a stand-in (#1133).
+    assert_eq!(qp.qp[0], bitvue_engine::qp_heatmap::QP_MISSING);
+    assert_eq!(
+        bitvue_vvc::frame_provenance(&nal_units, &params),
+        bitvue_vvc::Provenance::Unverified
+    );
     let mv = bitvue_vvc::extract_mv_grid(&nal_units, &params).unwrap();
     assert_eq!((mv.coded_width, mv.coded_height), (64, 64));
     let part = bitvue_vvc::extract_partition_grid(&nal_units, &params).unwrap();
     assert_eq!((part.coded_width, part.coded_height), (64, 64));
     // The fake stream below has no parsable parameter sets: no picture, an error, no panic.
     let fake = parse_nal_units(&create_minimal_vvc_stream()).unwrap();
-    assert!(bitvue_vvc::extract_qp_grid(&fake, &params, 26).is_err());
+    assert!(bitvue_vvc::extract_qp_grid(&fake, &params).is_err());
 }
 
 fn create_minimal_vvc_stream() -> Vec<u8> {
