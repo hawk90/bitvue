@@ -96,6 +96,8 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `jpegxs_svt_64x32_422_10bit.jxs` | SVT-JPEG-XS 0.11 (`ee54e70`), 2 codestreams of `testsrc2`, 64x32 4:2:2 10-bit, 3 bpp: Ppih 0x4A44, Nlx 5, Nly 2, Hsl 4, Lcod 768 (#853; `bitvue-jpegxs` `codestream_test.rs`) | commands below |
 | `jpegxs_svt_70x38_rgb_rct.jxs` | SVT-JPEG-XS 0.11, 1 codestream of `testsrc2`, 70x38 RGB 8-bit, 4 bpp, `--color-transform 1` (Cpih 1, RCT), Nlx 3, Nly 1, odd size (#853) | commands below |
 | `jpegxs_svt_64x32_nlt_quadratic.jxs`, `jpegxs_svt_64x32_nlt_extended.jxs` | The first codestream of `jpegxs_svt_64x32_422_10bit.jxs` with an NLT segment inserted in front of its SLH and Lcod updated (SVT-JPEG-XS cannot encode NLT): Tnlt 1 (sigma 1, alpha 5) and Tnlt 2 (T1 256, T2 0x1234, E 3). `SvtJpegxsDecApp` decodes both to output that differs from the source's, so it read and applied the segment (#909; `bitvue-jpegxs` `overlay_nlt_test.rs`) | commands below |
+| `jpegxs_svt_64x24_420.jxs` | SVT-JPEG-XS 0.11, 1 codestream of `testsrc2`, 64x24 4:2:0 8-bit, 3 bpp, Nlx 3, Nly 2, Hsl 2 (3 slices): chroma with Sy 2 has one vertical level less, so 20 bands, not 24 (#1133; `bitvue-jpegxs` `precinct_walk_test.rs`) | commands below |
+| `jpegxs_svt_40x18_444_lossless.jxs` | SVT-JPEG-XS 0.11, 1 codestream of `testsrc2`, 40x18 4:4:4 8-bit, `--lossless 1` (Fq 0), Nlx 2, Nly 1, Hsl 2: 9 precinct rows in 5 slices, the last slice one row (#1133; `precinct_walk_test.rs`) | commands below |
 | `mpeg2_ffmpeg_64x32_ibp.m2v`, `mpeg2_ffmpeg_64x48_422_interlaced.m2v`, `mpeg2_ffmpeg_4112x16.m2v`, `mpeg2_ffmpeg_16x2832.m2v` | FFmpeg 9.1 `mpeg2video`, `testsrc2` / flat gray: 8 frames I/P/B in two closed GOPs; 5 frames 4:2:2 interlaced (TFF) at 120 Mbit/s max (bit_rate_extension 1, profile_and_level_indication 0x85) with loaded intra / non-intra matrices, non-linear q_scale_type, alternate scan, intra_dc_precision 2, a sequence display extension and drop-frame time code 01:02:03;04; one I frame 4112 wide (horizontal_size_extension 1); one I frame 2832 tall (slice_vertical_position_extension). Header oracle: FFmpeg `trace_headers` as `scripts/mpeg2_trace_fixture.py` fixtures (#906; `bitvue-mpeg2-codec` `ffmpeg_trace_oracle_test.rs`) | commands below |
 | `mpeg1_ffmpeg_48x32.m1v` | FFmpeg 9.1 `mpeg1video`, 4 frames of `testsrc2`, I P B P in decode order. FFmpeg's `trace_headers` does not read MPEG-1: oracle is ffprobe (size, packet positions, picture types) (#906) | commands below |
 | `vc3_dnxhr_lb_256x120.dnxhd`, `vc3_dnxhr_hqx_264x136_10bit.dnxhd`, `vc3_dnxhr_444_256x120.dnxhd` | FFmpeg 9.1 `dnxhd`, `testsrc2`: 2 frames DNxHR LB 8-bit 4:2:2 (CID 1274), 2 frames DNxHR HQX 10-bit 4:2:2 at 264x136 (CID 1271, width not a multiple of 16), 1 frame DNxHR 444 10-bit (CID 1270). 256x120 is the encoder's minimum; DNxHD CIDs are fixed 1080/720 sizes (188 KB+ a frame) and are hand-built instead. Oracle: ffprobe `stream=width,height,pix_fmt,profile,bits_per_raw_sample:packet=pos,size` (#905; `bitvue-vc3` `dnxhd_header_test.rs`) | commands below |
@@ -592,6 +594,15 @@ PY
 SvtJpegxsDecApp -i jpegxs_svt_64x32_nlt_quadratic.jxs -o q.yuv   # md5 0829f71740aab1ab98b33eae21dee122
 SvtJpegxsDecApp -i jpegxs_svt_64x32_nlt_extended.jxs -o e.yuv    # md5 0542ef9b819fee472d4e0ecafc1408dc
 # the source's first codestream decodes to md5 00f5df7c8c6aa24728b82c8294d81903
+
+# jpegxs_svt_64x24_420.jxs            sha256 36430752771c39d16bb7ead1a563b0c0e40dedc3f451b9198e68f6064a45b3b1
+ffmpeg -f lavfi -i "testsrc2=s=64x24:r=25" -frames:v 1 -pix_fmt yuv420p c.yuv
+SvtJpegxsEncApp -i c.yuv -w 64 -h 24 --colour-format yuv420 --input-depth 8 --bpp 3 -n 1 --slice-height 8 \
+  --decomp_h 3 -b jpegxs_svt_64x24_420.jxs
+# jpegxs_svt_40x18_444_lossless.jxs  sha256 7bcbe02f4b18b460f38dde7b0d9b08efaf54fb4368180f7bfb97064de8fbe487
+ffmpeg -f lavfi -i "testsrc2=s=40x18:r=25" -frames:v 1 -pix_fmt yuv444p b.yuv
+SvtJpegxsEncApp -i b.yuv -w 40 -h 18 --colour-format yuv444 --input-depth 8 --lossless 1 -n 1 --slice-height 4 \
+  --decomp_v 1 --decomp_h 2 -b jpegxs_svt_40x18_444_lossless.jxs
 ```
 
 `vvc_vvenc_*.266` (FFmpeg 9.1, vvenc 1.14; #968). No vvenc mode emits OPI, DCI, VPS, GDR, PH, EOS or

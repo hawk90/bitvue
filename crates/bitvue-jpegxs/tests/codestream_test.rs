@@ -132,7 +132,7 @@ fn svt_rgb_rct_odd_size() {
     assert_eq!((f.decomp_h, f.decomp_v), (3, 1));
     // Cpih = 1: reversible colour transform.
     assert_eq!(f.mct_type, "Rct");
-    assert!(extract_mct_info(f).reversible);
+    assert_eq!(extract_mct_info(f).reversible, Some(true));
     // 38 lines in 2-line precincts -> 19 rows; Hsl 4 -> 8-line slices -> 5 slices.
     assert_eq!(
         (
@@ -145,7 +145,7 @@ fn svt_rgb_rct_odd_size() {
     );
     assert_eq!(f.num_slices, 5);
     assert_eq!(f.bpp_x1000, 4000);
-    let m = extract_precinct_map(f).unwrap();
+    let m = extract_precinct_map(&data, f).unwrap();
     assert_eq!((m.cols, m.rows), (1, 19));
 }
 
