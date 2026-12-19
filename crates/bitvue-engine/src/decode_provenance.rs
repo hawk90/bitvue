@@ -15,6 +15,7 @@
 //! | VP9 | superblock | none: no tile data is decoded, every frame is Scaffold (the check would be `exit_bool()`'s zero padding at the tile end, 9.2.3) |
 //! | JPEG XS | precinct | no packet is decoded: each slice's precinct sizes (Lprc and the precinct header) end exactly at the next slice's SLH (Yslh one more), the last at the EOC with Lcod 0 or the codestream size |
 //! | VC-3 | macroblock row | no macroblock is decoded: the scan index table's rows start on 4-byte boundaries, each after the one before, the first right after the header, and the last ends at the `60 0D C0 DE` trailer at the CID frame size |
+//! | AVS3 | CTU | nothing: only the sequence and picture headers are read, so every frame is Scaffold; a CTU QP is shown only when `fixed_picture_qp_flag` fixes it for the picture |
 //!
 //! None of these compares the decode with a reference decoder. [`Provenance::Verified`] means
 //! "every unit decoded and the data ends where the spec says it must", nothing more.

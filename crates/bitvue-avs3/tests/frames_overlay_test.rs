@@ -6,11 +6,12 @@
 bitvue_test_alloc::install!();
 
 use bitvue_avs3::{
-    extract_avs3_frames, extract_ccsao_map, extract_esao_map, extract_qp_grid,
-    frame_rate_from_code, parse_i_picture_header, parse_pb_picture_header, parse_sequence_header,
-    picture_header_syntax, scan_nal_units, sequence_header_syntax, Avs3Error, Avs3Frame,
-    Avs3Profile, BitReader, ChromaFormat, PictureType, Sci, SequenceHeader,
+    decode_outcome, extract_avs3_frames, extract_qp_grid, frame_provenance, frame_rate_from_code,
+    parse_i_picture_header, parse_pb_picture_header, parse_sequence_header, picture_header_syntax,
+    scan_nal_units, sequence_header_syntax, Avs3Error, Avs3Frame, Avs3Profile, BitReader,
+    ChromaFormat, PictureType, Provenance, Sci, SequenceHeader,
 };
+use bitvue_engine::limits::MAX_GRID_BLOCKS;
 use proptest::prelude::*;
 
 const FIXTURE: &[u8] = include_bytes!("../../../test_data/avs3_synthetic_main10_352x288.avs3");
@@ -319,23 +320,25 @@ fn seq(w: u32, h: u32) -> SequenceHeader {
     seq_ctu(w, h, 7)
 }
 
-fn frame(qp: u8, esao: bool, ccsao: bool) -> Avs3Frame {
+/// A picture with `picture_qp` `qp` and the given fixed_picture_qp_flag.
+fn frame(qp: u8, fixed: bool) -> Avs3Frame {
     Avs3Frame {
         frame_index: 0,
         picture_type: PictureType::I,
         qp: Some(qp),
+        fixed_picture_qp: Some(fixed),
         decode_order_index: 0,
         offset: 0,
         size: 0,
         data: Vec::new(),
-        esao_enable: Some(esao),
-        ccsao_enable: Some(ccsao),
+        esao_enable: Some(false),
+        ccsao_enable: Some(false),
     }
 }
 
 #[test]
 fn ctu_grid_dimensions_at_128_boundaries() {
-    let mut f = frame(30, true, true);
+    let mut f = frame(30, true);
     for (t, name) in [
         (PictureType::I, "I"),
         (PictureType::P, "P"),
@@ -358,49 +361,124 @@ fn ctu_grid_dimensions_at_128_boundaries() {
         let s = seq(w, h);
         let q = extract_qp_grid(&f, Some(&s)).unwrap();
         assert_eq!((q.grid_w, q.grid_h, q.ctu_size), (gw, gh, 128), "{w}x{h}");
-        assert_eq!(q.qp.len(), (gw * gh) as usize);
-        assert!(q.qp.iter().all(|&v| v == 30));
-        let e = extract_esao_map(&f, Some(&s)).unwrap();
-        assert_eq!(
-            (e.grid_w, e.grid_h, e.esao_type.len()),
-            (gw, gh, (gw * gh) as usize)
-        );
-        let c = extract_ccsao_map(&f, Some(&s)).unwrap();
-        assert_eq!(
-            (c.grid_w, c.grid_h, c.ccsao_applied.len()),
-            (gw, gh, (gw * gh) as usize)
-        );
+        assert_eq!(q.qp, vec![Some(30); (gw * gh) as usize]);
+        let o = decode_outcome(&f, Some(&s)).unwrap();
+        assert_eq!((o.units_total, o.units_decoded), (gw * gh, 0));
     }
-    // No sequence header or an empty picture: no grid.
-    for s in [None, Some(seq(0, 16)), Some(seq(16, 0))] {
-        assert!(extract_qp_grid(&f, s.as_ref()).is_none());
-        assert!(extract_esao_map(&f, s.as_ref()).is_none());
-        assert!(extract_ccsao_map(&f, s.as_ref()).is_none());
-    }
-    // Disabled or unknown at picture level, unknown QP, unknown CTU size.
-    let s = seq(64, 64);
-    assert!(extract_esao_map(&frame(30, false, true), Some(&s)).is_none());
-    assert!(extract_ccsao_map(&frame(30, true, false), Some(&s)).is_none());
-    assert!(extract_qp_grid(&frame(30, false, false), Some(&s)).is_some());
-    let mut unknown = frame(30, true, true);
-    unknown.esao_enable = None;
-    unknown.ccsao_enable = None;
-    assert!(extract_esao_map(&unknown, Some(&s)).is_none());
-    assert!(extract_ccsao_map(&unknown, Some(&s)).is_none());
-    let mut no_qp = frame(30, true, true);
-    no_qp.qp = None;
-    assert!(extract_qp_grid(&no_qp, Some(&s)).is_none());
-    assert!(extract_esao_map(&no_qp, Some(&s)).is_none());
-    assert!(extract_ccsao_map(&no_qp, Some(&s)).is_none());
+    // No sequence header, an empty picture or an unknown CTU size: no grid.
     let mut no_tools = seq(64, 64);
     no_tools.tools = None;
-    assert!(extract_qp_grid(&frame(30, true, true), Some(&no_tools)).is_none());
+    for s in [None, Some(seq(0, 16)), Some(seq(16, 0)), Some(no_tools)] {
+        assert!(extract_qp_grid(&f, s.as_ref()).is_none());
+        assert!(decode_outcome(&f, s.as_ref()).is_none());
+        assert_eq!(frame_provenance(&f, s.as_ref()), Provenance::Scaffold);
+    }
+}
+
+#[test]
+fn qp_is_known_only_when_the_picture_header_fixes_it() {
+    // fixed_picture_qp_flag 0: each patch header carries its own QP and LCUs may carry deltas.
+    let s = seq(352, 288);
+    let q = extract_qp_grid(&frame(30, false), Some(&s)).unwrap();
+    assert_eq!(q.qp, vec![None; 9]);
+    // Unknown flag or unknown QP: missing too.
+    let mut f = frame(30, true);
+    f.fixed_picture_qp = None;
+    assert!(extract_qp_grid(&f, Some(&s))
+        .unwrap()
+        .qp
+        .iter()
+        .all(Option::is_none));
+    let mut f = frame(30, true);
+    f.qp = None;
+    assert!(extract_qp_grid(&f, Some(&s))
+        .unwrap()
+        .qp
+        .iter()
+        .all(Option::is_none));
+    // The LCU QP is clipped to 0..=63 + 8 * (BitDepth - 8), BitDepth from encoding_precision.
+    let mut ten = seq(352, 288);
+    ten.encoding_precision = 2;
+    let mut eight = seq(352, 288);
+    eight.encoding_precision = 1;
+    for (qp, at8, at10) in [
+        (0u8, 0u8, 0u8),
+        (63, 63, 63),
+        (64, 63, 64),
+        (79, 63, 79),
+        (127, 63, 79),
+    ] {
+        let g8 = extract_qp_grid(&frame(qp, true), Some(&eight)).unwrap();
+        let g10 = extract_qp_grid(&frame(qp, true), Some(&ten)).unwrap();
+        assert_eq!((g8.qp[0], g10.qp[0]), (Some(at8), Some(at10)), "qp {qp}");
+    }
+}
+
+#[test]
+fn every_frame_of_the_fixture_is_scaffold() {
+    let r = extract_avs3_frames(FIXTURE, 0).unwrap();
+    let s = r.sequence_header.as_ref();
+    assert!(!r.frames.is_empty());
+    for f in &r.frames {
+        assert!(f.fixed_picture_qp.is_some());
+        let g = extract_qp_grid(f, s).unwrap();
+        let want = (f.fixed_picture_qp == Some(true)).then_some(f.qp.unwrap());
+        assert!(g.qp.iter().all(|&q| q == want), "frame {}", f.frame_index);
+        assert_eq!(frame_provenance(f, s), Provenance::Scaffold);
+    }
+}
+
+#[test]
+fn clearing_fixed_picture_qp_flag_in_the_fixture_takes_the_qp_away() {
+    // Nothing after fixed_picture_qp_flag depends on it in the picture header, so each picture
+    // still parses, with the same picture_qp and no CTU QP.
+    let r = extract_avs3_frames(FIXTURE, 0).unwrap();
+    let seq = r.sequence_header.as_ref().unwrap();
+    for f in &r.frames {
+        let unit = &f.data[..];
+        let h = if f.picture_type == PictureType::I {
+            parse_i_picture_header(unit, seq)
+        } else {
+            parse_pb_picture_header(unit, seq)
+        }
+        .unwrap();
+        let bit = h.coding.as_ref().unwrap().picture_qp_bit;
+        let mut d = FIXTURE.to_vec();
+        d[f.offset + 4 + bit / 8] ^= 0x80 >> (bit % 8);
+        let r2 = extract_avs3_frames(&d, 0).unwrap();
+        let g = r2.frames.iter().find(|g| g.offset == f.offset).unwrap();
+        assert_eq!((g.fixed_picture_qp, g.qp), (Some(false), f.qp));
+        let grid = extract_qp_grid(g, r2.sequence_header.as_ref()).unwrap();
+        assert!(
+            grid.qp.iter().all(Option::is_none),
+            "frame {}",
+            f.frame_index
+        );
+        assert_eq!(
+            frame_provenance(g, r2.sequence_header.as_ref()),
+            Provenance::Scaffold
+        );
+    }
+}
+
+#[test]
+fn grids_are_capped_at_max_grid_blocks() {
+    // CTU 32: 16384 x 16384 is 512 x 512 CTUs (= MAX_GRID_BLOCKS); one column more is not.
+    let f = frame(30, true);
+    let s = seq_ctu(16384, 16384, 5);
+    assert_eq!(
+        extract_qp_grid(&f, Some(&s)).unwrap().qp.len(),
+        MAX_GRID_BLOCKS
+    );
+    let s = seq_ctu(16385, 16384, 5);
+    assert!(extract_qp_grid(&f, Some(&s)).is_none());
+    assert!(decode_outcome(&f, Some(&s)).is_none());
 }
 
 #[test]
 fn ctu_grid_follows_the_sequence_ctu_size() {
     // log2_max_cu_width_height + 2 = 5, 6, 7: CTU 32, 64, 128. The fixture codes 64.
-    let f = frame(30, true, true);
+    let f = frame(30, true);
     let fixture = parse_sequence_header(scan_nal_units(FIXTURE)[0].data).unwrap();
     let q = extract_qp_grid(&f, Some(&fixture)).unwrap();
     assert_eq!((q.grid_w, q.grid_h, q.ctu_size), (6, 5, 64)); // 352x288
@@ -408,49 +486,7 @@ fn ctu_grid_follows_the_sequence_ctu_size() {
         let s = seq_ctu(352, 288, log2);
         let q = extract_qp_grid(&f, Some(&s)).unwrap();
         assert_eq!((q.grid_w, q.grid_h, q.ctu_size), (gw, gh, 1 << log2));
-        assert_eq!(extract_esao_map(&f, Some(&s)).unwrap().ctu_size, 1 << log2);
-        assert_eq!(extract_ccsao_map(&f, Some(&s)).unwrap().ctu_size, 1 << log2);
     }
-}
-
-#[test]
-fn esao_and_ccsao_heuristics_stay_in_range() {
-    // 8 x 8 CTUs, QP at both clamp ends and around the CCSAO threshold of 32.
-    let s = seq(1024, 1024);
-    for qp in [0u8, 3, 4, 27, 28, 31, 32, 35, 36, 63, 127] {
-        let f = frame(qp, true, true);
-        let e = extract_esao_map(&f, Some(&s)).unwrap();
-        assert!(e.esao_type.iter().all(|&t| t <= 5));
-        assert!(e
-            .esao_class
-            .iter()
-            .zip(&e.esao_type)
-            .all(|(&c, &t)| c == t.min(4)));
-        assert_eq!(e.esao_type[0], qp % 6);
-        let c = extract_ccsao_map(&f, Some(&s)).unwrap();
-        assert!(c.luma_code.iter().all(|&v| v < 5));
-        for (i, &v) in c.luma_code.iter().enumerate() {
-            assert_eq!(
-                usize::from(v),
-                (usize::from(qp) + 3 * i) % 5,
-                "qp {qp} ctu {i}"
-            );
-        }
-        // local QP = clamp(qp + i % 8 - 4, 0, 63) < 32.
-        for (i, &applied) in c.ccsao_applied.iter().enumerate() {
-            let local = (i32::from(qp) + (i as i32 % 8) - 4).clamp(0, 63);
-            assert_eq!(applied, local < 32, "qp {qp} ctu {i}");
-        }
-    }
-    // QP 0..=3: every CTU applied; QP >= 36: none.
-    let all = |qp| {
-        extract_ccsao_map(&frame(qp, true, true), Some(&s))
-            .unwrap()
-            .ccsao_applied
-    };
-    assert!(all(3).iter().all(|&a| a));
-    assert!(all(36).iter().all(|&a| !a));
-    assert!(all(30).iter().any(|&a| a) && all(30).iter().any(|&a| !a));
 }
 
 // ── syntax entries ───────────────────────────────────────────────────────────
@@ -575,9 +611,11 @@ proptest! {
         let r = extract_avs3_frames(&data, 0).unwrap();
         for f in &r.frames {
             prop_assert!(f.offset + f.size <= data.len());
-            let _ = extract_qp_grid(f, r.sequence_header.as_ref());
-            let _ = extract_esao_map(f, r.sequence_header.as_ref());
-            let _ = extract_ccsao_map(f, r.sequence_header.as_ref());
+            // Nothing below the picture header is decoded: no CTU QP unless the header fixes it.
+            if let Some(g) = extract_qp_grid(f, r.sequence_header.as_ref()) {
+                prop_assert!(g.qp.iter().all(|&q| q.is_none() || f.fixed_picture_qp == Some(true)));
+            }
+            prop_assert_eq!(frame_provenance(f, r.sequence_header.as_ref()), Provenance::Scaffold);
             let _ = picture_header_syntax(f, r.sequence_header.as_ref());
             let _ = picture_header_syntax(f, None);
         }
