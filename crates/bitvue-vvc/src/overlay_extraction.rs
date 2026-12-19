@@ -316,27 +316,36 @@ pub fn decode_outcome(
     params: &ParameterSets,
 ) -> Result<DecodeOutcome, BitvueError> {
     let pic = picture_slices(nal_units, params).ok_or_else(no_picture)?;
+    picture_outcome(&pic)
+}
+
+/// [`decode_outcome`] of the slices of one picture.
+///
+/// Each CTU of the picture counts once however many slices hold it. No separate check that the
+/// slices cover the picture: a CTU parsed to its end always holds a coding unit (its coding tree
+/// covers it), so with every CTU complete `units_decoded` is the number of CTUs the slices
+/// cover, and `Verified` needs it to equal `units_total`. A CTU outside the picture is never
+/// complete (`ctu::parse_slice_data` stops before it).
+fn picture_outcome(pic: &PictureSlices) -> Result<DecodeOutcome, BitvueError> {
     let ctu = pic.sps.ctu_size();
     let (w, h) = pic.size();
     let (gw, _gh, total) = grid_dims(w, h, ctu)?;
     let mut seen = vec![false; total];
-    let mut decoded = 0u32;
+    let mut decoded = vec![false; total];
     let mut end_conformant = !pic.slices.is_empty() && pic.failed_slices == 0;
-    for c in picture_ctus(&pic) {
+    for c in picture_ctus(pic) {
+        end_conformant &= c.complete;
         let i = (c.y / ctu * gw + c.x / ctu) as usize;
         match seen.get_mut(i) {
             Some(s) if !*s => *s = true,
-            _ => end_conformant = false, // outside the picture, or in two slices
+            Some(_) => end_conformant = false, // in two slices
+            None => continue,                  // outside the picture
         }
-        end_conformant &= c.complete;
-        if !c.coding_units.is_empty() {
-            decoded += 1;
-        }
+        decoded[i] |= !c.coding_units.is_empty();
     }
-    end_conformant &= seen.iter().all(|&s| s);
     Ok(DecodeOutcome {
         units_total: total as u32,
-        units_decoded: decoded.min(total as u32),
+        units_decoded: decoded.iter().filter(|&&d| d).count() as u32,
         end_conformant,
     })
 }
@@ -617,6 +626,97 @@ fn coding_unit(p: &ParsedCu) -> CodingUnit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The NAL units of the first picture of a clip in test_data whose single slice is
+    /// Verified, with the parameter sets before it.
+    fn verified_picture() -> Vec<NalUnit> {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../test_data/vvc_vvenc_128x64_pan_wpp_sao.266"
+        );
+        let units = crate::parse_nal_units(&std::fs::read(path).unwrap()).unwrap();
+        let ps = ParameterSets::default();
+        for i in (0..units.len()).filter(|&i| units[i].nal_type().is_vcl()) {
+            let mut pic: Vec<NalUnit> = units[..i]
+                .iter()
+                .filter(|u| !u.nal_type().is_vcl())
+                .cloned()
+                .collect();
+            pic.push(units[i].clone());
+            if decode_outcome(&pic, &ps).is_ok_and(|o| o.is_verified()) {
+                return pic;
+            }
+        }
+        panic!("no Verified picture");
+    }
+
+    /// The same slice twice in one picture: every CTU is parsed to its end in both copies and
+    /// the picture is covered, but two slices hold each CTU, so it is not Verified, and each CTU
+    /// counts once.
+    #[test]
+    fn a_slice_held_twice_is_not_verified() {
+        let nals = verified_picture();
+        let pic = picture_slices(&nals, &ParameterSets::default()).unwrap();
+        let once = picture_outcome(&pic).unwrap();
+        assert!(once.is_verified());
+        let mut twice = pic.clone();
+        twice.slices.push(pic.slices[0].clone());
+        let o = picture_outcome(&twice).unwrap();
+        assert_eq!(o.units_decoded, once.units_decoded);
+        assert!(!o.end_conformant && !o.is_verified());
+    }
+
+    /// A slice whose CTBs lie partly outside the picture or leave part of it uncovered: not
+    /// Verified, and the CTUs outside count for nothing.
+    #[test]
+    fn a_slice_not_matching_the_picture_is_not_verified() {
+        let nals = verified_picture();
+        let pic = picture_slices(&nals, &ParameterSets::default()).unwrap();
+        let total = picture_outcome(&pic).unwrap().units_total;
+        let rect = |x1, y1| crate::pps::CtbRect {
+            x0: 0,
+            x1,
+            y0: 0,
+            y1,
+        };
+        let (w, h) = pic.size();
+        let ctu = pic.sps.ctu_size();
+        let (cols, rows) = (w.div_ceil(ctu), h.div_ceil(ctu));
+        for (r, what) in [
+            (rect(cols + 1, rows), "wider than the picture"),
+            (rect(cols, rows + 1), "taller than the picture"),
+            (
+                rect(cols.saturating_sub(1).max(1), rows),
+                "part of the picture",
+            ),
+        ] {
+            let mut bad = pic.clone();
+            bad.slices[0].1.ctb_rects = vec![r];
+            if bad.slices[0].1.ctb_addrs() == pic.slices[0].1.ctb_addrs() {
+                continue; // a one-CTU-wide picture has no smaller slice
+            }
+            let o = picture_outcome(&bad).unwrap();
+            assert_eq!(o.units_total, total, "{what}");
+            assert!(o.units_decoded <= total, "{what}");
+            assert!(!o.is_verified(), "{what}: {o:?}");
+        }
+    }
+
+    /// A coded slice NAL unit whose header does not parse leaves the picture not Verified even
+    /// when the slices that parse cover it.
+    #[test]
+    fn a_slice_header_that_does_not_parse_is_not_verified() {
+        let mut nals = verified_picture();
+        let mut broken = nals.last().unwrap().clone();
+        broken.payload.clear();
+        broken.raw_payload.clear();
+        nals.push(broken);
+        let pic = picture_slices(&nals, &ParameterSets::default()).unwrap();
+        assert_eq!((pic.slices.len(), pic.failed_slices), (1, 1));
+        let o = decode_outcome(&nals, &ParameterSets::default()).unwrap();
+        assert_eq!(o.units_decoded, o.units_total);
+        assert!(!o.is_verified());
+    }
 
     fn sh(offset: usize, entries: Vec<u32>) -> SliceHeader {
         SliceHeader {
