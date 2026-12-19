@@ -109,17 +109,17 @@ Uncompressed Header → Compressed Header → Frame Data
 Third-generation Chinese AVS standard (not "AV3" — no such AOMedia codec exists).
 - Start-code scanning (`0x000001xx`), sequence header, I- and P/B-picture headers
 - Tools include QTBT/EQT partitioning, ESAO, CCSAO, ALF
-- Bitvue: `bitvue-avs3` (`extract_avs3_frames`, `extract_qp_grid`, `extract_esao_map`, `extract_ccsao_map`); ESAO/CCSAO maps are picture-level proxies — AEC (CABAC-variant) per-CTU decoding not implemented
+- Bitvue: `bitvue-avs3` (`extract_avs3_frames`, `extract_qp_grid`, `frame_provenance`); CTU QP only when `fixed_picture_qp_flag` = 1; no ESAO/CCSAO data — AEC (CABAC-variant) per-CTU decoding not implemented
 
 ### JPEG XS (ISO/IEC 21122)
 
 - Lightweight intra-only mezzanine codec: marker segments, picture header, wavelet transform, precincts, NLT (non-linear transform), MCT (multi-component transform)
-- Bitvue: `bitvue-jpegxs` (`extract_jpegxs_frames`, `extract_precinct_map`, `extract_transform_map`, `extract_dequant_map`, `extract_nlt_info`, `extract_mct_info`)
+- Bitvue: `bitvue-jpegxs` (`extract_jpegxs_frames`, `walk_precincts`, `extract_precinct_map`, `frame_provenance`, `extract_transform_map`, `extract_nlt_info`, `extract_mct_info`); precinct Lprc/Q/R from the headers, packets not decoded
 
 ### VC-3 (SMPTE ST 2019, DNxHD/DNxHR)
 
 - Intra-only, frame header with compression ID (`CompId`), macroblock-based DCT
-- Bitvue: `bitvue-vc3` (`extract_vc3_frames`, `parse_frame_header`, `scan_segments`, `extract_mb_grid`)
+- Bitvue: `bitvue-vc3` (`extract_vc3_frames`, `parse_frame_header`, `scan_segments`, `extract_mb_grid`, `frame_provenance`); MB row sizes from the scan index table, no per-MB data
 
 ### Specs and reference implementations
 

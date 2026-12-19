@@ -76,7 +76,7 @@ adding a sidecar command; see `request_dispatch.rs`.
 | Crate | Functions | Fidelity |
 |---|---|---|
 | `bitvue_vp9` | `extract_qp_grid(&FrameHeader)`, `extract_mv_grid(&FrameHeader)`, `extract_partition_grid(&FrameHeader)`, `decode_outcome`, `frame_provenance` | No tile data decoded: always Scaffold. QP only when every segment shares the qindex (8.6.1), Intra only in key / intra-only frames, no MV, no partition block |
-| `bitvue_avs3` | `extract_qp_grid(&Avs3Frame, Option<&SequenceHeader>) -> Option<Avs3QpGrid>`, `extract_esao_map`, `extract_ccsao_map` | Picture-level proxy; real AEC decoding is pending (crate doc) |
-| `bitvue_jpegxs` | `extract_precinct_map`, `extract_dequant_map`, `extract_transform_map`, `extract_mct_info`, `extract_nlt_info` (take `&JpegXsFrame`) | Header-derived |
-| `bitvue_vc3` | `extract_mb_grid(&Vc3Frame) -> Option<MbGrid>` | Header-derived |
+| `bitvue_avs3` | `extract_qp_grid(&Avs3Frame, Option<&SequenceHeader>) -> Option<Avs3QpGrid>`, `decode_outcome`, `frame_provenance` | No patch data (AEC) decoded: always Scaffold. CTU QP only when `fixed_picture_qp_flag` = 1, else `None`. No ESAO/CCSAO data |
+| `bitvue_jpegxs` | `extract_precinct_map(data, &JpegXsFrame)`, `walk_precincts`, `decode_outcome`, `frame_provenance`, `extract_transform_map`, `extract_mct_info`, `extract_nlt_info` | Precinct Lprc/Q/R from slice + precinct headers; Verified when the sizes reach EOC exactly. Packets not decoded |
+| `bitvue_vc3` | `extract_mb_grid(data, &Vc3Frame) -> Option<MbGrid>`, `decode_outcome`, `frame_provenance` | Row sizes from the scan index table; Verified when rows start after the header, stay aligned and ordered, and end at the trailer. Per-MB bits `None` |
 | `bitvue_mpeg2_codec` | none | none |
