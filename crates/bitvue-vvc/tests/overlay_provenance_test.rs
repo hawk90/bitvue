@@ -1,0 +1,353 @@
+bitvue_test_alloc::install!();
+
+// Frame provenance of the H.266 overlay grids on the clips in test_data (#1133): Verified only
+// when every CTU was parsed to its end and every substream ends with its terminating bit, the
+// flush's final 1 bit and zero alignment bits at the next entry point or the slice's trailing
+// bits. No value is reported for what was not parsed: QP only where the spec infers it from the
+// headers (8.7.1, no cu_qp_delta), Intra only for I slices without IBC / palette (7.4.11.5),
+// no motion vector, no partition block outside the parsed CUs.
+
+use bitvue_engine::mv_overlay::BlockMode;
+use bitvue_engine::qp_heatmap::QP_MISSING;
+use bitvue_vvc::overlay_extraction::picture_slices;
+use bitvue_vvc::slice::ParameterSets;
+use bitvue_vvc::*;
+use proptest::prelude::*;
+use std::path::PathBuf;
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn clip(name: &str) -> Vec<u8> {
+    let p = if name.starts_with("sample_") {
+        root()
+            .join("crates/bitvue-decode/tests/fixtures/vvc")
+            .join(name)
+    } else {
+        root().join("test_data").join(name)
+    };
+    std::fs::read(&p).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// `sh_picture_header_in_slice_header_flag` is the first bit of the slice RBSP.
+fn ph_in_sh(u: &NalUnit) -> bool {
+    u.payload.first().is_some_and(|b| b & 0x80 != 0)
+}
+
+fn starts_picture(units: &[NalUnit], i: usize) -> bool {
+    match units[i].nal_type() {
+        NalUnitType::PhNut => true,
+        t if t.is_vcl() => {
+            i == 0 || !matches!(units[i - 1].nal_type(), NalUnitType::PhNut) && ph_in_sh(&units[i])
+        }
+        _ => false,
+    }
+}
+
+fn is_param(u: &NalUnit) -> bool {
+    matches!(
+        u.nal_type(),
+        NalUnitType::SpsNut
+            | NalUnitType::PpsNut
+            | NalUnitType::PrefixApsNut
+            | NalUnitType::SuffixApsNut
+    )
+}
+
+/// Every picture of `name`: the parameter sets received before it, then its own NAL units up to
+/// the next picture.
+fn pictures(name: &str) -> Vec<Vec<NalUnit>> {
+    let units = parse_nal_units(&clip(name)).unwrap();
+    let starts: Vec<usize> = (0..units.len())
+        .filter(|&i| starts_picture(&units, i))
+        .collect();
+    starts
+        .iter()
+        .enumerate()
+        .map(|(k, &i)| {
+            let end = starts.get(k + 1).copied().unwrap_or(units.len());
+            let mut pic: Vec<NalUnit> =
+                units[..i].iter().filter(|u| is_param(u)).cloned().collect();
+            pic.extend(units[i..end].iter().cloned());
+            pic
+        })
+        .collect()
+}
+
+fn none() -> ParameterSets {
+    ParameterSets::default()
+}
+
+fn census(name: &str) -> (usize, usize, usize) {
+    let mut c = (0, 0, 0);
+    for pic in pictures(name) {
+        match frame_provenance(&pic, &none()) {
+            Provenance::Verified => c.0 += 1,
+            Provenance::Unverified => c.1 += 1,
+            Provenance::Scaffold => c.2 += 1,
+        }
+    }
+    c
+}
+
+fn rank(p: Provenance) -> u8 {
+    match p {
+        Provenance::Scaffold => 0,
+        Provenance::Unverified => 1,
+        Provenance::Verified => 2,
+    }
+}
+
+const CLIPS: [&str; 10] = [
+    "sample_176x144_9f_10bit.266",
+    "vvc_vvenc_128x64_pan_wpp_sao.266",
+    "vvc_vvenc_128x64_tiles_wpp.266",
+    "vvc_vvenc_64x48_static_ra.266",
+    "vvc_vvenc_64x64_cra_rasl.266",
+    "vvc_vvenc_64x64_lowdelay.266",
+    "vvc_vvenc_64x64_mono8_ctu32_lmcs.266",
+    "vvc_vvenc_64x64_pan_slow.266",
+    "vvc_vvenc_70x38_confwin_hrd_vui_ctu128.266",
+    "vvc_vvenc_96x64_tiles_wpp_noep.266",
+];
+
+fn with_raw(nal: &NalUnit, raw: Vec<u8>) -> NalUnit {
+    NalUnit {
+        payload: remove_emulation_prevention_bytes(&raw),
+        raw_payload: raw,
+        ..nal.clone()
+    }
+}
+
+#[test]
+fn real_clips_give_the_expected_provenance() {
+    // Static or panning content: the pictures whose CUs are all skipped or AMVP without
+    // residual are parsed to their end; the VTM CU oracle (cu_vtm_oracle_test) holds every CU of
+    // their complete CTUs.
+    assert_eq!(census("vvc_vvenc_128x64_pan_wpp_sao.266"), (14, 3, 0));
+    assert_eq!(census("vvc_vvenc_64x48_static_ra.266"), (8, 1, 0));
+    assert_eq!(census("vvc_vvenc_64x64_cra_rasl.266"), (22, 12, 0));
+    assert_eq!(census("vvc_vvenc_64x64_lowdelay.266"), (4, 6, 0));
+    assert_eq!(census("vvc_vvenc_64x64_mono8_ctu32_lmcs.266"), (3, 1, 0));
+    assert_eq!(census("vvc_vvenc_64x64_pan_slow.266"), (8, 1, 0));
+    assert_eq!(
+        census("vvc_vvenc_70x38_confwin_hrd_vui_ctu128.266"),
+        (4, 2, 0)
+    );
+    // Tiles and WPP, with and without entry points.
+    assert_eq!(census("vvc_vvenc_96x64_tiles_wpp_noep.266"), (4, 1, 0));
+    // Every picture has coded CUs the parser stops at.
+    assert_eq!(census("vvc_vvenc_128x64_tiles_wpp.266"), (0, 4, 0));
+    assert_eq!(census("sample_176x144_9f_10bit.266"), (0, 9, 0));
+}
+
+/// The values of a picture's grids are those the parse or a cited rule gives, nothing else:
+/// QP only `SliceQpY` without cu_qp_delta (8.7.1), a mode only on a parsed CU or in an I slice
+/// without IBC / palette (7.4.11.5), no motion vector, one partition block per parsed CU.
+fn assert_no_filler(pic: &[NalUnit], what: &str) {
+    let ps = none();
+    let Some(p) = picture_slices(pic, &ps) else {
+        assert!(
+            extract_qp_grid(pic, &ps).is_err(),
+            "{what}: QP without slices"
+        );
+        assert!(
+            extract_mv_grid(pic, &ps).is_err(),
+            "{what}: MV without slices"
+        );
+        assert!(extract_partition_grid(pic, &ps).is_err(), "{what}: blocks");
+        assert_eq!(frame_provenance(pic, &ps), Provenance::Scaffold, "{what}");
+        return;
+    };
+    let o = decode_outcome(pic, &ps).unwrap();
+    let ctu = p.sps.ctu_size();
+    let qp = extract_qp_grid(pic, &ps).unwrap();
+    let mut intra = vec![false; qp.qp.len()];
+    let gw = qp.grid_w;
+    let mut cus = Vec::new();
+    for (nal, sh) in &p.slices {
+        for c in p.ctus(nal, sh) {
+            let i = (c.y / ctu * gw + c.x / ctu) as usize;
+            let q = qp.qp[i];
+            if p.pps.pps_cu_qp_delta_enabled_flag {
+                // Read from a parsed coding unit, and then the slice's SliceQpY.
+                assert!(
+                    q == QP_MISSING || (!c.coding_units.is_empty() && q == sh.slice_qp_y as i16),
+                    "{what}: QP {q} of CTU {i}"
+                );
+            } else {
+                assert_eq!(q, sh.slice_qp_y as i16, "{what}: inferred QP of CTU {i}");
+            }
+            intra[i] = c.all_intra;
+            cus.extend(c.coding_units);
+        }
+    }
+    if o.is_verified() {
+        assert!(
+            qp.qp.iter().all(|&q| q != QP_MISSING),
+            "{what}: QP of a Verified picture"
+        );
+    }
+    if o.units_decoded == 0 {
+        assert!(cus.is_empty(), "{what}: CUs without a decoded CTU");
+        if p.pps.pps_cu_qp_delta_enabled_flag {
+            assert!(qp.qp.iter().all(|&q| q == QP_MISSING), "{what}: QP");
+        }
+    }
+
+    let mv = extract_mv_grid(pic, &ps).unwrap();
+    assert!(
+        mv.mv_l0.iter().chain(&mv.mv_l1).all(|v| v.is_missing()),
+        "{what}: MV"
+    );
+    let modes = mv.mode.unwrap();
+    let (bw, bh) = (mv.grid_w, mv.grid_h);
+    for by in 0..bh {
+        for bx in 0..bw {
+            let (x, y) = (bx * 16, by * 16);
+            let covered = cus.iter().any(|cu| {
+                cu.tree_type != 2
+                    && x + 16 > cu.x
+                    && x < cu.x + cu.width
+                    && y + 16 > cu.y
+                    && y < cu.y + cu.height
+            }) || intra[(y / ctu * gw + x / ctu) as usize];
+            if !covered {
+                assert_eq!(
+                    modes[(by * bw + bx) as usize],
+                    BlockMode::None,
+                    "{what}: mode"
+                );
+            }
+        }
+    }
+    let parts = extract_partition_grid(pic, &ps).unwrap();
+    assert_eq!(parts.blocks.len(), cus.len(), "{what}: blocks");
+}
+
+#[test]
+fn no_value_is_made_up() {
+    for name in CLIPS {
+        for (i, pic) in pictures(name).iter().enumerate() {
+            assert_no_filler(pic, &format!("{name} picture {i}"));
+        }
+    }
+}
+
+fn slice_indices(pic: &[NalUnit]) -> Vec<usize> {
+    (0..pic.len())
+        .filter(|&k| pic[k].nal_type().is_vcl())
+        .collect()
+}
+
+/// Error injection on every Verified picture: a slice cut short by one byte, one with the bytes
+/// of its back half flipped, one missing, and the picture without slices. None is Verified,
+/// none decodes more CTUs, and none carries a filled-in value.
+#[test]
+fn damaged_pictures_are_not_verified_and_carry_no_filler() {
+    let ps = none();
+    let mut verified = 0;
+    for name in CLIPS {
+        for (i, pic) in pictures(name).iter().enumerate() {
+            let full = decode_outcome(pic, &ps).unwrap();
+            if !full.is_verified() {
+                continue;
+            }
+            verified += 1;
+            let what = format!("{name} picture {i}");
+            for &s in &slice_indices(pic) {
+                let raw = &pic[s].raw_payload;
+                let len = raw.len();
+
+                let mut cut = pic.to_vec();
+                cut[s] = with_raw(&pic[s], raw[..len - 1].to_vec());
+                let o = decode_outcome(&cut, &ps);
+                assert!(
+                    o.as_ref().map_or(true, |o| !o.is_verified()),
+                    "{what}: truncated {s}"
+                );
+                assert!(o.map_or(0, |o| o.units_decoded) <= full.units_decoded);
+                assert_no_filler(&cut, &format!("{what} truncated"));
+
+                let mut bad = pic.to_vec();
+                let mut v = raw.clone();
+                for b in &mut v[len / 2..] {
+                    *b = !*b;
+                }
+                bad[s] = with_raw(&pic[s], v);
+                let o = decode_outcome(&bad, &ps);
+                assert!(
+                    o.as_ref().map_or(true, |o| !o.is_verified()),
+                    "{what}: flipped {s}"
+                );
+                assert_no_filler(&bad, &format!("{what} flipped"));
+
+                let mut missing = pic.to_vec();
+                missing.remove(s);
+                let o = decode_outcome(&missing, &ps);
+                assert!(
+                    o.as_ref().map_or(true, |o| !o.is_verified()),
+                    "{what}: without {s}"
+                );
+                assert_no_filler(&missing, &format!("{what} without slice {s}"));
+            }
+            let params: Vec<NalUnit> = pic
+                .iter()
+                .filter(|n| !n.nal_type().is_vcl())
+                .cloned()
+                .collect();
+            assert_eq!(
+                frame_provenance(&params, &ps),
+                Provenance::Scaffold,
+                "{what}"
+            );
+            assert_no_filler(&params, &format!("{what} without slices"));
+        }
+    }
+    assert!(verified >= 60, "{verified} Verified pictures");
+}
+
+/// The Verified pictures of the clips, for the property tests.
+fn verified_pictures() -> Vec<Vec<NalUnit>> {
+    let ps = none();
+    CLIPS
+        .iter()
+        .flat_map(|n| pictures(n))
+        .filter(|p| decode_outcome(p, &ps).unwrap().is_verified())
+        .collect()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// Monotonicity: cutting a slice of a Verified picture shorter never raises the provenance
+    /// nor decodes more CTUs.
+    #[test]
+    fn damaging_more_never_raises_provenance(
+        pick in any::<prop::sample::Index>(),
+        slice in any::<prop::sample::Index>(),
+        a in 0.0f64..1.0,
+        b in 0.0f64..1.0,
+    ) {
+        let ps = none();
+        let pics = verified_pictures();
+        let pic = &pics[pick.index(pics.len())];
+        let slices = slice_indices(pic);
+        let s = slices[slice.index(slices.len())];
+        let raw = &pic[s].raw_payload;
+        let (short, long) = if a < b { (a, b) } else { (b, a) };
+        let cut = |f: f64| {
+            let mut p = pic.clone();
+            p[s] = with_raw(&pic[s], raw[..(raw.len() as f64 * f) as usize].to_vec());
+            p
+        };
+        let score = |p: &[NalUnit]| {
+            decode_outcome(p, &ps).map_or((0, 0), |o| (rank(o.provenance()), o.units_decoded))
+        };
+        let full = score(pic);
+        let (l, sh) = (score(&cut(long)), score(&cut(short)));
+        prop_assert!(sh.0 <= l.0 && l.0 <= full.0, "{sh:?} {l:?} {full:?}");
+        prop_assert!(sh.1 <= l.1 && l.1 <= full.1, "{sh:?} {l:?} {full:?}");
+    }
+}

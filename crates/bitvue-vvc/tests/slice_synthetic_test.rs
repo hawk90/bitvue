@@ -837,7 +837,7 @@ fn subpicture_slices() {
 fn qp_grid_per_slice() {
     let (nals, _) = build(&scenario("tiles_rect_ph"));
     let units = parse_nal_units(&annex_b(&nals)).unwrap();
-    let g = extract_qp_grid(&units, &ParameterSets::default(), 0).unwrap();
+    let g = extract_qp_grid(&units, &ParameterSets::default()).unwrap();
     assert_eq!((g.grid_w, g.grid_h), (8, 4));
     #[rustfmt::skip]
     let want: [i16; 32] = [

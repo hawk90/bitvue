@@ -619,7 +619,7 @@ fn test_vvc_stream_gdr_frames() {
 #[test]
 fn test_extract_grids_without_slices_are_errors() {
     let ps = crate::slice::ParameterSets::default();
-    assert!(extract_qp_grid(&[], &ps, 26).is_err());
+    assert!(extract_qp_grid(&[], &ps).is_err());
     assert!(extract_mv_grid(&[], &ps).is_err());
     assert!(extract_partition_grid(&[], &ps).is_err());
 }

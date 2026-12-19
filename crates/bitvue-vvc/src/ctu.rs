@@ -104,7 +104,8 @@ pub(crate) enum Stop {
     UnknownNeighbour,
     /// A value the parameter sets do not determine (missing APS, unknown reference POC).
     UnknownParameter(&'static str),
-    /// The substream did not end with the 1 bit of 7.3.11.1: its CUs were dropped.
+    /// The substream did not end with the 1 bit of 7.3.11.1, or not where its data ends (the
+    /// next entry point, or the slice's trailing bits): its CUs were dropped.
     Desync,
     /// No entry point, and the previous substream was not parsed to its end.
     NoStart,
@@ -116,7 +117,7 @@ impl Stop {
             Stop::Data => "data ended or arithmetic decoder could not start",
             Stop::Unsupported(s) | Stop::UnknownParameter(s) => s,
             Stop::UnknownNeighbour => "neighbour or WPP synchronization CTU not parsed",
-            Stop::Desync => "substream does not end with its terminating bit",
+            Stop::Desync => "substream does not end with its terminating bit where its data ends",
             Stop::NoStart => "no entry point and the previous substream not parsed to its end",
         }
     }
@@ -1616,6 +1617,23 @@ fn discard_substream(
     }
 }
 
+/// After the terminating bin equal to 1 of a substream starting at RBSP byte `start`, with
+/// `end_bits` its bits the decoder read: the last of them must be the 1 the encoder's flush
+/// writes last (9.3.5.6: `alignment_bit_equal_to_one` of `byte_alignment()`, or the
+/// `rbsp_stop_one_bit` at the end of the slice) and the bits after it to the byte boundary 0.
+/// Returns the RBSP byte after them.
+fn substream_end(rbsp: &[u8], start: usize, end_bits: usize) -> Option<usize> {
+    let data = rbsp.get(start..)?;
+    let bit = |i: usize| data.get(i / 8).map(|b| (b >> (7 - i % 8)) & 1);
+    if bit(end_bits.checked_sub(1)?)? != 1 {
+        return None;
+    }
+    let end = end_bits.div_ceil(8);
+    (end_bits..end * 8)
+        .all(|i| bit(i) == Some(0))
+        .then_some(start + end)
+}
+
 /// Parse `slice_data()` of one slice: `rbsp` is the slice NAL unit's RBSP and `starts` the RBSP
 /// offsets of its substreams (`slice_data()` and each entry point). Every CTB of the slice
 /// gets a [`ParsedCtu`], in decoding order.
@@ -1694,14 +1712,29 @@ pub(crate) fn parse_slice_data(inp: &SliceInput, rbsp: &[u8], starts: &[usize]) 
         };
         if alive && ends_substream {
             let dec = p.dec.as_mut().expect("alive implies a decoder");
-            if dec.terminate() == Some(1) {
-                prev_end = sub_start.map(|s| s + dec.end_bits().div_ceil(8));
+            let end = match (dec.terminate(), sub_start) {
+                (Some(1), Some(s)) => substream_end(rbsp, s, dec.end_bits()),
+                _ => None,
+            };
+            // Where the next substream must start: its entry point, or (the last substream of
+            // the slice) the rbsp_slice_trailing_bits() already read, followed only by
+            // cabac_zero_words (0x0000 each) of rbsp_slice_trailing_bits().
+            let in_place = end.is_some_and(|e| {
+                if k + 1 == addrs.len() {
+                    (starts.len() == 1 || starts.len() == substream + 1)
+                        && rbsp.get(e..).is_some_and(|r| r.iter().all(|&b| b == 0))
+                } else {
+                    starts.len() == 1 || starts.get(substream + 1) == Some(&e)
+                }
+            });
+            if in_place {
+                prev_end = end;
             } else {
                 // The parse lost sync with the data somewhere in this substream: none of it
                 // can be trusted, nor anything derived from it.
                 abseil::vlog!(
                     1,
-                    "VVC slice: substream {} does not end with a 1 bit",
+                    "VVC slice: substream {} does not end with its terminating bit where its data ends",
                     substream
                 );
                 discard_substream(&mut p, &mut out[sub_first..], &mut wpp_store, width);
@@ -1799,9 +1832,10 @@ mod tests {
             }
             self
         }
-        fn end(mut self) -> Vec<u8> {
+        /// The bytes and the number of bits the flush ends at.
+        fn end_with_bits(mut self) -> (Vec<u8>, usize) {
             self.e.terminate(1);
-            self.e.bytes()
+            (self.e.bytes(), self.e.bits.len())
         }
     }
 
@@ -1819,6 +1853,11 @@ mod tests {
     ///   alf_ctb_flag ctxInc 2 = 0; cu_skip_flag ctxInc 1 (left not skipped, above
     ///   skipped) = 1, merge_idx 0. Then end_of_slice_one_bit.
     fn p_slice_data(sh: &SliceHeader) -> Vec<u8> {
+        p_slice_data_bits(sh).0
+    }
+
+    /// [`p_slice_data`] and the number of bits its flush ends at.
+    fn p_slice_data_bits(sh: &SliceHeader) -> (Vec<u8>, usize) {
         let mut b = Bins::new(sh);
         // CTU 0
         b.ctx(ct::SAO_TYPE_IDX, 0);
@@ -1856,7 +1895,7 @@ mod tests {
             .ctx(ct::SAO_TYPE_IDX, 0);
         b.ctx(ct::ALF_CTB_FLAG + 2, 0);
         b.ctx(ct::CU_SKIP_FLAG + 1, 1).ctx(ct::MERGE_IDX, 0);
-        b.end()
+        b.end_with_bits()
     }
 
     fn parse(
@@ -1942,6 +1981,40 @@ mod tests {
             .any(|c| matches!(c.stop, Some(Stop::Desync) | Some(Stop::Data))));
     }
 
+    /// The data of a substream must end right after its terminating bit: the flush's last bit 1,
+    /// zero bits to the byte boundary, then (at the end of the slice) only cabac_zero_words.
+    #[test]
+    fn substream_must_end_where_its_data_ends() {
+        let (sps, pps, ph, sh) = p_slice();
+        let dropped = |data: &[u8], starts: &[usize]| {
+            let got = parse(&sps, &pps, &ph, &sh, data, starts);
+            got.iter()
+                .all(|c| !c.complete && c.cus.is_empty() && c.stop == Some(Stop::Desync))
+        };
+        let (data, bits) = p_slice_data_bits(&sh);
+        assert!(!dropped(&data, &[0]));
+        // cabac_zero_words after the trailing bits.
+        let mut zeros = data.clone();
+        zeros.extend([0, 0, 0, 0]);
+        assert!(parse(&sps, &pps, &ph, &sh, &zeros, &[0])
+            .iter()
+            .all(|c| c.complete));
+        // Anything else after them.
+        let mut more = data.clone();
+        more.push(0x80);
+        assert!(dropped(&more, &[0]));
+        // A 1 among the alignment bits after the flush's last bit.
+        assert_ne!(bits % 8, 0, "the hand-coded slice has alignment bits");
+        {
+            let mut one = data.clone();
+            one[bits / 8] |= 0x80 >> (bits % 8);
+            assert!(dropped(&one, &[0]));
+        }
+        // An entry point that does not follow the substream (here one past its end) and an
+        // entry point after the last substream: the data does not end where it should.
+        assert!(dropped(&data, &[0, data.len()]));
+    }
+
     /// The parse of any prefix of the slice data reports, per CTU, a prefix of the CUs of
     /// the full parse (the last one's MVDs possibly missing), and complete CTUs only where
     /// the full parse has them.
@@ -2020,7 +2093,7 @@ mod tests {
         b.ctx(ct::SAO_TYPE_IDX, 0)
             .ctx(ct::ALF_CTB_FLAG, 0)
             .ctx(ct::ALF_CTB_FLAG + 3, 1);
-        let data = b.end();
+        let data = b.end_with_bits().0;
         let got = parse(&sps, &pps, &ph, &sh, &data, &[0]);
         assert_eq!(
             got[0].stop,
