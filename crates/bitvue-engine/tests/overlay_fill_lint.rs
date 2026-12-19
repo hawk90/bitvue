@@ -11,7 +11,8 @@ bitvue_test_alloc::install!();
 //
 // - `.resize(n, v)` where `v` is not a MISSING / None marker
 // - `unwrap_or(<number>)`, `unwrap_or_default()`
-// - `vec![<number>; n]`, `vec![<…qp…>; n]`, `vec![BlockMode::Inter|Intra|Skip; n]`
+// - `vec![<number>; n]`, `vec![<…qp…>; n]`, `vec![BlockMode::Inter|Intra|Skip; n]`,
+//   `vec![<string literal>; n]`
 // - the identifier `base_qp`
 // - `MotionVector::ZERO`, `CoreMV::ZERO`, `MotionVector::zero()`
 //
@@ -70,7 +71,15 @@ fn findings(line: &str) -> Vec<&'static str> {
     }
     let number = |s: &str| {
         let s = s.strip_prefix('-').unwrap_or(s);
-        !s.is_empty()
+        // A literal may carry a type suffix (`0.0f32`, `1u8`).
+        let s = [
+            "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize",
+            "f32", "f64",
+        ]
+        .iter()
+        .find_map(|t| s.strip_suffix(t))
+        .unwrap_or(s);
+        s.starts_with(|c: char| c.is_ascii_digit())
             && s.chars()
                 .all(|c| c.is_ascii_digit() || c == '.' || c == '_')
     };
@@ -93,6 +102,9 @@ fn findings(line: &str) -> Vec<&'static str> {
                 }
                 if ["BlockMode::Inter", "BlockMode::Intra", "BlockMode::Skip"].contains(&value) {
                     out.push("vec![BlockMode::<mode>; n]");
+                }
+                if value.contains('"') {
+                    out.push("vec![<string literal>; n]");
                 }
             }
             rest = arg;
@@ -189,6 +201,9 @@ fn the_lint_flags_the_fills_it_is_for_and_not_their_missing_forms() {
         "fn f(base_qp: i16) {}",
         "mv_l0: Some(MotionVector::zero()),",
         "let v = CoreMV::ZERO;",
+        "let mut energy = vec![0.0f32; n];",
+        "let b = vec![7u32; n];",
+        "let mut labels = vec![String::from(\"HH\"); n];",
     ];
     for line in flagged {
         assert!(!findings(line).is_empty(), "not flagged: {line}");
@@ -203,6 +218,8 @@ fn the_lint_flags_the_fills_it_is_for_and_not_their_missing_forms() {
         "let n = list.len(); // was vec![base_qp; n]",
         "let s = slice_qp(header, pps);",
         "let mvs = vec![CoreMV::MISSING; total];",
+        "let bits = vec![None; total];",
+        "let v = vec![x_f32; n];",
     ];
     for line in clean {
         assert_eq!(findings(line), Vec::<&str>::new(), "flagged: {line}");
