@@ -38,6 +38,7 @@ const FILES: &[&str] = &[
     "crates/bitvue-vp9/src/overlay_extraction.rs",
     "crates/bitvue-jpegxs/src/overlay_extraction.rs",
     "crates/bitvue-jpegxs/src/precinct.rs",
+    "crates/bitvue-vc3/src/overlay_extraction.rs",
 ];
 
 /// The filler patterns a line of production code is checked against: (name, test).

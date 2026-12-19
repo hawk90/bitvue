@@ -14,6 +14,7 @@
 //! | H.266 | CTU | each substream's `end_of_slice_one_bit` / `end_of_tile_one_bit` / `end_of_subset_one_bit` 1, the flush's last bit 1 and zero bits to the byte boundary, ending exactly at the next entry point or before only `cabac_zero_words` (7.3.11.1, 9.3.5.6) |
 //! | VP9 | superblock | none: no tile data is decoded, every frame is Scaffold (the check would be `exit_bool()`'s zero padding at the tile end, 9.2.3) |
 //! | JPEG XS | precinct | no packet is decoded: each slice's precinct sizes (Lprc and the precinct header) end exactly at the next slice's SLH (Yslh one more), the last at the EOC with Lcod 0 or the codestream size |
+//! | VC-3 | macroblock row | no macroblock is decoded: the scan index table's rows start on 4-byte boundaries, each after the one before, the first right after the header, and the last ends at the `60 0D C0 DE` trailer at the CID frame size |
 //!
 //! None of these compares the decode with a reference decoder. [`Provenance::Verified`] means
 //! "every unit decoded and the data ends where the spec says it must", nothing more.

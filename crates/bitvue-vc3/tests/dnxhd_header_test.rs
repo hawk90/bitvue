@@ -23,9 +23,10 @@
 
 bitvue_test_alloc::install!();
 
+use bitvue_engine::limits::MAX_GRID_BLOCKS;
 use bitvue_vc3::{
     cid_entry, extract_mb_grid, extract_vc3_frames, parse_frame_header, parse_header_prefix,
-    scan_segments, CompId, HeaderPrefix, Vc3Error, Vc3Frame, CID_TABLE,
+    scan_segments, CompId, HeaderPrefix, Vc3Error, CID_TABLE,
 };
 use proptest::prelude::*;
 
@@ -688,37 +689,6 @@ fn extract_frames_limit_and_records() {
     assert!(extract_vc3_frames(&[], 0).unwrap().frames.is_empty());
 }
 
-fn frame(cols: u32, rows: u32, bits: u32) -> Vc3Frame {
-    Vc3Frame {
-        frame_index: 0,
-        comp_id: String::new(),
-        is_dnxhr: true,
-        width: cols * 16,
-        height: rows * 16,
-        bits_per_component: 8,
-        chroma_sampling: 422,
-        frame_size: 0,
-        mb_cols: cols,
-        mb_rows: rows,
-        bits_per_mb: bits,
-        offset: 0,
-    }
-}
-
-#[test]
-fn mb_grid_shape() {
-    assert!(extract_mb_grid(&frame(0, 4, 1)).is_none());
-    assert!(extract_mb_grid(&frame(4, 0, 1)).is_none());
-    let g = extract_mb_grid(&frame(1, 1, 7)).unwrap();
-    assert_eq!((g.cols, g.rows, g.bits), (1, 1, vec![7]));
-    let g = extract_mb_grid(&frame(17, 9, 123)).unwrap();
-    assert_eq!((g.cols, g.rows, g.bits.len()), (17, 9, 153));
-    assert!(g.bits.iter().all(|&b| b == 123));
-    // The largest grid a 16-bit width / height gives: 4096 x 4096 macroblocks.
-    let g = extract_mb_grid(&frame(4096, 4096, 1)).unwrap();
-    assert_eq!(g.bits.len(), 1 << 24);
-}
-
 #[test]
 fn every_prefix_of_every_clip_parses_a_prefix() {
     for c in &CLIPS {
@@ -803,11 +773,14 @@ proptest! {
         }
         let f = &extract_vc3_frames(&d, 0).unwrap().frames[0];
         prop_assert_eq!((f.mb_cols, f.mb_rows), (h.mb_cols, h.mb_rows));
-        // Grids up to 2^16 cells (a 16-bit width and height can ask for 2^24).
+        // A grid for every non-empty picture within the grid limit.
         let cells = u64::from(h.mb_cols) * u64::from(h.mb_rows);
-        if cells <= 1 << 16 {
-            let g = extract_mb_grid(f);
-            prop_assert_eq!(g.as_ref().map(|g| g.bits.len() as u64), (cells > 0).then_some(cells));
+        let g = extract_mb_grid(&d, f);
+        let want = (cells > 0 && cells <= MAX_GRID_BLOCKS as u64).then_some(cells);
+        prop_assert_eq!(g.as_ref().map(|g| g.bits.len() as u64), want);
+        if let Some(g) = g {
+            prop_assert!(g.bits.iter().all(Option::is_none));
+            prop_assert_eq!(g.row_bits.len() as u32, h.mb_rows);
         }
     }
 }
