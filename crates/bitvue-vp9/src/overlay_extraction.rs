@@ -26,7 +26,7 @@
 use crate::frame_header::FrameHeader;
 pub use bitvue_engine::decode_provenance::{DecodeOutcome, Provenance};
 use bitvue_engine::{
-    limits::{MAX_GRID_BLOCKS, MAX_GRID_DIMENSION},
+    limits::MAX_GRID_BLOCKS,
     mv_overlay::{BlockMode, MVGrid, MotionVector as CoreMV},
     partition_grid::PartitionGrid,
     qp_heatmap::{QPGrid, QP_MISSING},
@@ -36,19 +36,15 @@ use bitvue_engine::{
 /// VP9 superblock size (64x64 luma samples).
 const SB_SIZE: u32 = 64;
 
-/// Grid of `ceil(w / block) x ceil(h / block)` blocks, checked against
-/// [`MAX_GRID_DIMENSION`] and [`MAX_GRID_BLOCKS`], the grid size limits of the other codecs.
+/// `w` x `h` in `block` x `block` blocks: (grid_w, grid_h, grid_w * grid_h), an error when the
+/// count is over [`MAX_GRID_BLOCKS`], the grid size limit of the H.264 / H.265 grids (8K in 16x16
+/// blocks is 129,600).
 fn grid_dims(w: u32, h: u32, block: u32) -> Result<(u32, u32, usize), BitvueError> {
     let (gw, gh) = (w.div_ceil(block), h.div_ceil(block));
-    if gw > MAX_GRID_DIMENSION || gh > MAX_GRID_DIMENSION {
-        return Err(BitvueError::Decode(format!(
-            "Grid dimensions {gw}x{gh} exceed maximum {MAX_GRID_DIMENSION}"
-        )));
-    }
     let total = gw as usize * gh as usize;
     if total > MAX_GRID_BLOCKS {
         return Err(BitvueError::Decode(format!(
-            "Grid block count {total} exceeds maximum {MAX_GRID_BLOCKS}"
+            "Grid of {gw}x{gh} blocks exceeds {MAX_GRID_BLOCKS} blocks"
         )));
     }
     Ok((gw, gh, total))
@@ -228,20 +224,20 @@ mod tests {
         assert_eq!(frame_provenance(&h), Provenance::Scaffold);
     }
 
-    /// The grids are capped like the other codecs' grids: 8K fits, a frame over
-    /// MAX_GRID_DIMENSION 16x16 blocks wide or MAX_GRID_BLOCKS blocks does not.
+    /// The grids are capped at MAX_GRID_BLOCKS blocks like the H.264 / H.265 grids: 8K and a
+    /// 65535x16 frame fit, one block row over the cap does not.
     #[test]
     fn grids_are_capped_at_max_grid_blocks() {
-        let h = header(7680, 4320, FrameType::Inter, 100);
-        assert!(extract_mv_grid(&h).is_ok());
-        let wide = header(16 * (MAX_GRID_DIMENSION + 1), 16, FrameType::Inter, 100);
-        assert!(extract_mv_grid(&wide).is_err());
-        let side = 16 * MAX_GRID_DIMENSION;
-        // MAX_GRID_DIMENSION^2 blocks is the cap itself: allowed; one row more is not.
+        assert!(extract_mv_grid(&header(7680, 4320, FrameType::Inter, 100)).is_ok());
+        assert!(extract_mv_grid(&header(65535, 16, FrameType::Inter, 100)).is_ok());
+        let side = 16 * 512;
+        assert_eq!(MAX_GRID_BLOCKS, 512 * 512);
         assert!(extract_mv_grid(&header(side, side, FrameType::Inter, 1)).is_ok());
-        assert!(extract_mv_grid(&header(side, side + 16, FrameType::Inter, 1)).is_err());
+        let over = header(side, side + 16, FrameType::Inter, 1);
+        assert!(extract_mv_grid(&over).is_err());
         let huge = header(65535, 65535, FrameType::Inter, 100);
         assert!(extract_mv_grid(&huge).is_err());
+        // In 64x64 superblocks 65535x65535 is 1024x1024 = 4 x MAX_GRID_BLOCKS.
         assert!(extract_qp_grid(&huge).is_err());
         assert!(extract_partition_grid(&huge).is_err());
         assert!(decode_outcome(&huge).is_err());
