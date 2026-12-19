@@ -1,151 +1,119 @@
-//! Overlay data extraction for JPEG XS frames.
+//! Overlay data of JPEG XS frames.
 //!
-//! Produces the data consumed by the five frontend renderers:
-//!   precinct  → PrecinctMap
-//!   dequant   → DequantMap
-//!   transform → TransformMap
-//!   mct       → MctInfo
-//!   nlt       → NltInfo
+//!   precinct  → [`PrecinctMap`]: size, Q and R of every precinct, from the precinct headers
+//!   transform → [`TransformMap`]: the wavelet bands the picture header gives
+//!   mct       → [`MctInfo`]: the colour transform the picture header gives
+//!   nlt       → [`NltInfo`]: the NLT segment
+//!
+//! Nothing is estimated or filled in (#1133, lesson L3). A precinct the walk did not keep (see
+//! [`crate::precinct`]) has no size, Q or R. The frame's [`Provenance`] counts precincts:
+//! [`Provenance::Verified`] when every precinct of every slice was read and the slices end
+//! exactly where the next slice's SLH and, last, the EOC start; [`Provenance::Unverified`] when
+//! the walk stopped early; [`Provenance::Scaffold`] when it read no precinct. No packet is
+//! decoded: the check is that the precinct sizes account for the codestream exactly.
 
 use crate::frames::JpegXsFrame;
+use crate::nlt::NltType;
+use crate::precinct::{walk_precincts, PrecinctWalk};
+pub use bitvue_engine::decode_provenance::{DecodeOutcome, Provenance};
 use serde::{Deserialize, Serialize};
 
 // ─── Precinct map ──────────────────────────────────────────────────────────────
 
-/// Grid of precincts with per-precinct estimated size (bits).
+/// Grid of precincts with what each precinct header says.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrecinctMap {
     pub cols: u32,
     pub rows: u32,
     pub precinct_w: u32,
     pub precinct_h: u32,
-    /// Estimated bits per precinct (cols × rows entries, row-major).
-    pub bits: Vec<u32>,
+    /// Coded bits of each precinct, header included ((header bytes + Lprc) * 8); cols x rows
+    /// entries, row-major, `None` for a precinct the walk did not keep.
+    pub bits: Vec<Option<u32>>,
+    /// Q\[p\] of each precinct, `None` as in `bits`.
+    pub quantization: Vec<Option<u8>>,
+    /// R\[p\] of each precinct, `None` as in `bits`.
+    pub refinement: Vec<Option<u8>>,
 }
 
-/// Largest precinct map built (cols x rows), 2^20 entries = 4 MiB of `u32`.
-///
-/// Memory-safety cap, not a spec limit: a PIH with 16-bit Wf/Hf, Cw = 1 and no decomposition
-/// gives 8-pixel by 1-line precincts, 8192 x 65535 of them; `JpegXsFrame` fields are pub and can
-/// hold anything (#815). Real geometry stays far below: 1920x1080 with full-width precincts of
-/// 2^2 lines is 270 entries.
-pub const MAX_PRECINCTS: u64 = 1 << 20;
+/// The codestream of `frame` in `data`, the buffer it was extracted from.
+fn codestream<'a>(data: &'a [u8], frame: &JpegXsFrame) -> Option<&'a [u8]> {
+    data.get(frame.offset..frame.offset.checked_add(frame.size)?)
+}
 
-pub fn extract_precinct_map(frame: &JpegXsFrame) -> Option<PrecinctMap> {
-    // u64 product cannot overflow for two u32 factors; 0 and anything over the cap are rejected.
-    let n = u64::from(frame.precinct_cols) * u64::from(frame.precinct_rows);
-    if n == 0 || n > MAX_PRECINCTS {
-        return None;
-    }
-    // Without decoding the bitstream we estimate a uniform distribution. Three u32 factors can
-    // exceed u64, so the estimate is computed in u128 and saturated to u32.
-    let total_bits =
-        u128::from(frame.bpp_x1000) * u128::from(frame.width) * u128::from(frame.height) / 1000;
-    let bits_per_precinct = u32::try_from(total_bits / u128::from(n)).unwrap_or(u32::MAX);
-    let bits = vec![bits_per_precinct; n as usize];
-    Some(PrecinctMap {
-        cols: frame.precinct_cols,
-        rows: frame.precinct_rows,
-        precinct_w: frame.precinct_width,
-        precinct_h: frame.precinct_height,
-        bits,
+fn walk(data: &[u8], frame: &JpegXsFrame) -> Option<PrecinctWalk> {
+    walk_precincts(codestream(data, frame)?)
+}
+
+/// What the precinct walk read of `frame`, in precincts; `None` when the frame has no precinct
+/// layout (no picture header or component table, an empty picture, or more precincts than the
+/// grid limit), or is not in `data`. `data` is the buffer `frame` was extracted from.
+pub fn decode_outcome(data: &[u8], frame: &JpegXsFrame) -> Option<DecodeOutcome> {
+    let w = walk(data, frame)?;
+    let read = w.precincts_read() as u32;
+    Some(DecodeOutcome {
+        units_total: w.precincts.len() as u32,
+        units_decoded: read,
+        // A slice is kept only when it ends where the next one (last: the EOC) starts: what was
+        // read always ends where it must, and a walk that kept every precinct ends where the
+        // codestream ends.
+        end_conformant: true,
     })
 }
 
-// ─── Dequant map ───────────────────────────────────────────────────────────────
-
-/// Sub-band dequantization energy heatmap.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DequantMap {
-    /// Grid width in sub-band blocks.
-    pub grid_w: u32,
-    /// Grid height in sub-band blocks.
-    pub grid_h: u32,
-    /// Normalised energy value [0.0, 1.0] per cell.
-    pub energy: Vec<f32>,
-    /// Sub-band label per cell (e.g., "LL", "LH", "HL", "HH").
-    pub labels: Vec<String>,
+/// The [`Provenance`] of the frame's precinct map (see the module documentation).
+pub fn frame_provenance(data: &[u8], frame: &JpegXsFrame) -> Provenance {
+    decode_outcome(data, frame).map_or(Provenance::Scaffold, |o| o.provenance())
 }
 
-/// Most decomposition levels the dequant map is built for. PIH Nlx/Nly are 4-bit (0..=15) and
-/// SVT-JPEG-XS accepts at most 5 horizontal levels; 8 is a 256x256 grid (65,536 cells), well
-/// inside memory limits.
-pub const MAX_DECOMP_LEVELS: u8 = 8;
-
-pub fn extract_dequant_map(frame: &JpegXsFrame) -> Option<DequantMap> {
-    if frame.width == 0 || frame.height == 0 {
-        return None;
-    }
-    // Build a simple sub-band grid based on the decomposition levels.
-    // Each decomposition level produces LH, HL, HH bands; the final LL is one cell.
-    let nd = frame.decomp_h.max(frame.decomp_v) as usize;
-    // `decomp_*` are pub u8: past 31 the shift below overflows, and each level quadruples the grid.
-    if nd > MAX_DECOMP_LEVELS as usize {
-        return None;
-    }
-    let nd = nd.max(1);
-    // Grid: 2^nd columns × 2^nd rows
-    let gw = 1u32 << nd;
-    let gh = 1u32 << nd;
-    let n = (gw * gh) as usize;
-
-    let mut energy = vec![0.0f32; n];
-    let mut labels = vec![String::from("HH"); n];
-
-    // Mark LL cell (top-left)
-    energy[0] = 1.0;
-    labels[0] = "LL".to_string();
-
-    // Mark LH and HL bands at each decomposition level
-    for level in 0..nd {
-        let stride = 1 << (nd - level - 1);
-        // LH: row 0, col stride
-        if stride < gw as usize {
-            let idx = stride;
-            energy[idx] = 0.7 - 0.1 * level as f32;
-            labels[idx] = format!("LH{}", level + 1);
-        }
-        // HL: row stride, col 0
-        if stride < gh as usize {
-            let idx = stride * gw as usize;
-            energy[idx] = 0.6 - 0.1 * level as f32;
-            labels[idx] = format!("HL{}", level + 1);
-        }
-        // HH: row stride, col stride
-        if stride < gw as usize && stride < gh as usize {
-            let idx = stride * gw as usize + stride;
-            energy[idx] = 0.4 - 0.08 * level as f32;
-            labels[idx] = format!("HH{}", level + 1);
-        }
-    }
-
-    Some(DequantMap {
-        grid_w: gw,
-        grid_h: gh,
-        energy,
-        labels,
+/// Precinct map of `frame`, from the slice and precinct headers of its codestream in `data` (the
+/// buffer `frame` was extracted from). `None` when [`decode_outcome`] is `None`.
+pub fn extract_precinct_map(data: &[u8], frame: &JpegXsFrame) -> Option<PrecinctMap> {
+    let w = walk(data, frame)?;
+    // Lprc is 24 bits and the header under 2^10 bytes, so the bits fit u32.
+    let bits = w
+        .precincts
+        .iter()
+        .map(|p| p.map(|p| (p.coded_bytes() * 8) as u32))
+        .collect();
+    Some(PrecinctMap {
+        cols: w.cols,
+        rows: w.rows,
+        precinct_w: w.precinct_width,
+        precinct_h: w.precinct_height,
+        bits,
+        quantization: w
+            .precincts
+            .iter()
+            .map(|p| p.map(|p| p.quantization))
+            .collect(),
+        refinement: w
+            .precincts
+            .iter()
+            .map(|p| p.map(|p| p.refinement))
+            .collect(),
     })
 }
 
 // ─── Transform sub-band tree ───────────────────────────────────────────────────
 
-/// One node in the wavelet decomposition tree.
+/// One band of the wavelet decomposition.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubbandNode {
     pub name: String,
-    /// x position in display grid (pixels from left, normalised to [0,1]).
+    /// x position, as a fraction of the picture width ([0,1]).
     pub x: f32,
-    /// y position.
+    /// y position, as a fraction of the picture height.
     pub y: f32,
     /// Width fraction.
     pub w: f32,
     /// Height fraction.
     pub h: f32,
-    /// Decomposition level (0 = finest-detail HH, nd-1 = coarsest).
+    /// Decomposition level (0 = finest).
     pub level: u8,
 }
 
-/// Wavelet sub-band transform visualisation data.
+/// The wavelet bands of a component without vertical subsampling.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TransformMap {
     pub decomp_h: u8,
@@ -153,133 +121,85 @@ pub struct TransformMap {
     pub nodes: Vec<SubbandNode>,
 }
 
-pub fn extract_transform_map(frame: &JpegXsFrame) -> TransformMap {
-    let dh = frame.decomp_h.max(1) as usize;
-    let mut nodes = Vec::new();
-
-    // Build the quad-tree partition
-    fn subdivide(
-        nodes: &mut Vec<SubbandNode>,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        level: usize,
-        max_levels: usize,
-    ) {
-        if level >= max_levels {
-            nodes.push(SubbandNode {
-                name: "LL".to_string(),
-                x,
-                y,
-                w,
-                h,
-                level: level as u8,
-            });
-            return;
-        }
+/// The bands of a component with Sy 1: the first Nly levels split both directions (LH top
+/// right, HL bottom left, HH bottom right), the next Nlx - Nly levels split the low band
+/// horizontally only (H, right half), and the low band that is left comes last (`LL` after a
+/// vertical level, `L` without one). This is SVT-JPEG-XS `Pi.c` `pi_compute`'s band layout.
+///
+/// `None` when Nly > Nlx, which the reference decoder rejects.
+pub fn extract_transform_map(frame: &JpegXsFrame) -> Option<TransformMap> {
+    let (nlx, nly) = (frame.decomp_h, frame.decomp_v);
+    if nly > nlx {
+        return None;
+    }
+    let mut nodes = Vec::with_capacity(3 * usize::from(nly) + usize::from(nlx - nly) + 1);
+    let (mut w, mut h) = (1.0f32, 1.0f32);
+    let node = |name: String, x, y, w, h, level: u8| SubbandNode {
+        name,
+        x,
+        y,
+        w,
+        h,
+        level,
+    };
+    for level in 0..nly {
+        let (hw, hh) = (w / 2.0, h / 2.0);
+        let n = level + 1;
+        nodes.push(node(format!("LH{n}"), hw, 0.0, hw, hh, level));
+        nodes.push(node(format!("HL{n}"), 0.0, hh, hw, hh, level));
+        nodes.push(node(format!("HH{n}"), hw, hh, hw, hh, level));
+        (w, h) = (hw, hh);
+    }
+    for level in nly..nlx {
         let hw = w / 2.0;
-        let hh = h / 2.0;
-        // LH — top-right (horizontal detail)
-        nodes.push(SubbandNode {
-            name: format!("LH{}", level + 1),
-            x: x + hw,
-            y,
-            w: hw,
-            h: hh,
-            level: level as u8,
-        });
-        // HL — bottom-left (vertical detail)
-        nodes.push(SubbandNode {
-            name: format!("HL{}", level + 1),
-            x,
-            y: y + hh,
-            w: hw,
-            h: hh,
-            level: level as u8,
-        });
-        // HH — bottom-right (diagonal detail)
-        nodes.push(SubbandNode {
-            name: format!("HH{}", level + 1),
-            x: x + hw,
-            y: y + hh,
-            w: hw,
-            h: hh,
-            level: level as u8,
-        });
-        // Recurse on top-left quadrant
-        subdivide(nodes, x, y, hw, hh, level + 1, max_levels);
+        nodes.push(node(format!("H{}", level + 1), hw, 0.0, hw, h, level));
+        w = hw;
     }
-
-    subdivide(&mut nodes, 0.0, 0.0, 1.0, 1.0, 0, dh);
-    TransformMap {
-        decomp_h: frame.decomp_h,
-        decomp_v: frame.decomp_v,
+    let low = if nly > 0 { "LL" } else { "L" };
+    nodes.push(node(low.to_string(), 0.0, 0.0, w, h, nlx));
+    Some(TransformMap {
+        decomp_h: nlx,
+        decomp_v: nly,
         nodes,
-    }
+    })
 }
 
 // ─── MCT info ─────────────────────────────────────────────────────────────────
 
-/// MCT visualisation info (static per-frame).
+/// The colour transform of a frame, as the picture header gives it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MctInfo {
+    /// Cpih: "None", "Rct", "StarTetrix" or "Unknown(n)".
     pub mct_type: String,
     pub num_comps: u8,
-    /// Component labels after MCT (e.g., ["Y","Cb","Cr"]).
-    pub comp_labels: Vec<String>,
-    /// Whether the transform is reversible.
-    pub reversible: bool,
+    /// Whether the transform is reversible: `Some(true)` for Cpih 1, the reversible colour
+    /// transform; `None` otherwise (no transform, a star-tetrix transform whose CTS parameters
+    /// this crate does not interpret, or an unknown Cpih).
+    pub reversible: Option<bool>,
 }
 
 pub fn extract_mct_info(frame: &JpegXsFrame) -> MctInfo {
-    let (comp_labels, reversible) = match frame.mct_type.as_str() {
-        // Cpih = 1: reversible colour transform (luma, two colour differences).
-        "Rct" => (vec!["Y".into(), "Cb".into(), "Cr".into()], true),
-        _ => {
-            // No transform, star-tetrix (CTS) or unknown
-            (
-                (0..frame.num_comps).map(|i| format!("C{}", i)).collect(),
-                true,
-            )
-        }
-    };
     MctInfo {
         mct_type: frame.mct_type.clone(),
         num_comps: frame.num_comps,
-        comp_labels,
-        reversible,
+        reversible: (frame.mct_type == "Rct").then_some(true),
     }
 }
 
 // ─── NLT info ─────────────────────────────────────────────────────────────────
 
-/// NLT tone-mapping visualisation info.
+/// The nonlinearity of a frame, as its NLT segment gives it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NltInfo {
     pub present: bool,
-    /// Number of components with NLT.
-    pub num_comps: u8,
-    /// Type string per component.
-    pub comp_types: Vec<String>,
+    /// Tnlt and its parameters; `None` without an NLT segment. One NLT applies to every
+    /// component.
+    pub nlt: Option<NltType>,
 }
 
 pub fn extract_nlt_info(frame: &JpegXsFrame) -> NltInfo {
-    if !frame.nlt_present {
-        return NltInfo {
-            present: false,
-            num_comps: 0,
-            comp_types: Vec::new(),
-        };
-    }
-    // Without full AEC decoding the per-component NLT types are unknown;
-    // report as "present" with generic labels.
-    let comp_types = (0..frame.num_comps)
-        .map(|i| format!("NLT_C{}", i))
-        .collect();
     NltInfo {
-        present: true,
-        num_comps: frame.num_comps,
-        comp_types,
+        present: frame.nlt_present,
+        nlt: frame.nlt,
     }
 }

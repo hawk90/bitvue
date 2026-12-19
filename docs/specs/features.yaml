@@ -2266,7 +2266,8 @@ items:
       - frontend/components/panels/OverlayRenderer/renderers/Avs3EsaoRenderer.tsx
       - frontend/components/panels/OverlayRenderer/renderers/Avs3CcsaoRenderer.tsx
       - crates/bitvue-avs3/src/overlay_extraction.rs
-      - crates/bitvue-avs3/src/overlay_extraction.rs:98
+      - crates/bitvue-avs3/src/overlay_extraction.rs:77
+      - crates/bitvue-avs3/tests/frames_overlay_test.rs::qp_is_known_only_when_the_picture_header_fixes_it
     competitors:
       vqa: 'yes'
       vqp: 'no'
@@ -2277,8 +2278,10 @@ items:
       - COMPETITOR_FEATURE_MATRIX.md §1 AVS3
       - VQA_PARITY_SPEC_V3.md §4.4
       - DEVELOPMENT_PHASES.md §Phase 5
-    notes: Matrix said ❌ codec unimplemented. Renderers + extract_esao_map/ccsao_map exist; no desktop data path. | Doc [x].
-      Extraction is a deterministic heuristic proxy ((qp+ctu_index) mod 6), renderer shows proxy watermark, not wired to sidecar.
+    notes: Matrix said ❌ codec unimplemented. | 2026-12-19 (#1133) extract_esao_map/ccsao_map removed (they were a (qp+ctu_index)
+      mod 6 heuristic, not ESAO/CCSAO data); ESAO/CCSAO need AEC, not implemented. Only extract_qp_grid remains — CTU QP only when
+      fixed_picture_qp_flag = 1, else None; frame_provenance always Scaffold. Avs3EsaoRenderer/Avs3CcsaoRenderer and the TS types
+      still describe the removed maps (not wired). Not wired to sidecar.
   - id: OVL-032
     title: JPEG XS modes (Precinct, Dequant, Transform, MCT, NLT)
     area: overlay
@@ -2293,7 +2296,9 @@ items:
     evidence:
       - frontend/components/panels/OverlayRenderer/renderers/JpegXsPrecinctRenderer.tsx
       - crates/bitvue-jpegxs/src/overlay_extraction.rs
-      - crates/bitvue-jpegxs/src/overlay_extraction.rs:26
+      - crates/bitvue-jpegxs/src/overlay_extraction.rs:71
+      - crates/bitvue-jpegxs/src/precinct.rs:171
+      - crates/bitvue-jpegxs/tests/precinct_walk_test.rs
     competitors:
       vqa: 'yes'
       vqp: 'no'
@@ -2304,8 +2309,10 @@ items:
       - COMPETITOR_FEATURE_MATRIX.md §1 JPEG XS
       - VQA_PARITY_SPEC_V3.md §4.4
       - DEVELOPMENT_PHASES.md §Phase 6 JPEG XS
-    notes: Matrix said ❌. Renderers + extractors exist; no desktop data path. | Doc [x]. Extractors + 5 renderers exist; sidecar
-      not wired. Wavelet data is subband/quant level, not raw coefficients.
+    notes: Matrix said ❌. | 2026-12-19 (#1133) Precinct map reads each precinct's Lprc/Q/R from the slice and precinct headers
+      (Verified when the sizes account for the codestream up to EOC); Dequant map removed (it was a header-derived guess, packet
+      data is not decoded); transform map lists the real bands; MCT/NLT info only what the headers say. JpegXsDequantRenderer and
+      the TS types still describe the old shapes (not wired). Sidecar not wired.
   - id: OVL-033
     title: VC-3 segment / macroblock overlay
     area: overlay
@@ -2320,7 +2327,9 @@ items:
     evidence:
       - frontend/components/panels/OverlayRenderer/renderers/Vc3SegmentRenderer.tsx
       - crates/bitvue-vc3/src/overlay_extraction.rs
-      - crates/bitvue-vc3/src/overlay_extraction.rs:15
+      - crates/bitvue-vc3/src/overlay_extraction.rs:137
+      - crates/bitvue-vc3/tests/row_size_test.rs
+      - scripts/vc3_row_fixture.py
     competitors:
       vqa: 'yes'
       vqp: 'no'
@@ -2330,7 +2339,9 @@ items:
     source:
       - COMPETITOR_FEATURE_MATRIX.md §1 VC-3
       - DEVELOPMENT_PHASES.md §Phase 6 VC-3
-    notes: Matrix said ❌. Renderer + extract_mb_grid exist; no desktop path. | Doc [x]. Sidecar not wired.
+    notes: Matrix said ❌. | 2026-12-19 (#1133) extract_mb_grid gives each MB row's coded size from the scan index table (checked
+      against FFmpeg's decoder by row relocation, fixtures in tests/fixtures); per-MB bits are None (no entropy decode), QSF/ACF not
+      shown. Vc3SegmentRenderer and the TS types still describe the old uniform grid (not wired). Sidecar not wired.
   - id: OVL-034
     title: MPEG-2 modes (Predictions, Transform, YUV, QP Map, Simple MV)
     area: overlay

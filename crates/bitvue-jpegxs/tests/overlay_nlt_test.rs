@@ -19,9 +19,9 @@ bitvue_test_alloc::install!();
 
 use bitvue_jpegxs::syntax::frame_syntax;
 use bitvue_jpegxs::{
-    extract_dequant_map, extract_jpegxs_frames, extract_mct_info, extract_nlt_info,
-    extract_precinct_map, extract_transform_map, markers, parse_cdt, parse_cts, parse_nlt,
-    parse_pih, scan_markers, CtsParams, JpegXsFrame, NltType,
+    extract_jpegxs_frames, extract_mct_info, extract_nlt_info, extract_precinct_map,
+    extract_transform_map, markers, parse_cdt, parse_cts, parse_nlt, parse_pih, scan_markers,
+    CtsParams, JpegXsFrame, NltType,
 };
 use proptest::prelude::*;
 
@@ -79,8 +79,9 @@ fn nlt_codestreams_report_their_nonlinearity() {
         );
         let info = extract_nlt_info(f);
         assert!(info.present);
-        assert_eq!(info.num_comps, 3);
-        assert_eq!(info.comp_types, ["NLT_C0", "NLT_C1", "NLT_C2"]);
+        // The NLT segment's type and parameters, nothing per component.
+        assert_eq!(info.nlt, Some(want));
+        assert_eq!(f.nlt, Some(want));
         // Everything but the NLT segment and Lcod (bytes 12..16: Lcod after the PIH marker at 8 and Lpih) equals the source codestream.
         let mut back = clip[..110].to_vec();
         back.extend(&clip[110 + seg_len..]);
@@ -95,8 +96,7 @@ fn codestreams_without_nlt_have_no_nlt_info() {
         for f in extract_jpegxs_frames(clip, 0).unwrap().frames {
             let info = extract_nlt_info(&f);
             assert!(!info.present);
-            assert_eq!(info.num_comps, 0);
-            assert!(info.comp_types.is_empty());
+            assert_eq!(info.nlt, None);
         }
     }
 }
@@ -115,6 +115,10 @@ fn unknown_nlt_type_is_kept_but_svt_rejects_it() {
     let r = extract_jpegxs_frames(&d, 0).unwrap();
     assert_eq!(r.parse_errors, 0);
     assert!(r.frames[0].nlt_present);
+    assert_eq!(
+        extract_nlt_info(&r.frames[0]).nlt,
+        Some(NltType::Unknown(3))
+    );
     // A Tnlt 2 segment cut to 8 parameter bytes does not parse: an error, no NLT.
     let mut short = NLT_E[..110].to_vec();
     short.extend([0xFF, 0x16, 0x00, 0x0B, 2, 0, 0, 1, 0, 0, 0, 0x12, 0x34]);
@@ -124,51 +128,35 @@ fn unknown_nlt_type_is_kept_but_svt_rejects_it() {
     let r = extract_jpegxs_frames(&short, 0).unwrap();
     assert_eq!(r.parse_errors, 1);
     assert!(!r.frames[0].nlt_present);
+    assert_eq!(extract_nlt_info(&r.frames[0]).nlt, None);
 }
 
 // ── overlays on real codestreams ─────────────────────────────────────────────
 
 #[test]
 fn precinct_map_of_real_codestreams() {
-    for (clip, cols, rows) in [(SRC, 1, 8), (RCT, 1, 19)] {
+    // Every precinct read; the sizes add up to the codestream minus SOC, the header segments,
+    // the SLHs and the EOC.
+    for (clip, cols, rows) in [(SRC, 1, 8), (RCT, 1, 19), (NLT_Q, 1, 8), (NLT_E, 1, 8)] {
         for f in extract_jpegxs_frames(clip, 0).unwrap().frames {
-            let m = extract_precinct_map(&f).unwrap();
+            let m = extract_precinct_map(clip, &f).unwrap();
             assert_eq!((m.cols, m.rows), (cols, rows));
             assert_eq!(
                 (m.precinct_w, m.precinct_h),
                 (f.precinct_width, f.precinct_height)
             );
-            // Uniform estimate: total coded bits / precincts.
-            let total = u64::from(f.bpp_x1000) * u64::from(f.width) * u64::from(f.height) / 1000;
-            assert!(m
-                .bits
+            assert!(m.bits.iter().all(Option::is_some));
+            let segs = scan_markers(&clip[f.offset..f.offset + f.size]);
+            let slh = segs
                 .iter()
-                .all(|&b| u64::from(b) == total / u64::from(cols * rows)));
+                .find(|s| s.marker == markers::SLH)
+                .unwrap()
+                .offset;
+            let coded: u64 = m.bits.iter().map(|b| u64::from(b.unwrap()) / 8).sum();
+            let slices = f.num_slices as u64 * 6;
+            assert_eq!(slh as u64 + slices + coded + 2, f.size as u64);
         }
     }
-}
-
-#[test]
-fn dequant_map_of_five_levels() {
-    // SRC: Nlx 5, Nly 2 → 2^5 x 2^5 cells; LL at 0 and LH/HL/HH of level l at stride 2^(4-l).
-    let f = &extract_jpegxs_frames(SRC, 0).unwrap().frames[0];
-    let m = extract_dequant_map(f).unwrap();
-    assert_eq!((m.grid_w, m.grid_h), (32, 32));
-    assert_eq!((m.labels[0].as_str(), m.energy[0]), ("LL", 1.0));
-    for level in 0..5usize {
-        let s = 1 << (4 - level);
-        let l = level as f32;
-        assert_eq!(m.labels[s], format!("LH{}", level + 1));
-        assert_eq!(m.labels[s * 32], format!("HL{}", level + 1));
-        assert_eq!(m.labels[s * 32 + s], format!("HH{}", level + 1));
-        assert!((m.energy[s] - (0.7 - 0.1 * l)).abs() < 1e-6);
-        assert!((m.energy[s * 32] - (0.6 - 0.1 * l)).abs() < 1e-6);
-        assert!((m.energy[s * 32 + s] - (0.4 - 0.08 * l)).abs() < 1e-6);
-    }
-    // Every other cell is an unlabelled HH at energy 0; all energies in [0, 1].
-    let named = m.labels.iter().filter(|l| l.as_str() != "HH").count();
-    assert_eq!(named, 1 + 3 * 5);
-    assert!(m.energy.iter().all(|&e| (0.0..=1.0).contains(&e)));
 }
 
 fn frame(dh: u8, dv: u8, comps: u8, mct: &str) -> JpegXsFrame {
@@ -179,42 +167,30 @@ fn frame(dh: u8, dv: u8, comps: u8, mct: &str) -> JpegXsFrame {
 }
 
 #[test]
-fn dequant_map_level_extremes() {
-    // No decomposition still draws one level (2 x 2); vertical levels count too.
-    let m = extract_dequant_map(&frame(0, 0, 3, "None")).unwrap();
-    assert_eq!(
-        (m.grid_w, m.labels.as_slice()),
-        (2, &["LL", "LH1", "HL1", "HH1"].map(String::from)[..])
-    );
-    assert_eq!(
-        extract_dequant_map(&frame(0, 3, 3, "None")).unwrap().grid_w,
-        8
-    );
-}
-
-#[test]
-fn dequant_map_needs_both_dimensions() {
-    for (w, h) in [(0, 32), (64, 0), (0, 0)] {
-        let mut f = frame(5, 2, 3, "None");
-        (f.width, f.height) = (w, h);
-        assert!(extract_dequant_map(&f).is_none(), "{w}x{h}");
-    }
-}
-
-#[test]
-fn transform_map_is_a_quad_tree_of_the_horizontal_levels() {
-    for (dh, levels) in [(0u8, 1usize), (1, 1), (2, 2), (5, 5), (15, 15)] {
-        let t = extract_transform_map(&frame(dh, 2, 3, "None"));
-        assert_eq!((t.decomp_h, t.decomp_v), (dh, 2));
-        assert_eq!(t.nodes.len(), 3 * levels + 1, "dh {dh}");
-        let ll = t.nodes.last().unwrap();
-        assert_eq!((ll.name.as_str(), usize::from(ll.level)), ("LL", levels));
-        let side = 0.5f32.powi(levels as i32);
-        assert_eq!((ll.x, ll.y, ll.w, ll.h), (0.0, 0.0, side, side));
-        // The sub-bands tile the unit square.
+fn transform_map_is_the_band_layout_of_the_header() {
+    for (dh, dv) in [
+        (0u8, 0u8),
+        (1, 0),
+        (1, 1),
+        (2, 2),
+        (5, 2),
+        (15, 15),
+        (15, 0),
+    ] {
+        let t = extract_transform_map(&frame(dh, dv, 3, "None")).unwrap();
+        assert_eq!((t.decomp_h, t.decomp_v), (dh, dv));
+        // 2 x Nly + Nlx + 1 bands: three per 2D level, one per horizontal-only level, the low band.
+        let (nlx, nly) = (usize::from(dh), usize::from(dv));
+        assert_eq!(t.nodes.len(), 3 * nly + (nlx - nly) + 1, "{dh} {dv}");
+        let low = t.nodes.last().unwrap();
+        let name = if dv > 0 { "LL" } else { "L" };
+        assert_eq!((low.name.as_str(), low.level), (name, dh));
+        let (w, h) = (0.5f32.powi(nlx as i32), 0.5f32.powi(nly as i32));
+        assert_eq!((low.x, low.y, low.w, low.h), (0.0, 0.0, w, h));
+        // The bands tile the unit square.
         let area: f32 = t.nodes.iter().map(|n| n.w * n.h).sum();
         assert!((area - 1.0).abs() < 1e-6);
-        for (i, n) in t.nodes[..3 * levels].iter().enumerate() {
+        for (i, n) in t.nodes[..3 * nly].iter().enumerate() {
             let level = i / 3;
             let half = 0.5f32.powi(level as i32 + 1);
             let want = [
@@ -226,7 +202,28 @@ fn transform_map_is_a_quad_tree_of_the_horizontal_levels() {
             assert_eq!((n.name.clone(), n.x, n.y), want);
             assert_eq!((n.w, n.h, usize::from(n.level)), (half, half, level));
         }
+        for (k, n) in t.nodes[3 * nly..t.nodes.len() - 1].iter().enumerate() {
+            let level = nly + k;
+            let half = 0.5f32.powi(level as i32 + 1);
+            assert_eq!(n.name, format!("H{}", level + 1));
+            assert_eq!((n.x, n.y, n.w, n.h), (half, 0.0, half, h));
+            assert_eq!(usize::from(n.level), level);
+        }
     }
+    // Nly > Nlx: the reference decoder rejects it, no layout.
+    assert!(extract_transform_map(&frame(1, 2, 3, "None")).is_none());
+    // The real clip: Nlx 5, Nly 2.
+    let f = &extract_jpegxs_frames(SRC, 0).unwrap().frames[0];
+    let names: Vec<String> = extract_transform_map(f)
+        .unwrap()
+        .nodes
+        .into_iter()
+        .map(|n| n.name)
+        .collect();
+    assert_eq!(
+        names,
+        ["LH1", "HL1", "HH1", "LH2", "HL2", "HH2", "H3", "H4", "H5", "LL"]
+    );
 }
 
 #[test]
@@ -235,16 +232,13 @@ fn mct_info_for_every_colour_transform() {
     let f = &extract_jpegxs_frames(RCT, 0).unwrap().frames[0];
     let m = extract_mct_info(f);
     assert_eq!((m.mct_type.as_str(), m.num_comps), ("Rct", 3));
-    assert_eq!(m.comp_labels, ["Y", "Cb", "Cr"]);
-    assert!(m.reversible);
+    assert_eq!(m.reversible, Some(true));
+    // Anything but RCT: not known to be reversible or not.
     for mct in ["None", "StarTetrix", "Unknown(2)"] {
         for comps in [0u8, 1, 4] {
             let m = extract_mct_info(&frame(5, 2, comps, mct));
-            assert_eq!(m.mct_type, mct);
-            assert_eq!(
-                m.comp_labels,
-                (0..comps).map(|i| format!("C{i}")).collect::<Vec<_>>()
-            );
+            assert_eq!((m.mct_type.as_str(), m.num_comps), (mct, comps));
+            assert_eq!(m.reversible, None);
         }
     }
 }
@@ -447,8 +441,7 @@ proptest! {
         d.truncate(cut.max(1));
         let r = extract_jpegxs_frames(&d, 0).unwrap();
         for f in &r.frames {
-            let _ = extract_precinct_map(f);
-            let _ = extract_dequant_map(f);
+            let _ = extract_precinct_map(&d, f);
             let _ = extract_transform_map(f);
             let _ = extract_mct_info(f);
             let _ = extract_nlt_info(f);

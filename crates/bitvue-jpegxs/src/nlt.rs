@@ -11,9 +11,10 @@
 //! One NLT applies to every component.
 
 use crate::error::{JpegXsError, Result};
+use serde::{Deserialize, Serialize};
 
 /// Nonlinearity type and parameters.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NltType {
     /// Tnlt = 1.
     Quadratic { sigma: bool, alpha: u16 },

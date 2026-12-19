@@ -71,6 +71,7 @@ fn qp_grid_none_without_dimensions() {
         frame_index: 0,
         picture_type: PictureType::I,
         qp: Some(30),
+        fixed_picture_qp: Some(true),
         decode_order_index: 0,
         offset: 0,
         size: 100,
@@ -81,24 +82,4 @@ fn qp_grid_none_without_dimensions() {
     // No sequence header → no dimensions → None
     let grid = extract_qp_grid(&frame, None);
     assert!(grid.is_none());
-}
-
-#[test]
-fn esao_map_none_when_disabled() {
-    use crate::frames::Avs3Frame;
-    use crate::overlay_extraction::extract_esao_map;
-    use crate::picture_header::PictureType;
-
-    let frame = Avs3Frame {
-        frame_index: 0,
-        picture_type: PictureType::I,
-        qp: Some(30),
-        decode_order_index: 0,
-        offset: 0,
-        size: 100,
-        data: vec![],
-        esao_enable: Some(false), // disabled
-        ccsao_enable: Some(false),
-    };
-    assert!(extract_esao_map(&frame, None).is_none());
 }

@@ -10,14 +10,13 @@
 //!   read)
 //! - I-picture and P/B-picture header parsing against the sequence header in force
 //! - Frame extraction with accurate offsets and sizes
-//! - ESAO map heuristic (picture-level proxy; real AEC decoding pending)
-//! - CCSAO map heuristic (picture-level proxy)
+//! - CTU QP grid: the picture QP where `fixed_picture_qp_flag` fixes it, missing otherwise
 //!
 //! # Note on AEC decoding
 //!
-//! Full per-CTU syntax element extraction would require decoding AVS3's
-//! AEC (Adaptive Entropy Coding) — a CABAC variant. This is planned but
-//! not yet implemented; current overlay data uses picture-level proxies.
+//! Per-CTU syntax elements need AVS3's AEC (Adaptive Entropy Coding, a CABAC variant), which is
+//! not implemented: no patch data is decoded, so every frame's provenance is Scaffold and
+//! nothing else per CTU is shown.
 //!
 //! # Example
 //!
@@ -48,7 +47,9 @@ pub use bitreader::BitReader;
 pub use error::{Avs3Error, Result};
 pub use frames::{extract_avs3_frames, Avs3Frame, ExtractResult};
 pub use nal::{scan_nal_units, NalUnit, Sci};
-pub use overlay_extraction::{extract_ccsao_map, extract_esao_map, extract_qp_grid};
+pub use overlay_extraction::{
+    decode_outcome, extract_qp_grid, frame_provenance, Avs3QpGrid, DecodeOutcome, Provenance,
+};
 pub use picture_header::{
     parse_i_picture_header, parse_pb_picture_header, AlfPictureParams, PictureCoding,
     PictureHeader, PictureType,

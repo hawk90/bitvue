@@ -246,7 +246,7 @@ Items: features.yaml `phase: "4"`
 
 **목표:** AVS3 코덱 전체 파싱 + 디코딩 + 전용 모드(ESAO/CCSAO).
 
-- 헤더 파싱(`crates/bitvue-avs3/`)은 완료되어 CLI `decode --avs3`에서 프레임 목록까지 동작. ESAO/CCSAO는 휴리스틱 proxy이며 sidecar 미배선.
+- 헤더 파싱(`crates/bitvue-avs3/`)은 완료되어 CLI `decode --avs3`에서 프레임 목록까지 동작. ESAO/CCSAO 휴리스틱 proxy는 #1133에서 삭제(AEC 없이는 실제 데이터 없음), QP 그리드는 fixed_picture_qp_flag = 1일 때만. sidecar 미배선.
 - 우선순위: AEC 엔트로피 디코더 → CTU/CU 파싱 → sidecar 배선 → openavs3d/FFmpeg 픽셀 디코딩 → ESAO/CCSAO를 실제 데이터로 교체. AEC가 최대 리스크.
 - 레퍼런스: AVS 표준 http://www.avs.org.cn/ , openavs3d.
 

@@ -21,6 +21,9 @@ pub struct Avs3Frame {
     /// picture_qp; `None` when the sequence's tools part (and so the field's position) is
     /// unknown.
     pub qp: Option<u8>,
+    /// fixed_picture_qp_flag: `Some(true)` when every patch of the picture takes `qp` and no LCU
+    /// carries a QP delta; `None` when unknown, as `qp`.
+    pub fixed_picture_qp: Option<bool>,
     /// decode_order_index from the picture header.
     pub decode_order_index: u8,
     /// Byte offset of picture header start code.
@@ -112,6 +115,7 @@ pub fn extract_avs3_frames(data: &[u8], limit: usize) -> Result<ExtractResult> {
                     frame_index,
                     picture_type: ph.picture_type,
                     qp: ph.picture_qp(),
+                    fixed_picture_qp: ph.coding.as_ref().map(|c| c.fixed_picture_qp_flag),
                     decode_order_index: ph.decode_order_index,
                     offset: unit.offset,
                     size: unit.data.len() + 3, // include 3-byte start code

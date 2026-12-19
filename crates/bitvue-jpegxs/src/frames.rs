@@ -3,7 +3,7 @@
 use crate::error::Result;
 use crate::marker::{markers, scan_markers};
 use crate::mct::{parse_cts, MctType};
-use crate::nlt::{parse_nlt, NltParams};
+use crate::nlt::{parse_nlt, NltParams, NltType};
 use crate::picture_header::{
     parse_cdt, parse_pih, precinct_geometry, ComponentInfo, PictureHeader,
 };
@@ -44,6 +44,9 @@ pub struct JpegXsFrame {
     pub mct_type: String,
     /// Whether NLT is present.
     pub nlt_present: bool,
+    /// Tnlt and its parameters, from the NLT segment; `None` without one (or with one that does
+    /// not parse).
+    pub nlt: Option<NltType>,
     /// Byte offset of the SOC marker in the input buffer.
     pub offset: usize,
     /// Total byte size of this frame (SOC to EOC inclusive).
@@ -94,6 +97,7 @@ fn frame_of(p: &Pending, frame_index: usize, end: usize) -> Option<JpegXsFrame> 
         level: pih.level,
         mct_type: format!("{mct_type:?}"),
         nlt_present: p.nlt.is_some(),
+        nlt: p.nlt.map(|n| n.nlt_type),
         offset: p.soc,
         size,
         num_slices: geom.map_or(0, |g| g.num_slices as usize),
