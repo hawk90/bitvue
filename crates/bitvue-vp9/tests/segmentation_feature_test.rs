@@ -209,7 +209,8 @@ fn truncated_feature_value_is_an_error_not_a_panic() {
 
 #[test]
 fn qp_grid_clamps_alt_q_extremes() {
-    // Every segment gets the same AltQ so the grid is uniform regardless of segment assignment.
+    // Every segment gets the same AltQ, so the qindex does not depend on the segment ids (tile
+    // data, not decoded) and the grid is known.
     let all = |m: u64, neg: bool| {
         let mut fs: Features = [[None; 4]; 8];
         for seg in fs.iter_mut() {
@@ -300,8 +301,11 @@ proptest! {
             }
         }
         prop_assert_eq!(h.header_size_in_bytes as u64, HEADER_SIZE);
+        // Segment ids are tile data: the qindex is known only when all segments share it.
         let grid = extract_qp_grid(&h).unwrap();
-        prop_assert!(grid.qp.iter().all(|q| (0..=255).contains(q)));
+        let q0 = grid.qp[0];
+        prop_assert!(grid.qp.iter().all(|&q| q == q0));
+        prop_assert!(q0 == bitvue_engine::qp_heatmap::QP_MISSING || (0..=255).contains(&q0));
     }
 
     /// Arbitrary bytes never panic, and accepted segmentation values stay in spec range.

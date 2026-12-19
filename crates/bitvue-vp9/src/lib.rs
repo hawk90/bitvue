@@ -32,7 +32,7 @@ pub mod superframe;
 pub mod syntax;
 
 pub use bitreader::BitReader;
-pub use bool_decoder::{Vp9BoolDecoder, BIASED_SEG_TREE_PROBS, DEFAULT_SEG_TREE_PROBS};
+pub use bool_decoder::Vp9BoolDecoder;
 pub use error::{Result, Vp9Error};
 pub use frame_header::{
     parse_frame_header, parse_frame_header_with_state, ColorSpace, FrameHeader, FrameType,
@@ -44,7 +44,8 @@ pub use frames::{
     Vp9Frame, Vp9FrameType,
 };
 pub use overlay_extraction::{
-    extract_mv_grid, extract_partition_grid, extract_qp_grid, MotionVector, SuperBlock,
+    decode_outcome, extract_mv_grid, extract_partition_grid, extract_qp_grid, frame_provenance,
+    DecodeOutcome, Provenance,
 };
 pub use superframe::{
     extract_frames, has_superframe_index, parse_superframe_index, SuperframeIndex,

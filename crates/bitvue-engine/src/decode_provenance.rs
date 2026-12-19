@@ -12,6 +12,7 @@
 //! | H.264 | macroblock | `rbsp_slice_trailing_bits()` after the last macroblock (CAVLC: `more_rbsp_data()` false exactly at the `rbsp_stop_one_bit`; CABAC: `end_of_slice_flag` 1 and the last bit read is the stop bit, 9.3.4.5) |
 //! | H.265 | CTU | `end_of_slice_segment_flag` 1 and the last bit read is the stop bit (9.3.4.3.5) |
 //! | H.266 | CTU | each substream's `end_of_slice_one_bit` / `end_of_tile_one_bit` / `end_of_subset_one_bit` 1, the flush's last bit 1 and zero bits to the byte boundary, ending exactly at the next entry point or before only `cabac_zero_words` (7.3.11.1, 9.3.5.6) |
+//! | VP9 | superblock | none: no tile data is decoded, every frame is Scaffold (the check would be `exit_bool()`'s zero padding at the tile end, 9.2.3) |
 //!
 //! None of these compares the decode with a reference decoder. [`Provenance::Verified`] means
 //! "every unit decoded and the data ends where the spec says it must", nothing more.

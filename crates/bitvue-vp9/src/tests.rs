@@ -609,44 +609,6 @@ fn test_extract_partition_grid_vp9() {
     assert_eq!(partition_grid.coded_height, 480);
 }
 
-#[test]
-fn test_motion_vector_new() {
-    // Test MotionVector creation
-    let mv = MotionVector { x: 4, y: -8 };
-    assert_eq!(mv.x, 4);
-    assert_eq!(mv.y, -8);
-}
-
-#[test]
-fn test_motion_vector_zero() {
-    // Test MotionVector zero
-    let mv = MotionVector { x: 0, y: 0 };
-    assert_eq!(mv.x, 0);
-    assert_eq!(mv.y, 0);
-}
-
-#[test]
-fn test_super_block_creation() {
-    // Test SuperBlock creation
-    use bitvue_engine::mv_overlay::BlockMode;
-    use bitvue_engine::partition_grid::PartitionType;
-
-    let sb = SuperBlock {
-        x: 0,
-        y: 0,
-        size: 64,
-        mode: BlockMode::Intra,
-        partition: PartitionType::None,
-        qp: 26,
-        mv_l0: None,
-        transform_size: 0,
-        segment_id: 0,
-    };
-    assert_eq!(sb.x, 0);
-    assert_eq!(sb.y, 0);
-    assert_eq!(sb.size, 64);
-}
-
 // Edge cases and error handling
 #[test]
 fn test_parse_vp9_invalid_data() {
