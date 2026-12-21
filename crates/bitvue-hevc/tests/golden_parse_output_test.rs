@@ -7,6 +7,23 @@
 //! Re-recorded for #1130: `overlay` is per picture with its decode outcome, the grids no longer
 //! fill CTUs the scan did not read, unit nodes' MV grids (`frames`) follow, and the scan reads
 //! rangeTabLPS rows 41 and 42 right (`ctu` of hevc_test and sample_hevc).
+//! Re-recorded for #1137 (the CTU walk of whole slice segments). The `GOLDEN_DUMP` text of the
+//! old and new code was compared record by record; every difference is in `ctu`, `overlay` and
+//! `stream_prefix` (which repeats them on truncated clips) and falls in one of these categories:
+//!
+//! | Category | Records |
+//! |---|---|
+//! | `ctu` Debug form: `SliceScan.ctus` is a CTU count, not a list of skip / stop results | every Ok |
+//! | `ctu` P/B segments the old scan stopped in at the first coded CU, now walked to their end | 139 |
+//! | `ctu` I slices (not scanned before) walked to their end | 21 |
+//! | `ctu` desyncs of the old scan now walked to their end (transIdxLps, see below): end_of_subset_one_bit 0 (hevc_test 1, sample_hevc 1: #1134), end_of_slice_segment_flag 0 at the last CTB (hevc_test 1, weighted_pred 4), data ran out (hevc_test 1) | 8 |
+//! | `ctu` segments with palette mode, the current picture as a reference or ACT (sps_ext 3, the synthetic SCC / multilayer header clips 5) now Unsupported | 8 |
+//! | `ctu` the synthetic multilayer clip's I slice (4 bytes of filler as slice data) now a desync | 1 |
+//! | `ctu` `hevc_x265_slices_64x64`: first segments that do not end where the next one starts (the reference decoder stops in them too) and the second segments, which have no slice data: desyncs, partly with a new text | 13 |
+//! | `overlay` cells of CTUs the walk finished that the old scan did not read: QP / prediction mode / MV block mode | 2021 / 1857 / 24832 |
+//! | `overlay` cells that had a value inferred from the slice header (SliceQpY, Intra of an I slice) or read from the Unsupported segments above, now missing (CTU not walked): QP / prediction mode / MV block mode | 8 / 15 / 129 |
+//! | `overlay` cells whose value changed (QP 8, prediction mode 37, MV block mode 198), in hevc_test, sample_hevc, sps_rps(_interpred) and weighted_pred: the old scan's transIdxLps rows 43-63 were wrong; with only that table fixed in the old code no such cell is left | 243 |
+//! | `overlay` partition blocks of the coding units walked | 174 pictures |
 //!
 //! Per clip:
 //! - `stream`: parse_hevc (maps in key order), parse_hevc_quick, frame_count / pictures / IDR / IRAP
@@ -82,12 +99,12 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_synthetic_pps_multilayer.hevc",
         "overlay",
-        0x64bc6ca85d496ea8,
+        0x3dcbaeb5253b77c6,
     ),
     (
         "hevc_synthetic_pps_multilayer.hevc",
         "ctu",
-        0x6e4ac728f6ec5109,
+        0xc0f4518d2354488a,
     ),
     (
         "hevc_synthetic_pps_multilayer.hevc",
@@ -97,7 +114,7 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_synthetic_pps_multilayer.hevc",
         "stream_prefix",
-        0x94ec189cf0181a85,
+        0x59aff55833aee453,
     ),
     (
         "hevc_synthetic_scc_headers.hevc",
@@ -117,9 +134,9 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_synthetic_scc_headers.hevc",
         "overlay",
-        0xad2b042278fdef2b,
+        0x3dcbaeb5253b77c6,
     ),
-    ("hevc_synthetic_scc_headers.hevc", "ctu", 0x4901c9b645f27ca4),
+    ("hevc_synthetic_scc_headers.hevc", "ctu", 0xde26117f9f99b019),
     (
         "hevc_synthetic_scc_headers.hevc",
         "nal_prefix",
@@ -128,15 +145,15 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_synthetic_scc_headers.hevc",
         "stream_prefix",
-        0xe0d27d1842491d30,
+        0xed962130770e05d4,
     ),
     ("hevc_test.hevc", "stream", 0x76234e164e0d91e8),
     ("hevc_test.hevc", "frames", 0xd8b102201aaafdf8),
     ("hevc_test.hevc", "syntax", 0xf0ec1f5e9452e7fa),
-    ("hevc_test.hevc", "overlay", 0xf9c08d1225a47b51),
-    ("hevc_test.hevc", "ctu", 0x632b8d36d2c1b20a),
+    ("hevc_test.hevc", "overlay", 0xa2fab918015990b9),
+    ("hevc_test.hevc", "ctu", 0x4ed5f6080b76a352),
     ("hevc_test.hevc", "nal_prefix", 0x63525017ac113991),
-    ("hevc_test.hevc", "stream_prefix", 0x5bd43b4a09000446),
+    ("hevc_test.hevc", "stream_prefix", 0x9a99820e42b96f72),
     (
         "hevc_x265_cra_poc100_64x32.hevc",
         "stream",
@@ -155,9 +172,9 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_cra_poc100_64x32.hevc",
         "overlay",
-        0x0c41962a77a81c7b,
+        0x7b8f2443c743f0f6,
     ),
-    ("hevc_x265_cra_poc100_64x32.hevc", "ctu", 0x9801c7d02c3ed555),
+    ("hevc_x265_cra_poc100_64x32.hevc", "ctu", 0xd0373fc88cfb1c0f),
     (
         "hevc_x265_cra_poc100_64x32.hevc",
         "nal_prefix",
@@ -166,7 +183,7 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_cra_poc100_64x32.hevc",
         "stream_prefix",
-        0x24f13236e13451ec,
+        0x7d4fdda07a564c2a,
     ),
     (
         "hevc_x265_cra_rasl_64x32.hevc",
@@ -186,9 +203,9 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_cra_rasl_64x32.hevc",
         "overlay",
-        0xd5e3882f7e75a08e,
+        0x1102df100d0eeaca,
     ),
-    ("hevc_x265_cra_rasl_64x32.hevc", "ctu", 0xb60c42f905addb2d),
+    ("hevc_x265_cra_rasl_64x32.hevc", "ctu", 0xf8d938bd243d5aaf),
     (
         "hevc_x265_cra_rasl_64x32.hevc",
         "nal_prefix",
@@ -197,7 +214,7 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_cra_rasl_64x32.hevc",
         "stream_prefix",
-        0x57e5a39991b8d8ad,
+        0xab664fceb1e86b00,
     ),
     ("hevc_x265_hrd_vui_64x64.hevc", "stream", 0xb6773339d623e5df),
     ("hevc_x265_hrd_vui_64x64.hevc", "frames", 0x19746dc000983af2),
@@ -205,9 +222,9 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_hrd_vui_64x64.hevc",
         "overlay",
-        0x82735a1bea698ce3,
+        0x8c5dba7a34a125ca,
     ),
-    ("hevc_x265_hrd_vui_64x64.hevc", "ctu", 0xed196b8c2da702fd),
+    ("hevc_x265_hrd_vui_64x64.hevc", "ctu", 0x37607881d371377b),
     (
         "hevc_x265_hrd_vui_64x64.hevc",
         "nal_prefix",
@@ -216,13 +233,13 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_hrd_vui_64x64.hevc",
         "stream_prefix",
-        0xd973e62599ee9245,
+        0x3adfb46f77a3b937,
     ),
     ("hevc_x265_radl_64x32.hevc", "stream", 0xbd9a3ed2e07f3042),
     ("hevc_x265_radl_64x32.hevc", "frames", 0x56a80ef2a1dbebf9),
     ("hevc_x265_radl_64x32.hevc", "syntax", 0x3f9f27c4bec7ea1b),
-    ("hevc_x265_radl_64x32.hevc", "overlay", 0x2319b64b4d6d1d6a),
-    ("hevc_x265_radl_64x32.hevc", "ctu", 0x2f2361d7091109b8),
+    ("hevc_x265_radl_64x32.hevc", "overlay", 0x7ae2fd527eb28d84),
+    ("hevc_x265_radl_64x32.hevc", "ctu", 0xaf27f86b79de8546),
     (
         "hevc_x265_radl_64x32.hevc",
         "nal_prefix",
@@ -231,7 +248,7 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_radl_64x32.hevc",
         "stream_prefix",
-        0x4d6b2818c5efef1c,
+        0xcc7a71563eb8d2b0,
     ),
     (
         "hevc_x265_scaling_list_64x64.hevc",
@@ -251,12 +268,12 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_scaling_list_64x64.hevc",
         "overlay",
-        0xede7e7ce9b2bcbd5,
+        0x86bfb02737fd1f26,
     ),
     (
         "hevc_x265_scaling_list_64x64.hevc",
         "ctu",
-        0x4f1c224a741007ef,
+        0x2c4d9004b530916d,
     ),
     (
         "hevc_x265_scaling_list_64x64.hevc",
@@ -266,7 +283,7 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_scaling_list_64x64.hevc",
         "stream_prefix",
-        0xbbca6bf8100e851b,
+        0x2a35e99a21f99bd4,
     ),
     (
         "hevc_x265_skip_corner_lossless_64x64.hevc",
@@ -286,12 +303,12 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_skip_corner_lossless_64x64.hevc",
         "overlay",
-        0x61e542f2720f99f7,
+        0xbdf50a939fbf48f8,
     ),
     (
         "hevc_x265_skip_corner_lossless_64x64.hevc",
         "ctu",
-        0xcefda18d9bb5b2c2,
+        0x1ed98cd717ca30f4,
     ),
     (
         "hevc_x265_skip_corner_lossless_64x64.hevc",
@@ -301,7 +318,7 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_skip_corner_lossless_64x64.hevc",
         "stream_prefix",
-        0x03cf91b717865f42,
+        0xbf524c6aea7560ab,
     ),
     (
         "hevc_x265_skip_wpp_sao_64x64.hevc",
@@ -321,12 +338,12 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_skip_wpp_sao_64x64.hevc",
         "overlay",
-        0xcbb03e022a6a6813,
+        0xe07a6aaf4061a732,
     ),
     (
         "hevc_x265_skip_wpp_sao_64x64.hevc",
         "ctu",
-        0x83d82154dc70330f,
+        0x7999b4b10707d781,
     ),
     (
         "hevc_x265_skip_wpp_sao_64x64.hevc",
@@ -336,13 +353,13 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_skip_wpp_sao_64x64.hevc",
         "stream_prefix",
-        0x04c59831474fb866,
+        0xa551e47d46abaeff,
     ),
     ("hevc_x265_slices_64x64.hevc", "stream", 0xfe1e19e5d4fed215),
     ("hevc_x265_slices_64x64.hevc", "frames", 0xb3a074d88e28dc4f),
     ("hevc_x265_slices_64x64.hevc", "syntax", 0x2552b646a89b92ea),
-    ("hevc_x265_slices_64x64.hevc", "overlay", 0xb0805febd06669de),
-    ("hevc_x265_slices_64x64.hevc", "ctu", 0x8c351c429bcb4238),
+    ("hevc_x265_slices_64x64.hevc", "overlay", 0xec4a235176a53edc),
+    ("hevc_x265_slices_64x64.hevc", "ctu", 0xf09034f6ab33e85a),
     (
         "hevc_x265_slices_64x64.hevc",
         "nal_prefix",
@@ -351,7 +368,7 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_slices_64x64.hevc",
         "stream_prefix",
-        0xc6643ad9de20c256,
+        0x03001a6618074a6c,
     ),
     ("hevc_x265_sps_ext_64x64.hevc", "stream", 0x744ab5c8b9297e1e),
     ("hevc_x265_sps_ext_64x64.hevc", "frames", 0x5751093dab08f4d2),
@@ -359,9 +376,9 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_sps_ext_64x64.hevc",
         "overlay",
-        0x82735a1bea698ce3,
+        0x44dce34581799d87,
     ),
-    ("hevc_x265_sps_ext_64x64.hevc", "ctu", 0xed196b8c2da702fd),
+    ("hevc_x265_sps_ext_64x64.hevc", "ctu", 0xa5036368645fbba2),
     (
         "hevc_x265_sps_ext_64x64.hevc",
         "nal_prefix",
@@ -370,7 +387,7 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_sps_ext_64x64.hevc",
         "stream_prefix",
-        0xdc6ae30d751781dc,
+        0x0f630e8834e294a3,
     ),
     ("hevc_x265_sps_rps_64x64.hevc", "stream", 0xaf092560472da566),
     ("hevc_x265_sps_rps_64x64.hevc", "frames", 0x8d23927c2a72d5e8),
@@ -378,9 +395,9 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_sps_rps_64x64.hevc",
         "overlay",
-        0x66ccbba0d25f2de6,
+        0x796ef119982b3b67,
     ),
-    ("hevc_x265_sps_rps_64x64.hevc", "ctu", 0x6bd834678de489f4),
+    ("hevc_x265_sps_rps_64x64.hevc", "ctu", 0x9b8737667f212e99),
     (
         "hevc_x265_sps_rps_64x64.hevc",
         "nal_prefix",
@@ -389,7 +406,7 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_sps_rps_64x64.hevc",
         "stream_prefix",
-        0x8bf551d1c941fdf5,
+        0xbe9b77434ee392be,
     ),
     (
         "hevc_x265_sps_rps_interpred_64x64.hevc",
@@ -409,12 +426,12 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_sps_rps_interpred_64x64.hevc",
         "overlay",
-        0x66ccbba0d25f2de6,
+        0x796ef119982b3b67,
     ),
     (
         "hevc_x265_sps_rps_interpred_64x64.hevc",
         "ctu",
-        0x6bd834678de489f4,
+        0x9b8737667f212e99,
     ),
     (
         "hevc_x265_sps_rps_interpred_64x64.hevc",
@@ -424,7 +441,7 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_sps_rps_interpred_64x64.hevc",
         "stream_prefix",
-        0xabedddde54393ffb,
+        0x368c4a4f777c6562,
     ),
     ("hevc_x265_vps_hrd_64x64.hevc", "stream", 0xec4e1a0fa072c56d),
     ("hevc_x265_vps_hrd_64x64.hevc", "frames", 0xa7ff6bf161cd8e92),
@@ -432,9 +449,9 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_vps_hrd_64x64.hevc",
         "overlay",
-        0x82735a1bea698ce3,
+        0x8c5dba7a34a125ca,
     ),
-    ("hevc_x265_vps_hrd_64x64.hevc", "ctu", 0xed196b8c2da702fd),
+    ("hevc_x265_vps_hrd_64x64.hevc", "ctu", 0x37607881d371377b),
     (
         "hevc_x265_vps_hrd_64x64.hevc",
         "nal_prefix",
@@ -443,7 +460,7 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_vps_hrd_64x64.hevc",
         "stream_prefix",
-        0x8e8a18c323ea03da,
+        0xf9233e982a2ead53,
     ),
     (
         "hevc_x265_weighted_pred_400_64x64.hevc",
@@ -463,12 +480,12 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_weighted_pred_400_64x64.hevc",
         "overlay",
-        0x610679f9c4019422,
+        0x785a550f0dbdff41,
     ),
     (
         "hevc_x265_weighted_pred_400_64x64.hevc",
         "ctu",
-        0x0d2f23ed5f9f4386,
+        0xff4f4b279815952d,
     ),
     (
         "hevc_x265_weighted_pred_400_64x64.hevc",
@@ -478,7 +495,7 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_weighted_pred_400_64x64.hevc",
         "stream_prefix",
-        0x142d02ddf53f19de,
+        0x16a3a47686ad283c,
     ),
     (
         "hevc_x265_weighted_pred_64x64.hevc",
@@ -498,12 +515,12 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_weighted_pred_64x64.hevc",
         "overlay",
-        0x0ecabc14c83c25f7,
+        0x86b294eba3e3f077,
     ),
     (
         "hevc_x265_weighted_pred_64x64.hevc",
         "ctu",
-        0x540f9c94e2368518,
+        0xb8a2fd1b84a375d1,
     ),
     (
         "hevc_x265_weighted_pred_64x64.hevc",
@@ -513,23 +530,34 @@ const GOLDEN: &[(&str, &str, u64)] = &[
     (
         "hevc_x265_weighted_pred_64x64.hevc",
         "stream_prefix",
-        0xfc1a1810f9d6492e,
+        0x6f9c4829d650cba2,
     ),
     ("sample_hevc.265", "stream", 0x9fae279b595c2e1c),
     ("sample_hevc.265", "frames", 0xadb1aad03425745c),
     ("sample_hevc.265", "syntax", 0x890c6c553c9c7980),
-    ("sample_hevc.265", "overlay", 0x0ff9ae8c1c689fe4),
-    ("sample_hevc.265", "ctu", 0x34d2093f2b133d5f),
+    ("sample_hevc.265", "overlay", 0x0b98d719e389a6e0),
+    ("sample_hevc.265", "ctu", 0xf34c115e45a72076),
     ("sample_hevc.265", "nal_prefix", 0x9b5062519e488b24),
-    ("sample_hevc.265", "stream_prefix", 0x330a0135ebb784e2),
+    ("sample_hevc.265", "stream_prefix", 0x1497351ecd61c70f),
 ];
 
 /// FNV-1a 64 fed by `write!`.
-struct Fnv(u64);
+/// FNV-1a 64 as a `fmt::Write` sink; with `GOLDEN_DUMP=<dir>` the text is also kept and written
+/// to `<dir>/<clip>.<aspect>.txt` (a line per record, the line breaks are not hashed), to compare
+/// the text of two revisions.
+struct Fnv(u64, Option<String>);
 
 impl Fnv {
     fn new() -> Self {
-        Fnv(0xcbf2_9ce4_8422_2325)
+        let keep = std::env::var_os("GOLDEN_DUMP").map(|_| String::new());
+        Fnv(0xcbf2_9ce4_8422_2325, keep)
+    }
+
+    /// The end of a record (a line of the dump; not hashed).
+    fn end(&mut self) {
+        if let Some(text) = &mut self.1 {
+            text.push('\n');
+        }
     }
 }
 
@@ -538,6 +566,9 @@ impl Write for Fnv {
         for b in s.bytes() {
             self.0 ^= u64::from(b);
             self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        if let Some(text) = &mut self.1 {
+            text.push_str(s);
         }
         Ok(())
     }
@@ -646,6 +677,7 @@ fn write_overlay(h: &mut Fnv, data: &[u8]) {
                 extract_partition_grid(&nals, sps)
             )
             .unwrap();
+            h.end();
         }
     }
 }
@@ -688,6 +720,7 @@ fn write_ctu(h: &mut Fnv, data: &[u8]) {
             }
         }
         h.write_str(";").unwrap();
+        h.end();
     }
 }
 
@@ -777,6 +810,10 @@ fn digests() -> Vec<(&'static str, &'static str, u64)> {
         for &(aspect, f) in ASPECTS {
             let mut h = Fnv::new();
             f(&mut h, &data);
+            if let (Some(dir), Some(text)) = (std::env::var_os("GOLDEN_DUMP"), &h.1) {
+                let path = std::path::Path::new(&dir).join(format!("{name}.{aspect}.txt"));
+                std::fs::write(path, text).unwrap();
+            }
             out.push((name, aspect, h.0));
         }
     }

@@ -885,13 +885,12 @@ fn mv_grid_blocks_take_the_mode_of_their_ctu() {
     assert!(mixed > 0);
 }
 
-/// MV grid blocks are at the place of their coding unit (#1114): in the P picture of the 64x32
-/// clip (32x32 CTUs) whose left CTU is one skipped coding unit and whose right CTU is a skipped
-/// 16x16 coding unit then a coded one, the scan stops there and the bottom-right blocks are not
-/// read.
+/// MV grid blocks are at the place of their coding unit (#1114): in a picture of the 64x32 clip
+/// (32x32 CTUs) whose left CTU is one skipped coding unit and whose right CTU is four 16x16
+/// coding units, skipped, coded, coded, skipped, every block has the mode of its own coding unit.
 #[test]
 fn mv_grid_blocks_of_large_ctus_are_at_their_place_1114() {
-    use BlockMode::{Inter, None, Skip};
+    use BlockMode::{Inter, Skip};
     let stream = parse_hevc(&clip("hevc_x265_cra_poc100_64x32.hevc")).unwrap();
     let sps = &stream.sps_map[&0];
     let params: Vec<NalUnit> = stream
@@ -900,7 +899,7 @@ fn mv_grid_blocks_of_large_ctus_are_at_their_place_1114() {
         .filter(|n| !n.is_vcl())
         .cloned()
         .collect();
-    let want = [Skip, Skip, Skip, Inter, Skip, Skip, None, None];
+    let want = [Skip, Skip, Skip, Inter, Skip, Skip, Inter, Skip];
     let found = stream.pictures().into_iter().any(|pic| {
         let mut nals = params.clone();
         nals.extend(

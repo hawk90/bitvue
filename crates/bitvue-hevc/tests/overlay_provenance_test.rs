@@ -1,9 +1,9 @@
 bitvue_test_alloc::install!();
 
-// Frame provenance of the H.265 overlay grids on the clips in test_data (#1130): Verified only
-// when every CTU was scanned and every slice segment ends with end_of_slice_segment_flag and its
-// rbsp_stop_one_bit, and no mode or motion vector is reported for a CTU the scan did not read
-// (QP and the Intra mode of I slices are inferred from the slice header, as the module docs say).
+// Frame provenance of the H.265 overlay grids on the clips in test_data (#1130, #1137): Verified
+// only when every CTU was walked and every slice segment ends with end_of_slice_segment_flag and
+// its rbsp_stop_one_bit, every substream at its entry point, and no mode, QP or motion vector is
+// reported for a CTU the walk did not finish (nothing is inferred from the slice header).
 
 use bitvue_engine::mv_overlay::BlockMode;
 use bitvue_engine::qp_heatmap::QP_MISSING;
@@ -80,23 +80,24 @@ const CLIPS: [&str; 6] = [
 
 #[test]
 fn real_clips_give_the_expected_provenance() {
-    // The static clip: every P / B picture all skip in two WPP slice segments (x265 CSV, see
-    // ctu_scan_test); the I picture is not scanned.
-    assert_eq!(census("hevc_x265_skip_wpp_sao_64x64.hevc"), (7, 0, 1));
-    // The lossless clip changes one corner CTU from the second picture on.
-    assert_eq!(
-        census("hevc_x265_skip_corner_lossless_64x64.hevc"),
-        (1, 6, 1)
-    );
-    // Every picture of these has coded CUs, or slices the scan stops in.
-    assert_eq!(census("hevc_x265_slices_64x64.hevc"), (0, 6, 2));
-    assert_eq!(census("sample_hevc.265").2, 1);
-    assert_eq!(census("sample_hevc.265").0, 0);
+    // Every picture walked to its end (every CTU, residual included), I pictures too.
+    for (name, pictures) in [
+        ("hevc_test.hevc", 30),
+        ("hevc_x265_cra_poc100_64x32.hevc", 104),
+        ("hevc_x265_skip_corner_lossless_64x64.hevc", 8),
+        ("hevc_x265_skip_wpp_sao_64x64.hevc", 8),
+        ("sample_hevc.265", 60),
+    ] {
+        assert_eq!(census(name), (pictures, 0, 0), "{name}");
+    }
+    // The first slice of every picture of this clip does not end at the second slice's
+    // slice_segment_address (the reference decoder stops in it too: `hm_oracle_tests.rs`).
+    assert_eq!(census("hevc_x265_slices_64x64.hevc"), (0, 8, 0));
 }
 
-/// The CTUs with a prediction mode are those the scan read, plus those of I slices (Intra,
-/// 7.4.9.5); every motion vector is missing; no partition block without a scanned CU.
-fn assert_no_filler(pic: &[NalUnit], sps: &Sps, has_i: bool, what: &str) {
+/// The CTUs with a prediction mode are those the walk finished; every motion vector is missing;
+/// no partition block without a walked CU.
+fn assert_no_filler(pic: &[NalUnit], sps: &Sps, what: &str) {
     let o = decode_outcome(pic, sps).unwrap();
     let (_, _, _, _, modes) = extract_prediction_mode_grid(pic, sps).unwrap();
     let non_intra = modes
@@ -104,13 +105,11 @@ fn assert_no_filler(pic: &[NalUnit], sps: &Sps, has_i: bool, what: &str) {
         .filter(|m| matches!(m, Some(1) | Some(2)))
         .count();
     assert!(non_intra <= o.units_decoded as usize, "{what}: modes");
-    if !has_i {
-        assert_eq!(
-            modes.iter().flatten().count(),
-            o.units_decoded as usize,
-            "{what}: modes"
-        );
-    }
+    assert_eq!(
+        modes.iter().flatten().count(),
+        o.units_decoded as usize,
+        "{what}: modes"
+    );
     let mv = extract_mv_grid(pic, sps).unwrap();
     assert!(
         mv.mv_l0.iter().chain(&mv.mv_l1).all(|v| v.is_missing()),
@@ -137,8 +136,8 @@ fn assert_no_filler(pic: &[NalUnit], sps: &Sps, has_i: bool, what: &str) {
 fn no_mode_or_motion_vector_is_made_up() {
     for name in CLIPS {
         let (pics, sps) = pictures_with_types(name);
-        for (i, (pic, has_i)) in pics.iter().enumerate() {
-            assert_no_filler(pic, &sps, *has_i, &format!("{name} picture {i}"));
+        for (i, (pic, _)) in pics.iter().enumerate() {
+            assert_no_filler(pic, &sps, &format!("{name} picture {i}"));
         }
     }
 }
@@ -156,8 +155,7 @@ fn damaged_pictures_are_not_verified_and_carry_no_filler() {
     let mut verified = 0;
     for name in CLIPS {
         let (pics, sps) = pictures_with_types(name);
-        for (i, (pic, has_i)) in pics.iter().enumerate() {
-            let has_i = *has_i;
+        for (i, (pic, _)) in pics.iter().enumerate() {
             let full = decode_outcome(pic, &sps).unwrap();
             if !full.is_verified() {
                 continue;
@@ -171,7 +169,7 @@ fn damaged_pictures_are_not_verified_and_carry_no_filler() {
                 let o = decode_outcome(&cut, &sps).unwrap();
                 assert!(!o.is_verified(), "{what}: truncated segment {s}");
                 assert!(o.units_decoded <= full.units_decoded, "{what}: truncated");
-                assert_no_filler(&cut, &sps, has_i, &format!("{what} truncated"));
+                assert_no_filler(&cut, &sps, &format!("{what} truncated"));
 
                 let mut bad = pic.to_vec();
                 for b in &mut bad[s].payload[len / 2..] {
@@ -182,18 +180,13 @@ fn damaged_pictures_are_not_verified_and_carry_no_filler() {
                     rank(o.provenance()) <= rank(full.provenance()),
                     "{what}: corrupted"
                 );
-                assert_no_filler(&bad, &sps, has_i, &format!("{what} corrupted"));
+                assert_no_filler(&bad, &sps, &format!("{what} corrupted"));
 
                 let mut missing = pic.to_vec();
                 missing.remove(s);
                 let o = decode_outcome(&missing, &sps).unwrap();
                 assert!(!o.is_verified(), "{what}: without segment {s}");
-                assert_no_filler(
-                    &missing,
-                    &sps,
-                    has_i,
-                    &format!("{what} without segment {s}"),
-                );
+                assert_no_filler(&missing, &sps, &format!("{what} without segment {s}"));
             }
             let params: Vec<NalUnit> = pic
                 .iter()
@@ -210,7 +203,7 @@ fn damaged_pictures_are_not_verified_and_carry_no_filler() {
                 qp.qp.iter().all(|&q| q == QP_MISSING),
                 "{what}: QP without slices"
             );
-            assert_no_filler(&params, &sps, has_i, &format!("{what} without slices"));
+            assert_no_filler(&params, &sps, &format!("{what} without slices"));
         }
     }
     assert!(verified >= 8, "{verified} Verified pictures");

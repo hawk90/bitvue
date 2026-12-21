@@ -86,6 +86,8 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `hevc_synthetic_pps_multilayer.hevc` | Not encoded: VPS (vps_max_layers_minus1 3), SPS and three PPSs, each with an IDR slice, written bit by bit by `bitvue-hevc` `pps_multilayer_3d_extension_test.rs`: pps_multilayer_extension() with an inferred scaling list, three reference location offsets (each part present / absent, values at their limits), a split colour mapping table (cm_octant_depth 1, CMResLSBits 8) and an unsplit one (CMResLSBits 0), each followed by a pps_scc_extension(). 4 bytes of filler as slice data: header-syntax oracle against FFmpeg `trace_headers` only; FFmpeg does not parse pps_3d_extension(), which is tested by hand (#936) | commands below |
 | `hevc_x265_skip_wpp_sao_64x64.hevc` | 8 identical frames, CTU 16, 2 slices, WPP, SAO, P/B. Every P/B CTU is skip (x265 CSV 100 % skip); slice data offsets checked against FFmpeg trace_headers (#923; `ctu_scan_test.rs`) | commands below |
 | `hevc_x265_skip_corner_lossless_64x64.hevc` | Static picture with a 6x6 box moving only inside the last 16x16 CTU, lossless (cu_transquant_bypass), no WPP. CTUs 0..14 of each P frame are skip by construction (#923; `ctu_scan_test.rs`) | commands below |
+| `hevc_x265_*` CTU walk clips (5) | x265 4.4, `testsrc2` with `scroll` and noise, 1.6-14 KB: AMP, rect partitions, transform skip, cu_qp_delta at 8x8 QGs, chroma QP offsets, B pyramid, merge (96x64 4:2:0); Main 10 WPP CTU 16 with cu-lossless; 4:0:0; 12-bit QP 1 without sign hiding (48x32); 4:4:4 CU 32 with inter transform trees down to 4x4. Every syntax element, residual coefficient and arithmetic decoder state of every CTU and coding unit against the reference decoder's trace (HM 20.0 `TAppDecoder`, `scripts/hevc_hm_trace_fixture.py`, `tests/fixtures/*.hm`, `bitvue-hevc` `ctu_scan::hm_oracle_tests`) (#1137, #1134) | commands below |
+| `hevc_hm_*` CTU walk clips (8) | HM 20.0 `TAppEncoder`, `testsrc2`, 1.1-24 KB: 4:4:4 RExt (cross-component prediction, implicit / explicit RDPCM, transform skip up to 16x16, persistent Rice adaptation, chroma QP adjustment, cu_qp_delta) in B and P slices; lossless 4:4:4; 4:2:0 random access with 2x2 tiles, PCM, AMP and transquant bypass (512x128); slices in dependent slice segments with WPP; 4:2:2 10-bit with PCM and transform skip; 4:4:4 16-bit with extended precision and CABAC bypass alignment; 4:4:4 16-bit with tiles and WPP. For what x265 does not write. Same oracle; with the x265 clips the walk decodes a bin with every context / initType pair but the 11 `hm_oracle_tests` pins (#1137) | commands below |
 | `av1_aomenc_33x1_420.ivf`, `_422.ivf`, `_444.ivf` and the same three for `1x17` and `1x1` | aomenc 3.15.3, one frame of `testsrc2` scaled to one pixel tall, wide or both, per chroma layout (profile 0, 2, 1): chroma plane sizes that coincide with another layout's (33x1 4:2:0 is 4:2:2's size, 1x17 4:2:2 is 4:4:4's), so the label must be dav1d's `pixel_layout` (#842; `bitvue-decode/tests/odd_dimensions_test.rs`) | commands below |
 | `avc_x264_34x18_422.h264`, `avc_x264_33x17_444.h264`, `avc_x264_34x18_420_10bit.h264` | FFmpeg 9.1 libx264 (x264 0.165), 3 frames of `testsrc2` scaled down, 4:2:2, odd-sized 4:4:4 and 10-bit 4:2:0: pictures the FFmpeg decoder converts to 4:2:0 8-bit, whose rows are padded (#844; `bitvue-decode/tests/ffmpeg_test.rs`) | commands below |
 | `avc_x264_mmco5_poc0_64x32.h264`, `avc_x264_mmco5_poc2_64x32.h264` | FFmpeg 9.1 libx264 (x264 0.165), 64x32 `testsrc2`, CAVLC, two slices per picture; `scripts/avc_insert_mmco5.py` adds memory_management_control_operation 5 to P pictures (type 0: picture 10 of I P B B ..., 30 frames; type 2: pictures 3 and 9 of 15 P-only frames) and renumbers frame_num / pic_order_cnt_lsb after them. POC oracle only: later slices still reference pictures the mmco 5 removed (#860; `bitvue-avc` `poc_test.rs`) | commands below |
@@ -479,6 +481,115 @@ ffmpeg -y -f lavfi -i "testsrc2=s=64x64:r=30:d=0.04,loop=loop=7:size=1,setpts=N/
   -filter_complex "[0][1]overlay=x=50+n:y=50+mod(n\,3):shortest=1,format=yuv420p" -frames:v 8 -f rawvideo corner.yuv
 x265 --input corner.yuv --input-res 64x64 --fps 30 --output hevc_x265_skip_corner_lossless_64x64.hevc \
   --preset medium --ctu 16 --min-cu-size 8 --no-wpp --lossless --bframes 0 --no-info --frames 8
+```
+
+`hevc_x265_*` and `hevc_hm_*` CTU walk clips (FFmpeg 9.1, x265 4.4, HM 20.0 from https://vcgit.hhi.fraunhofer.de/jvet/HM
+built with CMake and `-DHIGH_BITDEPTH=ON`, which the 16-bit clips need; #1137). The commands reproduce the files byte for byte.
+The `.hm` fixtures are `python3 -I scripts/hevc_hm_trace_fixture.py trace <TAppDecoder> test_data/<clip>
+[--pictures <list>]` with `TAppDecoder` built from a tree `scripts/hevc_hm_trace_fixture.py patch` edited; the
+`--pictures` subset (decoding order) each fixture keeps is in its `# pictures` line (`hevc_test` 0, `sample_hevc` 52,
+the picture whose CTU 4 had stopped the old walk). `tests/fixtures/hevc_cabac_tables.txt` is
+`python3 -I scripts/hevc_cabac_table_fixture.py <HM>/source` (`cabac_table_tests` checks every entry against it).
+
+```bash
+# hevc_hm_422_10bit_pcm_64x32.hevc             sha256 8ed9e436af6007c2ac369f8b4fd70124c69a75406431db487ff5869993a8f0e7
+# hevc_hm_444_16bit_extprec_64x32.hevc         sha256 eeb5cd56e1824163b9d9fb53eaca3aac918bb5297fd21fe69b05c2037787750e
+# hevc_hm_444_16bit_tiles_wpp_512x64.hevc      sha256 9d1544510302e44db679b43c0323c2ce5848da3fd54270727f5b7812a0601628
+# hevc_hm_444_lossless_rdpcm_64x64.hevc        sha256 5582d2e3d3404f12733f08ad93574ed8eca7f6994ed74d64f11ed92e44a63747
+# hevc_hm_444_rext_64x64.hevc                  sha256 f0615d4b4bb417b560a4df58e37e40b2cb1627a183427a04798d56f8443063cc
+# hevc_hm_444_rext_p_ctu64_64x64.hevc          sha256 f77b9e138cc8bfb79bf574c623a432df8cd9730eb27ca669d6ef3caa3ccea928
+# hevc_hm_dep_slices_wpp_128x64.hevc           sha256 85d4bf4b5f3229e38d9f76038b7e5a120504849c675044257fc3b7e34bdb632a
+# hevc_hm_tiles_pcm_512x128.hevc               sha256 d13664b1a6a9873a5b8cd9424fecf3f71dff0bed517b9c8a08eb94c2ff72b01b
+# hevc_x265_12bit_qp1_48x32.hevc               sha256 7f0478ea269ab62f7a7648547e7e9045842278b3d92d4007b146d4d79b1dc0a0
+# hevc_x265_400_64x64.hevc                     sha256 4bef72f2616bdf8081baa1d929cb4753cb5b233b98c0066f2b811d4f9121cde4
+# hevc_x265_444_cu32_tu4_64x64.hevc            sha256 73a104eca35abfa0e0b291ba07df8885f8ab6d78ca7f6b4dc511cedca5cee591
+# hevc_x265_amp_tskip_dqp_96x64.hevc           sha256 fd4e658bbf6209bd3be3daa538fa872d2005a0bc2cd194311ccff8e70df71595
+# hevc_x265_main10_wpp_cu_lossless_64x64.hevc  sha256 4126b43e90cb0e867de0496224e1ade698e932480efaae414761918dd582d5a1
+# x265
+src() { # <WxH> <pix_fmt> <frames> <out> <extra filters>
+  ffmpeg -v error -y -f lavfi -i "testsrc2=s=$1:r=30,scroll=horizontal=0.013:vertical=0.007$5" \
+    -frames:v "$3" -pix_fmt "$2" -strict -1 "$4"
+}
+src 96x64 yuv420p 8 a.y4m ",noise=alls=10:allf=t+u:all_seed=1"
+src 64x64 yuv420p10le 4 b.y4m ",noise=alls=16:allf=t+u:all_seed=2"
+ffmpeg -v error -y -f lavfi -i "testsrc2=s=64x64:r=30,scroll=horizontal=0.05:vertical=0.03,noise=alls=10:allf=t+u:all_seed=7" \
+  -frames:v 3 -pix_fmt yuv444p -strict -1 g.y4m
+src 64x64 gray 4 e.y4m ",noise=alls=12:allf=t+u:all_seed=5"
+ffmpeg -v error -y -f lavfi -i "testsrc2=s=48x32:r=30,noise=alls=40:allf=t+u:all_seed=6" -frames:v 3 \
+  -pix_fmt yuv420p12le -f rawvideo f.yuv
+X="x265 --log-level error --no-info --no-scenecut --frame-threads 1 --no-wpp --pools none --no-progress"
+$X --input a.y4m --ctu 32 --min-cu-size 8 --amp --rect --tskip --tu-intra-depth 3 --tu-inter-depth 3 \
+  --max-tu-size 32 --rdoq-level 2 --ref 3 --bframes 3 --b-adapt 0 --aq-mode 2 --qg-size 8 \
+  --cbqpoffs -2 --crqpoffs 3 --keyint 8 --crf 28 --rd 6 --merange 32 --max-merge 5 \
+  -o hevc_x265_amp_tskip_dqp_96x64.hevc
+$X --input b.y4m --output-depth 10 --profile main10 --wpp --ctu 16 --min-cu-size 8 --cu-lossless --tskip \
+  --bframes 1 --b-adapt 0 --keyint 4 --crf 20 --rd 6 -o hevc_x265_main10_wpp_cu_lossless_64x64.hevc
+$X --input e.y4m --ctu 32 --bframes 0 --keyint 4 --crf 22 -o hevc_x265_400_64x64.hevc
+$X --input f.yuv --input-res 48x32 --input-depth 12 --input-csp i420 --fps 30 --output-depth 12 --profile main12 --ctu 16 --bframes 0 --keyint 3 --qp 1 --no-signhide \
+  -o hevc_x265_12bit_qp1_48x32.hevc
+$X --input g.y4m --profile main444-8 --ctu 32 --min-cu-size 32 --max-tu-size 32 --tu-intra-depth 1 \
+  --tu-inter-depth 4 --limit-tu 0 --bframes 1 --b-adapt 0 --keyint 3 --qp 26 --rd 6 -o hevc_x265_444_cu32_tu4_64x64.hevc
+rm -f *.y4m *.yuv
+# HM TAppEncoder
+HM=<HM>; E=$HM/bin/umake/<compiler>/<arch>/release/TAppEncoder
+raw() { # <WxH> <pix_fmt> <frames> <out> <extra filters>
+  ffmpeg -v error -y -f lavfi -i "testsrc2=s=$1:r=30,scroll=horizontal=0.013:vertical=0.007$5" \
+    -frames:v "$3" -pix_fmt "$2" -f rawvideo "$4"
+}
+enc() { # <cfg> <in> <WxH> <frames> <out> <options...>
+  local cfg=$1 in=$2 wh=$3 n=$4 out=$5; shift 5
+  "$E" -c "$HM/cfg/$cfg" --InputFile="$in" --SourceWidth="${wh%x*}" --SourceHeight="${wh#*x}" --FrameRate=30 \
+    --FramesToBeEncoded="$n" --BitstreamFile="$out" --ReconFile= --Level=4.1 "$@" > /dev/null
+}
+R444="--InputChromaFormat=444 --ChromaFormatIDC=444 --Profile=main-RExt --CrossComponentPrediction=1 \
+  --ImplicitResidualDPCM=1 --ExplicitResidualDPCM=1 --TransformSkip=1 --TransformSkipFast=0 \
+  --TransformSkipLog2MaxSize=4 --SingleSignificanceMapContext=1 --GolombRiceParameterAdaptation=1 \
+  --MaxCUChromaQpAdjustmentDepth=1 --TransquantBypassEnable=1"
+raw 64x64 yuv444p 3 h444.yuv ",noise=alls=12:allf=t+u:all_seed=7"
+raw 64x64 yuv444p 4 p444.yuv ",noise=alls=20:allf=t+u:all_seed=8"
+raw 128x64 yuv420p 4 t420.yuv ",noise=alls=8:allf=t+u:all_seed=9"
+raw 512x128 yuv420p 3 w420.yuv ""
+raw 512x64 yuv444p16le 1 w16.yuv ""
+# 4:2:2 10-bit, noise on the left half (coded as PCM), testsrc2 on the right
+ffmpeg -v error -y -f lavfi -i "testsrc2=s=32x32:r=30,noise=alls=100:allf=t+u:all_seed=12" \
+  -f lavfi -i "testsrc2=s=32x32:r=30,scroll=horizontal=0.013" -filter_complex "[0][1]hstack" -frames:v 2 \
+  -pix_fmt yuv422p10le -f rawvideo c422.yuv
+raw 64x32 yuv444p16le 2 x16.yuv ",noise=alls=20:allf=t+u:all_seed=11"
+# 4:4:4 RExt tools, B (low delay) and P slices
+enc encoder_lowdelay_main_rext.cfg h444.yuv 64x64 3 hevc_hm_444_rext_64x64.hevc $R444 --InputBitDepth=8 \
+  --InternalBitDepth=8 --MaxCUSize=64 --MaxPartitionDepth=3 --QuadtreeTUMaxDepthInter=4 \
+  --QuadtreeTUMaxDepthIntra=4 --QP=30 --MaxCuDQPDepth=1 --MaxDeltaQP=3 --AdaptiveQP=1
+enc encoder_lowdelay_P_main.cfg p444.yuv 64x64 4 hevc_hm_444_rext_p_ctu64_64x64.hevc $R444 --InputBitDepth=8 \
+  --InternalBitDepth=8 --MaxCUSize=64 --MaxPartitionDepth=3 --QuadtreeTUMaxDepthInter=4 \
+  --QuadtreeTUMaxDepthIntra=4 --QP=24
+# lossless 4:4:4: every coding unit transquant bypass, implicit / explicit RDPCM
+enc encoder_lowdelay_P_main.cfg p444.yuv 64x64 3 hevc_hm_444_lossless_rdpcm_64x64.hevc $R444 --InputBitDepth=8 \
+  --InternalBitDepth=8 --MaxCUSize=32 --MaxPartitionDepth=2 --CUTransquantBypassFlagForce=1 --QP=22
+# 4:2:0 random access: tiles 2x2, PCM, AMP, cu_qp_delta
+# (a tile is at least 256 luma samples wide and 64 high)
+enc encoder_randomaccess_main.cfg w420.yuv 512x128 3 hevc_hm_tiles_pcm_512x128.hevc --MaxCUSize=64 \
+  --MaxPartitionDepth=3 --TileUniformSpacing=1 --NumTileColumnsMinus1=1 \
+  --NumTileRowsMinus1=1 --PCMEnabledFlag=1 --PCMLog2MinSize=3 --PCMLog2MaxSize=4 --PCMInputBitDepthFlag=0 --AMP=1 \
+  --MaxCuDQPDepth=2 --AdaptiveQP=1 --QP=37 --TransquantBypassEnable=1 --IntraPeriod=-1
+# 4:2:0 low delay: slices of 10 CTUs in dependent slice segments of 3, with wavefronts
+enc encoder_lowdelay_main.cfg t420.yuv 128x64 4 hevc_hm_dep_slices_wpp_128x64.hevc --MaxCUSize=16 \
+  --MaxPartitionDepth=1 --QuadtreeTULog2MaxSize=4 --SliceMode=1 --SliceArgument=10 --SliceSegmentMode=1 --SliceSegmentArgument=3 \
+  --WaveFrontSynchro=1 --QP=30
+# 4:2:2 10-bit: PCM, transform skip, chroma QP adjustment
+enc encoder_lowdelay_main_rext.cfg c422.yuv 64x32 2 hevc_hm_422_10bit_pcm_64x32.hevc --InputChromaFormat=422 \
+  --ChromaFormatIDC=422 --Profile=main-RExt --InputBitDepth=10 --InternalBitDepth=10 --MaxCUSize=32 \
+  --MaxPartitionDepth=2 --PCMEnabledFlag=1 --PCMLog2MinSize=3 --PCMLog2MaxSize=5 --TransformSkip=1 \
+  --TransformSkipFast=0 --MaxCUChromaQpAdjustmentDepth=0 --QP=-4
+# 4:4:4 16-bit intra: extended precision, CABAC bypass alignment; and tiles with wavefronts
+enc encoder_intra_main_rext.cfg x16.yuv 64x32 2 hevc_hm_444_16bit_extprec_64x32.hevc --InputChromaFormat=444 \
+  --ChromaFormatIDC=444 --Profile=high_throughput_444_16_intra --InputBitDepth=16 --InternalBitDepth=16 \
+  --ExtendedPrecision=1 --AlignCABACBeforeBypass=1 --GolombRiceParameterAdaptation=1 --MaxCUSize=16 \
+  --MaxPartitionDepth=1 --QuadtreeTULog2MaxSize=4 --QP=-40 --CostMode=lossless
+enc encoder_intra_main_rext.cfg w16.yuv 512x64 1 hevc_hm_444_16bit_tiles_wpp_512x64.hevc --InputChromaFormat=444 \
+  --ChromaFormatIDC=444 --Profile=high_throughput_444_16_intra --InputBitDepth=16 --InternalBitDepth=16 \
+  --AlignCABACBeforeBypass=1 --MaxCUSize=64 --MaxPartitionDepth=3 --TileUniformSpacing=1 --NumTileColumnsMinus1=1 \
+  --WaveFrontSynchro=1 --QP=40
+rm -f *.yuv
 ```
 
 `av1_aomenc_{33x1,1x17,1x1}_{420,422,444}.ivf` (FFmpeg 9.1, aomenc 3.15.3; #842). dav1d 1.5.5 writes `C420jpeg`, `C422`,
