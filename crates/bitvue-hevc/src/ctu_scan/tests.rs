@@ -1,4 +1,4 @@
-//! The CABAC engine and the skip scan against a CABAC encoder.
+//! The CABAC engine and the CTU walk against a CABAC encoder.
 //!
 //! The encoder is the arithmetic encoding process of H.264 9.3.4.2 / H.265 9.3.4.x (EncodeDecision,
 //! EncodeBypass, EncodeTerminate, EncodeFlush with PutBit's outstanding bits), written here
@@ -6,8 +6,10 @@
 //! 7.3.8.3–7.3.8.6 in the order the spec gives, with the ctxInc of 9.3.4.2.2 worked out by hand
 //! for the picture at hand. A scan that reads one bin too many or too few desyncs, does not find
 //! end_of_slice_segment_flag 1 or fails the rbsp_stop_one_bit check, so `reached_end` is the
-//! oracle for the bin count; the CTU results check the bin values.
+//! oracle for the bin count.
 
+use super::contexts::{self as c, Contexts, Ctx};
+use super::engine::{Engine, RANGE_TAB_LPS, TRANS_IDX_LPS, TRANS_IDX_MPS};
 use super::*;
 use crate::pps::Pps;
 use crate::slice::{SliceHeader, SliceType};
@@ -165,15 +167,16 @@ proptest! {
         data.extend(enc.bytes());
 
         let mut dec = Engine::new(&data, lead).unwrap();
-        let mut dctx = states;
+        let mut dctx = Contexts::new(0, 26);
+        dctx.s[..4].copy_from_slice(&states);
         for o in &ops {
             match *o {
-                Op::Decision(c, b) => prop_assert_eq!(dec.decision(&mut dctx[c]).unwrap(), b),
+                Op::Decision(c, b) => prop_assert_eq!(dec.decision(&mut dctx, c).unwrap(), b),
                 Op::Bypass(b) => prop_assert_eq!(dec.bypass().unwrap(), b),
                 Op::Terminate0 => prop_assert!(!dec.terminate().unwrap()),
             }
         }
-        prop_assert_eq!(dctx, ectx);
+        prop_assert_eq!(&dctx.s[..4], &ectx[..]);
         prop_assert!(dec.terminate().unwrap());
         prop_assert_eq!(dec.finish().unwrap(), data.len());
     }
@@ -255,10 +258,8 @@ impl W {
             out: Vec::new(),
         }
     }
-    fn d(&mut self, pick: fn(&mut Contexts) -> &mut Ctx, bin: bool) -> &mut Self {
-        let mut c = *pick(&mut self.ctx);
-        self.e.decision(&mut c, bin);
-        *pick(&mut self.ctx) = c;
+    fn d(&mut self, idx: usize, bin: bool) -> &mut Self {
+        self.e.decision(&mut self.ctx.s[idx], bin);
         self
     }
     fn b(&mut self, bin: bool) -> &mut Self {
@@ -284,33 +285,15 @@ impl W {
     }
 }
 
-fn skip_ctx(c: &mut Contexts) -> &mut Ctx {
-    &mut c.skip[0]
-}
-fn skip1(c: &mut Contexts) -> &mut Ctx {
-    &mut c.skip[1]
-}
-fn skip2(c: &mut Contexts) -> &mut Ctx {
-    &mut c.skip[2]
-}
-fn split0(c: &mut Contexts) -> &mut Ctx {
-    &mut c.split[0]
-}
-fn sao_type(c: &mut Contexts) -> &mut Ctx {
-    &mut c.sao_type
-}
-fn sao_merge(c: &mut Contexts) -> &mut Ctx {
-    &mut c.sao_merge
-}
-fn merge_idx(c: &mut Contexts) -> &mut Ctx {
-    &mut c.merge_idx
-}
-fn pred_mode(c: &mut Contexts) -> &mut Ctx {
-    &mut c.pred_mode
-}
-fn bypass_ctx(c: &mut Contexts) -> &mut Ctx {
-    &mut c.transquant_bypass
-}
+const SKIP0: usize = c::CU_SKIP;
+const SKIP1: usize = c::CU_SKIP + 1;
+const SKIP2: usize = c::CU_SKIP + 2;
+const SPLIT0: usize = c::SPLIT_CU;
+const SAO_TYPE: usize = c::SAO_TYPE;
+const SAO_MERGE: usize = c::SAO_MERGE;
+const MERGE_IDX: usize = c::MERGE_IDX;
+const PRED_MODE: usize = c::PRED_MODE;
+const BYPASS: usize = c::TRANSQUANT_BYPASS;
 
 /// A 4:2:0 8-bit SPS of `w`x`h` with MinCbLog2SizeY 3 and CtbLog2SizeY `ctb_log2`.
 fn sps(w: u32, h: u32, ctb_log2: u8) -> Sps {
@@ -327,7 +310,14 @@ fn sps(w: u32, h: u32, ctb_log2: u8) -> Sps {
     s.bit_depth_luma_minus8 = 0;
     s.bit_depth_chroma_minus8 = 0;
     s.log2_min_luma_coding_block_size_minus3 = 0;
-    s.log2_diff_max_min_luma_coding_block_size = ctb_log2 - 3;
+    s.log2_diff_max_min_luma_coding_block_size = ctb_log2.saturating_sub(3);
+    // transform blocks 4x4..16x16, no transform tree depth, no PCM, no AMP
+    s.log2_min_luma_transform_block_size_minus2 = 0;
+    s.log2_diff_max_min_luma_transform_block_size = 2;
+    s.max_transform_hierarchy_depth_inter = 0;
+    s.max_transform_hierarchy_depth_intra = 0;
+    s.pcm_enabled_flag = false;
+    s.amp_enabled_flag = false;
     s
 }
 
@@ -347,17 +337,17 @@ fn scan(sps: &Sps, pps: &Pps, h: &SliceHeader, data: &[u8]) -> Result<SliceScan,
     scan_slice(sps, pps, h, data, 0)
 }
 
-fn all_skip(n: usize) -> SliceScan {
+fn all_skip(n: u32) -> SliceScan {
     SliceScan {
         first_ctb: 0,
-        ctus: vec![CtuScan::AllSkip; n],
+        ctus: n,
         reached_end: true,
     }
 }
 
 /// One all-skip 16x16 CTU (split_cu_flag 0, cu_skip_flag 1), no SAO, MaxNumMergeCand 1.
 fn one_skip_ctu(w: &mut W) {
-    w.d(split0, false).d(skip_ctx, true);
+    w.d(SPLIT0, false).d(SKIP0, true);
 }
 
 /// sao( 0, 0 ) of a CTU without merge candidates: luma band offset, chroma edge offset.
@@ -374,7 +364,7 @@ fn write_sao(w: &mut W, luma: bool, chroma: bool, chroma_present: bool, c_max: u
         }
     };
     if luma {
-        w.d(sao_type, true).b(false); // SaoTypeIdx 1: band offset
+        w.d(SAO_TYPE, true).b(false); // SaoTypeIdx 1: band offset
         offsets(w);
         for sign in [true, false, true] {
             w.b(sign); // sao_offset_sign for the 3 non-zero offsets
@@ -384,7 +374,7 @@ fn write_sao(w: &mut W, luma: bool, chroma: bool, chroma_present: bool, c_max: u
         }
     }
     if chroma && chroma_present {
-        w.d(sao_type, true).b(true); // Cb SaoTypeIdx 2: edge offset
+        w.d(SAO_TYPE, true).b(true); // Cb SaoTypeIdx 2: edge offset
         offsets(w);
         w.b(false).b(true); // sao_eo_class_chroma
         offsets(w); // Cr: same type, its own offsets, no class
@@ -421,7 +411,12 @@ fn sao_reads_only_the_enabled_components() {
                 one_skip_ctu(&mut w);
                 w.t(true);
                 let case = format!("luma {luma} chroma {chroma} {plane} {bit_depth_minus8}");
-                assert_eq!(scan(&s, &pps, &h, &w.bytes()), Ok(all_skip(1)), "{case}");
+                let r = scan(&s, &pps, &h, &w.bytes());
+                if plane == "separate" {
+                    assert_eq!(r, Err(ScanError::Unsupported("separate colour planes")));
+                } else {
+                    assert_eq!(r, Ok(all_skip(1)), "{case}");
+                }
             }
         }
     }
@@ -450,27 +445,22 @@ fn four_ctbs_luma_edge_chroma_band(qp: i32) -> Vec<u8> {
         }
     };
     let mut w = W::new(P, qp);
-    for (addr, skip) in [
-        (0u32, skip_ctx as fn(&mut Contexts) -> &mut Ctx),
-        (1, skip1),
-        (2, skip1),
-        (3, skip2),
-    ] {
+    for (addr, skip) in [(0u32, SKIP0), (1, SKIP1), (2, SKIP1), (3, SKIP2)] {
         if addr % 2 == 1 {
-            w.d(sao_merge, false);
+            w.d(SAO_MERGE, false);
         }
         if addr >= 2 {
-            w.d(sao_merge, false);
+            w.d(SAO_MERGE, false);
         }
-        w.d(sao_type, true).b(true); // luma SaoTypeIdx 2: edge
+        w.d(SAO_TYPE, true).b(true); // luma SaoTypeIdx 2: edge
         offsets(&mut w);
         w.b(true).b(false); // sao_eo_class_luma
-        w.d(sao_type, true).b(false); // Cb SaoTypeIdx 1: band
+        w.d(SAO_TYPE, true).b(false); // Cb SaoTypeIdx 1: band
         offsets(&mut w);
         band_tail(&mut w);
         offsets(&mut w); // Cr: band like Cb
         band_tail(&mut w);
-        w.d(split0, false).d(skip, true).t(addr == 3);
+        w.d(SPLIT0, false).d(skip, true).t(addr == 3);
     }
     w.bytes()
 }
@@ -523,7 +513,7 @@ fn sao_merge_flags_follow_the_slice_start() {
         ..p_header()
     };
     let band = |w: &mut W| {
-        w.d(sao_type, true).b(false);
+        w.d(SAO_TYPE, true).b(false);
         for _ in 0..4 {
             w.b(false); // offsets 0: no signs
         }
@@ -535,25 +525,25 @@ fn sao_merge_flags_follow_the_slice_start() {
     // CTB 3 merge left 0, merge up 1.
     let mut w = W::new(P, QP);
     band(&mut w);
-    w.d(split0, false).d(skip_ctx, true).t(false);
-    w.d(sao_merge, true);
-    w.d(split0, false).d(skip1, true).t(false);
-    w.d(sao_merge, false);
+    w.d(SPLIT0, false).d(SKIP0, true).t(false);
+    w.d(SAO_MERGE, true);
+    w.d(SPLIT0, false).d(SKIP1, true).t(false);
+    w.d(SAO_MERGE, false);
     band(&mut w);
-    w.d(split0, false).d(skip1, true).t(false);
-    w.d(sao_merge, false).d(sao_merge, true);
-    w.d(split0, false).d(skip2, true).t(true);
+    w.d(SPLIT0, false).d(SKIP1, true).t(false);
+    w.d(SAO_MERGE, false).d(SAO_MERGE, true);
+    w.d(SPLIT0, false).d(SKIP2, true).t(true);
     assert_eq!(scan(&s, &pps, &h(0), &w.bytes()), Ok(all_skip(4)));
 
     // Slice at 1: CTB 1 has its left neighbour outside the slice, CTB 2 the one above, so
     // neither reads a merge flag; CTB 3 reads both. CTB 2's left / above CUs are outside too.
     let mut w = W::new(P, QP);
     band(&mut w);
-    w.d(split0, false).d(skip_ctx, true).t(false);
+    w.d(SPLIT0, false).d(SKIP0, true).t(false);
     band(&mut w);
-    w.d(split0, false).d(skip_ctx, true).t(false);
-    w.d(sao_merge, false).d(sao_merge, true);
-    w.d(split0, false).d(skip2, true).t(true);
+    w.d(SPLIT0, false).d(SKIP0, true).t(false);
+    w.d(SAO_MERGE, false).d(SAO_MERGE, true);
+    w.d(SPLIT0, false).d(SKIP2, true).t(true);
     let mut want = all_skip(3);
     want.first_ctb = 1;
     assert_eq!(scan(&s, &pps, &h(1), &w.bytes()), Ok(want));
@@ -561,37 +551,33 @@ fn sao_merge_flags_follow_the_slice_start() {
 
 /// A 24x24 picture of 16x16 CTBs: only CTB 0 fits, the others split implicitly into the 8x8
 /// coding units that are inside the picture (7.3.8.4: no split_cu_flag, no CUs outside).
-/// cu_skip_flag ctxInc counts the skipped left / above neighbours (9.3.4.2.2).
+/// cu_skip_flag ctxInc counts the skipped left / above neighbours (9.3.4.2.2). The last coding
+/// unit is skipped, or intra with no residual (part_mode, the most probable mode, chroma mode 4,
+/// cbf_cb, cbf_cr and cbf_luma 0).
 #[test]
 fn ctbs_across_the_picture_edge_split_without_a_flag() {
     let s = sps(24, 24, 4);
     let pps = Pps::default();
     let write = |last_skip: bool| {
         let mut w = W::new(P, QP);
-        w.d(split0, false).d(skip_ctx, true).t(false); // CTB 0: one 16x16 CU
-        w.d(skip1, true).d(skip2, true).t(false); // CTB 1: (16,0), (16,8)
-        w.d(skip1, true).d(skip2, true).t(false); // CTB 2: (0,16), (8,16)
-        w.d(skip2, last_skip); // CTB 3: (16,16)
+        w.d(SPLIT0, false).d(SKIP0, true).t(false); // CTB 0: one 16x16 CU
+        w.d(SKIP1, true).d(SKIP2, true).t(false); // CTB 1: (16,0), (16,8)
+        w.d(SKIP1, true).d(SKIP2, true).t(false); // CTB 2: (0,16), (8,16)
+        w.d(SKIP2, last_skip); // CTB 3: (16,16)
         if !last_skip {
-            w.d(pred_mode, true);
+            w.d(PRED_MODE, true).d(c::PART_MODE, true);
+            w.d(c::PREV_INTRA_LUMA, true).b(false);
+            w.d(c::INTRA_CHROMA, false);
+            w.d(c::CBF_CHROMA, false).d(c::CBF_CHROMA, false);
+            w.d(c::CBF_LUMA + 1, false);
         }
         w.t(true);
         w.bytes()
     };
-    assert_eq!(scan(&s, &pps, &p_header(), &write(true)), Ok(all_skip(4)));
-    assert_eq!(
-        scan(&s, &pps, &p_header(), &write(false)),
-        Ok(SliceScan {
-            first_ctb: 0,
-            ctus: vec![
-                CtuScan::AllSkip,
-                CtuScan::AllSkip,
-                CtuScan::AllSkip,
-                CtuScan::StoppedAtNonSkip { intra: true }
-            ],
-            reached_end: false,
-        })
-    );
+    for last_skip in [true, false] {
+        let r = scan(&s, &pps, &p_header(), &write(last_skip));
+        assert_eq!(r, Ok(all_skip(4)), "{last_skip}");
+    }
 }
 
 /// merge_idx: TR with cMax MaxNumMergeCand - 1, the first bin context coded, the rest bypass
@@ -607,9 +593,9 @@ fn merge_idx_has_max_num_merge_cand_minus_1_bins_at_most() {
                 ..p_header()
             };
             let mut w = W::new(P, QP);
-            w.d(split0, false).d(skip_ctx, true);
+            w.d(SPLIT0, false).d(SKIP0, true);
             if max > 1 {
-                w.d(merge_idx, v > 0);
+                w.d(MERGE_IDX, v > 0);
                 for i in 1..max - 1 {
                     if i > v {
                         break;
@@ -623,7 +609,9 @@ fn merge_idx_has_max_num_merge_cand_minus_1_bins_at_most() {
     }
 }
 
-/// cu_transquant_bypass_flag comes before cu_skip_flag when the PPS enables it.
+/// cu_transquant_bypass_flag comes before cu_skip_flag when the PPS enables it. The coding unit
+/// is merged PART_2Nx2N but not skipped: rqt_root_cbf is not coded but inferred 1 (7.4.9.5), and
+/// with cbf_cb and cbf_cr 0 at depth 0 of an inter coding unit cbf_luma is inferred 1 (7.4.9.8).
 #[test]
 fn transquant_bypass_flag_precedes_the_skip_flag() {
     let s = sps(16, 16, 4);
@@ -633,13 +621,20 @@ fn transquant_bypass_flag_precedes_the_skip_flag() {
     };
     for bypass in [false, true] {
         let mut w = W::new(P, QP);
-        w.d(split0, false)
-            .d(bypass_ctx, bypass)
-            .d(skip_ctx, false)
-            .d(pred_mode, false);
-        w.t(true);
-        let got = scan(&s, &pps, &p_header(), &w.bytes()).unwrap();
-        assert_eq!(got.ctus, vec![CtuScan::StoppedAtNonSkip { intra: false }]);
+        w.d(SPLIT0, false)
+            .d(BYPASS, bypass)
+            .d(SKIP0, false)
+            .d(PRED_MODE, false)
+            .d(c::PART_MODE, true) // PART_2Nx2N
+            .d(c::MERGE_FLAG, true) // merged 2Nx2N: rqt_root_cbf inferred 1
+            .d(c::CBF_CHROMA, false)
+            .d(c::CBF_CHROMA, false) // cbf_luma not coded, inferred 1
+            .d(c::LAST_X_PREFIX + 6, false)
+            .d(c::LAST_Y_PREFIX + 6, false) // last position (0, 0) of the 16x16 block
+            .d(c::GREATER1 + 1, false) // a DC level of 1
+            .b(false) // its sign
+            .t(true);
+        assert_eq!(scan(&s, &pps, &p_header(), &w.bytes()), Ok(all_skip(1)));
     }
 }
 
@@ -657,13 +652,34 @@ fn wavefront_rows_one_ctb_wide_start_from_initialized_contexts() {
     one_skip_ctu(&mut w);
     w.t(false);
     w.next_row(P, QP);
-    w.d(split0, false).d(skip1, true).t(false);
+    w.d(SPLIT0, false).d(SKIP1, true).t(false);
     w.next_row(P, QP);
-    w.d(split0, false).d(skip1, true).t(true);
+    w.d(SPLIT0, false).d(SKIP1, true).t(true);
     assert_eq!(scan(&s, &pps, &p_header(), &w.bytes()), Ok(all_skip(3)));
 }
 
-/// CtbLog2SizeY outside 4..=6 only comes from a hand-built SPS; it is refused, not scanned.
+/// end_of_subset_one_bit is 1 by definition (7.4.9.1): a 0 at the end of a CTU row is a desync,
+/// not a substream that goes on (the walk stops at it, before the bits that follow).
+#[test]
+fn end_of_subset_one_bit_0_is_a_desync() {
+    let s = sps(16, 32, 4);
+    let pps = Pps {
+        entropy_coding_sync_enabled_flag: true,
+        ..Pps::default()
+    };
+    let mut w = W::new(P, QP);
+    one_skip_ctu(&mut w);
+    // end_of_slice_segment_flag 0, end_of_subset_one_bit 0, then a 1 that flushes the encoder
+    w.t(false).t(false).t(true);
+    assert_eq!(
+        scan(&s, &pps, &p_header(), &w.bytes()),
+        Err(ScanError::Desync(
+            "end_of_subset_one_bit is 0 after CTB 0".to_string()
+        ))
+    );
+}
+
+/// CtbLog2SizeY outside 4..=6 only comes from a hand-built SPS; it is refused, not walked.
 #[test]
 fn ctb_sizes_outside_16_to_64_are_not_scanned() {
     let pps = Pps::default();
@@ -671,7 +687,7 @@ fn ctb_sizes_outside_16_to_64_are_not_scanned() {
         let s = sps(64, 64, ctb_log2);
         let r = scan(&s, &pps, &p_header(), &[0x00, 0x00, 0x80]);
         assert_eq!(
-            matches!(r, Err(ScanError::Unsupported(m)) if m.contains("CtbLog2SizeY")),
+            matches!(r, Err(ScanError::Unsupported(m)) if m.contains("7.4.3.2.1")),
             !ok,
             "{ctb_log2}: {r:?}"
         );

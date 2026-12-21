@@ -2314,35 +2314,31 @@ fn two_slice_idr_picture_with_init_qp(init_qp_minus26: i64) -> (Sps, Vec<bitvue_
     (sps, bitvue_hevc::parse_nal_units(&data).unwrap())
 }
 
-/// Each I slice's CTBs are the ones from its slice_segment_address to the next slice's (#1111):
-/// Intra by the slice type (7.4.9.5) and SliceQpY (no cu_qp_delta: 7.4.9.14, 8.6.1). Nothing
-/// else is inferred: I slice data is not scanned, so there is no partition block (#1130).
+/// The two slices have headers but no slice data: no CTU is walked, so no grid cell has a value
+/// and the picture is Scaffold. Nothing is inferred from the headers (the walk reads every CTU
+/// it can, #1137; QpY of every coding unit of every slice, SliceQpY included, is compared with
+/// the reference decoder in `src/ctu_scan/hm_oracle_tests.rs`). #1111 was CTBs of the second
+/// slice taking the first slice's QP.
 #[test]
-fn second_slice_ctbs_take_their_own_qp_1111() {
-    let (sps, nals) = two_slice_idr_picture();
-    let qp = bitvue_hevc::extract_qp_grid(&nals, &sps).unwrap();
-    assert_eq!((qp.grid_w, qp.grid_h), (2, 2));
-    assert_eq!(qp.qp, [26, 26, 31, 31]);
-    let part = bitvue_hevc::extract_partition_grid(&nals, &sps).unwrap();
-    assert!(part.blocks.is_empty());
-    let (_, _, _, _, modes) = bitvue_hevc::extract_prediction_mode_grid(&nals, &sps).unwrap();
-    assert_eq!(modes, [Some(0); 4]);
-    assert_eq!(
-        bitvue_hevc::frame_provenance(&nals, &sps),
-        bitvue_hevc::Provenance::Scaffold
-    );
-    // SliceQpY = 26 + init_qp_minus26 + slice_qp_delta
-    for init_qp in [-4i64, 3] {
+fn slices_without_data_leave_every_cell_missing_1111() {
+    for init_qp in [-4i64, 0, 3] {
         let (sps, nals) = two_slice_idr_picture_with_init_qp(init_qp);
         let qp = bitvue_hevc::extract_qp_grid(&nals, &sps).unwrap();
-        let (a, b) = (26 + init_qp as i16, 31 + init_qp as i16);
-        assert_eq!(qp.qp, [a, a, b, b], "{init_qp}");
+        assert_eq!((qp.grid_w, qp.grid_h), (2, 2));
+        assert_eq!(qp.qp, [qp.missing; 4], "{init_qp}");
+        let part = bitvue_hevc::extract_partition_grid(&nals, &sps).unwrap();
+        assert!(part.blocks.is_empty());
+        let (_, _, _, _, modes) = bitvue_hevc::extract_prediction_mode_grid(&nals, &sps).unwrap();
+        assert_eq!(modes, [None; 4]);
+        assert_eq!(
+            bitvue_hevc::frame_provenance(&nals, &sps),
+            bitvue_hevc::Provenance::Scaffold
+        );
     }
-    // A picture is partitioned into its slices (7.4.7.1): with the second slice gone the first
-    // one is taken to run to the end of the picture. The picture stays Scaffold.
+    let (sps, nals) = two_slice_idr_picture();
     let first_only: Vec<_> = nals[..3].to_vec();
     let qp = bitvue_hevc::extract_qp_grid(&first_only, &sps).unwrap();
-    assert_eq!(qp.qp, [26, 26, 26, 26]);
+    assert_eq!(qp.qp, [qp.missing; 4]);
 }
 
 // ---------------------------------------------------------------------------

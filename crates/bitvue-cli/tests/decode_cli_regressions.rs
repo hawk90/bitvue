@@ -143,15 +143,29 @@ const AVC_PICTURES: [(&str, usize); 44] = [
 
 /// Pictures of the HEVC clips: `ffprobe -count_frames -show_entries stream=nb_read_frames`,
 /// except the two synthetic header clips, whose third picture FFmpeg does not decode (SCC not
-/// implemented, duplicate POC); FFmpeg's parser makes 3 packets of each (`-show_entries
-/// packet=size`), one per first_slice_segment_in_pic_flag 1 segment.
-const HEVC_PICTURES: [(&str, usize); 18] = [
+/// implemented, duplicate POC), and the two 16-bit `hevc_hm_444_16bit_*` clips, which FFmpeg
+/// does not decode at all: there it is the number of first_slice_segment_in_pic_flag 1
+/// segments (FFmpeg's parser makes as many packets, `-show_entries packet=size`).
+const HEVC_PICTURES: [(&str, usize); 31] = [
+    ("hevc_hm_422_10bit_pcm_64x32.hevc", 2),
+    ("hevc_hm_444_16bit_extprec_64x32.hevc", 2),
+    ("hevc_hm_444_16bit_tiles_wpp_512x64.hevc", 1),
+    ("hevc_hm_444_lossless_rdpcm_64x64.hevc", 3),
+    ("hevc_hm_444_rext_64x64.hevc", 3),
+    ("hevc_hm_444_rext_p_ctu64_64x64.hevc", 4),
+    ("hevc_hm_dep_slices_wpp_128x64.hevc", 4),
+    ("hevc_hm_tiles_pcm_512x128.hevc", 3),
     ("hevc_synthetic_pps_multilayer.hevc", 3),
     ("hevc_synthetic_scc_headers.hevc", 3),
     ("hevc_test.hevc", 30),
+    ("hevc_x265_12bit_qp1_48x32.hevc", 3),
+    ("hevc_x265_400_64x64.hevc", 4),
+    ("hevc_x265_444_cu32_tu4_64x64.hevc", 3),
+    ("hevc_x265_amp_tskip_dqp_96x64.hevc", 8),
     ("hevc_x265_cra_poc100_64x32.hevc", 104),
     ("hevc_x265_cra_rasl_64x32.hevc", 9),
     ("hevc_x265_hrd_vui_64x64.hevc", 3),
+    ("hevc_x265_main10_wpp_cu_lossless_64x64.hevc", 4),
     ("hevc_x265_radl_64x32.hevc", 7),
     ("hevc_x265_scaling_list_64x64.hevc", 3),
     ("hevc_x265_skip_corner_lossless_64x64.hevc", 8),

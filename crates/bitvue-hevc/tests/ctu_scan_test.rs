@@ -1,18 +1,19 @@
-//! Slice segment data start and the CABAC skip scan of P/B slices (#923).
+//! Slice segment data start (#923) and the CTU walk of whole slice segments (#1137).
 //!
 //! - Oracle: the byte after byte_alignment() of every slice segment header equals the position
 //!   FFmpeg 9.1 reports (`ffmpeg -i <clip> -c copy -bsf:v trace_headers -f null -`, last
-//!   alignment_bit_equal_to_* + 1, minus the 2-byte NAL unit header).
+//!   alignment_bit_equal_to_* + 1, minus the 2-byte NAL unit header). The element-level oracle
+//!   of the walk is the reference decoder trace (`src/ctu_scan/hm_oracle_tests.rs`).
 //! - Ground truth by construction: a static picture (x265 CSV: 100 % skip in every P/B frame) is
 //!   all skip, and every slice ends with end_of_slice_segment_flag 1 and exact trailing bits; in
-//!   the lossless clip only the last 16x16 CTU changes, so CTUs 0..15 are skip and the scan
-//!   stops at CTU 15 (frame 6 is reconstructed by skip CUs alone: 20 bytes like a static frame).
+//!   the lossless clip only the last 16x16 CTU changes, so CTUs 0..15 are skipped and CTU 15 is
+//!   not.
 //! - Regression: the old start (two bytes into the header) does not parse.
 //! - Error injection: truncation at every byte and random bit flips never panic.
 //!
 //! Clip commands and SHA-256: `test_data/README.md`.
 
-use bitvue_hevc::ctu_scan::{scan_slice, CtuScan, ScanError, SliceScan};
+use bitvue_hevc::ctu_scan::{scan_slice, walk_picture, CuPred, ScanError, Segment, SliceScan};
 use bitvue_hevc::slice::parse_slice_segment_header_with_data_offset;
 use bitvue_hevc::{
     extract_prediction_mode_grid, parse_hevc, parse_nal_units, HevcStream, NalUnit, SliceHeader,
@@ -70,21 +71,49 @@ impl Clip {
     }
 }
 
-/// 'S' per all-skip CTU, 'I' / 'P' for the CTU where the scan stopped, '.' after end_of_slice.
-fn summary(scan: &SliceScan) -> String {
-    let mut s: String = scan
-        .ctus
-        .iter()
-        .map(|c| match c {
-            CtuScan::AllSkip => 'S',
-            CtuScan::StoppedAtNonSkip { intra: true } => 'I',
-            CtuScan::StoppedAtNonSkip { intra: false } => 'P',
-        })
-        .collect();
-    if scan.reached_end {
-        s.push('.');
+/// Every picture of the clip walked with its slice segments and their entry points: per
+/// picture, the coding units' prediction ('S' skip, 'I' intra, 'P' inter) by CTU, and whether
+/// every segment ended where the spec says.
+fn walk_pictures(c: &Clip) -> Vec<(Vec<String>, bool)> {
+    let mut out = Vec::new();
+    let mut pic: Vec<&NalUnit> = Vec::new();
+    let slices: Vec<&NalUnit> = c.slices().collect();
+    for (k, nal) in slices.iter().enumerate() {
+        pic.push(nal);
+        let last = slices.get(k + 1).is_none_or(|n| n.payload[0] & 0x80 != 0);
+        if !last {
+            continue;
+        }
+        let headers: Vec<(SliceHeader, usize)> = pic.iter().map(|n| c.header(n)).collect();
+        let pps = &c.stream.pps_map[&headers[0].0.slice_pic_parameter_set_id];
+        let sps = &c.stream.sps_map[&pps.pps_seq_parameter_set_id];
+        let segments: Vec<Segment> = pic
+            .iter()
+            .zip(&headers)
+            .map(|(n, (h, off))| Segment {
+                header: h,
+                pps,
+                data: &n.payload,
+                raw: Some(&n.raw_payload),
+                data_offset: *off,
+            })
+            .collect();
+        let walk = walk_picture(sps, &segments, false);
+        let ctb = 16;
+        let mut ctus = vec![String::new(); 16];
+        for cu in &walk.cus {
+            let addr = (cu.y / ctb * 4 + cu.x / ctb) as usize;
+            ctus[addr].push(match cu.pred {
+                CuPred::Skip => 'S',
+                CuPred::Intra => 'I',
+                CuPred::Inter => 'P',
+            });
+        }
+        let ok = walk.segments.iter().all(|s| s.result.is_ok()) && walk.decoded.iter().all(|&d| d);
+        out.push((ctus, ok));
+        pic.clear();
     }
-    s
+    out
 }
 
 #[test]
@@ -108,31 +137,48 @@ fn static_clip_with_wpp_sao_two_slices_is_all_skip() {
     let mut seen = Vec::new();
     for nal in c.slices() {
         let (h, _) = c.header(nal);
-        if h.slice_type == SliceType::I {
-            assert_eq!(c.scan(nal), Err(ScanError::Unsupported("I slice")));
-            continue;
-        }
         let scan = c.scan(nal).unwrap();
         // 16x16 CTUs, 4 per row, two slices of two WPP rows each
         assert_eq!(scan.first_ctb, h.slice_segment_address);
-        assert_eq!(summary(&scan), "SSSSSSSS.", "{:?}", h.slice_type);
+        assert_eq!(
+            (scan.ctus, scan.reached_end),
+            (8, true),
+            "{:?}",
+            h.slice_type
+        );
         seen.push((h.slice_type, h.slice_segment_address));
     }
-    assert_eq!(seen.len(), 14);
+    assert_eq!(seen.len(), 16);
     assert!(seen.contains(&(SliceType::B, 8)) && seen.contains(&(SliceType::P, 8)));
+    let pictures = walk_pictures(&c);
+    assert_eq!(pictures.len(), 8);
+    for (k, (ctus, ok)) in pictures.iter().enumerate() {
+        assert!(ok, "picture {k}");
+        if k > 0 {
+            assert!(
+                ctus.iter()
+                    .all(|c| !c.is_empty() && c.chars().all(|p| p == 'S')),
+                "{k}"
+            );
+        }
+    }
 }
 
 #[test]
-fn lossless_clip_stops_at_the_changing_ctu() {
+fn lossless_clip_skips_all_but_the_changing_ctu() {
     let c = load(CORNER);
-    let got: Vec<String> = c
-        .slices()
-        .filter(|n| c.header(n).0.slice_type != SliceType::I)
-        .map(|n| summary(&c.scan(n).unwrap()))
+    let pictures = walk_pictures(&c);
+    assert_eq!(pictures.len(), 8);
+    assert!(pictures.iter().all(|(_, ok)| *ok));
+    let changed: Vec<bool> = pictures[1..]
+        .iter()
+        .map(|(ctus, _)| {
+            assert!(ctus[..15].iter().all(|c| c == "S"));
+            ctus[15] != "S"
+        })
         .collect();
-    let stop = "SSSSSSSSSSSSSSSP";
-    let all = "SSSSSSSSSSSSSSSS.";
-    assert_eq!(got, [stop, stop, stop, stop, stop, all, stop]);
+    assert_eq!(changed, [true, true, true, true, true, false, true]);
+    assert!(pictures[0].0.iter().all(|c| c.chars().all(|p| p == 'I')));
     let pps = c.stream.pps_map.values().next().unwrap();
     assert!(pps.transquant_bypass_enabled_flag);
 }
@@ -141,10 +187,7 @@ fn lossless_clip_stops_at_the_changing_ctu() {
 fn old_start_two_bytes_into_the_header_does_not_parse() {
     for name in [STATIC, CORNER] {
         let c = load(name);
-        for nal in c
-            .slices()
-            .filter(|n| c.header(n).0.slice_type != SliceType::I)
-        {
+        for nal in c.slices() {
             let good = c.scan(nal).unwrap();
             let old = c.scan_at(nal, &nal.payload, 2);
             assert!(
@@ -213,13 +256,15 @@ fn slice_address_past_the_picture_is_a_desync() {
     h.slice_segment_address = 15;
     let r = scan_slice(sps, pps, &h, &nal.payload, off);
     assert!(
-        matches!(&r, Err(ScanError::Desync(_))) || r.as_ref().is_ok_and(|s| s.ctus.len() == 1),
+        matches!(&r, Err(ScanError::Desync(_))) || r.as_ref().is_ok_and(|s| s.ctus == 1),
         "{r:?}"
     );
 }
 
+/// A dependent slice segment on its own has no slice to take its contexts and fields from; a
+/// PPS with tiles but no tile layout (hand-built) has no tiles to walk.
 #[test]
-fn tiles_and_dependent_segments_are_not_scanned() {
+fn dependent_segments_alone_and_tiles_without_a_layout_are_not_walked() {
     let c = load(STATIC);
     let nal = c.slices().nth(2).unwrap();
     let (mut h, off) = c.header(nal);
@@ -228,13 +273,15 @@ fn tiles_and_dependent_segments_are_not_scanned() {
     h.dependent_slice_segment_flag = true;
     assert_eq!(
         scan_slice(sps, &pps, &h, &nal.payload, off),
-        Err(ScanError::Unsupported("dependent slice segment"))
+        Err(ScanError::Unsupported(
+            "dependent slice segment whose slice was not walked"
+        ))
     );
     h.dependent_slice_segment_flag = false;
     pps.tiles_enabled_flag = true;
     assert_eq!(
         scan_slice(sps, &pps, &h, &nal.payload, off),
-        Err(ScanError::Unsupported("tiles"))
+        Err(ScanError::Unsupported("tiles without a tile layout"))
     );
 }
 
@@ -260,10 +307,7 @@ fn cabac_init_flag_swaps_the_tables() {
 fn truncation_at_every_byte_never_reaches_the_end() {
     for name in [STATIC, CORNER] {
         let c = load(name);
-        for nal in c
-            .slices()
-            .filter(|n| c.header(n).0.slice_type != SliceType::I)
-        {
+        for nal in c.slices() {
             let (_, off) = c.header(nal);
             let full = c.scan(nal).unwrap();
             for len in 0..nal.payload.len() {
@@ -319,7 +363,7 @@ proptest! {
     #[test]
     fn bit_flips_in_slice_data_never_panic(pick in 0usize..14, flips in prop::collection::vec((any::<usize>(), 0u8..8), 1..6)) {
         let c = load(if pick % 2 == 0 { STATIC } else { CORNER });
-        let nal = c.slices().filter(|n| c.header(n).0.slice_type != SliceType::I).nth(pick % 7).unwrap();
+        let nal = c.slices().nth(pick % 8).unwrap();
         let (_, off) = c.header(nal);
         let mut data = nal.payload.clone();
         for (i, b) in flips {
@@ -327,8 +371,8 @@ proptest! {
             data[i] ^= 1 << b;
         }
         if let Ok(s) = c.scan_at(nal, &data, off) {
-            prop_assert!(!s.ctus.is_empty());
-            prop_assert!(s.ctus.len() <= 16);
+            prop_assert!(s.ctus >= 1);
+            prop_assert!(s.ctus <= 16);
         }
     }
 }

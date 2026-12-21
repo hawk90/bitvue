@@ -1,0 +1,880 @@
+# scripts/hevc_cabac_table_fixture.py <HM 20.0 source>: ContextTables.h, TComCABACTables.cpp, ContextModel.cpp
+init sao_merge_flag 0 0 153
+init sao_merge_flag 0 1 153
+init sao_merge_flag 0 2 153
+init sao_type_idx 0 0 200
+init sao_type_idx 0 1 185
+init sao_type_idx 0 2 160
+init split_cu_flag 0 0 139
+init split_cu_flag 1 0 141
+init split_cu_flag 2 0 157
+init split_cu_flag 0 1 107
+init split_cu_flag 1 1 139
+init split_cu_flag 2 1 126
+init split_cu_flag 0 2 107
+init split_cu_flag 1 2 139
+init split_cu_flag 2 2 126
+init cu_transquant_bypass_flag 0 0 154
+init cu_transquant_bypass_flag 0 1 154
+init cu_transquant_bypass_flag 0 2 154
+init cu_skip_flag 0 1 197
+init cu_skip_flag 1 1 185
+init cu_skip_flag 2 1 201
+init cu_skip_flag 0 2 197
+init cu_skip_flag 1 2 185
+init cu_skip_flag 2 2 201
+init pred_mode_flag 0 1 149
+init pred_mode_flag 0 2 134
+init part_mode 0 0 184
+init part_mode 0 1 154
+init part_mode 1 1 139
+init part_mode 2 1 154
+init part_mode 3 1 154
+init part_mode 0 2 154
+init part_mode 1 2 139
+init part_mode 2 2 154
+init part_mode 3 2 154
+init prev_intra_luma_pred_flag 0 0 184
+init prev_intra_luma_pred_flag 0 1 154
+init prev_intra_luma_pred_flag 0 2 183
+init intra_chroma_pred_mode 0 0 63
+init intra_chroma_pred_mode 0 1 152
+init intra_chroma_pred_mode 0 2 152
+init rqt_root_cbf 0 1 79
+init rqt_root_cbf 0 2 79
+init merge_flag 0 1 110
+init merge_flag 0 2 154
+init merge_idx 0 1 122
+init merge_idx 0 2 137
+init inter_pred_idc 0 1 95
+init inter_pred_idc 1 1 79
+init inter_pred_idc 2 1 63
+init inter_pred_idc 3 1 31
+init inter_pred_idc 4 1 31
+init inter_pred_idc 0 2 95
+init inter_pred_idc 1 2 79
+init inter_pred_idc 2 2 63
+init inter_pred_idc 3 2 31
+init inter_pred_idc 4 2 31
+init ref_idx 0 1 153
+init ref_idx 1 1 153
+init ref_idx 0 2 153
+init ref_idx 1 2 153
+init mvp_flag 0 1 168
+init mvp_flag 0 2 168
+init split_transform_flag 0 0 153
+init split_transform_flag 1 0 138
+init split_transform_flag 2 0 138
+init split_transform_flag 0 1 124
+init split_transform_flag 1 1 138
+init split_transform_flag 2 1 94
+init split_transform_flag 0 2 224
+init split_transform_flag 1 2 167
+init split_transform_flag 2 2 122
+init cbf_luma 0 0 111
+init cbf_luma 1 0 141
+init cbf_luma 0 1 153
+init cbf_luma 1 1 111
+init cbf_luma 0 2 153
+init cbf_luma 1 2 111
+init cbf_chroma 0 0 94
+init cbf_chroma 1 0 138
+init cbf_chroma 2 0 182
+init cbf_chroma 3 0 154
+init cbf_chroma 4 0 154
+init cbf_chroma 0 1 149
+init cbf_chroma 1 1 107
+init cbf_chroma 2 1 167
+init cbf_chroma 3 1 154
+init cbf_chroma 4 1 154
+init cbf_chroma 0 2 149
+init cbf_chroma 1 2 92
+init cbf_chroma 2 2 167
+init cbf_chroma 3 2 154
+init cbf_chroma 4 2 154
+init abs_mvd_greater0_flag 0 1 140
+init abs_mvd_greater0_flag 0 2 169
+init abs_mvd_greater1_flag 0 1 198
+init abs_mvd_greater1_flag 0 2 198
+init cu_qp_delta_abs 0 0 154
+init cu_qp_delta_abs 1 0 154
+init cu_qp_delta_abs 0 1 154
+init cu_qp_delta_abs 1 1 154
+init cu_qp_delta_abs 0 2 154
+init cu_qp_delta_abs 1 2 154
+init transform_skip_flag 0 0 139
+init transform_skip_flag 1 0 139
+init transform_skip_flag 0 1 139
+init transform_skip_flag 1 1 139
+init transform_skip_flag 0 2 139
+init transform_skip_flag 1 2 139
+init last_sig_coeff_x_prefix 0 0 110
+init last_sig_coeff_x_prefix 1 0 110
+init last_sig_coeff_x_prefix 2 0 124
+init last_sig_coeff_x_prefix 3 0 125
+init last_sig_coeff_x_prefix 4 0 140
+init last_sig_coeff_x_prefix 5 0 153
+init last_sig_coeff_x_prefix 6 0 125
+init last_sig_coeff_x_prefix 7 0 127
+init last_sig_coeff_x_prefix 8 0 140
+init last_sig_coeff_x_prefix 9 0 109
+init last_sig_coeff_x_prefix 10 0 111
+init last_sig_coeff_x_prefix 11 0 143
+init last_sig_coeff_x_prefix 12 0 127
+init last_sig_coeff_x_prefix 13 0 111
+init last_sig_coeff_x_prefix 14 0 79
+init last_sig_coeff_x_prefix 15 0 108
+init last_sig_coeff_x_prefix 16 0 123
+init last_sig_coeff_x_prefix 17 0 63
+init last_sig_coeff_x_prefix 0 1 125
+init last_sig_coeff_x_prefix 1 1 110
+init last_sig_coeff_x_prefix 2 1 94
+init last_sig_coeff_x_prefix 3 1 110
+init last_sig_coeff_x_prefix 4 1 95
+init last_sig_coeff_x_prefix 5 1 79
+init last_sig_coeff_x_prefix 6 1 125
+init last_sig_coeff_x_prefix 7 1 111
+init last_sig_coeff_x_prefix 8 1 110
+init last_sig_coeff_x_prefix 9 1 78
+init last_sig_coeff_x_prefix 10 1 110
+init last_sig_coeff_x_prefix 11 1 111
+init last_sig_coeff_x_prefix 12 1 111
+init last_sig_coeff_x_prefix 13 1 95
+init last_sig_coeff_x_prefix 14 1 94
+init last_sig_coeff_x_prefix 15 1 108
+init last_sig_coeff_x_prefix 16 1 123
+init last_sig_coeff_x_prefix 17 1 108
+init last_sig_coeff_x_prefix 0 2 125
+init last_sig_coeff_x_prefix 1 2 110
+init last_sig_coeff_x_prefix 2 2 124
+init last_sig_coeff_x_prefix 3 2 110
+init last_sig_coeff_x_prefix 4 2 95
+init last_sig_coeff_x_prefix 5 2 94
+init last_sig_coeff_x_prefix 6 2 125
+init last_sig_coeff_x_prefix 7 2 111
+init last_sig_coeff_x_prefix 8 2 111
+init last_sig_coeff_x_prefix 9 2 79
+init last_sig_coeff_x_prefix 10 2 125
+init last_sig_coeff_x_prefix 11 2 126
+init last_sig_coeff_x_prefix 12 2 111
+init last_sig_coeff_x_prefix 13 2 111
+init last_sig_coeff_x_prefix 14 2 79
+init last_sig_coeff_x_prefix 15 2 108
+init last_sig_coeff_x_prefix 16 2 123
+init last_sig_coeff_x_prefix 17 2 93
+init last_sig_coeff_y_prefix 0 0 110
+init last_sig_coeff_y_prefix 1 0 110
+init last_sig_coeff_y_prefix 2 0 124
+init last_sig_coeff_y_prefix 3 0 125
+init last_sig_coeff_y_prefix 4 0 140
+init last_sig_coeff_y_prefix 5 0 153
+init last_sig_coeff_y_prefix 6 0 125
+init last_sig_coeff_y_prefix 7 0 127
+init last_sig_coeff_y_prefix 8 0 140
+init last_sig_coeff_y_prefix 9 0 109
+init last_sig_coeff_y_prefix 10 0 111
+init last_sig_coeff_y_prefix 11 0 143
+init last_sig_coeff_y_prefix 12 0 127
+init last_sig_coeff_y_prefix 13 0 111
+init last_sig_coeff_y_prefix 14 0 79
+init last_sig_coeff_y_prefix 15 0 108
+init last_sig_coeff_y_prefix 16 0 123
+init last_sig_coeff_y_prefix 17 0 63
+init last_sig_coeff_y_prefix 0 1 125
+init last_sig_coeff_y_prefix 1 1 110
+init last_sig_coeff_y_prefix 2 1 94
+init last_sig_coeff_y_prefix 3 1 110
+init last_sig_coeff_y_prefix 4 1 95
+init last_sig_coeff_y_prefix 5 1 79
+init last_sig_coeff_y_prefix 6 1 125
+init last_sig_coeff_y_prefix 7 1 111
+init last_sig_coeff_y_prefix 8 1 110
+init last_sig_coeff_y_prefix 9 1 78
+init last_sig_coeff_y_prefix 10 1 110
+init last_sig_coeff_y_prefix 11 1 111
+init last_sig_coeff_y_prefix 12 1 111
+init last_sig_coeff_y_prefix 13 1 95
+init last_sig_coeff_y_prefix 14 1 94
+init last_sig_coeff_y_prefix 15 1 108
+init last_sig_coeff_y_prefix 16 1 123
+init last_sig_coeff_y_prefix 17 1 108
+init last_sig_coeff_y_prefix 0 2 125
+init last_sig_coeff_y_prefix 1 2 110
+init last_sig_coeff_y_prefix 2 2 124
+init last_sig_coeff_y_prefix 3 2 110
+init last_sig_coeff_y_prefix 4 2 95
+init last_sig_coeff_y_prefix 5 2 94
+init last_sig_coeff_y_prefix 6 2 125
+init last_sig_coeff_y_prefix 7 2 111
+init last_sig_coeff_y_prefix 8 2 111
+init last_sig_coeff_y_prefix 9 2 79
+init last_sig_coeff_y_prefix 10 2 125
+init last_sig_coeff_y_prefix 11 2 126
+init last_sig_coeff_y_prefix 12 2 111
+init last_sig_coeff_y_prefix 13 2 111
+init last_sig_coeff_y_prefix 14 2 79
+init last_sig_coeff_y_prefix 15 2 108
+init last_sig_coeff_y_prefix 16 2 123
+init last_sig_coeff_y_prefix 17 2 93
+init coded_sub_block_flag 0 0 91
+init coded_sub_block_flag 1 0 171
+init coded_sub_block_flag 2 0 134
+init coded_sub_block_flag 3 0 141
+init coded_sub_block_flag 0 1 121
+init coded_sub_block_flag 1 1 140
+init coded_sub_block_flag 2 1 61
+init coded_sub_block_flag 3 1 154
+init coded_sub_block_flag 0 2 121
+init coded_sub_block_flag 1 2 140
+init coded_sub_block_flag 2 2 61
+init coded_sub_block_flag 3 2 154
+init sig_coeff_flag 0 0 111
+init sig_coeff_flag 1 0 111
+init sig_coeff_flag 2 0 125
+init sig_coeff_flag 3 0 110
+init sig_coeff_flag 4 0 110
+init sig_coeff_flag 5 0 94
+init sig_coeff_flag 6 0 124
+init sig_coeff_flag 7 0 108
+init sig_coeff_flag 8 0 124
+init sig_coeff_flag 9 0 107
+init sig_coeff_flag 10 0 125
+init sig_coeff_flag 11 0 141
+init sig_coeff_flag 12 0 179
+init sig_coeff_flag 13 0 153
+init sig_coeff_flag 14 0 125
+init sig_coeff_flag 15 0 107
+init sig_coeff_flag 16 0 125
+init sig_coeff_flag 17 0 141
+init sig_coeff_flag 18 0 179
+init sig_coeff_flag 19 0 153
+init sig_coeff_flag 20 0 125
+init sig_coeff_flag 21 0 107
+init sig_coeff_flag 22 0 125
+init sig_coeff_flag 23 0 141
+init sig_coeff_flag 24 0 179
+init sig_coeff_flag 25 0 153
+init sig_coeff_flag 26 0 125
+init sig_coeff_flag 27 0 140
+init sig_coeff_flag 28 0 139
+init sig_coeff_flag 29 0 182
+init sig_coeff_flag 30 0 182
+init sig_coeff_flag 31 0 152
+init sig_coeff_flag 32 0 136
+init sig_coeff_flag 33 0 152
+init sig_coeff_flag 34 0 136
+init sig_coeff_flag 35 0 153
+init sig_coeff_flag 36 0 136
+init sig_coeff_flag 37 0 139
+init sig_coeff_flag 38 0 111
+init sig_coeff_flag 39 0 136
+init sig_coeff_flag 40 0 139
+init sig_coeff_flag 41 0 111
+init sig_coeff_flag 42 0 141
+init sig_coeff_flag 43 0 111
+init sig_coeff_flag 0 1 155
+init sig_coeff_flag 1 1 154
+init sig_coeff_flag 2 1 139
+init sig_coeff_flag 3 1 153
+init sig_coeff_flag 4 1 139
+init sig_coeff_flag 5 1 123
+init sig_coeff_flag 6 1 123
+init sig_coeff_flag 7 1 63
+init sig_coeff_flag 8 1 153
+init sig_coeff_flag 9 1 166
+init sig_coeff_flag 10 1 183
+init sig_coeff_flag 11 1 140
+init sig_coeff_flag 12 1 136
+init sig_coeff_flag 13 1 153
+init sig_coeff_flag 14 1 154
+init sig_coeff_flag 15 1 166
+init sig_coeff_flag 16 1 183
+init sig_coeff_flag 17 1 140
+init sig_coeff_flag 18 1 136
+init sig_coeff_flag 19 1 153
+init sig_coeff_flag 20 1 154
+init sig_coeff_flag 21 1 166
+init sig_coeff_flag 22 1 183
+init sig_coeff_flag 23 1 140
+init sig_coeff_flag 24 1 136
+init sig_coeff_flag 25 1 153
+init sig_coeff_flag 26 1 154
+init sig_coeff_flag 27 1 170
+init sig_coeff_flag 28 1 153
+init sig_coeff_flag 29 1 123
+init sig_coeff_flag 30 1 123
+init sig_coeff_flag 31 1 107
+init sig_coeff_flag 32 1 121
+init sig_coeff_flag 33 1 107
+init sig_coeff_flag 34 1 121
+init sig_coeff_flag 35 1 167
+init sig_coeff_flag 36 1 151
+init sig_coeff_flag 37 1 183
+init sig_coeff_flag 38 1 140
+init sig_coeff_flag 39 1 151
+init sig_coeff_flag 40 1 183
+init sig_coeff_flag 41 1 140
+init sig_coeff_flag 42 1 140
+init sig_coeff_flag 43 1 140
+init sig_coeff_flag 0 2 170
+init sig_coeff_flag 1 2 154
+init sig_coeff_flag 2 2 139
+init sig_coeff_flag 3 2 153
+init sig_coeff_flag 4 2 139
+init sig_coeff_flag 5 2 123
+init sig_coeff_flag 6 2 123
+init sig_coeff_flag 7 2 63
+init sig_coeff_flag 8 2 124
+init sig_coeff_flag 9 2 166
+init sig_coeff_flag 10 2 183
+init sig_coeff_flag 11 2 140
+init sig_coeff_flag 12 2 136
+init sig_coeff_flag 13 2 153
+init sig_coeff_flag 14 2 154
+init sig_coeff_flag 15 2 166
+init sig_coeff_flag 16 2 183
+init sig_coeff_flag 17 2 140
+init sig_coeff_flag 18 2 136
+init sig_coeff_flag 19 2 153
+init sig_coeff_flag 20 2 154
+init sig_coeff_flag 21 2 166
+init sig_coeff_flag 22 2 183
+init sig_coeff_flag 23 2 140
+init sig_coeff_flag 24 2 136
+init sig_coeff_flag 25 2 153
+init sig_coeff_flag 26 2 154
+init sig_coeff_flag 27 2 170
+init sig_coeff_flag 28 2 153
+init sig_coeff_flag 29 2 138
+init sig_coeff_flag 30 2 138
+init sig_coeff_flag 31 2 122
+init sig_coeff_flag 32 2 121
+init sig_coeff_flag 33 2 122
+init sig_coeff_flag 34 2 121
+init sig_coeff_flag 35 2 167
+init sig_coeff_flag 36 2 151
+init sig_coeff_flag 37 2 183
+init sig_coeff_flag 38 2 140
+init sig_coeff_flag 39 2 151
+init sig_coeff_flag 40 2 183
+init sig_coeff_flag 41 2 140
+init sig_coeff_flag 42 2 140
+init sig_coeff_flag 43 2 140
+init coeff_abs_level_greater1_flag 0 0 140
+init coeff_abs_level_greater1_flag 1 0 92
+init coeff_abs_level_greater1_flag 2 0 137
+init coeff_abs_level_greater1_flag 3 0 138
+init coeff_abs_level_greater1_flag 4 0 140
+init coeff_abs_level_greater1_flag 5 0 152
+init coeff_abs_level_greater1_flag 6 0 138
+init coeff_abs_level_greater1_flag 7 0 139
+init coeff_abs_level_greater1_flag 8 0 153
+init coeff_abs_level_greater1_flag 9 0 74
+init coeff_abs_level_greater1_flag 10 0 149
+init coeff_abs_level_greater1_flag 11 0 92
+init coeff_abs_level_greater1_flag 12 0 139
+init coeff_abs_level_greater1_flag 13 0 107
+init coeff_abs_level_greater1_flag 14 0 122
+init coeff_abs_level_greater1_flag 15 0 152
+init coeff_abs_level_greater1_flag 16 0 140
+init coeff_abs_level_greater1_flag 17 0 179
+init coeff_abs_level_greater1_flag 18 0 166
+init coeff_abs_level_greater1_flag 19 0 182
+init coeff_abs_level_greater1_flag 20 0 140
+init coeff_abs_level_greater1_flag 21 0 227
+init coeff_abs_level_greater1_flag 22 0 122
+init coeff_abs_level_greater1_flag 23 0 197
+init coeff_abs_level_greater1_flag 0 1 154
+init coeff_abs_level_greater1_flag 1 1 196
+init coeff_abs_level_greater1_flag 2 1 196
+init coeff_abs_level_greater1_flag 3 1 167
+init coeff_abs_level_greater1_flag 4 1 154
+init coeff_abs_level_greater1_flag 5 1 152
+init coeff_abs_level_greater1_flag 6 1 167
+init coeff_abs_level_greater1_flag 7 1 182
+init coeff_abs_level_greater1_flag 8 1 182
+init coeff_abs_level_greater1_flag 9 1 134
+init coeff_abs_level_greater1_flag 10 1 149
+init coeff_abs_level_greater1_flag 11 1 136
+init coeff_abs_level_greater1_flag 12 1 153
+init coeff_abs_level_greater1_flag 13 1 121
+init coeff_abs_level_greater1_flag 14 1 136
+init coeff_abs_level_greater1_flag 15 1 137
+init coeff_abs_level_greater1_flag 16 1 169
+init coeff_abs_level_greater1_flag 17 1 194
+init coeff_abs_level_greater1_flag 18 1 166
+init coeff_abs_level_greater1_flag 19 1 167
+init coeff_abs_level_greater1_flag 20 1 154
+init coeff_abs_level_greater1_flag 21 1 167
+init coeff_abs_level_greater1_flag 22 1 137
+init coeff_abs_level_greater1_flag 23 1 182
+init coeff_abs_level_greater1_flag 0 2 154
+init coeff_abs_level_greater1_flag 1 2 196
+init coeff_abs_level_greater1_flag 2 2 167
+init coeff_abs_level_greater1_flag 3 2 167
+init coeff_abs_level_greater1_flag 4 2 154
+init coeff_abs_level_greater1_flag 5 2 152
+init coeff_abs_level_greater1_flag 6 2 167
+init coeff_abs_level_greater1_flag 7 2 182
+init coeff_abs_level_greater1_flag 8 2 182
+init coeff_abs_level_greater1_flag 9 2 134
+init coeff_abs_level_greater1_flag 10 2 149
+init coeff_abs_level_greater1_flag 11 2 136
+init coeff_abs_level_greater1_flag 12 2 153
+init coeff_abs_level_greater1_flag 13 2 121
+init coeff_abs_level_greater1_flag 14 2 136
+init coeff_abs_level_greater1_flag 15 2 122
+init coeff_abs_level_greater1_flag 16 2 169
+init coeff_abs_level_greater1_flag 17 2 208
+init coeff_abs_level_greater1_flag 18 2 166
+init coeff_abs_level_greater1_flag 19 2 167
+init coeff_abs_level_greater1_flag 20 2 154
+init coeff_abs_level_greater1_flag 21 2 152
+init coeff_abs_level_greater1_flag 22 2 167
+init coeff_abs_level_greater1_flag 23 2 182
+init coeff_abs_level_greater2_flag 0 0 138
+init coeff_abs_level_greater2_flag 1 0 153
+init coeff_abs_level_greater2_flag 2 0 136
+init coeff_abs_level_greater2_flag 3 0 167
+init coeff_abs_level_greater2_flag 4 0 152
+init coeff_abs_level_greater2_flag 5 0 152
+init coeff_abs_level_greater2_flag 0 1 107
+init coeff_abs_level_greater2_flag 1 1 167
+init coeff_abs_level_greater2_flag 2 1 91
+init coeff_abs_level_greater2_flag 3 1 122
+init coeff_abs_level_greater2_flag 4 1 107
+init coeff_abs_level_greater2_flag 5 1 167
+init coeff_abs_level_greater2_flag 0 2 107
+init coeff_abs_level_greater2_flag 1 2 167
+init coeff_abs_level_greater2_flag 2 2 91
+init coeff_abs_level_greater2_flag 3 2 107
+init coeff_abs_level_greater2_flag 4 2 107
+init coeff_abs_level_greater2_flag 5 2 167
+init explicit_rdpcm_flag 0 1 139
+init explicit_rdpcm_flag 1 1 139
+init explicit_rdpcm_flag 0 2 139
+init explicit_rdpcm_flag 1 2 139
+init explicit_rdpcm_dir_flag 0 1 139
+init explicit_rdpcm_dir_flag 1 1 139
+init explicit_rdpcm_dir_flag 0 2 139
+init explicit_rdpcm_dir_flag 1 2 139
+init log2_res_scale_abs_plus1 0 0 154
+init log2_res_scale_abs_plus1 1 0 154
+init log2_res_scale_abs_plus1 2 0 154
+init log2_res_scale_abs_plus1 3 0 154
+init log2_res_scale_abs_plus1 4 0 154
+init log2_res_scale_abs_plus1 5 0 154
+init log2_res_scale_abs_plus1 6 0 154
+init log2_res_scale_abs_plus1 7 0 154
+init log2_res_scale_abs_plus1 0 1 154
+init log2_res_scale_abs_plus1 1 1 154
+init log2_res_scale_abs_plus1 2 1 154
+init log2_res_scale_abs_plus1 3 1 154
+init log2_res_scale_abs_plus1 4 1 154
+init log2_res_scale_abs_plus1 5 1 154
+init log2_res_scale_abs_plus1 6 1 154
+init log2_res_scale_abs_plus1 7 1 154
+init log2_res_scale_abs_plus1 0 2 154
+init log2_res_scale_abs_plus1 1 2 154
+init log2_res_scale_abs_plus1 2 2 154
+init log2_res_scale_abs_plus1 3 2 154
+init log2_res_scale_abs_plus1 4 2 154
+init log2_res_scale_abs_plus1 5 2 154
+init log2_res_scale_abs_plus1 6 2 154
+init log2_res_scale_abs_plus1 7 2 154
+init res_scale_sign_flag 0 0 154
+init res_scale_sign_flag 1 0 154
+init res_scale_sign_flag 0 1 154
+init res_scale_sign_flag 1 1 154
+init res_scale_sign_flag 0 2 154
+init res_scale_sign_flag 1 2 154
+init cu_chroma_qp_offset_flag 0 0 154
+init cu_chroma_qp_offset_flag 0 1 154
+init cu_chroma_qp_offset_flag 0 2 154
+init cu_chroma_qp_offset_idx 0 0 154
+init cu_chroma_qp_offset_idx 0 1 154
+init cu_chroma_qp_offset_idx 0 2 154
+range_lps 0 0 128
+range_lps 0 1 176
+range_lps 0 2 208
+range_lps 0 3 240
+range_lps 1 0 128
+range_lps 1 1 167
+range_lps 1 2 197
+range_lps 1 3 227
+range_lps 2 0 128
+range_lps 2 1 158
+range_lps 2 2 187
+range_lps 2 3 216
+range_lps 3 0 123
+range_lps 3 1 150
+range_lps 3 2 178
+range_lps 3 3 205
+range_lps 4 0 116
+range_lps 4 1 142
+range_lps 4 2 169
+range_lps 4 3 195
+range_lps 5 0 111
+range_lps 5 1 135
+range_lps 5 2 160
+range_lps 5 3 185
+range_lps 6 0 105
+range_lps 6 1 128
+range_lps 6 2 152
+range_lps 6 3 175
+range_lps 7 0 100
+range_lps 7 1 122
+range_lps 7 2 144
+range_lps 7 3 166
+range_lps 8 0 95
+range_lps 8 1 116
+range_lps 8 2 137
+range_lps 8 3 158
+range_lps 9 0 90
+range_lps 9 1 110
+range_lps 9 2 130
+range_lps 9 3 150
+range_lps 10 0 85
+range_lps 10 1 104
+range_lps 10 2 123
+range_lps 10 3 142
+range_lps 11 0 81
+range_lps 11 1 99
+range_lps 11 2 117
+range_lps 11 3 135
+range_lps 12 0 77
+range_lps 12 1 94
+range_lps 12 2 111
+range_lps 12 3 128
+range_lps 13 0 73
+range_lps 13 1 89
+range_lps 13 2 105
+range_lps 13 3 122
+range_lps 14 0 69
+range_lps 14 1 85
+range_lps 14 2 100
+range_lps 14 3 116
+range_lps 15 0 66
+range_lps 15 1 80
+range_lps 15 2 95
+range_lps 15 3 110
+range_lps 16 0 62
+range_lps 16 1 76
+range_lps 16 2 90
+range_lps 16 3 104
+range_lps 17 0 59
+range_lps 17 1 72
+range_lps 17 2 86
+range_lps 17 3 99
+range_lps 18 0 56
+range_lps 18 1 69
+range_lps 18 2 81
+range_lps 18 3 94
+range_lps 19 0 53
+range_lps 19 1 65
+range_lps 19 2 77
+range_lps 19 3 89
+range_lps 20 0 51
+range_lps 20 1 62
+range_lps 20 2 73
+range_lps 20 3 85
+range_lps 21 0 48
+range_lps 21 1 59
+range_lps 21 2 69
+range_lps 21 3 80
+range_lps 22 0 46
+range_lps 22 1 56
+range_lps 22 2 66
+range_lps 22 3 76
+range_lps 23 0 43
+range_lps 23 1 53
+range_lps 23 2 63
+range_lps 23 3 72
+range_lps 24 0 41
+range_lps 24 1 50
+range_lps 24 2 59
+range_lps 24 3 69
+range_lps 25 0 39
+range_lps 25 1 48
+range_lps 25 2 56
+range_lps 25 3 65
+range_lps 26 0 37
+range_lps 26 1 45
+range_lps 26 2 54
+range_lps 26 3 62
+range_lps 27 0 35
+range_lps 27 1 43
+range_lps 27 2 51
+range_lps 27 3 59
+range_lps 28 0 33
+range_lps 28 1 41
+range_lps 28 2 48
+range_lps 28 3 56
+range_lps 29 0 32
+range_lps 29 1 39
+range_lps 29 2 46
+range_lps 29 3 53
+range_lps 30 0 30
+range_lps 30 1 37
+range_lps 30 2 43
+range_lps 30 3 50
+range_lps 31 0 29
+range_lps 31 1 35
+range_lps 31 2 41
+range_lps 31 3 48
+range_lps 32 0 27
+range_lps 32 1 33
+range_lps 32 2 39
+range_lps 32 3 45
+range_lps 33 0 26
+range_lps 33 1 31
+range_lps 33 2 37
+range_lps 33 3 43
+range_lps 34 0 24
+range_lps 34 1 30
+range_lps 34 2 35
+range_lps 34 3 41
+range_lps 35 0 23
+range_lps 35 1 28
+range_lps 35 2 33
+range_lps 35 3 39
+range_lps 36 0 22
+range_lps 36 1 27
+range_lps 36 2 32
+range_lps 36 3 37
+range_lps 37 0 21
+range_lps 37 1 26
+range_lps 37 2 30
+range_lps 37 3 35
+range_lps 38 0 20
+range_lps 38 1 24
+range_lps 38 2 29
+range_lps 38 3 33
+range_lps 39 0 19
+range_lps 39 1 23
+range_lps 39 2 27
+range_lps 39 3 31
+range_lps 40 0 18
+range_lps 40 1 22
+range_lps 40 2 26
+range_lps 40 3 30
+range_lps 41 0 17
+range_lps 41 1 21
+range_lps 41 2 25
+range_lps 41 3 28
+range_lps 42 0 16
+range_lps 42 1 20
+range_lps 42 2 23
+range_lps 42 3 27
+range_lps 43 0 15
+range_lps 43 1 19
+range_lps 43 2 22
+range_lps 43 3 25
+range_lps 44 0 14
+range_lps 44 1 18
+range_lps 44 2 21
+range_lps 44 3 24
+range_lps 45 0 14
+range_lps 45 1 17
+range_lps 45 2 20
+range_lps 45 3 23
+range_lps 46 0 13
+range_lps 46 1 16
+range_lps 46 2 19
+range_lps 46 3 22
+range_lps 47 0 12
+range_lps 47 1 15
+range_lps 47 2 18
+range_lps 47 3 21
+range_lps 48 0 12
+range_lps 48 1 14
+range_lps 48 2 17
+range_lps 48 3 20
+range_lps 49 0 11
+range_lps 49 1 14
+range_lps 49 2 16
+range_lps 49 3 19
+range_lps 50 0 11
+range_lps 50 1 13
+range_lps 50 2 15
+range_lps 50 3 18
+range_lps 51 0 10
+range_lps 51 1 12
+range_lps 51 2 15
+range_lps 51 3 17
+range_lps 52 0 10
+range_lps 52 1 12
+range_lps 52 2 14
+range_lps 52 3 16
+range_lps 53 0 9
+range_lps 53 1 11
+range_lps 53 2 13
+range_lps 53 3 15
+range_lps 54 0 9
+range_lps 54 1 11
+range_lps 54 2 12
+range_lps 54 3 14
+range_lps 55 0 8
+range_lps 55 1 10
+range_lps 55 2 12
+range_lps 55 3 14
+range_lps 56 0 8
+range_lps 56 1 9
+range_lps 56 2 11
+range_lps 56 3 13
+range_lps 57 0 7
+range_lps 57 1 9
+range_lps 57 2 11
+range_lps 57 3 12
+range_lps 58 0 7
+range_lps 58 1 9
+range_lps 58 2 10
+range_lps 58 3 12
+range_lps 59 0 7
+range_lps 59 1 8
+range_lps 59 2 10
+range_lps 59 3 11
+range_lps 60 0 6
+range_lps 60 1 8
+range_lps 60 2 9
+range_lps 60 3 11
+range_lps 61 0 6
+range_lps 61 1 7
+range_lps 61 2 9
+range_lps 61 3 10
+range_lps 62 0 6
+range_lps 62 1 7
+range_lps 62 2 8
+range_lps 62 3 9
+range_lps 63 0 2
+range_lps 63 1 2
+range_lps 63 2 2
+range_lps 63 3 2
+trans_lps 0 0
+trans_mps 0 1
+trans_lps 1 0
+trans_mps 1 2
+trans_lps 2 1
+trans_mps 2 3
+trans_lps 3 2
+trans_mps 3 4
+trans_lps 4 2
+trans_mps 4 5
+trans_lps 5 4
+trans_mps 5 6
+trans_lps 6 4
+trans_mps 6 7
+trans_lps 7 5
+trans_mps 7 8
+trans_lps 8 6
+trans_mps 8 9
+trans_lps 9 7
+trans_mps 9 10
+trans_lps 10 8
+trans_mps 10 11
+trans_lps 11 9
+trans_mps 11 12
+trans_lps 12 9
+trans_mps 12 13
+trans_lps 13 11
+trans_mps 13 14
+trans_lps 14 11
+trans_mps 14 15
+trans_lps 15 12
+trans_mps 15 16
+trans_lps 16 13
+trans_mps 16 17
+trans_lps 17 13
+trans_mps 17 18
+trans_lps 18 15
+trans_mps 18 19
+trans_lps 19 15
+trans_mps 19 20
+trans_lps 20 16
+trans_mps 20 21
+trans_lps 21 16
+trans_mps 21 22
+trans_lps 22 18
+trans_mps 22 23
+trans_lps 23 18
+trans_mps 23 24
+trans_lps 24 19
+trans_mps 24 25
+trans_lps 25 19
+trans_mps 25 26
+trans_lps 26 21
+trans_mps 26 27
+trans_lps 27 21
+trans_mps 27 28
+trans_lps 28 22
+trans_mps 28 29
+trans_lps 29 22
+trans_mps 29 30
+trans_lps 30 23
+trans_mps 30 31
+trans_lps 31 24
+trans_mps 31 32
+trans_lps 32 24
+trans_mps 32 33
+trans_lps 33 25
+trans_mps 33 34
+trans_lps 34 26
+trans_mps 34 35
+trans_lps 35 26
+trans_mps 35 36
+trans_lps 36 27
+trans_mps 36 37
+trans_lps 37 27
+trans_mps 37 38
+trans_lps 38 28
+trans_mps 38 39
+trans_lps 39 29
+trans_mps 39 40
+trans_lps 40 29
+trans_mps 40 41
+trans_lps 41 30
+trans_mps 41 42
+trans_lps 42 30
+trans_mps 42 43
+trans_lps 43 30
+trans_mps 43 44
+trans_lps 44 31
+trans_mps 44 45
+trans_lps 45 32
+trans_mps 45 46
+trans_lps 46 32
+trans_mps 46 47
+trans_lps 47 33
+trans_mps 47 48
+trans_lps 48 33
+trans_mps 48 49
+trans_lps 49 33
+trans_mps 49 50
+trans_lps 50 34
+trans_mps 50 51
+trans_lps 51 34
+trans_mps 51 52
+trans_lps 52 35
+trans_mps 52 53
+trans_lps 53 35
+trans_mps 53 54
+trans_lps 54 35
+trans_mps 54 55
+trans_lps 55 36
+trans_mps 55 56
+trans_lps 56 36
+trans_mps 56 57
+trans_lps 57 36
+trans_mps 57 58
+trans_lps 58 37
+trans_mps 58 59
+trans_lps 59 37
+trans_mps 59 60
+trans_lps 60 37
+trans_mps 60 61
+trans_lps 61 38
+trans_mps 61 62
+trans_lps 62 38
+trans_mps 62 62
+trans_lps 63 63
+trans_mps 63 63
