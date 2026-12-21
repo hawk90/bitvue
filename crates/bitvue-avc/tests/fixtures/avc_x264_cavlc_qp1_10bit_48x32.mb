@@ -1,0 +1,5 @@
+# scripts/avc_mb_fixture.py avc_x264_cavlc_qp1_10bit_48x32.h264: FFmpeg -debug mb_type+qp, walk-decoded MBs only
+pictures 3
+0 I 0-3:i.:-12 4-5:I.:-12
+1 P 0-5:S.:-11
+2 I 0-5:i.:-12

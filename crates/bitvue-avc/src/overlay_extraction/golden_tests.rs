@@ -8,11 +8,20 @@
 //! every SPS/PPS/slice NAL unit cut to 1/8..7/8 of its payload, every slice with one byte of its
 //! data flipped, and every slice without parameter sets. The hash is FNV-1a 64 over that text;
 //! the counts beside it say what changed when a hash does.
-//! To re-pin after an intended change: `GOLDEN_PRINT=1 cargo test -p bitvue-avc --lib golden -- --nocapture`.
+//! To re-pin after an intended change: `GOLDEN_PRINT=1 cargo test -p bitvue-avc --lib golden -- --nocapture`
+//! (`GOLDEN_DUMP=<dir>` writes the text of each clip, to compare two revisions).
 //!
 //! Re-pinned for #1130: the walk no longer pads undecoded macroblocks (base QP, Inter, zero
 //! MV, a type guessed from the slice type), so every cell it did not read is now missing; the
 //! cells it did read were checked against FFmpeg's `-debug mb_type+qp` per picture.
+//!
+//! Re-pinned for #1105: the CAVLC walk reads every macroblock_layer() to its end. Compared with
+//! the text before (`GOLDEN_DUMP`), record by record: every SliceWalk has the new (empty)
+//! `syntax` field; 477 macroblocks are read that were not, 147 macroblocks the walk stopped at
+//! now have their QP, 88 slice walks and 31 pictures (all of the CAVLC clips) are now complete;
+//! 225 macroblocks of cut or byte-flipped slices are no longer reported, each the macroblock the
+//! old walk stopped at, whose mb_pred or residual is in the damaged data; no macroblock read
+//! before changed type, MVD or ref_idx, and no grid cell changed from one value to another.
 
 use super::grids::*;
 use super::slice_mbs::parse_slice_macroblocks;
@@ -22,15 +31,29 @@ use crate::{parse_avc, parse_pps, parse_slice_header, parse_sps};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
-/// FNV-1a 64 as a `fmt::Write` sink, so the Debug text is hashed without being kept.
-struct Fnv(u64);
+/// FNV-1a 64 as a `fmt::Write` sink, so the Debug text is hashed without being kept; with
+/// `GOLDEN_DUMP=<dir>` the text is also kept (one record per line, the line breaks are not
+/// hashed) and written to `<dir>/<clip>.txt`, to compare the text of two revisions.
+struct Fnv(u64, Option<String>);
 
 impl Write for Fnv {
     fn write_str(&mut self, s: &str) -> std::fmt::Result {
         for b in s.bytes() {
             self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
         }
+        if let Some(text) = &mut self.1 {
+            text.push_str(s);
+        }
         Ok(())
+    }
+}
+
+impl Fnv {
+    /// The end of a record of the kept text.
+    fn end(&mut self) {
+        if let Some(text) = &mut self.1 {
+            text.push('\n');
+        }
     }
 }
 
@@ -57,8 +80,8 @@ fn truncated(nal: &NalUnit, eighths: usize) -> NalUnit {
     cut
 }
 
-fn golden(data: &[u8]) -> Golden {
-    let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+fn golden(data: &[u8], dump: Option<std::path::PathBuf>) -> Golden {
+    let mut h = Fnv(0xcbf2_9ce4_8422_2325, dump.as_ref().map(|_| String::new()));
     let stream = parse_avc(data).unwrap();
     let sps_sorted: BTreeMap<_, _> = stream.sps_map.iter().collect();
     let pps_sorted: BTreeMap<_, _> = stream.pps_map.iter().collect();
@@ -68,6 +91,7 @@ fn golden(data: &[u8]) -> Golden {
         stream.slices, stream.sei_messages, stream.partitions
     )
     .unwrap();
+    h.end();
 
     let nals = &stream.nal_units;
     let sps = *sps_sorted.values().next().unwrap();
@@ -91,6 +115,7 @@ fn golden(data: &[u8]) -> Golden {
                     );
                     let mbs = parse_slice_macroblocks(&cut, sps_map, pps_map);
                     write!(h, "{header:?}{mbs:?}").unwrap();
+                    h.end();
                 }
                 _ => {}
             }
@@ -106,10 +131,12 @@ fn golden(data: &[u8]) -> Golden {
                 mbs_count.2 += mbs.iter().filter(|m| m.mvd_l0.is_some()).count();
                 mbs_count.3 += mbs.iter().filter(|m| m.ref_idx_l0.is_some()).count();
                 write!(h, "{walk:?}").unwrap();
+                h.end();
             }
             Err(e) => {
                 mb_errors += 1;
                 write!(h, "{e:?}").unwrap();
+                h.end();
             }
         }
         // One byte of the slice data flipped, at 3/4 of the payload.
@@ -124,9 +151,11 @@ fn golden(data: &[u8]) -> Golden {
             parse_slice_macroblocks(&flipped, sps_map, pps_map)
         )
         .unwrap();
+        h.end();
         // Without parameter sets: the header does not parse.
         let empty = (HashMap::new(), HashMap::new());
         write!(h, "{:?}", parse_slice_macroblocks(nal, &empty.0, &empty.1)).unwrap();
+        h.end();
     }
 
     let params: Vec<NalUnit> = nals
@@ -156,8 +185,12 @@ fn golden(data: &[u8]) -> Golden {
             extract_ref_idx_grid(pic, sps),
         )
         .unwrap();
+        h.end();
     }
 
+    if let (Some(path), Some(text)) = (dump, &h.1) {
+        std::fs::write(path, text).unwrap();
+    }
     Golden {
         hash: h.0,
         mbs: mbs_count,
@@ -166,12 +199,13 @@ fn golden(data: &[u8]) -> Golden {
     }
 }
 
-/// (clip, golden): re-pinned for #1130 (see the module docs).
-const GOLDENS: [(&str, Golden); 10] = [
+/// (clip, golden): re-pinned for #1130 and #1105 (see the module docs); the `avc_x264_cavlc_*`
+/// clips added with #1105 (the `_noise_`, `gray_` and `desat_` ones for CAVLC table coverage).
+const GOLDENS: [(&str, Golden); 27] = [
     (
         "avc_test.h264",
         Golden {
-            hash: 0x8d25c7a2bd053ac7,
+            hash: 0x35ed6996ae9e1796,
             mbs: (4102, 4102, 0, 1336),
             provenance: (0, 29, 1),
             mb_errors: 0,
@@ -180,7 +214,7 @@ const GOLDENS: [(&str, Golden); 10] = [
     (
         "avc_x264_33x17_444.h264",
         Golden {
-            hash: 0x3900aed814e0d12f,
+            hash: 0x1bc12908a9e66e50,
             mbs: (11, 11, 0, 5),
             provenance: (1, 1, 1),
             mb_errors: 0,
@@ -189,7 +223,7 @@ const GOLDENS: [(&str, Golden); 10] = [
     (
         "avc_x264_34x18_420_10bit.h264",
         Golden {
-            hash: 0x87760248729766fc,
+            hash: 0x04fbe6a63947640b,
             mbs: (12, 12, 0, 6),
             provenance: (2, 0, 1),
             mb_errors: 0,
@@ -198,7 +232,7 @@ const GOLDENS: [(&str, Golden); 10] = [
     (
         "avc_x264_34x18_422.h264",
         Golden {
-            hash: 0xdedb1ef340f58bdd,
+            hash: 0xa29388234f189bf8,
             mbs: (9, 9, 0, 5),
             provenance: (0, 2, 1),
             mb_errors: 0,
@@ -207,36 +241,36 @@ const GOLDENS: [(&str, Golden); 10] = [
     (
         "avc_x264_baseline_aso_64x64.h264",
         Golden {
-            hash: 0x490902be71bd7d46,
-            mbs: (65, 31, 26, 57),
-            provenance: (0, 8, 0),
+            hash: 0x6a74cd0d9ee413b2,
+            mbs: (128, 41, 55, 96),
+            provenance: (8, 0, 0),
             mb_errors: 0,
         },
     ),
     (
         "avc_x264_baseline_slices4_64x64.h264",
         Golden {
-            hash: 0x965753534397d4d2,
-            mbs: (65, 31, 26, 57),
-            provenance: (0, 8, 0),
+            hash: 0x292d45f1a739334e,
+            mbs: (128, 41, 55, 96),
+            provenance: (8, 0, 0),
             mb_errors: 0,
         },
     ),
     (
         "avc_x264_mmco5_poc0_64x32.h264",
         Golden {
-            hash: 0xd415f2971813046a,
-            mbs: (210, 190, 11, 63),
-            provenance: (21, 9, 0),
+            hash: 0xd4ec3538e2b7125d,
+            mbs: (240, 213, 12, 84),
+            provenance: (30, 0, 0),
             mb_errors: 0,
         },
     ),
     (
         "avc_x264_mmco5_poc2_64x32.h264",
         Golden {
-            hash: 0xe293df5678f412a5,
-            mbs: (99, 92, 5, 97),
-            provenance: (9, 6, 0),
+            hash: 0x32ad5e45b03d0404,
+            mbs: (120, 107, 5, 112),
+            provenance: (15, 0, 0),
             mb_errors: 0,
         },
     ),
@@ -252,9 +286,162 @@ const GOLDENS: [(&str, Golden); 10] = [
     (
         "sample_h264.264",
         Golden {
-            hash: 0x82e0d6560c893758,
+            hash: 0x6e0694a064423e8e,
             mbs: (221, 221, 0, 54),
             provenance: (0, 54, 6),
+            mb_errors: 0,
+        },
+    ),
+    (
+        "avc_x264_cavlc_400_48x32.h264",
+        Golden {
+            hash: 0xf16edc0240bb87e5,
+            mbs: (36, 13, 13, 16),
+            provenance: (6, 0, 0),
+            mb_errors: 0,
+        },
+    ),
+    (
+        "avc_x264_cavlc_422_48x32.h264",
+        Golden {
+            hash: 0x9fac39cba65b1085,
+            mbs: (36, 10, 17, 17),
+            provenance: (6, 0, 0),
+            mb_errors: 0,
+        },
+    ),
+    (
+        "avc_x264_cavlc_444_48x32.h264",
+        Golden {
+            hash: 0x9d1f0812d5cb3e5d,
+            mbs: (36, 10, 17, 17),
+            provenance: (6, 0, 0),
+            mb_errors: 0,
+        },
+    ),
+    (
+        "avc_x264_cavlc_8x8dct_96x64.h264",
+        Golden {
+            hash: 0xbf17c7445986eaa0,
+            mbs: (288, 5, 188, 189),
+            provenance: (12, 0, 0),
+            mb_errors: 0,
+        },
+    ),
+    (
+        "avc_x264_cavlc_intra_64x48.h264",
+        Golden {
+            hash: 0x44674fff56c92c38,
+            mbs: (36, 0, 0, 0),
+            provenance: (3, 0, 0),
+            mb_errors: 0,
+        },
+    ),
+    (
+        "avc_x264_cavlc_lossless_10bit_48x32.h264",
+        Golden {
+            hash: 0xd78df9631bb70adb,
+            mbs: (18, 6, 0, 6),
+            provenance: (3, 0, 0),
+            mb_errors: 0,
+        },
+    ),
+    (
+        "avc_x264_cavlc_pb_refs3_96x64.h264",
+        Golden {
+            hash: 0xe5307d56a892e56d,
+            mbs: (288, 16, 168, 169),
+            provenance: (12, 0, 0),
+            mb_errors: 0,
+        },
+    ),
+    (
+        "avc_x264_cavlc_qp1_10bit_48x32.h264",
+        Golden {
+            hash: 0xfaa0fbd7c8fea8c9,
+            mbs: (18, 6, 0, 6),
+            provenance: (3, 0, 0),
+            mb_errors: 0,
+        },
+    ),
+    (
+        "avc_x264_cavlc_qp1_48x32.h264",
+        Golden {
+            hash: 0x306e818b3ace6f31,
+            mbs: (24, 11, 6, 12),
+            provenance: (4, 0, 0),
+            mb_errors: 0,
+        },
+    ),
+    (
+        "avc_x264_cavlc_slices3_cip_qp44_96x64.h264",
+        Golden {
+            hash: 0x495737bf613822fc,
+            mbs: (288, 45, 156, 162),
+            provenance: (12, 0, 0),
+            mb_errors: 0,
+        },
+    ),
+    (
+        "avc_x264_cavlc_400_noise_intra_qp32_96x64.h264",
+        Golden {
+            hash: 0x7c0dc499cfd9fdb8,
+            mbs: (96, 0, 0, 0),
+            provenance: (4, 0, 0),
+            mb_errors: 0,
+        },
+    ),
+    (
+        "avc_x264_cavlc_400_noise_p_qp24_96x64.h264",
+        Golden {
+            hash: 0x46323ca2a7f16ff2,
+            mbs: (96, 13, 53, 66),
+            provenance: (4, 0, 0),
+            mb_errors: 0,
+        },
+    ),
+    (
+        "avc_x264_cavlc_422_noise_qp26_64x48.h264",
+        Golden {
+            hash: 0x0a276a2eb8fbf953,
+            mbs: (48, 0, 20, 20),
+            provenance: (4, 0, 0),
+            mb_errors: 0,
+        },
+    ),
+    (
+        "avc_x264_cavlc_422_noise_qp36_64x48.h264",
+        Golden {
+            hash: 0x195bfa9ab1be0676,
+            mbs: (48, 9, 15, 24),
+            provenance: (4, 0, 0),
+            mb_errors: 0,
+        },
+    ),
+    (
+        "avc_x264_cavlc_desat_intra_qp44_96x64.h264",
+        Golden {
+            hash: 0x20c72d5454b25bf3,
+            mbs: (96, 0, 0, 0),
+            provenance: (4, 0, 0),
+            mb_errors: 0,
+        },
+    ),
+    (
+        "avc_x264_cavlc_gray_intra_qp36_96x64.h264",
+        Golden {
+            hash: 0xc6681334344cbce7,
+            mbs: (96, 0, 0, 0),
+            provenance: (4, 0, 0),
+            mb_errors: 0,
+        },
+    ),
+    (
+        "avc_x264_cavlc_gray_pb_qp44_96x64.h264",
+        Golden {
+            hash: 0x5bfa43f6ca26fa9e,
+            mbs: (96, 42, 26, 48),
+            provenance: (4, 0, 0),
             mb_errors: 0,
         },
     ),
@@ -265,7 +452,9 @@ fn golden_parse_output_of_every_h264_clip() {
     let print = std::env::var_os("GOLDEN_PRINT").is_some();
     let mut failures = Vec::new();
     for (name, want) in &GOLDENS {
-        let got = golden(&clip(name));
+        let dump = std::env::var_os("GOLDEN_DUMP")
+            .map(|d| std::path::Path::new(&d).join(format!("{name}.txt")));
+        let got = golden(&clip(name), dump);
         if print {
             println!("    (\n        {name:?},\n        Golden {{\n            hash: {:#018x},\n            mbs: {:?},\n            provenance: {:?},\n            mb_errors: {},\n        }},\n    ),", got.hash, got.mbs, got.provenance, got.mb_errors);
         }

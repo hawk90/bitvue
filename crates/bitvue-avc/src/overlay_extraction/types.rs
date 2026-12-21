@@ -66,8 +66,8 @@ pub struct Macroblock {
     pub mb_type: MbType,
     /// Skip flag
     pub skip: bool,
-    /// QP_Y (7-37). `None` when the macroblock has an mb_qp_delta the walk did not read (it
-    /// stops at the first macroblock whose syntax it does not follow). A skipped macroblock, or
+    /// QP_Y (7-37). `None` when the walk did not read the macroblock's mb_qp_delta; the walk
+    /// reports a coded macroblock only once it has read all of it, so it has a QP. A skipped macroblock, or
     /// one without mb_qp_delta, has QP_Y,PRED (mb_qp_delta inferred 0, 7.4.5).
     pub qp: Option<i16>,
     /// mvd_l0 of the first macroblock / sub-macroblock partition (7.4.5.1): the coded

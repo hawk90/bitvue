@@ -21,7 +21,11 @@ mod slice_mbs;
 mod types;
 
 #[cfg(test)]
+mod cavlc_table_tests;
+#[cfg(test)]
 mod golden_tests;
+#[cfg(test)]
+mod jm_oracle_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

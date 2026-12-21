@@ -9,6 +9,11 @@ bitvue_test_alloc::install!();
 // where the walk knows it, QP_Y. Every cell the walk does not decode must be missing in the
 // grids. CI needs no FFmpeg.
 //
+// The CAVLC walk reads every macroblock of the CAVLC clips (#1105): every cell of every one of
+// their pictures is compared with FFmpeg, and every picture must be Verified
+// (`every_cavlc_picture_is_read_whole_and_verified`). Their syntax elements are compared with the
+// reference decoder's trace in the crate's `jm_oracle_tests`.
+//
 // This is what pins the CABAC tables: with rangeTabLPS rows 41 / 42 off by one (the values
 // before #1130) the CABAC B_Skip runs of the 4:2:2 clip and of four sample_h264 pictures differ
 // from FFmpeg's.
@@ -18,16 +23,35 @@ bitvue_test_alloc::install!();
 // for it is the same as for avc_x264_baseline_slices4_64x64, which is checked).
 
 use bitvue_avc::nal::{NalUnit, NalUnitType};
-use bitvue_avc::{extract_mb_type_grid, extract_qp_grid, frames, parse_avc, Sps};
+use bitvue_avc::{
+    extract_mb_type_grid, extract_qp_grid, frame_provenance, frames, parse_avc, Provenance, Sps,
+};
 use bitvue_engine::qp_heatmap::QP_MISSING;
 use std::collections::BTreeMap;
 
-const CLIPS: [&str; 9] = [
+const CLIPS: [&str; 26] = [
     "avc_test.h264",
     "avc_x264_33x17_444.h264",
     "avc_x264_34x18_420_10bit.h264",
     "avc_x264_34x18_422.h264",
     "avc_x264_baseline_slices4_64x64.h264",
+    "avc_x264_cavlc_400_48x32.h264",
+    "avc_x264_cavlc_400_noise_intra_qp32_96x64.h264",
+    "avc_x264_cavlc_400_noise_p_qp24_96x64.h264",
+    "avc_x264_cavlc_422_48x32.h264",
+    "avc_x264_cavlc_422_noise_qp26_64x48.h264",
+    "avc_x264_cavlc_422_noise_qp36_64x48.h264",
+    "avc_x264_cavlc_444_48x32.h264",
+    "avc_x264_cavlc_8x8dct_96x64.h264",
+    "avc_x264_cavlc_desat_intra_qp44_96x64.h264",
+    "avc_x264_cavlc_gray_intra_qp36_96x64.h264",
+    "avc_x264_cavlc_gray_pb_qp44_96x64.h264",
+    "avc_x264_cavlc_intra_64x48.h264",
+    "avc_x264_cavlc_lossless_10bit_48x32.h264",
+    "avc_x264_cavlc_pb_refs3_96x64.h264",
+    "avc_x264_cavlc_qp1_10bit_48x32.h264",
+    "avc_x264_cavlc_qp1_48x32.h264",
+    "avc_x264_cavlc_slices3_cip_qp44_96x64.h264",
     "avc_x264_mmco5_poc0_64x32.h264",
     "avc_x264_mmco5_poc2_64x32.h264",
     "avc_x264_slices4_mbaff_64x128.h264",
@@ -159,6 +183,23 @@ fn every_decoded_macroblock_matches_ffmpeg() {
         "avc_x264_34x18_420_10bit",
         "avc_x264_34x18_422",
         "avc_x264_baseline_slices4_64x64",
+        "avc_x264_cavlc_400_48x32",
+        "avc_x264_cavlc_400_noise_intra_qp32_96x64",
+        "avc_x264_cavlc_400_noise_p_qp24_96x64",
+        "avc_x264_cavlc_422_48x32",
+        "avc_x264_cavlc_422_noise_qp26_64x48",
+        "avc_x264_cavlc_422_noise_qp36_64x48",
+        "avc_x264_cavlc_444_48x32",
+        "avc_x264_cavlc_8x8dct_96x64",
+        "avc_x264_cavlc_desat_intra_qp44_96x64",
+        "avc_x264_cavlc_gray_intra_qp36_96x64",
+        "avc_x264_cavlc_gray_pb_qp44_96x64",
+        "avc_x264_cavlc_intra_64x48",
+        "avc_x264_cavlc_lossless_10bit_48x32",
+        "avc_x264_cavlc_pb_refs3_96x64",
+        "avc_x264_cavlc_qp1_10bit_48x32",
+        "avc_x264_cavlc_qp1_48x32",
+        "avc_x264_cavlc_slices3_cip_qp44_96x64",
         "avc_x264_mmco5_poc0_64x32",
         "avc_x264_mmco5_poc2_64x32",
         "avc_x264_slices4_mbaff_64x128",
@@ -191,7 +232,9 @@ fn every_decoded_macroblock_matches_ffmpeg() {
                         at(addr)
                     ));
                 }
-                if let Some(q) = qp {
+                // FFmpeg records QP 0 for I_PCM (the deblocking qPp of 8.7.2.2); the walk
+                // reports QP_Y, which is QP_Y,PRED (mb_qp_delta absent, 7.4.5).
+                if let Some(q) = qp.filter(|_| cell.0 != 'P') {
                     if q != cell.2 {
                         wrong.push(format!("{}: walk QP_Y {q}, FFmpeg {}", at(addr), cell.2));
                     }
@@ -215,6 +258,53 @@ fn every_decoded_macroblock_matches_ffmpeg() {
         wrong.join("\n")
     );
     assert!(checked.0 >= 4000 && checked.1 >= 3000, "{checked:?}");
+}
+
+/// The CAVLC clips of [`CLIPS`].
+const CAVLC: [&str; 20] = [
+    "avc_x264_baseline_slices4_64x64.h264",
+    "avc_x264_cavlc_400_48x32.h264",
+    "avc_x264_cavlc_400_noise_intra_qp32_96x64.h264",
+    "avc_x264_cavlc_400_noise_p_qp24_96x64.h264",
+    "avc_x264_cavlc_422_48x32.h264",
+    "avc_x264_cavlc_422_noise_qp26_64x48.h264",
+    "avc_x264_cavlc_422_noise_qp36_64x48.h264",
+    "avc_x264_cavlc_444_48x32.h264",
+    "avc_x264_cavlc_8x8dct_96x64.h264",
+    "avc_x264_cavlc_desat_intra_qp44_96x64.h264",
+    "avc_x264_cavlc_gray_intra_qp36_96x64.h264",
+    "avc_x264_cavlc_gray_pb_qp44_96x64.h264",
+    "avc_x264_cavlc_intra_64x48.h264",
+    "avc_x264_cavlc_lossless_10bit_48x32.h264",
+    "avc_x264_cavlc_pb_refs3_96x64.h264",
+    "avc_x264_cavlc_qp1_10bit_48x32.h264",
+    "avc_x264_cavlc_qp1_48x32.h264",
+    "avc_x264_cavlc_slices3_cip_qp44_96x64.h264",
+    "avc_x264_mmco5_poc0_64x32.h264",
+    "avc_x264_mmco5_poc2_64x32.h264",
+];
+
+/// Every macroblock of every picture of the CAVLC clips is read (so each is compared with
+/// FFmpeg in `every_decoded_macroblock_matches_ffmpeg`), and every picture is Verified.
+#[test]
+fn every_cavlc_picture_is_read_whole_and_verified() {
+    let mut pictures_checked = 0;
+    for name in CAVLC {
+        assert!(CLIPS.contains(&name));
+        let (pics, sps) = pictures(name);
+        for (k, pic) in pics.iter().enumerate() {
+            let (_, _, _, _, types) = extract_mb_type_grid(pic, &sps).unwrap();
+            let missing = types.iter().filter(|t| t.is_none()).count();
+            assert_eq!(missing, 0, "{name} picture {k}: macroblocks not read");
+            assert_eq!(
+                frame_provenance(pic, &sps),
+                Provenance::Verified,
+                "{name} picture {k}"
+            );
+            pictures_checked += 1;
+        }
+    }
+    assert_eq!(pictures_checked, 148);
 }
 
 /// The walk's decoded macroblocks of every clip, for scripts/avc_mb_fixture.py:

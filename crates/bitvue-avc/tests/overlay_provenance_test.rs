@@ -60,13 +60,30 @@ fn rank(p: Provenance) -> u8 {
     }
 }
 
-const CLIPS: [&str; 10] = [
+const CLIPS: [&str; 27] = [
     "avc_test.h264",
     "avc_x264_33x17_444.h264",
     "avc_x264_34x18_420_10bit.h264",
     "avc_x264_34x18_422.h264",
     "avc_x264_baseline_aso_64x64.h264",
     "avc_x264_baseline_slices4_64x64.h264",
+    "avc_x264_cavlc_400_48x32.h264",
+    "avc_x264_cavlc_400_noise_intra_qp32_96x64.h264",
+    "avc_x264_cavlc_400_noise_p_qp24_96x64.h264",
+    "avc_x264_cavlc_422_48x32.h264",
+    "avc_x264_cavlc_422_noise_qp26_64x48.h264",
+    "avc_x264_cavlc_422_noise_qp36_64x48.h264",
+    "avc_x264_cavlc_444_48x32.h264",
+    "avc_x264_cavlc_8x8dct_96x64.h264",
+    "avc_x264_cavlc_desat_intra_qp44_96x64.h264",
+    "avc_x264_cavlc_gray_intra_qp36_96x64.h264",
+    "avc_x264_cavlc_gray_pb_qp44_96x64.h264",
+    "avc_x264_cavlc_intra_64x48.h264",
+    "avc_x264_cavlc_lossless_10bit_48x32.h264",
+    "avc_x264_cavlc_pb_refs3_96x64.h264",
+    "avc_x264_cavlc_qp1_10bit_48x32.h264",
+    "avc_x264_cavlc_qp1_48x32.h264",
+    "avc_x264_cavlc_slices3_cip_qp44_96x64.h264",
     "avc_x264_mmco5_poc0_64x32.h264",
     "avc_x264_mmco5_poc2_64x32.h264",
     "avc_x264_slices4_mbaff_64x128.h264",
@@ -75,15 +92,22 @@ const CLIPS: [&str; 10] = [
 
 #[test]
 fn real_clips_give_the_expected_provenance() {
-    // Verified: P / B pictures whose every macroblock the walk reads (all-skip CABAC slices,
-    // CAVLC inter macroblocks without residual). I pictures are never Verified (intra mb_pred is
-    // not read); MBAFF pictures are not walked (Scaffold).
-    assert_eq!(census("avc_x264_mmco5_poc0_64x32.h264"), (21, 9, 0));
-    assert_eq!(census("avc_x264_mmco5_poc2_64x32.h264"), (9, 6, 0));
+    // CAVLC (#1105): every macroblock of every picture is read to the slice ends (the element
+    // trace of each is compared with the reference decoder's in the crate's jm_oracle_tests),
+    // so every picture is Verified.
+    for name in CLIPS.iter().filter(|n| n.contains("cavlc")) {
+        let (pics, _) = pictures(name);
+        assert_eq!(census(name), (pics.len(), 0, 0), "{name}");
+    }
+    assert_eq!(census("avc_x264_mmco5_poc0_64x32.h264"), (30, 0, 0));
+    assert_eq!(census("avc_x264_mmco5_poc2_64x32.h264"), (15, 0, 0));
+    assert_eq!(census("avc_x264_baseline_slices4_64x64.h264"), (8, 0, 0));
+    assert_eq!(census("avc_x264_baseline_aso_64x64.h264"), (8, 0, 0));
+    // CABAC: Verified only for P / B pictures whose every macroblock is skipped (the CABAC walk
+    // reads mb_skip_flag runs only); MBAFF pictures are not walked (Scaffold).
     assert_eq!(census("avc_x264_34x18_420_10bit.h264"), (2, 0, 1));
     assert_eq!(census("avc_x264_33x17_444.h264"), (1, 1, 1));
     assert_eq!(census("avc_x264_slices4_mbaff_64x128.h264"), (0, 0, 12));
-    assert_eq!(census("avc_x264_baseline_slices4_64x64.h264"), (0, 8, 0));
     assert_eq!(census("sample_h264.264"), (0, 54, 6));
 }
 
@@ -114,7 +138,7 @@ fn cabac_b_skip_run_matches_ffmpeg_on_the_422_clip() {
 
 /// Every cell of every grid is missing where the walk read no macroblock: the number of cells
 /// with a mb_type or mode is the number of macroblocks decoded, and a QP or ref_idx is only in
-/// such a cell (an intra macroblock's QP is not read: its mb_qp_delta comes after mb_pred).
+/// such a cell.
 fn assert_no_filler(pic: &[NalUnit], sps: &Sps, what: &str) {
     let o = decode_outcome(pic, sps).unwrap();
     let decoded = o.units_decoded as usize;
