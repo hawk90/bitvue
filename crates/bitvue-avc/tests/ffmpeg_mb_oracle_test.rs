@@ -9,14 +9,11 @@ bitvue_test_alloc::install!();
 // where the walk knows it, QP_Y. Every cell the walk does not decode must be missing in the
 // grids. CI needs no FFmpeg.
 //
-// The CAVLC walk reads every macroblock of the CAVLC clips (#1105): every cell of every one of
-// their pictures is compared with FFmpeg, and every picture must be Verified
-// (`every_cavlc_picture_is_read_whole_and_verified`). Their syntax elements are compared with the
-// reference decoder's trace in the crate's `jm_oracle_tests`.
-//
-// This is what pins the CABAC tables: with rangeTabLPS rows 41 / 42 off by one (the values
-// before #1130) the CABAC B_Skip runs of the 4:2:2 clip and of four sample_h264 pictures differ
-// from FFmpeg's.
+// The CAVLC (#1105) and CABAC (#1022) walks read every macroblock of every clip but the MBAFF
+// one: every cell of every one of their pictures is compared with FFmpeg, and every picture must
+// be Verified (`every_picture_but_mbaff_is_read_whole_and_verified`). Their syntax elements are
+// compared with the reference decoder's trace in the crate's `jm_oracle_tests`. In field
+// pictures (the avc_jm_cabac_*field* clips) the fixture's addresses are those of the field.
 //
 // Left out: avc_x264_baseline_aso_64x64 (arbitrary slice order: FFmpeg does not support ASO and
 // conceals the slices it takes for lost, so its macroblocks are no reference; the walk's output
@@ -29,12 +26,29 @@ use bitvue_avc::{
 use bitvue_engine::qp_heatmap::QP_MISSING;
 use std::collections::BTreeMap;
 
-const CLIPS: [&str; 26] = [
+const CLIPS: [&str; 43] = [
+    "avc_jm_cabac_444_8x8_qp6_48x32.h264",
+    "avc_jm_cabac_444_field_qp10_48x32.h264",
+    "avc_jm_cabac_i16_444_field_qp18_48x32.h264",
+    "avc_jm_cabac_i16_444_qp18_48x32.h264",
+    "avc_jm_cabac_idc1_field_48x32.h264",
+    "avc_jm_cabac_idc2_ipcm_48x32.h264",
     "avc_test.h264",
     "avc_x264_33x17_444.h264",
     "avc_x264_34x18_420_10bit.h264",
     "avc_x264_34x18_422.h264",
     "avc_x264_baseline_slices4_64x64.h264",
+    "avc_x264_cabac_400_48x32.h264",
+    "avc_x264_cabac_422_48x32.h264",
+    "avc_x264_cabac_444_48x32.h264",
+    "avc_x264_cabac_8x8dct_96x64.h264",
+    "avc_x264_cabac_intra_64x48.h264",
+    "avc_x264_cabac_lossless_10bit_48x32.h264",
+    "avc_x264_cabac_mvjump_48x32.h264",
+    "avc_x264_cabac_pb_refs3_96x64.h264",
+    "avc_x264_cabac_qp1_10bit_48x32.h264",
+    "avc_x264_cabac_qp1_48x32.h264",
+    "avc_x264_cabac_slices3_cip_qp44_96x64.h264",
     "avc_x264_cavlc_400_48x32.h264",
     "avc_x264_cavlc_400_noise_intra_qp32_96x64.h264",
     "avc_x264_cavlc_400_noise_p_qp24_96x64.h264",
@@ -61,6 +75,19 @@ const CLIPS: [&str; 26] = [
 fn clip(name: &str) -> Vec<u8> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test_data");
     std::fs::read(root.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// Per picture of `name` in decode order: `None` for a frame, `Some(bottom_field_flag)` for a
+/// field.
+fn parities(name: &str) -> Vec<Option<bool>> {
+    let stream = parse_avc(&clip(name)).unwrap();
+    frames::pictures(&stream)
+        .iter()
+        .map(|p| {
+            let h = &p.first_slice(&stream).unwrap().header;
+            h.field_pic_flag.then_some(h.bottom_field_flag)
+        })
+        .collect()
 }
 
 /// Every picture of `name` in decode order as its parameter sets followed by its slice NAL
@@ -178,11 +205,28 @@ macro_rules! fixtures {
 #[test]
 fn every_decoded_macroblock_matches_ffmpeg() {
     let all = fixtures!(
+        "avc_jm_cabac_444_8x8_qp6_48x32",
+        "avc_jm_cabac_444_field_qp10_48x32",
+        "avc_jm_cabac_i16_444_field_qp18_48x32",
+        "avc_jm_cabac_i16_444_qp18_48x32",
+        "avc_jm_cabac_idc1_field_48x32",
+        "avc_jm_cabac_idc2_ipcm_48x32",
         "avc_test",
         "avc_x264_33x17_444",
         "avc_x264_34x18_420_10bit",
         "avc_x264_34x18_422",
         "avc_x264_baseline_slices4_64x64",
+        "avc_x264_cabac_400_48x32",
+        "avc_x264_cabac_422_48x32",
+        "avc_x264_cabac_444_48x32",
+        "avc_x264_cabac_8x8dct_96x64",
+        "avc_x264_cabac_intra_64x48",
+        "avc_x264_cabac_lossless_10bit_48x32",
+        "avc_x264_cabac_mvjump_48x32",
+        "avc_x264_cabac_pb_refs3_96x64",
+        "avc_x264_cabac_qp1_10bit_48x32",
+        "avc_x264_cabac_qp1_48x32",
+        "avc_x264_cabac_slices3_cip_qp44_96x64",
         "avc_x264_cavlc_400_48x32",
         "avc_x264_cavlc_400_noise_intra_qp32_96x64",
         "avc_x264_cavlc_400_noise_p_qp24_96x64",
@@ -257,40 +301,19 @@ fn every_decoded_macroblock_matches_ffmpeg() {
         wrong.len(),
         wrong.join("\n")
     );
-    assert!(checked.0 >= 4000 && checked.1 >= 3000, "{checked:?}");
+    assert_eq!(checked, (36158, 36138));
 }
 
-/// The CAVLC clips of [`CLIPS`].
-const CAVLC: [&str; 20] = [
-    "avc_x264_baseline_slices4_64x64.h264",
-    "avc_x264_cavlc_400_48x32.h264",
-    "avc_x264_cavlc_400_noise_intra_qp32_96x64.h264",
-    "avc_x264_cavlc_400_noise_p_qp24_96x64.h264",
-    "avc_x264_cavlc_422_48x32.h264",
-    "avc_x264_cavlc_422_noise_qp26_64x48.h264",
-    "avc_x264_cavlc_422_noise_qp36_64x48.h264",
-    "avc_x264_cavlc_444_48x32.h264",
-    "avc_x264_cavlc_8x8dct_96x64.h264",
-    "avc_x264_cavlc_desat_intra_qp44_96x64.h264",
-    "avc_x264_cavlc_gray_intra_qp36_96x64.h264",
-    "avc_x264_cavlc_gray_pb_qp44_96x64.h264",
-    "avc_x264_cavlc_intra_64x48.h264",
-    "avc_x264_cavlc_lossless_10bit_48x32.h264",
-    "avc_x264_cavlc_pb_refs3_96x64.h264",
-    "avc_x264_cavlc_qp1_10bit_48x32.h264",
-    "avc_x264_cavlc_qp1_48x32.h264",
-    "avc_x264_cavlc_slices3_cip_qp44_96x64.h264",
-    "avc_x264_mmco5_poc0_64x32.h264",
-    "avc_x264_mmco5_poc2_64x32.h264",
-];
+/// The clip of [`CLIPS`] with MBAFF pictures, which the walk does not read (Scaffold).
+const MBAFF: &str = "avc_x264_slices4_mbaff_64x128.h264";
 
-/// Every macroblock of every picture of the CAVLC clips is read (so each is compared with
-/// FFmpeg in `every_decoded_macroblock_matches_ffmpeg`), and every picture is Verified.
+/// Every macroblock of every picture of the clips but the MBAFF one, CAVLC (#1105) and CABAC
+/// (#1022), frame and field pictures, is read (so each is compared with FFmpeg in
+/// `every_decoded_macroblock_matches_ffmpeg`), and every picture is Verified.
 #[test]
-fn every_cavlc_picture_is_read_whole_and_verified() {
+fn every_picture_but_mbaff_is_read_whole_and_verified() {
     let mut pictures_checked = 0;
-    for name in CAVLC {
-        assert!(CLIPS.contains(&name));
+    for name in CLIPS.into_iter().filter(|&n| n != MBAFF) {
         let (pics, sps) = pictures(name);
         for (k, pic) in pics.iter().enumerate() {
             let (_, _, _, _, types) = extract_mb_type_grid(pic, &sps).unwrap();
@@ -304,11 +327,12 @@ fn every_cavlc_picture_is_read_whole_and_verified() {
             pictures_checked += 1;
         }
     }
-    assert_eq!(pictures_checked, 148);
+    assert_eq!(pictures_checked, 350);
 }
 
 /// The walk's decoded macroblocks of every clip, for scripts/avc_mb_fixture.py:
-/// `<clip> <picture> <address>,<address>,...` per picture with any.
+/// `<clip> <picture> <address>,<address>,... <frame|top|bottom>` per picture with any
+/// (addresses of a field picture in the field).
 #[test]
 #[ignore = "fixture generation input, run by scripts/avc_mb_fixture.py"]
 fn decoded_macroblocks() {
@@ -316,7 +340,12 @@ fn decoded_macroblocks() {
         for (pic, mbs) in decoded(name).iter().enumerate() {
             if !mbs.is_empty() {
                 let addrs: Vec<String> = mbs.iter().map(|m| m.0.to_string()).collect();
-                println!("MB {name} {pic} {}", addrs.join(","));
+                let parity = match parities(name)[pic] {
+                    None => "frame",
+                    Some(false) => "top",
+                    Some(true) => "bottom",
+                };
+                println!("MB {name} {pic} {} {parity}", addrs.join(","));
             }
         }
     }

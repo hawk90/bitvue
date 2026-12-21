@@ -60,13 +60,30 @@ fn rank(p: Provenance) -> u8 {
     }
 }
 
-const CLIPS: [&str; 27] = [
+const CLIPS: [&str; 44] = [
+    "avc_jm_cabac_444_8x8_qp6_48x32.h264",
+    "avc_jm_cabac_444_field_qp10_48x32.h264",
+    "avc_jm_cabac_i16_444_field_qp18_48x32.h264",
+    "avc_jm_cabac_i16_444_qp18_48x32.h264",
+    "avc_jm_cabac_idc1_field_48x32.h264",
+    "avc_jm_cabac_idc2_ipcm_48x32.h264",
     "avc_test.h264",
     "avc_x264_33x17_444.h264",
     "avc_x264_34x18_420_10bit.h264",
     "avc_x264_34x18_422.h264",
     "avc_x264_baseline_aso_64x64.h264",
     "avc_x264_baseline_slices4_64x64.h264",
+    "avc_x264_cabac_400_48x32.h264",
+    "avc_x264_cabac_422_48x32.h264",
+    "avc_x264_cabac_444_48x32.h264",
+    "avc_x264_cabac_8x8dct_96x64.h264",
+    "avc_x264_cabac_intra_64x48.h264",
+    "avc_x264_cabac_lossless_10bit_48x32.h264",
+    "avc_x264_cabac_mvjump_48x32.h264",
+    "avc_x264_cabac_pb_refs3_96x64.h264",
+    "avc_x264_cabac_qp1_10bit_48x32.h264",
+    "avc_x264_cabac_qp1_48x32.h264",
+    "avc_x264_cabac_slices3_cip_qp44_96x64.h264",
     "avc_x264_cavlc_400_48x32.h264",
     "avc_x264_cavlc_400_noise_intra_qp32_96x64.h264",
     "avc_x264_cavlc_400_noise_p_qp24_96x64.h264",
@@ -103,18 +120,25 @@ fn real_clips_give_the_expected_provenance() {
     assert_eq!(census("avc_x264_mmco5_poc2_64x32.h264"), (15, 0, 0));
     assert_eq!(census("avc_x264_baseline_slices4_64x64.h264"), (8, 0, 0));
     assert_eq!(census("avc_x264_baseline_aso_64x64.h264"), (8, 0, 0));
-    // CABAC: Verified only for P / B pictures whose every macroblock is skipped (the CABAC walk
-    // reads mb_skip_flag runs only); MBAFF pictures are not walked (Scaffold).
-    assert_eq!(census("avc_x264_34x18_420_10bit.h264"), (2, 0, 1));
-    assert_eq!(census("avc_x264_33x17_444.h264"), (1, 1, 1));
+    // CABAC (#1022): the same, frame and field pictures alike, I_PCM included; MBAFF pictures
+    // are not walked (Scaffold).
+    for name in CLIPS.iter().filter(|n| n.contains("_cabac_")) {
+        let (pics, _) = pictures(name);
+        assert_eq!(census(name), (pics.len(), 0, 0), "{name}");
+    }
+    assert_eq!(census("avc_x264_34x18_420_10bit.h264"), (3, 0, 0));
+    assert_eq!(census("avc_x264_33x17_444.h264"), (3, 0, 0));
+    assert_eq!(census("avc_x264_34x18_422.h264"), (3, 0, 0));
+    assert_eq!(census("avc_test.h264"), (30, 0, 0));
+    assert_eq!(census("sample_h264.264"), (60, 0, 0));
     assert_eq!(census("avc_x264_slices4_mbaff_64x128.h264"), (0, 0, 12));
-    assert_eq!(census("sample_h264.264"), (0, 54, 6));
 }
 
 /// FFmpeg (`-debug mb_type+qp`) decodes the B picture of the 4:2:2 clip as four B_Skip
-/// macroblocks, then a coded one. The CABAC walk reads exactly those four: with
-/// rangeTabLPS[41][2] / [42][2] off by one (24 / 26 instead of 25 / 27, Table 9-44) it read a
-/// fifth skip and an end_of_slice_flag.
+/// macroblocks, then two coded ones. With rangeTabLPS[41][2] / [42][2] off by one (24 / 26
+/// instead of 25 / 27, Table 9-44) the walk read a fifth skip and an end_of_slice_flag; the
+/// skip-run walk before #1022 stopped at the fifth macroblock, and the full walk reads both coded
+/// ones to the end of the slice.
 #[test]
 fn cabac_b_skip_run_matches_ffmpeg_on_the_422_clip() {
     let (pics, sps) = pictures("avc_x264_34x18_422.h264");
@@ -122,18 +146,15 @@ fn cabac_b_skip_run_matches_ffmpeg_on_the_422_clip() {
     let o = decode_outcome(b, &sps).unwrap();
     assert_eq!(
         (o.units_decoded, o.units_total, o.end_conformant),
-        (4, 6, false)
+        (6, 6, true)
     );
     let (_, _, _, _, types) = extract_mb_type_grid(b, &sps).unwrap();
-    assert_eq!(
-        types,
-        [Some(11), Some(11), Some(11), Some(11), None, None],
-        "B_Skip x4, then not read"
+    assert_eq!(types[..4], [Some(11); 4], "B_Skip x4");
+    assert!(
+        types[4..].iter().all(|t| t.is_some_and(|t| t != 11)),
+        "{types:?}"
     );
-    assert_eq!(
-        extract_qp_grid(b, &sps).unwrap().qp,
-        [34, 34, 34, 34, QP_MISSING, QP_MISSING]
-    );
+    assert_eq!(extract_qp_grid(b, &sps).unwrap().qp, [34; 6]);
 }
 
 /// Every cell of every grid is missing where the walk read no macroblock: the number of cells
@@ -212,9 +233,11 @@ fn damaged_pictures_are_not_verified_and_carry_no_filler() {
             let what = format!("{name} picture {i}");
             for &s in &slice_indices(pic) {
                 let len = pic[s].payload.len();
-                // Truncated: drop the last byte (it holds the rbsp_stop_one_bit).
+                // Truncated: drop the byte with the rbsp_stop_one_bit, the last non-zero one (a
+                // CABAC slice may end in cabac_zero_words, 0x0000 each, after it).
+                let stop = pic[s].payload.iter().rposition(|&b| b != 0).unwrap();
                 let mut cut = pic.to_vec();
-                cut[s].payload.truncate(len - 1);
+                cut[s].payload.truncate(stop);
                 let o = decode_outcome(&cut, &sps).unwrap();
                 assert!(!o.is_verified(), "{what}: truncated slice {s}");
                 assert!(o.units_decoded <= full.units_decoded, "{what}: truncated");

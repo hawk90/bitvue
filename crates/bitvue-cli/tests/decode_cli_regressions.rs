@@ -90,14 +90,32 @@ fn every_annex_b_clip_decodes_as_its_own_codec_without_a_flag() {
 
 /// Pictures of the H.264 clips: `ffprobe -count_frames -show_entries stream=nb_read_frames`,
 /// except the ASO clip, which FFmpeg splits at each first_mb_in_slice 0 slice into 16; it holds
-/// the 8 pictures of the ordered clip (test_data/README.md).
-const AVC_PICTURES: [(&str, usize); 27] = [
+/// the 8 pictures of the ordered clip (test_data/README.md). The three `*_field_*` clips are
+/// coded as field pictures: a row per field, twice FFmpeg's frame count.
+const AVC_PICTURES: [(&str, usize); 44] = [
+    ("avc_jm_cabac_444_8x8_qp6_48x32.h264", 2),
+    ("avc_jm_cabac_444_field_qp10_48x32.h264", 6),
+    ("avc_jm_cabac_i16_444_field_qp18_48x32.h264", 6),
+    ("avc_jm_cabac_i16_444_qp18_48x32.h264", 3),
+    ("avc_jm_cabac_idc1_field_48x32.h264", 12),
+    ("avc_jm_cabac_idc2_ipcm_48x32.h264", 3),
     ("avc_test.h264", 30),
     ("avc_x264_33x17_444.h264", 3),
     ("avc_x264_34x18_420_10bit.h264", 3),
     ("avc_x264_34x18_422.h264", 3),
     ("avc_x264_baseline_aso_64x64.h264", 8),
     ("avc_x264_baseline_slices4_64x64.h264", 8),
+    ("avc_x264_cabac_400_48x32.h264", 6),
+    ("avc_x264_cabac_422_48x32.h264", 6),
+    ("avc_x264_cabac_444_48x32.h264", 6),
+    ("avc_x264_cabac_8x8dct_96x64.h264", 12),
+    ("avc_x264_cabac_intra_64x48.h264", 3),
+    ("avc_x264_cabac_lossless_10bit_48x32.h264", 3),
+    ("avc_x264_cabac_mvjump_48x32.h264", 4),
+    ("avc_x264_cabac_pb_refs3_96x64.h264", 12),
+    ("avc_x264_cabac_qp1_10bit_48x32.h264", 3),
+    ("avc_x264_cabac_qp1_48x32.h264", 4),
+    ("avc_x264_cabac_slices3_cip_qp44_96x64.h264", 12),
     ("avc_x264_cavlc_400_48x32.h264", 6),
     ("avc_x264_cavlc_400_noise_intra_qp32_96x64.h264", 4),
     ("avc_x264_cavlc_400_noise_p_qp24_96x64.h264", 4),

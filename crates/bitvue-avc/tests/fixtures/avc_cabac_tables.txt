@@ -1,0 +1,4584 @@
+# scripts/avc_cabac_table_fixture.py <JM 19.1 source>: CABAC tables of ctx_tables.h, biaridecod.h, cabac.c
+init 0 I 20 -15
+init 1 I 2 54
+init 2 I 3 74
+init 3 I 20 -15
+init 4 I 2 54
+init 5 I 3 74
+init 6 I -28 127
+init 7 I -23 104
+init 8 I -6 53
+init 9 I -1 54
+init 10 I 7 51
+init 11 0 23 33
+init 11 1 22 25
+init 11 2 29 16
+init 12 0 23 2
+init 12 1 34 0
+init 12 2 25 0
+init 13 0 21 0
+init 13 1 16 0
+init 13 2 14 0
+init 14 0 1 9
+init 14 1 -2 9
+init 14 2 -10 51
+init 15 0 0 49
+init 15 1 4 41
+init 15 2 -3 62
+init 16 0 -37 118
+init 16 1 -29 118
+init 16 2 -27 99
+init 17 0 5 57
+init 17 1 2 65
+init 17 2 26 16
+init 18 0 -13 78
+init 18 1 -6 71
+init 18 2 -4 85
+init 19 0 -11 65
+init 19 1 -13 79
+init 19 2 -24 102
+init 20 0 1 62
+init 20 1 5 52
+init 20 2 5 57
+init 21 0 12 49
+init 21 1 9 50
+init 21 2 6 57
+init 22 0 -4 73
+init 22 1 -3 70
+init 22 2 -17 73
+init 23 0 17 50
+init 23 1 10 54
+init 23 2 14 57
+init 24 0 18 64
+init 24 1 26 34
+init 24 2 20 40
+init 25 0 9 43
+init 25 1 19 22
+init 25 2 20 10
+init 26 0 29 0
+init 26 1 40 0
+init 26 2 29 0
+init 27 0 26 67
+init 27 1 57 2
+init 27 2 54 0
+init 28 0 16 90
+init 28 1 41 36
+init 28 2 37 42
+init 29 0 9 104
+init 29 1 26 69
+init 29 2 12 97
+init 30 0 -46 127
+init 30 1 -45 127
+init 30 2 -32 127
+init 31 0 -20 104
+init 31 1 -15 101
+init 31 2 -22 117
+init 32 0 1 67
+init 32 1 -4 76
+init 32 2 -2 74
+init 33 0 -13 78
+init 33 1 -6 71
+init 33 2 -4 85
+init 34 0 -11 65
+init 34 1 -13 79
+init 34 2 -24 102
+init 35 0 1 62
+init 35 1 5 52
+init 35 2 5 57
+init 36 0 -6 86
+init 36 1 6 69
+init 36 2 -6 93
+init 37 0 -17 95
+init 37 1 -13 90
+init 37 2 -14 88
+init 38 0 -6 61
+init 38 1 0 52
+init 38 2 -6 44
+init 39 0 9 45
+init 39 1 8 43
+init 39 2 4 55
+init 40 0 -3 69
+init 40 1 -2 69
+init 40 2 -11 89
+init 41 0 -6 81
+init 41 1 -5 82
+init 41 2 -15 103
+init 42 0 -11 96
+init 42 1 -10 96
+init 42 2 -21 116
+init 43 0 6 55
+init 43 1 2 59
+init 43 2 19 57
+init 44 0 7 67
+init 44 1 2 75
+init 44 2 20 58
+init 45 0 -5 86
+init 45 1 -3 87
+init 45 2 4 84
+init 46 0 2 88
+init 46 1 -3 100
+init 46 2 6 96
+init 47 0 0 58
+init 47 1 1 56
+init 47 2 1 63
+init 48 0 -3 76
+init 48 1 -3 74
+init 48 2 -5 85
+init 49 0 -10 94
+init 49 1 -6 85
+init 49 2 -13 106
+init 50 0 5 54
+init 50 1 0 59
+init 50 2 5 63
+init 51 0 4 69
+init 51 1 -3 81
+init 51 2 6 75
+init 52 0 -3 81
+init 52 1 -7 86
+init 52 2 -3 90
+init 53 0 0 88
+init 53 1 -5 95
+init 53 2 -1 101
+init 54 0 -7 67
+init 54 1 -1 66
+init 54 2 3 55
+init 55 0 -5 74
+init 55 1 -1 77
+init 55 2 -4 79
+init 56 0 -4 74
+init 56 1 1 70
+init 56 2 -2 75
+init 57 0 -5 80
+init 57 1 -2 86
+init 57 2 -12 97
+init 58 0 -7 72
+init 58 1 -5 72
+init 58 2 -7 50
+init 59 0 1 58
+init 59 1 0 61
+init 59 2 1 60
+init 60 I 0 41
+init 60 0 0 41
+init 60 1 0 41
+init 60 2 0 41
+init 61 I 0 63
+init 61 0 0 63
+init 61 1 0 63
+init 61 2 0 63
+init 62 I 0 63
+init 62 0 0 63
+init 62 1 0 63
+init 62 2 0 63
+init 63 I 0 63
+init 63 0 0 63
+init 63 1 0 63
+init 63 2 0 63
+init 64 I -9 83
+init 64 0 -9 83
+init 64 1 -9 83
+init 64 2 -9 83
+init 65 I 4 86
+init 65 0 4 86
+init 65 1 4 86
+init 65 2 4 86
+init 66 I 0 97
+init 66 0 0 97
+init 66 1 0 97
+init 66 2 0 97
+init 67 I -7 72
+init 67 0 -7 72
+init 67 1 -7 72
+init 67 2 -7 72
+init 68 I 13 41
+init 68 0 13 41
+init 68 1 13 41
+init 68 2 13 41
+init 69 I 3 62
+init 69 0 3 62
+init 69 1 3 62
+init 69 2 3 62
+init 70 I 0 11
+init 70 0 0 45
+init 70 1 13 15
+init 70 2 7 34
+init 71 I 1 55
+init 71 0 -4 78
+init 71 1 7 51
+init 71 2 -9 88
+init 72 I 0 69
+init 72 0 -3 96
+init 72 1 2 80
+init 72 2 -20 127
+init 73 I -17 127
+init 73 0 -27 126
+init 73 1 -39 127
+init 73 2 -36 127
+init 74 I -13 102
+init 74 0 -28 98
+init 74 1 -18 91
+init 74 2 -17 91
+init 75 I 0 82
+init 75 0 -25 101
+init 75 1 -17 96
+init 75 2 -14 95
+init 76 I -7 74
+init 76 0 -23 67
+init 76 1 -26 81
+init 76 2 -25 84
+init 77 I -21 107
+init 77 0 -28 82
+init 77 1 -35 98
+init 77 2 -25 86
+init 78 I -27 127
+init 78 0 -20 94
+init 78 1 -24 102
+init 78 2 -12 89
+init 79 I -31 127
+init 79 0 -16 83
+init 79 1 -23 97
+init 79 2 -17 91
+init 80 I -24 127
+init 80 0 -22 110
+init 80 1 -27 119
+init 80 2 -31 127
+init 81 I -18 95
+init 81 0 -21 91
+init 81 1 -24 99
+init 81 2 -14 76
+init 82 I -27 127
+init 82 0 -18 102
+init 82 1 -21 110
+init 82 2 -18 103
+init 83 I -21 114
+init 83 0 -13 93
+init 83 1 -18 102
+init 83 2 -13 90
+init 84 I -30 127
+init 84 0 -29 127
+init 84 1 -36 127
+init 84 2 -37 127
+init 85 I -17 123
+init 85 0 -7 92
+init 85 1 0 80
+init 85 2 11 80
+init 86 I -12 115
+init 86 0 -5 89
+init 86 1 -5 89
+init 86 2 5 76
+init 87 I -16 122
+init 87 0 -7 96
+init 87 1 -7 94
+init 87 2 2 84
+init 88 I -11 115
+init 88 0 -13 108
+init 88 1 -4 92
+init 88 2 5 78
+init 89 I -12 63
+init 89 0 -3 46
+init 89 1 0 39
+init 89 2 -6 55
+init 90 I -2 68
+init 90 0 -1 65
+init 90 1 0 65
+init 90 2 4 61
+init 91 I -15 84
+init 91 0 -1 57
+init 91 1 -15 84
+init 91 2 -14 83
+init 92 I -13 104
+init 92 0 -9 93
+init 92 1 -35 127
+init 92 2 -37 127
+init 93 I -3 70
+init 93 0 -3 74
+init 93 1 -2 73
+init 93 2 -5 79
+init 94 I -8 93
+init 94 0 -9 92
+init 94 1 -12 104
+init 94 2 -11 104
+init 95 I -10 90
+init 95 0 -8 87
+init 95 1 -9 91
+init 95 2 -11 91
+init 96 I -30 127
+init 96 0 -23 126
+init 96 1 -31 127
+init 96 2 -30 127
+init 97 I -1 74
+init 97 0 5 54
+init 97 1 3 55
+init 97 2 0 65
+init 98 I -6 97
+init 98 0 6 60
+init 98 1 7 56
+init 98 2 -2 79
+init 99 I -7 91
+init 99 0 6 59
+init 99 1 7 55
+init 99 2 0 72
+init 100 I -20 127
+init 100 0 6 69
+init 100 1 8 61
+init 100 2 -4 92
+init 101 I -4 56
+init 101 0 -1 48
+init 101 1 -3 53
+init 101 2 -6 56
+init 102 I -5 82
+init 102 0 0 68
+init 102 1 0 68
+init 102 2 3 68
+init 103 I -7 76
+init 103 0 -4 69
+init 103 1 -7 74
+init 103 2 -8 71
+init 104 I -22 125
+init 104 0 -8 88
+init 104 1 -9 88
+init 104 2 -13 98
+init 105 I -7 93
+init 105 0 -2 85
+init 105 1 -13 103
+init 105 2 -4 86
+init 106 I -11 87
+init 106 0 -6 78
+init 106 1 -13 91
+init 106 2 -12 88
+init 107 I -3 77
+init 107 0 -1 75
+init 107 1 -9 89
+init 107 2 -5 82
+init 108 I -5 71
+init 108 0 -7 77
+init 108 1 -14 92
+init 108 2 -3 72
+init 109 I -4 63
+init 109 0 2 54
+init 109 1 -8 76
+init 109 2 -4 67
+init 110 I -4 68
+init 110 0 5 50
+init 110 1 -12 87
+init 110 2 -8 72
+init 111 I -12 84
+init 111 0 -3 68
+init 111 1 -23 110
+init 111 2 -16 89
+init 112 I -7 62
+init 112 0 1 50
+init 112 1 -24 105
+init 112 2 -9 69
+init 113 I -7 65
+init 113 0 6 42
+init 113 1 -10 78
+init 113 2 -1 59
+init 114 I 8 61
+init 114 0 -4 81
+init 114 1 -20 112
+init 114 2 5 66
+init 115 I 5 56
+init 115 0 1 63
+init 115 1 -17 99
+init 115 2 4 57
+init 116 I -2 66
+init 116 0 -4 70
+init 116 1 -78 127
+init 116 2 -4 71
+init 117 I 1 64
+init 117 0 0 67
+init 117 1 -70 127
+init 117 2 -2 71
+init 118 I 0 61
+init 118 0 2 57
+init 118 1 -50 127
+init 118 2 2 58
+init 119 I -2 78
+init 119 0 -2 76
+init 119 1 -46 127
+init 119 2 -1 74
+init 120 I 1 50
+init 120 0 11 35
+init 120 1 -4 66
+init 120 2 -4 44
+init 121 I 7 52
+init 121 0 4 64
+init 121 1 -5 78
+init 121 2 -1 69
+init 122 I 10 35
+init 122 0 1 61
+init 122 1 -4 71
+init 122 2 0 62
+init 123 I 0 44
+init 123 0 11 35
+init 123 1 -8 72
+init 123 2 -7 51
+init 124 I 11 38
+init 124 0 18 25
+init 124 1 2 59
+init 124 2 -4 47
+init 125 I 1 45
+init 125 0 12 24
+init 125 1 -1 55
+init 125 2 -6 42
+init 126 I 0 46
+init 126 0 13 29
+init 126 1 -7 70
+init 126 2 -3 41
+init 127 I 5 44
+init 127 0 13 36
+init 127 1 -6 75
+init 127 2 -6 53
+init 128 I 31 17
+init 128 0 -10 93
+init 128 1 -8 89
+init 128 2 8 76
+init 129 I 1 51
+init 129 0 -7 73
+init 129 1 -34 119
+init 129 2 -9 78
+init 130 I 7 50
+init 130 0 -2 73
+init 130 1 -3 75
+init 130 2 -11 83
+init 131 I 28 19
+init 131 0 13 46
+init 131 1 32 20
+init 131 2 9 52
+init 132 I 16 33
+init 132 0 9 49
+init 132 1 30 22
+init 132 2 0 67
+init 133 I 14 62
+init 133 0 -7 100
+init 133 1 -44 127
+init 133 2 -5 90
+init 134 I -13 108
+init 134 0 9 53
+init 134 1 0 54
+init 134 2 1 67
+init 135 I -15 100
+init 135 0 2 53
+init 135 1 -5 61
+init 135 2 -15 72
+init 136 I -13 101
+init 136 0 5 53
+init 136 1 0 58
+init 136 2 -5 75
+init 137 I -13 91
+init 137 0 -2 61
+init 137 1 -1 60
+init 137 2 -8 80
+init 138 I -12 94
+init 138 0 0 56
+init 138 1 -3 61
+init 138 2 -21 83
+init 139 I -10 88
+init 139 0 0 56
+init 139 1 -8 67
+init 139 2 -21 64
+init 140 I -16 84
+init 140 0 -13 63
+init 140 1 -25 84
+init 140 2 -13 31
+init 141 I -10 86
+init 141 0 -5 60
+init 141 1 -14 74
+init 141 2 -25 64
+init 142 I -7 83
+init 142 0 -1 62
+init 142 1 -5 65
+init 142 2 -29 94
+init 143 I -13 87
+init 143 0 4 57
+init 143 1 5 52
+init 143 2 9 75
+init 144 I -19 94
+init 144 0 -6 69
+init 144 1 2 57
+init 144 2 17 63
+init 145 I 1 70
+init 145 0 4 57
+init 145 1 0 61
+init 145 2 -8 74
+init 146 I 0 72
+init 146 0 14 39
+init 146 1 -9 69
+init 146 2 -5 35
+init 147 I -5 74
+init 147 0 4 51
+init 147 1 -11 70
+init 147 2 -2 27
+init 148 I 18 59
+init 148 0 13 68
+init 148 1 18 55
+init 148 2 13 91
+init 149 I -8 102
+init 149 0 3 64
+init 149 1 -4 71
+init 149 2 3 65
+init 150 I -15 100
+init 150 0 1 61
+init 150 1 0 58
+init 150 2 -7 69
+init 151 I 0 95
+init 151 0 9 63
+init 151 1 7 61
+init 151 2 8 77
+init 152 I -4 75
+init 152 0 7 50
+init 152 1 9 41
+init 152 2 -10 66
+init 153 I 2 72
+init 153 0 16 39
+init 153 1 18 25
+init 153 2 3 62
+init 154 I -11 75
+init 154 0 5 44
+init 154 1 9 32
+init 154 2 -3 68
+init 155 I -3 71
+init 155 0 4 52
+init 155 1 5 43
+init 155 2 -20 81
+init 156 I 15 46
+init 156 0 11 48
+init 156 1 9 47
+init 156 2 0 30
+init 157 I -13 69
+init 157 0 -5 60
+init 157 1 0 44
+init 157 2 1 7
+init 158 I 0 62
+init 158 0 -1 59
+init 158 1 0 51
+init 158 2 -3 23
+init 159 I 0 65
+init 159 0 0 59
+init 159 1 2 46
+init 159 2 -21 74
+init 160 I 21 37
+init 160 0 22 33
+init 160 1 19 38
+init 160 2 16 66
+init 161 I -15 72
+init 161 0 5 44
+init 161 1 -4 66
+init 161 2 -23 124
+init 162 I 9 57
+init 162 0 14 43
+init 162 1 15 38
+init 162 2 17 37
+init 163 I 16 54
+init 163 0 -1 78
+init 163 1 12 42
+init 163 2 44 -18
+init 164 I 0 62
+init 164 0 0 60
+init 164 1 9 34
+init 164 2 50 -34
+init 165 I 12 72
+init 165 0 9 69
+init 165 1 0 89
+init 165 2 -22 127
+init 166 I 24 0
+init 166 0 11 28
+init 166 1 4 45
+init 166 2 4 39
+init 167 I 15 9
+init 167 0 2 40
+init 167 1 10 28
+init 167 2 0 42
+init 168 I 8 25
+init 168 0 3 44
+init 168 1 10 31
+init 168 2 7 34
+init 169 I 13 18
+init 169 0 0 49
+init 169 1 33 -11
+init 169 2 11 29
+init 170 I 15 9
+init 170 0 0 46
+init 170 1 52 -43
+init 170 2 8 31
+init 171 I 13 19
+init 171 0 2 44
+init 171 1 18 15
+init 171 2 6 37
+init 172 I 10 37
+init 172 0 2 51
+init 172 1 28 0
+init 172 2 7 42
+init 173 I 12 18
+init 173 0 0 47
+init 173 1 35 -22
+init 173 2 3 40
+init 174 I 6 29
+init 174 0 4 39
+init 174 1 38 -25
+init 174 2 8 33
+init 175 I 20 33
+init 175 0 2 62
+init 175 1 34 0
+init 175 2 13 43
+init 176 I 15 30
+init 176 0 6 46
+init 176 1 39 -18
+init 176 2 13 36
+init 177 I 4 45
+init 177 0 0 54
+init 177 1 32 -12
+init 177 2 4 47
+init 178 I 1 58
+init 178 0 3 54
+init 178 1 102 -94
+init 178 2 3 55
+init 179 I 0 62
+init 179 0 2 58
+init 179 1 0 0
+init 179 2 2 58
+init 180 I 7 61
+init 180 0 4 63
+init 180 1 56 -15
+init 180 2 6 60
+init 181 I 12 38
+init 181 0 6 51
+init 181 1 33 -4
+init 181 2 8 44
+init 182 I 11 45
+init 182 0 6 57
+init 182 1 29 10
+init 182 2 11 44
+init 183 I 15 39
+init 183 0 7 53
+init 183 1 37 -5
+init 183 2 14 42
+init 184 I 11 42
+init 184 0 6 52
+init 184 1 51 -29
+init 184 2 7 48
+init 185 I 13 44
+init 185 0 6 55
+init 185 1 39 -9
+init 185 2 4 56
+init 186 I 16 45
+init 186 0 11 45
+init 186 1 52 -34
+init 186 2 4 52
+init 187 I 12 41
+init 187 0 14 36
+init 187 1 69 -58
+init 187 2 13 37
+init 188 I 10 49
+init 188 0 8 53
+init 188 1 67 -63
+init 188 2 9 49
+init 189 I 30 34
+init 189 0 -1 82
+init 189 1 44 -5
+init 189 2 19 58
+init 190 I 18 42
+init 190 0 7 55
+init 190 1 32 7
+init 190 2 10 48
+init 191 I 10 55
+init 191 0 -3 78
+init 191 1 55 -29
+init 191 2 12 45
+init 192 I 17 51
+init 192 0 15 46
+init 192 1 32 1
+init 192 2 0 69
+init 193 I 17 46
+init 193 0 22 31
+init 193 1 0 0
+init 193 2 20 33
+init 194 I 0 89
+init 194 0 -1 84
+init 194 1 27 36
+init 194 2 8 63
+init 195 I 26 -19
+init 195 0 25 7
+init 195 1 33 -25
+init 195 2 35 -18
+init 196 I 22 -17
+init 196 0 30 -7
+init 196 1 34 -30
+init 196 2 33 -25
+init 197 I 26 -17
+init 197 0 28 3
+init 197 1 36 -28
+init 197 2 28 -3
+init 198 I 30 -25
+init 198 0 28 4
+init 198 1 38 -28
+init 198 2 24 10
+init 199 I 28 -20
+init 199 0 32 0
+init 199 1 38 -27
+init 199 2 27 0
+init 200 I 33 -23
+init 200 0 34 -1
+init 200 1 34 -18
+init 200 2 34 -14
+init 201 I 37 -27
+init 201 0 30 6
+init 201 1 35 -16
+init 201 2 52 -44
+init 202 I 33 -23
+init 202 0 30 6
+init 202 1 34 -14
+init 202 2 39 -24
+init 203 I 40 -28
+init 203 0 32 9
+init 203 1 32 -8
+init 203 2 19 17
+init 204 I 38 -17
+init 204 0 31 19
+init 204 1 37 -6
+init 204 2 31 25
+init 205 I 33 -11
+init 205 0 26 27
+init 205 1 35 0
+init 205 2 36 29
+init 206 I 40 -15
+init 206 0 26 30
+init 206 1 30 10
+init 206 2 24 33
+init 207 I 41 -6
+init 207 0 37 20
+init 207 1 28 18
+init 207 2 34 15
+init 208 I 38 1
+init 208 0 28 34
+init 208 1 26 25
+init 208 2 30 20
+init 209 I 41 17
+init 209 0 17 70
+init 209 1 29 41
+init 209 2 22 73
+init 210 I 30 -6
+init 210 0 1 67
+init 210 1 0 75
+init 210 2 20 34
+init 211 I 27 3
+init 211 0 5 59
+init 211 1 2 72
+init 211 2 19 31
+init 212 I 26 22
+init 212 0 9 67
+init 212 1 8 77
+init 212 2 27 44
+init 213 I 37 -16
+init 213 0 16 30
+init 213 1 14 35
+init 213 2 19 16
+init 214 I 35 -4
+init 214 0 18 32
+init 214 1 18 31
+init 214 2 15 36
+init 215 I 38 -8
+init 215 0 18 35
+init 215 1 17 35
+init 215 2 15 36
+init 216 I 38 -3
+init 216 0 22 29
+init 216 1 21 30
+init 216 2 21 28
+init 217 I 37 3
+init 217 0 24 31
+init 217 1 17 45
+init 217 2 25 21
+init 218 I 38 5
+init 218 0 23 38
+init 218 1 20 42
+init 218 2 30 20
+init 219 I 42 0
+init 219 0 18 43
+init 219 1 18 45
+init 219 2 31 12
+init 220 I 35 16
+init 220 0 20 41
+init 220 1 27 26
+init 220 2 27 16
+init 221 I 39 22
+init 221 0 11 63
+init 221 1 16 54
+init 221 2 24 42
+init 222 I 14 48
+init 222 0 9 59
+init 222 1 7 66
+init 222 2 0 93
+init 223 I 27 37
+init 223 0 9 64
+init 223 1 16 56
+init 223 2 14 56
+init 224 I 21 60
+init 224 0 -1 94
+init 224 1 11 73
+init 224 2 15 57
+init 225 I 12 68
+init 225 0 -2 89
+init 225 1 10 67
+init 225 2 26 38
+init 226 I 2 97
+init 226 0 -9 108
+init 226 1 -10 116
+init 226 2 -24 127
+init 227 I -3 71
+init 227 0 -6 76
+init 227 1 -23 112
+init 227 2 -24 115
+init 228 I -6 42
+init 228 0 -2 44
+init 228 1 -15 71
+init 228 2 -22 82
+init 229 I -5 50
+init 229 0 0 45
+init 229 1 -7 61
+init 229 2 -9 62
+init 230 I -3 54
+init 230 0 0 52
+init 230 1 0 53
+init 230 2 0 53
+init 231 I -2 62
+init 231 0 -3 64
+init 231 1 -5 66
+init 231 2 0 59
+init 232 I 0 58
+init 232 0 -2 59
+init 232 1 -11 77
+init 232 2 -14 85
+init 233 I 1 63
+init 233 0 -4 70
+init 233 1 -9 80
+init 233 2 -13 89
+init 234 I -2 72
+init 234 0 -4 75
+init 234 1 -9 84
+init 234 2 -13 94
+init 235 I -1 74
+init 235 0 -8 82
+init 235 1 -10 87
+init 235 2 -11 92
+init 236 I -9 91
+init 236 0 -17 102
+init 236 1 -34 127
+init 236 2 -29 127
+init 237 I -5 67
+init 237 0 -9 77
+init 237 1 -21 101
+init 237 2 -21 100
+init 238 I -5 27
+init 238 0 3 24
+init 238 1 -3 39
+init 238 2 -14 57
+init 239 I -3 39
+init 239 0 0 42
+init 239 1 -5 53
+init 239 2 -12 67
+init 240 I -2 44
+init 240 0 0 48
+init 240 1 -7 61
+init 240 2 -11 71
+init 241 I 0 46
+init 241 0 0 55
+init 241 1 -11 75
+init 241 2 -10 77
+init 242 I -16 64
+init 242 0 -6 59
+init 242 1 -15 77
+init 242 2 -21 85
+init 243 I -8 68
+init 243 0 -7 71
+init 243 1 -17 91
+init 243 2 -16 88
+init 244 I -10 78
+init 244 0 -12 83
+init 244 1 -25 107
+init 244 2 -23 104
+init 245 I -6 77
+init 245 0 -11 87
+init 245 1 -25 111
+init 245 2 -15 98
+init 246 I -10 86
+init 246 0 -30 119
+init 246 1 -28 122
+init 246 2 -37 127
+init 247 I -12 92
+init 247 0 1 58
+init 247 1 -11 76
+init 247 2 -10 82
+init 248 I -15 55
+init 248 0 -3 29
+init 248 1 -10 44
+init 248 2 -8 48
+init 249 I -10 60
+init 249 0 -1 36
+init 249 1 -10 52
+init 249 2 -8 61
+init 250 I -6 62
+init 250 0 1 38
+init 250 1 -10 57
+init 250 2 -8 66
+init 251 I -4 65
+init 251 0 2 43
+init 251 1 -9 58
+init 251 2 -7 70
+init 252 I -12 73
+init 252 0 -6 55
+init 252 1 -16 72
+init 252 2 -14 75
+init 253 I -8 76
+init 253 0 0 58
+init 253 1 -7 69
+init 253 2 -10 79
+init 254 I -7 80
+init 254 0 0 64
+init 254 1 -4 69
+init 254 2 -9 83
+init 255 I -9 88
+init 255 0 -3 74
+init 255 1 -5 74
+init 255 2 -12 92
+init 256 I -17 110
+init 256 0 -10 90
+init 256 1 -9 86
+init 256 2 -18 108
+init 257 I -11 97
+init 257 0 0 70
+init 257 1 2 66
+init 257 2 -4 79
+init 258 I -20 84
+init 258 0 -4 29
+init 258 1 -9 34
+init 258 2 -22 69
+init 259 I -11 79
+init 259 0 5 31
+init 259 1 1 32
+init 259 2 -16 75
+init 260 I -6 73
+init 260 0 7 42
+init 260 1 11 31
+init 260 2 -2 58
+init 261 I -4 74
+init 261 0 1 59
+init 261 1 5 52
+init 261 2 1 58
+init 262 I -13 86
+init 262 0 -2 58
+init 262 1 -2 55
+init 262 2 -13 78
+init 263 I -13 96
+init 263 0 -3 72
+init 263 1 -2 67
+init 263 2 -9 83
+init 264 I -11 97
+init 264 0 -3 81
+init 264 1 0 73
+init 264 2 -4 81
+init 265 I -19 117
+init 265 0 -11 97
+init 265 1 -8 89
+init 265 2 -13 99
+init 266 I -8 78
+init 266 0 0 58
+init 266 1 3 52
+init 266 2 -13 81
+init 267 I -5 33
+init 267 0 8 5
+init 267 1 7 4
+init 267 2 -6 38
+init 268 I -4 48
+init 268 0 10 14
+init 268 1 10 8
+init 268 2 -13 62
+init 269 I -2 53
+init 269 0 14 18
+init 269 1 17 8
+init 269 2 -6 58
+init 270 I -3 62
+init 270 0 13 27
+init 270 1 16 19
+init 270 2 -2 59
+init 271 I -13 71
+init 271 0 2 40
+init 271 1 3 37
+init 271 2 -16 73
+init 272 I -10 79
+init 272 0 0 58
+init 272 1 -1 61
+init 272 2 -10 76
+init 273 I -12 86
+init 273 0 -3 70
+init 273 1 -5 73
+init 273 2 -13 86
+init 274 I -13 90
+init 274 0 -6 79
+init 274 1 -1 70
+init 274 2 -9 83
+init 275 I -14 97
+init 275 0 -8 85
+init 275 1 -4 78
+init 275 2 -10 87
+init 277 I -6 93
+init 277 0 -13 106
+init 277 1 -21 126
+init 277 2 -22 127
+init 278 I -6 84
+init 278 0 -16 106
+init 278 1 -23 124
+init 278 2 -25 127
+init 279 I -8 79
+init 279 0 -10 87
+init 279 1 -20 110
+init 279 2 -25 120
+init 280 I 0 66
+init 280 0 -21 114
+init 280 1 -26 126
+init 280 2 -27 127
+init 281 I -1 71
+init 281 0 -18 110
+init 281 1 -25 124
+init 281 2 -19 114
+init 282 I 0 62
+init 282 0 -14 98
+init 282 1 -17 105
+init 282 2 -23 117
+init 283 I -2 60
+init 283 0 -22 110
+init 283 1 -27 121
+init 283 2 -25 118
+init 284 I -2 59
+init 284 0 -21 106
+init 284 1 -27 117
+init 284 2 -26 117
+init 285 I -5 75
+init 285 0 -18 103
+init 285 1 -17 102
+init 285 2 -24 113
+init 286 I -3 62
+init 286 0 -21 107
+init 286 1 -26 117
+init 286 2 -28 118
+init 287 I -4 58
+init 287 0 -23 108
+init 287 1 -27 116
+init 287 2 -31 120
+init 288 I -9 66
+init 288 0 -26 112
+init 288 1 -33 122
+init 288 2 -37 124
+init 289 I -1 79
+init 289 0 -10 96
+init 289 1 -10 95
+init 289 2 -10 94
+init 290 I 0 71
+init 290 0 -12 95
+init 290 1 -14 100
+init 290 2 -15 102
+init 291 I 3 68
+init 291 0 -5 91
+init 291 1 -8 95
+init 291 2 -10 99
+init 292 I 10 44
+init 292 0 -9 93
+init 292 1 -17 111
+init 292 2 -13 106
+init 293 I -7 62
+init 293 0 -22 94
+init 293 1 -28 114
+init 293 2 -50 127
+init 294 I 15 36
+init 294 0 -5 86
+init 294 1 -6 89
+init 294 2 -5 92
+init 295 I 14 40
+init 295 0 9 67
+init 295 1 -2 80
+init 295 2 17 57
+init 296 I 16 27
+init 296 0 -4 80
+init 296 1 -4 82
+init 296 2 -5 86
+init 297 I 12 29
+init 297 0 -10 85
+init 297 1 -9 85
+init 297 2 -13 94
+init 298 I 1 44
+init 298 0 -1 70
+init 298 1 -8 81
+init 298 2 -12 91
+init 299 I 20 36
+init 299 0 7 60
+init 299 1 -1 72
+init 299 2 -2 77
+init 300 I 18 32
+init 300 0 9 58
+init 300 1 5 64
+init 300 2 0 71
+init 301 I 5 42
+init 301 0 5 61
+init 301 1 1 67
+init 301 2 -1 73
+init 302 I 1 48
+init 302 0 12 50
+init 302 1 9 56
+init 302 2 4 64
+init 303 I 10 62
+init 303 0 15 50
+init 303 1 0 69
+init 303 2 -7 81
+init 304 I 17 46
+init 304 0 18 49
+init 304 1 1 69
+init 304 2 5 64
+init 305 I 9 64
+init 305 0 17 54
+init 305 1 7 69
+init 305 2 15 57
+init 306 I -12 104
+init 306 0 10 41
+init 306 1 -7 69
+init 306 2 1 67
+init 307 I -11 97
+init 307 0 7 46
+init 307 1 -6 67
+init 307 2 0 68
+init 308 I -16 96
+init 308 0 -1 51
+init 308 1 -16 77
+init 308 2 -10 67
+init 309 I -7 88
+init 309 0 7 49
+init 309 1 -2 64
+init 309 2 1 68
+init 310 I -8 85
+init 310 0 8 52
+init 310 1 2 61
+init 310 2 0 77
+init 311 I -7 85
+init 311 0 9 41
+init 311 1 -6 67
+init 311 2 2 64
+init 312 I -9 85
+init 312 0 6 47
+init 312 1 -3 64
+init 312 2 0 68
+init 313 I -13 88
+init 313 0 2 55
+init 313 1 2 57
+init 313 2 -5 78
+init 314 I 4 66
+init 314 0 13 41
+init 314 1 -3 65
+init 314 2 7 55
+init 315 I -3 77
+init 315 0 10 44
+init 315 1 -3 66
+init 315 2 5 59
+init 316 I -3 76
+init 316 0 6 50
+init 316 1 0 62
+init 316 2 2 65
+init 317 I -6 76
+init 317 0 5 53
+init 317 1 9 51
+init 317 2 14 54
+init 318 I 10 58
+init 318 0 13 49
+init 318 1 -1 66
+init 318 2 15 44
+init 319 I -1 76
+init 319 0 4 63
+init 319 1 -2 71
+init 319 2 5 60
+init 320 I -1 83
+init 320 0 6 64
+init 320 1 -2 75
+init 320 2 2 70
+init 321 I -7 99
+init 321 0 -2 69
+init 321 1 -1 70
+init 321 2 -2 76
+init 322 I -14 95
+init 322 0 -2 59
+init 322 1 -9 72
+init 322 2 -18 86
+init 323 I 2 95
+init 323 0 6 70
+init 323 1 14 60
+init 323 2 12 70
+init 324 I 0 76
+init 324 0 10 44
+init 324 1 16 37
+init 324 2 5 64
+init 325 I -5 74
+init 325 0 9 31
+init 325 1 0 47
+init 325 2 -12 70
+init 326 I 0 70
+init 326 0 12 43
+init 326 1 18 35
+init 326 2 11 55
+init 327 I -11 75
+init 327 0 3 53
+init 327 1 11 37
+init 327 2 5 56
+init 328 I 1 68
+init 328 0 14 34
+init 328 1 12 41
+init 328 2 0 69
+init 329 I 0 65
+init 329 0 10 38
+init 329 1 10 41
+init 329 2 2 65
+init 330 I -14 73
+init 330 0 -3 52
+init 330 1 2 48
+init 330 2 -6 74
+init 331 I 3 62
+init 331 0 13 40
+init 331 1 12 41
+init 331 2 5 54
+init 332 I 4 62
+init 332 0 17 32
+init 332 1 13 41
+init 332 2 7 54
+init 333 I -1 68
+init 333 0 7 44
+init 333 1 0 59
+init 333 2 -6 76
+init 334 I -13 75
+init 334 0 7 38
+init 334 1 3 50
+init 334 2 -11 82
+init 335 I 11 55
+init 335 0 13 50
+init 335 1 19 40
+init 335 2 -2 77
+init 336 I 5 64
+init 336 0 10 57
+init 336 1 3 66
+init 336 2 -2 77
+init 337 I 12 70
+init 337 0 26 43
+init 337 1 18 50
+init 337 2 25 42
+init 338 I 15 6
+init 338 0 14 11
+init 338 1 19 -6
+init 338 2 17 -13
+init 339 I 6 19
+init 339 0 11 14
+init 339 1 18 -6
+init 339 2 16 -9
+init 340 I 7 16
+init 340 0 9 11
+init 340 1 14 0
+init 340 2 17 -12
+init 341 I 12 14
+init 341 0 18 11
+init 341 1 26 -12
+init 341 2 27 -21
+init 342 I 18 13
+init 342 0 21 9
+init 342 1 31 -16
+init 342 2 37 -30
+init 343 I 13 11
+init 343 0 23 -2
+init 343 1 33 -25
+init 343 2 41 -40
+init 344 I 13 15
+init 344 0 32 -15
+init 344 1 33 -22
+init 344 2 42 -41
+init 345 I 15 16
+init 345 0 32 -15
+init 345 1 37 -28
+init 345 2 48 -47
+init 346 I 12 23
+init 346 0 34 -21
+init 346 1 39 -30
+init 346 2 39 -32
+init 347 I 13 23
+init 347 0 39 -23
+init 347 1 42 -30
+init 347 2 46 -40
+init 348 I 15 20
+init 348 0 42 -33
+init 348 1 47 -42
+init 348 2 52 -51
+init 349 I 14 26
+init 349 0 41 -31
+init 349 1 45 -36
+init 349 2 46 -41
+init 350 I 14 44
+init 350 0 46 -28
+init 350 1 49 -34
+init 350 2 52 -39
+init 351 I 17 40
+init 351 0 38 -12
+init 351 1 41 -17
+init 351 2 43 -19
+init 352 I 17 47
+init 352 0 21 29
+init 352 1 32 9
+init 352 2 32 11
+init 353 I 24 17
+init 353 0 45 -24
+init 353 1 69 -71
+init 353 2 61 -55
+init 354 I 21 21
+init 354 0 53 -45
+init 354 1 63 -63
+init 354 2 56 -46
+init 355 I 25 22
+init 355 0 48 -26
+init 355 1 66 -64
+init 355 2 62 -50
+init 356 I 31 27
+init 356 0 65 -43
+init 356 1 77 -74
+init 356 2 81 -67
+init 357 I 22 29
+init 357 0 43 -19
+init 357 1 54 -39
+init 357 2 45 -20
+init 358 I 19 35
+init 358 0 39 -10
+init 358 1 52 -35
+init 358 2 35 -2
+init 359 I 14 50
+init 359 0 30 9
+init 359 1 41 -10
+init 359 2 28 15
+init 360 I 10 57
+init 360 0 18 26
+init 360 1 36 0
+init 360 2 34 1
+init 361 I 7 63
+init 361 0 20 27
+init 361 1 40 -1
+init 361 2 39 1
+init 362 I -2 77
+init 362 0 0 57
+init 362 1 30 14
+init 362 2 30 17
+init 363 I -4 82
+init 363 0 -14 82
+init 363 1 28 26
+init 363 2 20 38
+init 364 I -3 94
+init 364 0 -5 75
+init 364 1 23 37
+init 364 2 18 45
+init 365 I 9 69
+init 365 0 -19 97
+init 365 1 12 55
+init 365 2 15 54
+init 366 I -12 109
+init 366 0 -35 125
+init 366 1 11 65
+init 366 2 0 79
+init 367 I 36 -35
+init 367 0 27 0
+init 367 1 37 -33
+init 367 2 36 -16
+init 368 I 36 -34
+init 368 0 28 0
+init 368 1 39 -36
+init 368 2 37 -14
+init 369 I 32 -26
+init 369 0 31 -4
+init 369 1 40 -37
+init 369 2 37 -17
+init 370 I 37 -30
+init 370 0 27 6
+init 370 1 38 -30
+init 370 2 32 1
+init 371 I 44 -32
+init 371 0 34 8
+init 371 1 46 -33
+init 371 2 34 15
+init 372 I 34 -18
+init 372 0 30 10
+init 372 1 42 -30
+init 372 2 29 15
+init 373 I 34 -15
+init 373 0 24 22
+init 373 1 40 -24
+init 373 2 24 25
+init 374 I 40 -15
+init 374 0 33 19
+init 374 1 49 -29
+init 374 2 34 22
+init 375 I 33 -7
+init 375 0 22 32
+init 375 1 38 -12
+init 375 2 31 16
+init 376 I 35 -5
+init 376 0 26 31
+init 376 1 40 -10
+init 376 2 35 18
+init 377 I 33 0
+init 377 0 21 41
+init 377 1 38 -3
+init 377 2 31 28
+init 378 I 38 2
+init 378 0 26 44
+init 378 1 46 -5
+init 378 2 33 41
+init 379 I 33 13
+init 379 0 23 47
+init 379 1 31 20
+init 379 2 36 28
+init 380 I 23 35
+init 380 0 16 65
+init 380 1 29 30
+init 380 2 27 47
+init 381 I 13 58
+init 381 0 14 71
+init 381 1 25 44
+init 381 2 21 62
+init 382 I 29 -3
+init 382 0 8 60
+init 382 1 12 48
+init 382 2 18 31
+init 383 I 26 0
+init 383 0 6 63
+init 383 1 11 49
+init 383 2 19 26
+init 384 I 22 30
+init 384 0 17 65
+init 384 1 26 45
+init 384 2 36 24
+init 385 I 31 -7
+init 385 0 21 24
+init 385 1 22 22
+init 385 2 24 23
+init 386 I 35 -15
+init 386 0 23 20
+init 386 1 23 22
+init 386 2 27 16
+init 387 I 34 -3
+init 387 0 26 23
+init 387 1 27 21
+init 387 2 24 30
+init 388 I 34 3
+init 388 0 27 32
+init 388 1 33 20
+init 388 2 31 29
+init 389 I 36 -1
+init 389 0 28 23
+init 389 1 26 28
+init 389 2 22 41
+init 390 I 34 5
+init 390 0 28 24
+init 390 1 30 24
+init 390 2 22 42
+init 391 I 32 11
+init 391 0 23 40
+init 391 1 27 34
+init 391 2 16 60
+init 392 I 35 5
+init 392 0 24 32
+init 392 1 18 42
+init 392 2 15 52
+init 393 I 34 12
+init 393 0 28 29
+init 393 1 25 39
+init 393 2 14 60
+init 394 I 39 11
+init 394 0 23 42
+init 394 1 18 50
+init 394 2 3 78
+init 395 I 30 29
+init 395 0 19 57
+init 395 1 12 70
+init 395 2 -16 123
+init 396 I 34 26
+init 396 0 22 53
+init 396 1 21 54
+init 396 2 21 53
+init 397 I 29 39
+init 397 0 22 61
+init 397 1 14 71
+init 397 2 22 56
+init 398 I 19 66
+init 398 0 11 86
+init 398 1 11 83
+init 398 2 25 61
+init 399 I 31 21
+init 399 0 12 40
+init 399 1 25 32
+init 399 2 21 33
+init 400 I 31 31
+init 400 0 11 51
+init 400 1 21 49
+init 400 2 19 50
+init 401 I 25 50
+init 401 0 14 59
+init 401 1 21 54
+init 401 2 17 61
+init 402 I -17 120
+init 402 0 -4 79
+init 402 1 -5 85
+init 402 2 -3 78
+init 403 I -20 112
+init 403 0 -7 71
+init 403 1 -6 81
+init 403 2 -8 74
+init 404 I -18 114
+init 404 0 -5 69
+init 404 1 -10 77
+init 404 2 -9 72
+init 405 I -11 85
+init 405 0 -9 70
+init 405 1 -7 81
+init 405 2 -10 72
+init 406 I -15 92
+init 406 0 -8 66
+init 406 1 -17 80
+init 406 2 -18 75
+init 407 I -14 89
+init 407 0 -10 68
+init 407 1 -18 73
+init 407 2 -12 71
+init 408 I -26 71
+init 408 0 -19 73
+init 408 1 -4 74
+init 408 2 -11 63
+init 409 I -15 81
+init 409 0 -12 69
+init 409 1 -10 83
+init 409 2 -5 70
+init 410 I -14 80
+init 410 0 -16 70
+init 410 1 -9 71
+init 410 2 -17 75
+init 411 I 0 68
+init 411 0 -15 67
+init 411 1 -9 67
+init 411 2 -14 72
+init 412 I -14 70
+init 412 0 -20 62
+init 412 1 -1 61
+init 412 2 -16 67
+init 413 I -24 56
+init 413 0 -19 70
+init 413 1 -8 66
+init 413 2 -8 53
+init 414 I -23 68
+init 414 0 -16 66
+init 414 1 -14 66
+init 414 2 -14 59
+init 415 I -24 50
+init 415 0 -22 65
+init 415 1 0 59
+init 415 2 -9 52
+init 416 I -11 74
+init 416 0 -20 63
+init 416 1 2 59
+init 416 2 -11 68
+init 417 I 23 -13
+init 417 0 9 -2
+init 417 1 17 -10
+init 417 2 9 -2
+init 418 I 26 -13
+init 418 0 26 -9
+init 418 1 32 -13
+init 418 2 30 -10
+init 419 I 40 -15
+init 419 0 33 -9
+init 419 1 42 -9
+init 419 2 31 -4
+init 420 I 49 -14
+init 420 0 39 -7
+init 420 1 49 -5
+init 420 2 33 -1
+init 421 I 44 3
+init 421 0 41 -2
+init 421 1 53 0
+init 421 2 33 7
+init 422 I 45 6
+init 422 0 45 3
+init 422 1 64 3
+init 422 2 31 12
+init 423 I 44 34
+init 423 0 49 9
+init 423 1 68 10
+init 423 2 37 23
+init 424 I 33 54
+init 424 0 45 27
+init 424 1 66 27
+init 424 2 31 38
+init 425 I 19 82
+init 425 0 36 59
+init 425 1 47 57
+init 425 2 20 64
+init 426 I -3 75
+init 426 0 -6 66
+init 426 1 -5 71
+init 426 2 -9 71
+init 427 I -1 23
+init 427 0 -7 35
+init 427 1 0 24
+init 427 2 -7 37
+init 428 I 1 34
+init 428 0 -7 42
+init 428 1 -1 36
+init 428 2 -8 44
+init 429 I 1 43
+init 429 0 -8 45
+init 429 1 -2 42
+init 429 2 -11 49
+init 430 I 0 54
+init 430 0 -5 48
+init 430 1 -2 52
+init 430 2 -10 56
+init 431 I -2 55
+init 431 0 -12 56
+init 431 1 -9 57
+init 431 2 -12 59
+init 432 I 0 61
+init 432 0 -6 60
+init 432 1 -6 63
+init 432 2 -8 63
+init 433 I 1 64
+init 433 0 -5 62
+init 433 1 -4 65
+init 433 2 -9 67
+init 434 I 0 68
+init 434 0 -8 66
+init 434 1 -4 67
+init 434 2 -6 68
+init 435 I -9 92
+init 435 0 -8 76
+init 435 1 -7 82
+init 435 2 -10 79
+init 436 I -14 106
+init 436 0 -5 85
+init 436 1 -3 81
+init 436 2 -3 78
+init 437 I -13 97
+init 437 0 -6 81
+init 437 1 -3 76
+init 437 2 -8 74
+init 438 I -15 90
+init 438 0 -10 77
+init 438 1 -7 72
+init 438 2 -9 72
+init 439 I -12 90
+init 439 0 -7 81
+init 439 1 -6 78
+init 439 2 -10 72
+init 440 I -18 88
+init 440 0 -17 80
+init 440 1 -12 72
+init 440 2 -18 75
+init 441 I -10 73
+init 441 0 -18 73
+init 441 1 -14 68
+init 441 2 -12 71
+init 442 I -9 79
+init 442 0 -4 74
+init 442 1 -3 70
+init 442 2 -11 63
+init 443 I -14 86
+init 443 0 -10 83
+init 443 1 -6 76
+init 443 2 -5 70
+init 444 I -10 73
+init 444 0 -9 71
+init 444 1 -5 66
+init 444 2 -17 75
+init 445 I -10 70
+init 445 0 -9 67
+init 445 1 -5 62
+init 445 2 -14 72
+init 446 I -10 69
+init 446 0 -1 61
+init 446 1 0 57
+init 446 2 -16 67
+init 447 I -5 66
+init 447 0 -8 66
+init 447 1 -4 61
+init 447 2 -8 53
+init 448 I -9 64
+init 448 0 -14 66
+init 448 1 -9 60
+init 448 2 -14 59
+init 449 I -5 58
+init 449 0 0 59
+init 449 1 1 54
+init 449 2 -9 52
+init 450 I 2 59
+init 450 0 2 59
+init 450 1 2 58
+init 450 2 -11 68
+init 451 I 21 -10
+init 451 0 21 -13
+init 451 1 17 -10
+init 451 2 9 -2
+init 452 I 24 -11
+init 452 0 33 -14
+init 452 1 32 -13
+init 452 2 30 -10
+init 453 I 28 -8
+init 453 0 39 -7
+init 453 1 42 -9
+init 453 2 31 -4
+init 454 I 28 -1
+init 454 0 46 -2
+init 454 1 49 -5
+init 454 2 33 -1
+init 455 I 29 3
+init 455 0 51 2
+init 455 1 53 0
+init 455 2 33 7
+init 456 I 29 9
+init 456 0 60 6
+init 456 1 64 3
+init 456 2 31 12
+init 457 I 35 20
+init 457 0 61 17
+init 457 1 68 10
+init 457 2 37 23
+init 458 I 29 36
+init 458 0 55 34
+init 458 1 66 27
+init 458 2 31 38
+init 459 I 14 67
+init 459 0 42 62
+init 459 1 47 57
+init 459 2 20 64
+init 460 I -17 123
+init 460 0 -7 92
+init 460 1 0 80
+init 460 2 11 80
+init 461 I -12 115
+init 461 0 -5 89
+init 461 1 -5 89
+init 461 2 5 76
+init 462 I -16 122
+init 462 0 -7 96
+init 462 1 -7 94
+init 462 2 2 84
+init 463 I -11 115
+init 463 0 -13 108
+init 463 1 -4 92
+init 463 2 5 78
+init 464 I -12 63
+init 464 0 -3 46
+init 464 1 0 39
+init 464 2 -6 55
+init 465 I -2 68
+init 465 0 -1 65
+init 465 1 0 65
+init 465 2 4 61
+init 466 I -15 84
+init 466 0 -1 57
+init 466 1 -15 84
+init 466 2 -14 83
+init 467 I -13 104
+init 467 0 -9 93
+init 467 1 -35 127
+init 467 2 -37 127
+init 468 I -3 70
+init 468 0 -3 74
+init 468 1 -2 73
+init 468 2 -5 79
+init 469 I -8 93
+init 469 0 -9 92
+init 469 1 -12 104
+init 469 2 -11 104
+init 470 I -10 90
+init 470 0 -8 87
+init 470 1 -9 91
+init 470 2 -11 91
+init 471 I -30 127
+init 471 0 -23 126
+init 471 1 -31 127
+init 471 2 -30 127
+init 472 I -17 123
+init 472 0 -7 92
+init 472 1 0 80
+init 472 2 11 80
+init 473 I -12 115
+init 473 0 -5 89
+init 473 1 -5 89
+init 473 2 5 76
+init 474 I -16 122
+init 474 0 -7 96
+init 474 1 -7 94
+init 474 2 2 84
+init 475 I -11 115
+init 475 0 -13 108
+init 475 1 -4 92
+init 475 2 5 78
+init 476 I -12 63
+init 476 0 -3 46
+init 476 1 0 39
+init 476 2 -6 55
+init 477 I -2 68
+init 477 0 -1 65
+init 477 1 0 65
+init 477 2 4 61
+init 478 I -15 84
+init 478 0 -1 57
+init 478 1 -15 84
+init 478 2 -14 83
+init 479 I -13 104
+init 479 0 -9 93
+init 479 1 -35 127
+init 479 2 -37 127
+init 480 I -3 70
+init 480 0 -3 74
+init 480 1 -2 73
+init 480 2 -5 79
+init 481 I -8 93
+init 481 0 -9 92
+init 481 1 -12 104
+init 481 2 -11 104
+init 482 I -10 90
+init 482 0 -8 87
+init 482 1 -9 91
+init 482 2 -11 91
+init 483 I -30 127
+init 483 0 -23 126
+init 483 1 -31 127
+init 483 2 -30 127
+init 484 I -7 93
+init 484 0 -2 85
+init 484 1 -13 103
+init 484 2 -4 86
+init 485 I -11 87
+init 485 0 -6 78
+init 485 1 -13 91
+init 485 2 -12 88
+init 486 I -3 77
+init 486 0 -1 75
+init 486 1 -9 89
+init 486 2 -5 82
+init 487 I -5 71
+init 487 0 -7 77
+init 487 1 -14 92
+init 487 2 -3 72
+init 488 I -4 63
+init 488 0 2 54
+init 488 1 -8 76
+init 488 2 -4 67
+init 489 I -4 68
+init 489 0 5 50
+init 489 1 -12 87
+init 489 2 -8 72
+init 490 I -12 84
+init 490 0 -3 68
+init 490 1 -23 110
+init 490 2 -16 89
+init 491 I -7 62
+init 491 0 1 50
+init 491 1 -24 105
+init 491 2 -9 69
+init 492 I -7 65
+init 492 0 6 42
+init 492 1 -10 78
+init 492 2 -1 59
+init 493 I 8 61
+init 493 0 -4 81
+init 493 1 -20 112
+init 493 2 5 66
+init 494 I 5 56
+init 494 0 1 63
+init 494 1 -17 99
+init 494 2 4 57
+init 495 I -2 66
+init 495 0 -4 70
+init 495 1 -78 127
+init 495 2 -4 71
+init 496 I 1 64
+init 496 0 0 67
+init 496 1 -70 127
+init 496 2 -2 71
+init 497 I 0 61
+init 497 0 2 57
+init 497 1 -50 127
+init 497 2 2 58
+init 498 I -2 78
+init 498 0 -2 76
+init 498 1 -46 127
+init 498 2 -1 74
+init 499 I 1 50
+init 499 0 11 35
+init 499 1 -4 66
+init 499 2 -4 44
+init 500 I 7 52
+init 500 0 4 64
+init 500 1 -5 78
+init 500 2 -1 69
+init 501 I 10 35
+init 501 0 1 61
+init 501 1 -4 71
+init 501 2 0 62
+init 502 I 0 44
+init 502 0 11 35
+init 502 1 -8 72
+init 502 2 -7 51
+init 503 I 11 38
+init 503 0 18 25
+init 503 1 2 59
+init 503 2 -4 47
+init 504 I 1 45
+init 504 0 12 24
+init 504 1 -1 55
+init 504 2 -6 42
+init 505 I 0 46
+init 505 0 13 29
+init 505 1 -7 70
+init 505 2 -3 41
+init 506 I 5 44
+init 506 0 13 36
+init 506 1 -6 75
+init 506 2 -6 53
+init 507 I 31 17
+init 507 0 -10 93
+init 507 1 -8 89
+init 507 2 8 76
+init 508 I 1 51
+init 508 0 -7 73
+init 508 1 -34 119
+init 508 2 -9 78
+init 509 I 7 50
+init 509 0 -2 73
+init 509 1 -3 75
+init 509 2 -11 83
+init 510 I 28 19
+init 510 0 13 46
+init 510 1 32 20
+init 510 2 9 52
+init 511 I 16 33
+init 511 0 9 49
+init 511 1 30 22
+init 511 2 0 67
+init 512 I 14 62
+init 512 0 -7 100
+init 512 1 -44 127
+init 512 2 -5 90
+init 513 I -13 108
+init 513 0 9 53
+init 513 1 0 54
+init 513 2 1 67
+init 514 I -15 100
+init 514 0 2 53
+init 514 1 -5 61
+init 514 2 -15 72
+init 515 I -13 101
+init 515 0 5 53
+init 515 1 0 58
+init 515 2 -5 75
+init 516 I -13 91
+init 516 0 -2 61
+init 516 1 -1 60
+init 516 2 -8 80
+init 517 I -12 94
+init 517 0 0 56
+init 517 1 -3 61
+init 517 2 -21 83
+init 518 I -10 88
+init 518 0 0 56
+init 518 1 -8 67
+init 518 2 -21 64
+init 519 I -16 84
+init 519 0 -13 63
+init 519 1 -25 84
+init 519 2 -13 31
+init 520 I -10 86
+init 520 0 -5 60
+init 520 1 -14 74
+init 520 2 -25 64
+init 521 I -7 83
+init 521 0 -1 62
+init 521 1 -5 65
+init 521 2 -29 94
+init 522 I -13 87
+init 522 0 4 57
+init 522 1 5 52
+init 522 2 9 75
+init 523 I -19 94
+init 523 0 -6 69
+init 523 1 2 57
+init 523 2 17 63
+init 524 I 1 70
+init 524 0 4 57
+init 524 1 0 61
+init 524 2 -8 74
+init 525 I 0 72
+init 525 0 14 39
+init 525 1 -9 69
+init 525 2 -5 35
+init 526 I -5 74
+init 526 0 4 51
+init 526 1 -11 70
+init 526 2 -2 27
+init 527 I 18 59
+init 527 0 13 68
+init 527 1 18 55
+init 527 2 13 91
+init 528 I -7 93
+init 528 0 -2 85
+init 528 1 -13 103
+init 528 2 -4 86
+init 529 I -11 87
+init 529 0 -6 78
+init 529 1 -13 91
+init 529 2 -12 88
+init 530 I -3 77
+init 530 0 -1 75
+init 530 1 -9 89
+init 530 2 -5 82
+init 531 I -5 71
+init 531 0 -7 77
+init 531 1 -14 92
+init 531 2 -3 72
+init 532 I -4 63
+init 532 0 2 54
+init 532 1 -8 76
+init 532 2 -4 67
+init 533 I -4 68
+init 533 0 5 50
+init 533 1 -12 87
+init 533 2 -8 72
+init 534 I -12 84
+init 534 0 -3 68
+init 534 1 -23 110
+init 534 2 -16 89
+init 535 I -7 62
+init 535 0 1 50
+init 535 1 -24 105
+init 535 2 -9 69
+init 536 I -7 65
+init 536 0 6 42
+init 536 1 -10 78
+init 536 2 -1 59
+init 537 I 8 61
+init 537 0 -4 81
+init 537 1 -20 112
+init 537 2 5 66
+init 538 I 5 56
+init 538 0 1 63
+init 538 1 -17 99
+init 538 2 4 57
+init 539 I -2 66
+init 539 0 -4 70
+init 539 1 -78 127
+init 539 2 -4 71
+init 540 I 1 64
+init 540 0 0 67
+init 540 1 -70 127
+init 540 2 -2 71
+init 541 I 0 61
+init 541 0 2 57
+init 541 1 -50 127
+init 541 2 2 58
+init 542 I -2 78
+init 542 0 -2 76
+init 542 1 -46 127
+init 542 2 -1 74
+init 543 I 1 50
+init 543 0 11 35
+init 543 1 -4 66
+init 543 2 -4 44
+init 544 I 7 52
+init 544 0 4 64
+init 544 1 -5 78
+init 544 2 -1 69
+init 545 I 10 35
+init 545 0 1 61
+init 545 1 -4 71
+init 545 2 0 62
+init 546 I 0 44
+init 546 0 11 35
+init 546 1 -8 72
+init 546 2 -7 51
+init 547 I 11 38
+init 547 0 18 25
+init 547 1 2 59
+init 547 2 -4 47
+init 548 I 1 45
+init 548 0 12 24
+init 548 1 -1 55
+init 548 2 -6 42
+init 549 I 0 46
+init 549 0 13 29
+init 549 1 -7 70
+init 549 2 -3 41
+init 550 I 5 44
+init 550 0 13 36
+init 550 1 -6 75
+init 550 2 -6 53
+init 551 I 31 17
+init 551 0 -10 93
+init 551 1 -8 89
+init 551 2 8 76
+init 552 I 1 51
+init 552 0 -7 73
+init 552 1 -34 119
+init 552 2 -9 78
+init 553 I 7 50
+init 553 0 -2 73
+init 553 1 -3 75
+init 553 2 -11 83
+init 554 I 28 19
+init 554 0 13 46
+init 554 1 32 20
+init 554 2 9 52
+init 555 I 16 33
+init 555 0 9 49
+init 555 1 30 22
+init 555 2 0 67
+init 556 I 14 62
+init 556 0 -7 100
+init 556 1 -44 127
+init 556 2 -5 90
+init 557 I -13 108
+init 557 0 9 53
+init 557 1 0 54
+init 557 2 1 67
+init 558 I -15 100
+init 558 0 2 53
+init 558 1 -5 61
+init 558 2 -15 72
+init 559 I -13 101
+init 559 0 5 53
+init 559 1 0 58
+init 559 2 -5 75
+init 560 I -13 91
+init 560 0 -2 61
+init 560 1 -1 60
+init 560 2 -8 80
+init 561 I -12 94
+init 561 0 0 56
+init 561 1 -3 61
+init 561 2 -21 83
+init 562 I -10 88
+init 562 0 0 56
+init 562 1 -8 67
+init 562 2 -21 64
+init 563 I -16 84
+init 563 0 -13 63
+init 563 1 -25 84
+init 563 2 -13 31
+init 564 I -10 86
+init 564 0 -5 60
+init 564 1 -14 74
+init 564 2 -25 64
+init 565 I -7 83
+init 565 0 -1 62
+init 565 1 -5 65
+init 565 2 -29 94
+init 566 I -13 87
+init 566 0 4 57
+init 566 1 5 52
+init 566 2 9 75
+init 567 I -19 94
+init 567 0 -6 69
+init 567 1 2 57
+init 567 2 17 63
+init 568 I 1 70
+init 568 0 4 57
+init 568 1 0 61
+init 568 2 -8 74
+init 569 I 0 72
+init 569 0 14 39
+init 569 1 -9 69
+init 569 2 -5 35
+init 570 I -5 74
+init 570 0 4 51
+init 570 1 -11 70
+init 570 2 -2 27
+init 571 I 18 59
+init 571 0 13 68
+init 571 1 18 55
+init 571 2 13 91
+init 572 I 24 0
+init 572 0 11 28
+init 572 1 4 45
+init 572 2 4 39
+init 573 I 15 9
+init 573 0 2 40
+init 573 1 10 28
+init 573 2 0 42
+init 574 I 8 25
+init 574 0 3 44
+init 574 1 10 31
+init 574 2 7 34
+init 575 I 13 18
+init 575 0 0 49
+init 575 1 33 -11
+init 575 2 11 29
+init 576 I 15 9
+init 576 0 0 46
+init 576 1 52 -43
+init 576 2 8 31
+init 577 I 13 19
+init 577 0 2 44
+init 577 1 18 15
+init 577 2 6 37
+init 578 I 10 37
+init 578 0 2 51
+init 578 1 28 0
+init 578 2 7 42
+init 579 I 12 18
+init 579 0 0 47
+init 579 1 35 -22
+init 579 2 3 40
+init 580 I 6 29
+init 580 0 4 39
+init 580 1 38 -25
+init 580 2 8 33
+init 581 I 20 33
+init 581 0 2 62
+init 581 1 34 0
+init 581 2 13 43
+init 582 I 15 30
+init 582 0 6 46
+init 582 1 39 -18
+init 582 2 13 36
+init 583 I 4 45
+init 583 0 0 54
+init 583 1 32 -12
+init 583 2 4 47
+init 584 I 1 58
+init 584 0 3 54
+init 584 1 102 -94
+init 584 2 3 55
+init 585 I 0 62
+init 585 0 2 58
+init 585 1 0 0
+init 585 2 2 58
+init 586 I 7 61
+init 586 0 4 63
+init 586 1 56 -15
+init 586 2 6 60
+init 587 I 12 38
+init 587 0 6 51
+init 587 1 33 -4
+init 587 2 8 44
+init 588 I 11 45
+init 588 0 6 57
+init 588 1 29 10
+init 588 2 11 44
+init 589 I 15 39
+init 589 0 7 53
+init 589 1 37 -5
+init 589 2 14 42
+init 590 I 11 42
+init 590 0 6 52
+init 590 1 51 -29
+init 590 2 7 48
+init 591 I 13 44
+init 591 0 6 55
+init 591 1 39 -9
+init 591 2 4 56
+init 592 I 16 45
+init 592 0 11 45
+init 592 1 52 -34
+init 592 2 4 52
+init 593 I 12 41
+init 593 0 14 36
+init 593 1 69 -58
+init 593 2 13 37
+init 594 I 10 49
+init 594 0 8 53
+init 594 1 67 -63
+init 594 2 9 49
+init 595 I 30 34
+init 595 0 -1 82
+init 595 1 44 -5
+init 595 2 19 58
+init 596 I 18 42
+init 596 0 7 55
+init 596 1 32 7
+init 596 2 10 48
+init 597 I 10 55
+init 597 0 -3 78
+init 597 1 55 -29
+init 597 2 12 45
+init 598 I 17 51
+init 598 0 15 46
+init 598 1 32 1
+init 598 2 0 69
+init 599 I 17 46
+init 599 0 22 31
+init 599 1 0 0
+init 599 2 20 33
+init 600 I 0 89
+init 600 0 -1 84
+init 600 1 27 36
+init 600 2 8 63
+init 601 I 26 -19
+init 601 0 25 7
+init 601 1 33 -25
+init 601 2 35 -18
+init 602 I 22 -17
+init 602 0 30 -7
+init 602 1 34 -30
+init 602 2 33 -25
+init 603 I 26 -17
+init 603 0 28 3
+init 603 1 36 -28
+init 603 2 28 -3
+init 604 I 30 -25
+init 604 0 28 4
+init 604 1 38 -28
+init 604 2 24 10
+init 605 I 28 -20
+init 605 0 32 0
+init 605 1 38 -27
+init 605 2 27 0
+init 606 I 33 -23
+init 606 0 34 -1
+init 606 1 34 -18
+init 606 2 34 -14
+init 607 I 37 -27
+init 607 0 30 6
+init 607 1 35 -16
+init 607 2 52 -44
+init 608 I 33 -23
+init 608 0 30 6
+init 608 1 34 -14
+init 608 2 39 -24
+init 609 I 40 -28
+init 609 0 32 9
+init 609 1 32 -8
+init 609 2 19 17
+init 610 I 38 -17
+init 610 0 31 19
+init 610 1 37 -6
+init 610 2 31 25
+init 611 I 33 -11
+init 611 0 26 27
+init 611 1 35 0
+init 611 2 36 29
+init 612 I 40 -15
+init 612 0 26 30
+init 612 1 30 10
+init 612 2 24 33
+init 613 I 41 -6
+init 613 0 37 20
+init 613 1 28 18
+init 613 2 34 15
+init 614 I 38 1
+init 614 0 28 34
+init 614 1 26 25
+init 614 2 30 20
+init 615 I 41 17
+init 615 0 17 70
+init 615 1 29 41
+init 615 2 22 73
+init 616 I 24 0
+init 616 0 11 28
+init 616 1 4 45
+init 616 2 4 39
+init 617 I 15 9
+init 617 0 2 40
+init 617 1 10 28
+init 617 2 0 42
+init 618 I 8 25
+init 618 0 3 44
+init 618 1 10 31
+init 618 2 7 34
+init 619 I 13 18
+init 619 0 0 49
+init 619 1 33 -11
+init 619 2 11 29
+init 620 I 15 9
+init 620 0 0 46
+init 620 1 52 -43
+init 620 2 8 31
+init 621 I 13 19
+init 621 0 2 44
+init 621 1 18 15
+init 621 2 6 37
+init 622 I 10 37
+init 622 0 2 51
+init 622 1 28 0
+init 622 2 7 42
+init 623 I 12 18
+init 623 0 0 47
+init 623 1 35 -22
+init 623 2 3 40
+init 624 I 6 29
+init 624 0 4 39
+init 624 1 38 -25
+init 624 2 8 33
+init 625 I 20 33
+init 625 0 2 62
+init 625 1 34 0
+init 625 2 13 43
+init 626 I 15 30
+init 626 0 6 46
+init 626 1 39 -18
+init 626 2 13 36
+init 627 I 4 45
+init 627 0 0 54
+init 627 1 32 -12
+init 627 2 4 47
+init 628 I 1 58
+init 628 0 3 54
+init 628 1 102 -94
+init 628 2 3 55
+init 629 I 0 62
+init 629 0 2 58
+init 629 1 0 0
+init 629 2 2 58
+init 630 I 7 61
+init 630 0 4 63
+init 630 1 56 -15
+init 630 2 6 60
+init 631 I 12 38
+init 631 0 6 51
+init 631 1 33 -4
+init 631 2 8 44
+init 632 I 11 45
+init 632 0 6 57
+init 632 1 29 10
+init 632 2 11 44
+init 633 I 15 39
+init 633 0 7 53
+init 633 1 37 -5
+init 633 2 14 42
+init 634 I 11 42
+init 634 0 6 52
+init 634 1 51 -29
+init 634 2 7 48
+init 635 I 13 44
+init 635 0 6 55
+init 635 1 39 -9
+init 635 2 4 56
+init 636 I 16 45
+init 636 0 11 45
+init 636 1 52 -34
+init 636 2 4 52
+init 637 I 12 41
+init 637 0 14 36
+init 637 1 69 -58
+init 637 2 13 37
+init 638 I 10 49
+init 638 0 8 53
+init 638 1 67 -63
+init 638 2 9 49
+init 639 I 30 34
+init 639 0 -1 82
+init 639 1 44 -5
+init 639 2 19 58
+init 640 I 18 42
+init 640 0 7 55
+init 640 1 32 7
+init 640 2 10 48
+init 641 I 10 55
+init 641 0 -3 78
+init 641 1 55 -29
+init 641 2 12 45
+init 642 I 17 51
+init 642 0 15 46
+init 642 1 32 1
+init 642 2 0 69
+init 643 I 17 46
+init 643 0 22 31
+init 643 1 0 0
+init 643 2 20 33
+init 644 I 0 89
+init 644 0 -1 84
+init 644 1 27 36
+init 644 2 8 63
+init 645 I 26 -19
+init 645 0 25 7
+init 645 1 33 -25
+init 645 2 35 -18
+init 646 I 22 -17
+init 646 0 30 -7
+init 646 1 34 -30
+init 646 2 33 -25
+init 647 I 26 -17
+init 647 0 28 3
+init 647 1 36 -28
+init 647 2 28 -3
+init 648 I 30 -25
+init 648 0 28 4
+init 648 1 38 -28
+init 648 2 24 10
+init 649 I 28 -20
+init 649 0 32 0
+init 649 1 38 -27
+init 649 2 27 0
+init 650 I 33 -23
+init 650 0 34 -1
+init 650 1 34 -18
+init 650 2 34 -14
+init 651 I 37 -27
+init 651 0 30 6
+init 651 1 35 -16
+init 651 2 52 -44
+init 652 I 33 -23
+init 652 0 30 6
+init 652 1 34 -14
+init 652 2 39 -24
+init 653 I 40 -28
+init 653 0 32 9
+init 653 1 32 -8
+init 653 2 19 17
+init 654 I 38 -17
+init 654 0 31 19
+init 654 1 37 -6
+init 654 2 31 25
+init 655 I 33 -11
+init 655 0 26 27
+init 655 1 35 0
+init 655 2 36 29
+init 656 I 40 -15
+init 656 0 26 30
+init 656 1 30 10
+init 656 2 24 33
+init 657 I 41 -6
+init 657 0 37 20
+init 657 1 28 18
+init 657 2 34 15
+init 658 I 38 1
+init 658 0 28 34
+init 658 1 26 25
+init 658 2 30 20
+init 659 I 41 17
+init 659 0 17 70
+init 659 1 29 41
+init 659 2 22 73
+init 660 I -17 120
+init 660 0 -4 79
+init 660 1 -5 85
+init 660 2 -3 78
+init 661 I -20 112
+init 661 0 -7 71
+init 661 1 -6 81
+init 661 2 -8 74
+init 662 I -18 114
+init 662 0 -5 69
+init 662 1 -10 77
+init 662 2 -9 72
+init 663 I -11 85
+init 663 0 -9 70
+init 663 1 -7 81
+init 663 2 -10 72
+init 664 I -15 92
+init 664 0 -8 66
+init 664 1 -17 80
+init 664 2 -18 75
+init 665 I -14 89
+init 665 0 -10 68
+init 665 1 -18 73
+init 665 2 -12 71
+init 666 I -26 71
+init 666 0 -19 73
+init 666 1 -4 74
+init 666 2 -11 63
+init 667 I -15 81
+init 667 0 -12 69
+init 667 1 -10 83
+init 667 2 -5 70
+init 668 I -14 80
+init 668 0 -16 70
+init 668 1 -9 71
+init 668 2 -17 75
+init 669 I 0 68
+init 669 0 -15 67
+init 669 1 -9 67
+init 669 2 -14 72
+init 670 I -14 70
+init 670 0 -20 62
+init 670 1 -1 61
+init 670 2 -16 67
+init 671 I -24 56
+init 671 0 -19 70
+init 671 1 -8 66
+init 671 2 -8 53
+init 672 I -23 68
+init 672 0 -16 66
+init 672 1 -14 66
+init 672 2 -14 59
+init 673 I -24 50
+init 673 0 -22 65
+init 673 1 0 59
+init 673 2 -9 52
+init 674 I -11 74
+init 674 0 -20 63
+init 674 1 2 59
+init 674 2 -11 68
+init 675 I -14 106
+init 675 0 -5 85
+init 675 1 -3 81
+init 675 2 -3 78
+init 676 I -13 97
+init 676 0 -6 81
+init 676 1 -3 76
+init 676 2 -8 74
+init 677 I -15 90
+init 677 0 -10 77
+init 677 1 -7 72
+init 677 2 -9 72
+init 678 I -12 90
+init 678 0 -7 81
+init 678 1 -6 78
+init 678 2 -10 72
+init 679 I -18 88
+init 679 0 -17 80
+init 679 1 -12 72
+init 679 2 -18 75
+init 680 I -10 73
+init 680 0 -18 73
+init 680 1 -14 68
+init 680 2 -12 71
+init 681 I -9 79
+init 681 0 -4 74
+init 681 1 -3 70
+init 681 2 -11 63
+init 682 I -14 86
+init 682 0 -10 83
+init 682 1 -6 76
+init 682 2 -5 70
+init 683 I -10 73
+init 683 0 -9 71
+init 683 1 -5 66
+init 683 2 -17 75
+init 684 I -10 70
+init 684 0 -9 67
+init 684 1 -5 62
+init 684 2 -14 72
+init 685 I -10 69
+init 685 0 -1 61
+init 685 1 0 57
+init 685 2 -16 67
+init 686 I -5 66
+init 686 0 -8 66
+init 686 1 -4 61
+init 686 2 -8 53
+init 687 I -9 64
+init 687 0 -14 66
+init 687 1 -9 60
+init 687 2 -14 59
+init 688 I -5 58
+init 688 0 0 59
+init 688 1 1 54
+init 688 2 -9 52
+init 689 I 2 59
+init 689 0 2 59
+init 689 1 2 58
+init 689 2 -11 68
+init 690 I 23 -13
+init 690 0 9 -2
+init 690 1 17 -10
+init 690 2 9 -2
+init 691 I 26 -13
+init 691 0 26 -9
+init 691 1 32 -13
+init 691 2 30 -10
+init 692 I 40 -15
+init 692 0 33 -9
+init 692 1 42 -9
+init 692 2 31 -4
+init 693 I 49 -14
+init 693 0 39 -7
+init 693 1 49 -5
+init 693 2 33 -1
+init 694 I 44 3
+init 694 0 41 -2
+init 694 1 53 0
+init 694 2 33 7
+init 695 I 45 6
+init 695 0 45 3
+init 695 1 64 3
+init 695 2 31 12
+init 696 I 44 34
+init 696 0 49 9
+init 696 1 68 10
+init 696 2 37 23
+init 697 I 33 54
+init 697 0 45 27
+init 697 1 66 27
+init 697 2 31 38
+init 698 I 19 82
+init 698 0 36 59
+init 698 1 47 57
+init 698 2 20 64
+init 699 I 21 -10
+init 699 0 21 -13
+init 699 1 17 -10
+init 699 2 9 -2
+init 700 I 24 -11
+init 700 0 33 -14
+init 700 1 32 -13
+init 700 2 30 -10
+init 701 I 28 -8
+init 701 0 39 -7
+init 701 1 42 -9
+init 701 2 31 -4
+init 702 I 28 -1
+init 702 0 46 -2
+init 702 1 49 -5
+init 702 2 33 -1
+init 703 I 29 3
+init 703 0 51 2
+init 703 1 53 0
+init 703 2 33 7
+init 704 I 29 9
+init 704 0 60 6
+init 704 1 64 3
+init 704 2 31 12
+init 705 I 35 20
+init 705 0 61 17
+init 705 1 68 10
+init 705 2 37 23
+init 706 I 29 36
+init 706 0 55 34
+init 706 1 66 27
+init 706 2 31 38
+init 707 I 14 67
+init 707 0 42 62
+init 707 1 47 57
+init 707 2 20 64
+init 708 I -3 75
+init 708 0 -6 66
+init 708 1 -5 71
+init 708 2 -9 71
+init 709 I -1 23
+init 709 0 -7 35
+init 709 1 0 24
+init 709 2 -7 37
+init 710 I 1 34
+init 710 0 -7 42
+init 710 1 -1 36
+init 710 2 -8 44
+init 711 I 1 43
+init 711 0 -8 45
+init 711 1 -2 42
+init 711 2 -11 49
+init 712 I 0 54
+init 712 0 -5 48
+init 712 1 -2 52
+init 712 2 -10 56
+init 713 I -2 55
+init 713 0 -12 56
+init 713 1 -9 57
+init 713 2 -12 59
+init 714 I 0 61
+init 714 0 -6 60
+init 714 1 -6 63
+init 714 2 -8 63
+init 715 I 1 64
+init 715 0 -5 62
+init 715 1 -4 65
+init 715 2 -9 67
+init 716 I 0 68
+init 716 0 -8 66
+init 716 1 -4 67
+init 716 2 -6 68
+init 717 I -9 92
+init 717 0 -8 76
+init 717 1 -7 82
+init 717 2 -10 79
+init 718 I -17 120
+init 718 0 -4 79
+init 718 1 -5 85
+init 718 2 -3 78
+init 719 I -20 112
+init 719 0 -7 71
+init 719 1 -6 81
+init 719 2 -8 74
+init 720 I -18 114
+init 720 0 -5 69
+init 720 1 -10 77
+init 720 2 -9 72
+init 721 I -11 85
+init 721 0 -9 70
+init 721 1 -7 81
+init 721 2 -10 72
+init 722 I -15 92
+init 722 0 -8 66
+init 722 1 -17 80
+init 722 2 -18 75
+init 723 I -14 89
+init 723 0 -10 68
+init 723 1 -18 73
+init 723 2 -12 71
+init 724 I -26 71
+init 724 0 -19 73
+init 724 1 -4 74
+init 724 2 -11 63
+init 725 I -15 81
+init 725 0 -12 69
+init 725 1 -10 83
+init 725 2 -5 70
+init 726 I -14 80
+init 726 0 -16 70
+init 726 1 -9 71
+init 726 2 -17 75
+init 727 I 0 68
+init 727 0 -15 67
+init 727 1 -9 67
+init 727 2 -14 72
+init 728 I -14 70
+init 728 0 -20 62
+init 728 1 -1 61
+init 728 2 -16 67
+init 729 I -24 56
+init 729 0 -19 70
+init 729 1 -8 66
+init 729 2 -8 53
+init 730 I -23 68
+init 730 0 -16 66
+init 730 1 -14 66
+init 730 2 -14 59
+init 731 I -24 50
+init 731 0 -22 65
+init 731 1 0 59
+init 731 2 -9 52
+init 732 I -11 74
+init 732 0 -20 63
+init 732 1 2 59
+init 732 2 -11 68
+init 733 I -14 106
+init 733 0 -5 85
+init 733 1 -3 81
+init 733 2 -3 78
+init 734 I -13 97
+init 734 0 -6 81
+init 734 1 -3 76
+init 734 2 -8 74
+init 735 I -15 90
+init 735 0 -10 77
+init 735 1 -7 72
+init 735 2 -9 72
+init 736 I -12 90
+init 736 0 -7 81
+init 736 1 -6 78
+init 736 2 -10 72
+init 737 I -18 88
+init 737 0 -17 80
+init 737 1 -12 72
+init 737 2 -18 75
+init 738 I -10 73
+init 738 0 -18 73
+init 738 1 -14 68
+init 738 2 -12 71
+init 739 I -9 79
+init 739 0 -4 74
+init 739 1 -3 70
+init 739 2 -11 63
+init 740 I -14 86
+init 740 0 -10 83
+init 740 1 -6 76
+init 740 2 -5 70
+init 741 I -10 73
+init 741 0 -9 71
+init 741 1 -5 66
+init 741 2 -17 75
+init 742 I -10 70
+init 742 0 -9 67
+init 742 1 -5 62
+init 742 2 -14 72
+init 743 I -10 69
+init 743 0 -1 61
+init 743 1 0 57
+init 743 2 -16 67
+init 744 I -5 66
+init 744 0 -8 66
+init 744 1 -4 61
+init 744 2 -8 53
+init 745 I -9 64
+init 745 0 -14 66
+init 745 1 -9 60
+init 745 2 -14 59
+init 746 I -5 58
+init 746 0 0 59
+init 746 1 1 54
+init 746 2 -9 52
+init 747 I 2 59
+init 747 0 2 59
+init 747 1 2 58
+init 747 2 -11 68
+init 748 I 23 -13
+init 748 0 9 -2
+init 748 1 17 -10
+init 748 2 9 -2
+init 749 I 26 -13
+init 749 0 26 -9
+init 749 1 32 -13
+init 749 2 30 -10
+init 750 I 40 -15
+init 750 0 33 -9
+init 750 1 42 -9
+init 750 2 31 -4
+init 751 I 49 -14
+init 751 0 39 -7
+init 751 1 49 -5
+init 751 2 33 -1
+init 752 I 44 3
+init 752 0 41 -2
+init 752 1 53 0
+init 752 2 33 7
+init 753 I 45 6
+init 753 0 45 3
+init 753 1 64 3
+init 753 2 31 12
+init 754 I 44 34
+init 754 0 49 9
+init 754 1 68 10
+init 754 2 37 23
+init 755 I 33 54
+init 755 0 45 27
+init 755 1 66 27
+init 755 2 31 38
+init 756 I 19 82
+init 756 0 36 59
+init 756 1 47 57
+init 756 2 20 64
+init 757 I 21 -10
+init 757 0 21 -13
+init 757 1 17 -10
+init 757 2 9 -2
+init 758 I 24 -11
+init 758 0 33 -14
+init 758 1 32 -13
+init 758 2 30 -10
+init 759 I 28 -8
+init 759 0 39 -7
+init 759 1 42 -9
+init 759 2 31 -4
+init 760 I 28 -1
+init 760 0 46 -2
+init 760 1 49 -5
+init 760 2 33 -1
+init 761 I 29 3
+init 761 0 51 2
+init 761 1 53 0
+init 761 2 33 7
+init 762 I 29 9
+init 762 0 60 6
+init 762 1 64 3
+init 762 2 31 12
+init 763 I 35 20
+init 763 0 61 17
+init 763 1 68 10
+init 763 2 37 23
+init 764 I 29 36
+init 764 0 55 34
+init 764 1 66 27
+init 764 2 31 38
+init 765 I 14 67
+init 765 0 42 62
+init 765 1 47 57
+init 765 2 20 64
+init 766 I -3 75
+init 766 0 -6 66
+init 766 1 -5 71
+init 766 2 -9 71
+init 767 I -1 23
+init 767 0 -7 35
+init 767 1 0 24
+init 767 2 -7 37
+init 768 I 1 34
+init 768 0 -7 42
+init 768 1 -1 36
+init 768 2 -8 44
+init 769 I 1 43
+init 769 0 -8 45
+init 769 1 -2 42
+init 769 2 -11 49
+init 770 I 0 54
+init 770 0 -5 48
+init 770 1 -2 52
+init 770 2 -10 56
+init 771 I -2 55
+init 771 0 -12 56
+init 771 1 -9 57
+init 771 2 -12 59
+init 772 I 0 61
+init 772 0 -6 60
+init 772 1 -6 63
+init 772 2 -8 63
+init 773 I 1 64
+init 773 0 -5 62
+init 773 1 -4 65
+init 773 2 -9 67
+init 774 I 0 68
+init 774 0 -8 66
+init 774 1 -4 67
+init 774 2 -6 68
+init 775 I -9 92
+init 775 0 -8 76
+init 775 1 -7 82
+init 775 2 -10 79
+init 776 I -6 93
+init 776 0 -13 106
+init 776 1 -21 126
+init 776 2 -22 127
+init 777 I -6 84
+init 777 0 -16 106
+init 777 1 -23 124
+init 777 2 -25 127
+init 778 I -8 79
+init 778 0 -10 87
+init 778 1 -20 110
+init 778 2 -25 120
+init 779 I 0 66
+init 779 0 -21 114
+init 779 1 -26 126
+init 779 2 -27 127
+init 780 I -1 71
+init 780 0 -18 110
+init 780 1 -25 124
+init 780 2 -19 114
+init 781 I 0 62
+init 781 0 -14 98
+init 781 1 -17 105
+init 781 2 -23 117
+init 782 I -2 60
+init 782 0 -22 110
+init 782 1 -27 121
+init 782 2 -25 118
+init 783 I -2 59
+init 783 0 -21 106
+init 783 1 -27 117
+init 783 2 -26 117
+init 784 I -5 75
+init 784 0 -18 103
+init 784 1 -17 102
+init 784 2 -24 113
+init 785 I -3 62
+init 785 0 -21 107
+init 785 1 -26 117
+init 785 2 -28 118
+init 786 I -4 58
+init 786 0 -23 108
+init 786 1 -27 116
+init 786 2 -31 120
+init 787 I -9 66
+init 787 0 -26 112
+init 787 1 -33 122
+init 787 2 -37 124
+init 788 I -1 79
+init 788 0 -10 96
+init 788 1 -10 95
+init 788 2 -10 94
+init 789 I 0 71
+init 789 0 -12 95
+init 789 1 -14 100
+init 789 2 -15 102
+init 790 I 3 68
+init 790 0 -5 91
+init 790 1 -8 95
+init 790 2 -10 99
+init 791 I 10 44
+init 791 0 -9 93
+init 791 1 -17 111
+init 791 2 -13 106
+init 792 I -7 62
+init 792 0 -22 94
+init 792 1 -28 114
+init 792 2 -50 127
+init 793 I 15 36
+init 793 0 -5 86
+init 793 1 -6 89
+init 793 2 -5 92
+init 794 I 14 40
+init 794 0 9 67
+init 794 1 -2 80
+init 794 2 17 57
+init 795 I 16 27
+init 795 0 -4 80
+init 795 1 -4 82
+init 795 2 -5 86
+init 796 I 12 29
+init 796 0 -10 85
+init 796 1 -9 85
+init 796 2 -13 94
+init 797 I 1 44
+init 797 0 -1 70
+init 797 1 -8 81
+init 797 2 -12 91
+init 798 I 20 36
+init 798 0 7 60
+init 798 1 -1 72
+init 798 2 -2 77
+init 799 I 18 32
+init 799 0 9 58
+init 799 1 5 64
+init 799 2 0 71
+init 800 I 5 42
+init 800 0 5 61
+init 800 1 1 67
+init 800 2 -1 73
+init 801 I 1 48
+init 801 0 12 50
+init 801 1 9 56
+init 801 2 4 64
+init 802 I 10 62
+init 802 0 15 50
+init 802 1 0 69
+init 802 2 -7 81
+init 803 I 17 46
+init 803 0 18 49
+init 803 1 1 69
+init 803 2 5 64
+init 804 I 9 64
+init 804 0 17 54
+init 804 1 7 69
+init 804 2 15 57
+init 805 I -12 104
+init 805 0 10 41
+init 805 1 -7 69
+init 805 2 1 67
+init 806 I -11 97
+init 806 0 7 46
+init 806 1 -6 67
+init 806 2 0 68
+init 807 I -16 96
+init 807 0 -1 51
+init 807 1 -16 77
+init 807 2 -10 67
+init 808 I -7 88
+init 808 0 7 49
+init 808 1 -2 64
+init 808 2 1 68
+init 809 I -8 85
+init 809 0 8 52
+init 809 1 2 61
+init 809 2 0 77
+init 810 I -7 85
+init 810 0 9 41
+init 810 1 -6 67
+init 810 2 2 64
+init 811 I -9 85
+init 811 0 6 47
+init 811 1 -3 64
+init 811 2 0 68
+init 812 I -13 88
+init 812 0 2 55
+init 812 1 2 57
+init 812 2 -5 78
+init 813 I 4 66
+init 813 0 13 41
+init 813 1 -3 65
+init 813 2 7 55
+init 814 I -3 77
+init 814 0 10 44
+init 814 1 -3 66
+init 814 2 5 59
+init 815 I -3 76
+init 815 0 6 50
+init 815 1 0 62
+init 815 2 2 65
+init 816 I -6 76
+init 816 0 5 53
+init 816 1 9 51
+init 816 2 14 54
+init 817 I 10 58
+init 817 0 13 49
+init 817 1 -1 66
+init 817 2 15 44
+init 818 I -1 76
+init 818 0 4 63
+init 818 1 -2 71
+init 818 2 5 60
+init 819 I -1 83
+init 819 0 6 64
+init 819 1 -2 75
+init 819 2 2 70
+init 820 I -6 93
+init 820 0 -13 106
+init 820 1 -21 126
+init 820 2 -22 127
+init 821 I -6 84
+init 821 0 -16 106
+init 821 1 -23 124
+init 821 2 -25 127
+init 822 I -8 79
+init 822 0 -10 87
+init 822 1 -20 110
+init 822 2 -25 120
+init 823 I 0 66
+init 823 0 -21 114
+init 823 1 -26 126
+init 823 2 -27 127
+init 824 I -1 71
+init 824 0 -18 110
+init 824 1 -25 124
+init 824 2 -19 114
+init 825 I 0 62
+init 825 0 -14 98
+init 825 1 -17 105
+init 825 2 -23 117
+init 826 I -2 60
+init 826 0 -22 110
+init 826 1 -27 121
+init 826 2 -25 118
+init 827 I -2 59
+init 827 0 -21 106
+init 827 1 -27 117
+init 827 2 -26 117
+init 828 I -5 75
+init 828 0 -18 103
+init 828 1 -17 102
+init 828 2 -24 113
+init 829 I -3 62
+init 829 0 -21 107
+init 829 1 -26 117
+init 829 2 -28 118
+init 830 I -4 58
+init 830 0 -23 108
+init 830 1 -27 116
+init 830 2 -31 120
+init 831 I -9 66
+init 831 0 -26 112
+init 831 1 -33 122
+init 831 2 -37 124
+init 832 I -1 79
+init 832 0 -10 96
+init 832 1 -10 95
+init 832 2 -10 94
+init 833 I 0 71
+init 833 0 -12 95
+init 833 1 -14 100
+init 833 2 -15 102
+init 834 I 3 68
+init 834 0 -5 91
+init 834 1 -8 95
+init 834 2 -10 99
+init 835 I 10 44
+init 835 0 -9 93
+init 835 1 -17 111
+init 835 2 -13 106
+init 836 I -7 62
+init 836 0 -22 94
+init 836 1 -28 114
+init 836 2 -50 127
+init 837 I 15 36
+init 837 0 -5 86
+init 837 1 -6 89
+init 837 2 -5 92
+init 838 I 14 40
+init 838 0 9 67
+init 838 1 -2 80
+init 838 2 17 57
+init 839 I 16 27
+init 839 0 -4 80
+init 839 1 -4 82
+init 839 2 -5 86
+init 840 I 12 29
+init 840 0 -10 85
+init 840 1 -9 85
+init 840 2 -13 94
+init 841 I 1 44
+init 841 0 -1 70
+init 841 1 -8 81
+init 841 2 -12 91
+init 842 I 20 36
+init 842 0 7 60
+init 842 1 -1 72
+init 842 2 -2 77
+init 843 I 18 32
+init 843 0 9 58
+init 843 1 5 64
+init 843 2 0 71
+init 844 I 5 42
+init 844 0 5 61
+init 844 1 1 67
+init 844 2 -1 73
+init 845 I 1 48
+init 845 0 12 50
+init 845 1 9 56
+init 845 2 4 64
+init 846 I 10 62
+init 846 0 15 50
+init 846 1 0 69
+init 846 2 -7 81
+init 847 I 17 46
+init 847 0 18 49
+init 847 1 1 69
+init 847 2 5 64
+init 848 I 9 64
+init 848 0 17 54
+init 848 1 7 69
+init 848 2 15 57
+init 849 I -12 104
+init 849 0 10 41
+init 849 1 -7 69
+init 849 2 1 67
+init 850 I -11 97
+init 850 0 7 46
+init 850 1 -6 67
+init 850 2 0 68
+init 851 I -16 96
+init 851 0 -1 51
+init 851 1 -16 77
+init 851 2 -10 67
+init 852 I -7 88
+init 852 0 7 49
+init 852 1 -2 64
+init 852 2 1 68
+init 853 I -8 85
+init 853 0 8 52
+init 853 1 2 61
+init 853 2 0 77
+init 854 I -7 85
+init 854 0 9 41
+init 854 1 -6 67
+init 854 2 2 64
+init 855 I -9 85
+init 855 0 6 47
+init 855 1 -3 64
+init 855 2 0 68
+init 856 I -13 88
+init 856 0 2 55
+init 856 1 2 57
+init 856 2 -5 78
+init 857 I 4 66
+init 857 0 13 41
+init 857 1 -3 65
+init 857 2 7 55
+init 858 I -3 77
+init 858 0 10 44
+init 858 1 -3 66
+init 858 2 5 59
+init 859 I -3 76
+init 859 0 6 50
+init 859 1 0 62
+init 859 2 2 65
+init 860 I -6 76
+init 860 0 5 53
+init 860 1 9 51
+init 860 2 14 54
+init 861 I 10 58
+init 861 0 13 49
+init 861 1 -1 66
+init 861 2 15 44
+init 862 I -1 76
+init 862 0 4 63
+init 862 1 -2 71
+init 862 2 5 60
+init 863 I -1 83
+init 863 0 6 64
+init 863 1 -2 75
+init 863 2 2 70
+init 864 I 15 6
+init 864 0 14 11
+init 864 1 19 -6
+init 864 2 17 -13
+init 865 I 6 19
+init 865 0 11 14
+init 865 1 18 -6
+init 865 2 16 -9
+init 866 I 7 16
+init 866 0 9 11
+init 866 1 14 0
+init 866 2 17 -12
+init 867 I 12 14
+init 867 0 18 11
+init 867 1 26 -12
+init 867 2 27 -21
+init 868 I 18 13
+init 868 0 21 9
+init 868 1 31 -16
+init 868 2 37 -30
+init 869 I 13 11
+init 869 0 23 -2
+init 869 1 33 -25
+init 869 2 41 -40
+init 870 I 13 15
+init 870 0 32 -15
+init 870 1 33 -22
+init 870 2 42 -41
+init 871 I 15 16
+init 871 0 32 -15
+init 871 1 37 -28
+init 871 2 48 -47
+init 872 I 12 23
+init 872 0 34 -21
+init 872 1 39 -30
+init 872 2 39 -32
+init 873 I 13 23
+init 873 0 39 -23
+init 873 1 42 -30
+init 873 2 46 -40
+init 874 I 15 20
+init 874 0 42 -33
+init 874 1 47 -42
+init 874 2 52 -51
+init 875 I 14 26
+init 875 0 41 -31
+init 875 1 45 -36
+init 875 2 46 -41
+init 876 I 14 44
+init 876 0 46 -28
+init 876 1 49 -34
+init 876 2 52 -39
+init 877 I 17 40
+init 877 0 38 -12
+init 877 1 41 -17
+init 877 2 43 -19
+init 878 I 17 47
+init 878 0 21 29
+init 878 1 32 9
+init 878 2 32 11
+init 879 I 24 17
+init 879 0 45 -24
+init 879 1 69 -71
+init 879 2 61 -55
+init 880 I 21 21
+init 880 0 53 -45
+init 880 1 63 -63
+init 880 2 56 -46
+init 881 I 25 22
+init 881 0 48 -26
+init 881 1 66 -64
+init 881 2 62 -50
+init 882 I 31 27
+init 882 0 65 -43
+init 882 1 77 -74
+init 882 2 81 -67
+init 883 I 22 29
+init 883 0 43 -19
+init 883 1 54 -39
+init 883 2 45 -20
+init 884 I 19 35
+init 884 0 39 -10
+init 884 1 52 -35
+init 884 2 35 -2
+init 885 I 14 50
+init 885 0 30 9
+init 885 1 41 -10
+init 885 2 28 15
+init 886 I 10 57
+init 886 0 18 26
+init 886 1 36 0
+init 886 2 34 1
+init 887 I 7 63
+init 887 0 20 27
+init 887 1 40 -1
+init 887 2 39 1
+init 888 I -2 77
+init 888 0 0 57
+init 888 1 30 14
+init 888 2 30 17
+init 889 I -4 82
+init 889 0 -14 82
+init 889 1 28 26
+init 889 2 20 38
+init 890 I -3 94
+init 890 0 -5 75
+init 890 1 23 37
+init 890 2 18 45
+init 891 I 9 69
+init 891 0 -19 97
+init 891 1 12 55
+init 891 2 15 54
+init 892 I -12 109
+init 892 0 -35 125
+init 892 1 11 65
+init 892 2 0 79
+init 893 I 36 -35
+init 893 0 27 0
+init 893 1 37 -33
+init 893 2 36 -16
+init 894 I 36 -34
+init 894 0 28 0
+init 894 1 39 -36
+init 894 2 37 -14
+init 895 I 32 -26
+init 895 0 31 -4
+init 895 1 40 -37
+init 895 2 37 -17
+init 896 I 37 -30
+init 896 0 27 6
+init 896 1 38 -30
+init 896 2 32 1
+init 897 I 44 -32
+init 897 0 34 8
+init 897 1 46 -33
+init 897 2 34 15
+init 898 I 34 -18
+init 898 0 30 10
+init 898 1 42 -30
+init 898 2 29 15
+init 899 I 34 -15
+init 899 0 24 22
+init 899 1 40 -24
+init 899 2 24 25
+init 900 I 40 -15
+init 900 0 33 19
+init 900 1 49 -29
+init 900 2 34 22
+init 901 I 33 -7
+init 901 0 22 32
+init 901 1 38 -12
+init 901 2 31 16
+init 902 I 35 -5
+init 902 0 26 31
+init 902 1 40 -10
+init 902 2 35 18
+init 903 I 33 0
+init 903 0 21 41
+init 903 1 38 -3
+init 903 2 31 28
+init 904 I 38 2
+init 904 0 26 44
+init 904 1 46 -5
+init 904 2 33 41
+init 905 I 33 13
+init 905 0 23 47
+init 905 1 31 20
+init 905 2 36 28
+init 906 I 23 35
+init 906 0 16 65
+init 906 1 29 30
+init 906 2 27 47
+init 907 I 13 58
+init 907 0 14 71
+init 907 1 25 44
+init 907 2 21 62
+init 908 I 15 6
+init 908 0 14 11
+init 908 1 19 -6
+init 908 2 17 -13
+init 909 I 6 19
+init 909 0 11 14
+init 909 1 18 -6
+init 909 2 16 -9
+init 910 I 7 16
+init 910 0 9 11
+init 910 1 14 0
+init 910 2 17 -12
+init 911 I 12 14
+init 911 0 18 11
+init 911 1 26 -12
+init 911 2 27 -21
+init 912 I 18 13
+init 912 0 21 9
+init 912 1 31 -16
+init 912 2 37 -30
+init 913 I 13 11
+init 913 0 23 -2
+init 913 1 33 -25
+init 913 2 41 -40
+init 914 I 13 15
+init 914 0 32 -15
+init 914 1 33 -22
+init 914 2 42 -41
+init 915 I 15 16
+init 915 0 32 -15
+init 915 1 37 -28
+init 915 2 48 -47
+init 916 I 12 23
+init 916 0 34 -21
+init 916 1 39 -30
+init 916 2 39 -32
+init 917 I 13 23
+init 917 0 39 -23
+init 917 1 42 -30
+init 917 2 46 -40
+init 918 I 15 20
+init 918 0 42 -33
+init 918 1 47 -42
+init 918 2 52 -51
+init 919 I 14 26
+init 919 0 41 -31
+init 919 1 45 -36
+init 919 2 46 -41
+init 920 I 14 44
+init 920 0 46 -28
+init 920 1 49 -34
+init 920 2 52 -39
+init 921 I 17 40
+init 921 0 38 -12
+init 921 1 41 -17
+init 921 2 43 -19
+init 922 I 17 47
+init 922 0 21 29
+init 922 1 32 9
+init 922 2 32 11
+init 923 I 24 17
+init 923 0 45 -24
+init 923 1 69 -71
+init 923 2 61 -55
+init 924 I 21 21
+init 924 0 53 -45
+init 924 1 63 -63
+init 924 2 56 -46
+init 925 I 25 22
+init 925 0 48 -26
+init 925 1 66 -64
+init 925 2 62 -50
+init 926 I 31 27
+init 926 0 65 -43
+init 926 1 77 -74
+init 926 2 81 -67
+init 927 I 22 29
+init 927 0 43 -19
+init 927 1 54 -39
+init 927 2 45 -20
+init 928 I 19 35
+init 928 0 39 -10
+init 928 1 52 -35
+init 928 2 35 -2
+init 929 I 14 50
+init 929 0 30 9
+init 929 1 41 -10
+init 929 2 28 15
+init 930 I 10 57
+init 930 0 18 26
+init 930 1 36 0
+init 930 2 34 1
+init 931 I 7 63
+init 931 0 20 27
+init 931 1 40 -1
+init 931 2 39 1
+init 932 I -2 77
+init 932 0 0 57
+init 932 1 30 14
+init 932 2 30 17
+init 933 I -4 82
+init 933 0 -14 82
+init 933 1 28 26
+init 933 2 20 38
+init 934 I -3 94
+init 934 0 -5 75
+init 934 1 23 37
+init 934 2 18 45
+init 935 I 9 69
+init 935 0 -19 97
+init 935 1 12 55
+init 935 2 15 54
+init 936 I -12 109
+init 936 0 -35 125
+init 936 1 11 65
+init 936 2 0 79
+init 937 I 36 -35
+init 937 0 27 0
+init 937 1 37 -33
+init 937 2 36 -16
+init 938 I 36 -34
+init 938 0 28 0
+init 938 1 39 -36
+init 938 2 37 -14
+init 939 I 32 -26
+init 939 0 31 -4
+init 939 1 40 -37
+init 939 2 37 -17
+init 940 I 37 -30
+init 940 0 27 6
+init 940 1 38 -30
+init 940 2 32 1
+init 941 I 44 -32
+init 941 0 34 8
+init 941 1 46 -33
+init 941 2 34 15
+init 942 I 34 -18
+init 942 0 30 10
+init 942 1 42 -30
+init 942 2 29 15
+init 943 I 34 -15
+init 943 0 24 22
+init 943 1 40 -24
+init 943 2 24 25
+init 944 I 40 -15
+init 944 0 33 19
+init 944 1 49 -29
+init 944 2 34 22
+init 945 I 33 -7
+init 945 0 22 32
+init 945 1 38 -12
+init 945 2 31 16
+init 946 I 35 -5
+init 946 0 26 31
+init 946 1 40 -10
+init 946 2 35 18
+init 947 I 33 0
+init 947 0 21 41
+init 947 1 38 -3
+init 947 2 31 28
+init 948 I 38 2
+init 948 0 26 44
+init 948 1 46 -5
+init 948 2 33 41
+init 949 I 33 13
+init 949 0 23 47
+init 949 1 31 20
+init 949 2 36 28
+init 950 I 23 35
+init 950 0 16 65
+init 950 1 29 30
+init 950 2 27 47
+init 951 I 13 58
+init 951 0 14 71
+init 951 1 25 44
+init 951 2 21 62
+init 952 I -3 71
+init 952 0 -6 76
+init 952 1 -23 112
+init 952 2 -24 115
+init 953 I -6 42
+init 953 0 -2 44
+init 953 1 -15 71
+init 953 2 -22 82
+init 954 I -5 50
+init 954 0 0 45
+init 954 1 -7 61
+init 954 2 -9 62
+init 955 I -3 54
+init 955 0 0 52
+init 955 1 0 53
+init 955 2 0 53
+init 956 I -2 62
+init 956 0 -3 64
+init 956 1 -5 66
+init 956 2 0 59
+init 957 I 0 58
+init 957 0 -2 59
+init 957 1 -11 77
+init 957 2 -14 85
+init 958 I 1 63
+init 958 0 -4 70
+init 958 1 -9 80
+init 958 2 -13 89
+init 959 I -2 72
+init 959 0 -4 75
+init 959 1 -9 84
+init 959 2 -13 94
+init 960 I -1 74
+init 960 0 -8 82
+init 960 1 -10 87
+init 960 2 -11 92
+init 961 I -9 91
+init 961 0 -17 102
+init 961 1 -34 127
+init 961 2 -29 127
+init 962 I -5 67
+init 962 0 -9 77
+init 962 1 -21 101
+init 962 2 -21 100
+init 963 I -5 27
+init 963 0 3 24
+init 963 1 -3 39
+init 963 2 -14 57
+init 964 I -3 39
+init 964 0 0 42
+init 964 1 -5 53
+init 964 2 -12 67
+init 965 I -2 44
+init 965 0 0 48
+init 965 1 -7 61
+init 965 2 -11 71
+init 966 I 0 46
+init 966 0 0 55
+init 966 1 -11 75
+init 966 2 -10 77
+init 967 I -16 64
+init 967 0 -6 59
+init 967 1 -15 77
+init 967 2 -21 85
+init 968 I -8 68
+init 968 0 -7 71
+init 968 1 -17 91
+init 968 2 -16 88
+init 969 I -10 78
+init 969 0 -12 83
+init 969 1 -25 107
+init 969 2 -23 104
+init 970 I -6 77
+init 970 0 -11 87
+init 970 1 -25 111
+init 970 2 -15 98
+init 971 I -10 86
+init 971 0 -30 119
+init 971 1 -28 122
+init 971 2 -37 127
+init 972 I -12 92
+init 972 0 1 58
+init 972 1 -11 76
+init 972 2 -10 82
+init 973 I -15 55
+init 973 0 -3 29
+init 973 1 -10 44
+init 973 2 -8 48
+init 974 I -10 60
+init 974 0 -1 36
+init 974 1 -10 52
+init 974 2 -8 61
+init 975 I -6 62
+init 975 0 1 38
+init 975 1 -10 57
+init 975 2 -8 66
+init 976 I -4 65
+init 976 0 2 43
+init 976 1 -9 58
+init 976 2 -7 70
+init 977 I -12 73
+init 977 0 -6 55
+init 977 1 -16 72
+init 977 2 -14 75
+init 978 I -8 76
+init 978 0 0 58
+init 978 1 -7 69
+init 978 2 -10 79
+init 979 I -7 80
+init 979 0 0 64
+init 979 1 -4 69
+init 979 2 -9 83
+init 980 I -9 88
+init 980 0 -3 74
+init 980 1 -5 74
+init 980 2 -12 92
+init 981 I -17 110
+init 981 0 -10 90
+init 981 1 -9 86
+init 981 2 -18 108
+init 982 I -3 71
+init 982 0 -6 76
+init 982 1 -23 112
+init 982 2 -24 115
+init 983 I -6 42
+init 983 0 -2 44
+init 983 1 -15 71
+init 983 2 -22 82
+init 984 I -5 50
+init 984 0 0 45
+init 984 1 -7 61
+init 984 2 -9 62
+init 985 I -3 54
+init 985 0 0 52
+init 985 1 0 53
+init 985 2 0 53
+init 986 I -2 62
+init 986 0 -3 64
+init 986 1 -5 66
+init 986 2 0 59
+init 987 I 0 58
+init 987 0 -2 59
+init 987 1 -11 77
+init 987 2 -14 85
+init 988 I 1 63
+init 988 0 -4 70
+init 988 1 -9 80
+init 988 2 -13 89
+init 989 I -2 72
+init 989 0 -4 75
+init 989 1 -9 84
+init 989 2 -13 94
+init 990 I -1 74
+init 990 0 -8 82
+init 990 1 -10 87
+init 990 2 -11 92
+init 991 I -9 91
+init 991 0 -17 102
+init 991 1 -34 127
+init 991 2 -29 127
+init 992 I -5 67
+init 992 0 -9 77
+init 992 1 -21 101
+init 992 2 -21 100
+init 993 I -5 27
+init 993 0 3 24
+init 993 1 -3 39
+init 993 2 -14 57
+init 994 I -3 39
+init 994 0 0 42
+init 994 1 -5 53
+init 994 2 -12 67
+init 995 I -2 44
+init 995 0 0 48
+init 995 1 -7 61
+init 995 2 -11 71
+init 996 I 0 46
+init 996 0 0 55
+init 996 1 -11 75
+init 996 2 -10 77
+init 997 I -16 64
+init 997 0 -6 59
+init 997 1 -15 77
+init 997 2 -21 85
+init 998 I -8 68
+init 998 0 -7 71
+init 998 1 -17 91
+init 998 2 -16 88
+init 999 I -10 78
+init 999 0 -12 83
+init 999 1 -25 107
+init 999 2 -23 104
+init 1000 I -6 77
+init 1000 0 -11 87
+init 1000 1 -25 111
+init 1000 2 -15 98
+init 1001 I -10 86
+init 1001 0 -30 119
+init 1001 1 -28 122
+init 1001 2 -37 127
+init 1002 I -12 92
+init 1002 0 1 58
+init 1002 1 -11 76
+init 1002 2 -10 82
+init 1003 I -15 55
+init 1003 0 -3 29
+init 1003 1 -10 44
+init 1003 2 -8 48
+init 1004 I -10 60
+init 1004 0 -1 36
+init 1004 1 -10 52
+init 1004 2 -8 61
+init 1005 I -6 62
+init 1005 0 1 38
+init 1005 1 -10 57
+init 1005 2 -8 66
+init 1006 I -4 65
+init 1006 0 2 43
+init 1006 1 -9 58
+init 1006 2 -7 70
+init 1007 I -12 73
+init 1007 0 -6 55
+init 1007 1 -16 72
+init 1007 2 -14 75
+init 1008 I -8 76
+init 1008 0 0 58
+init 1008 1 -7 69
+init 1008 2 -10 79
+init 1009 I -7 80
+init 1009 0 0 64
+init 1009 1 -4 69
+init 1009 2 -9 83
+init 1010 I -9 88
+init 1010 0 -3 74
+init 1010 1 -5 74
+init 1010 2 -12 92
+init 1011 I -17 110
+init 1011 0 -10 90
+init 1011 1 -9 86
+init 1011 2 -18 108
+init 1012 I -3 70
+init 1012 0 -3 74
+init 1012 1 -2 73
+init 1012 2 -5 79
+init 1013 I -8 93
+init 1013 0 -9 92
+init 1013 1 -12 104
+init 1013 2 -11 104
+init 1014 I -10 90
+init 1014 0 -8 87
+init 1014 1 -9 91
+init 1014 2 -11 91
+init 1015 I -30 127
+init 1015 0 -23 126
+init 1015 1 -31 127
+init 1015 2 -30 127
+init 1016 I -3 70
+init 1016 0 -3 74
+init 1016 1 -2 73
+init 1016 2 -5 79
+init 1017 I -8 93
+init 1017 0 -9 92
+init 1017 1 -12 104
+init 1017 2 -11 104
+init 1018 I -10 90
+init 1018 0 -8 87
+init 1018 1 -9 91
+init 1018 2 -11 91
+init 1019 I -30 127
+init 1019 0 -23 126
+init 1019 1 -31 127
+init 1019 2 -30 127
+init 1020 I -3 70
+init 1020 0 -3 74
+init 1020 1 -2 73
+init 1020 2 -5 79
+init 1021 I -8 93
+init 1021 0 -9 92
+init 1021 1 -12 104
+init 1021 2 -11 104
+init 1022 I -10 90
+init 1022 0 -8 87
+init 1022 1 -9 91
+init 1022 2 -11 91
+init 1023 I -30 127
+init 1023 0 -23 126
+init 1023 1 -31 127
+init 1023 2 -30 127
+range_lps 0 0 128
+range_lps 0 1 176
+range_lps 0 2 208
+range_lps 0 3 240
+range_lps 1 0 128
+range_lps 1 1 167
+range_lps 1 2 197
+range_lps 1 3 227
+range_lps 2 0 128
+range_lps 2 1 158
+range_lps 2 2 187
+range_lps 2 3 216
+range_lps 3 0 123
+range_lps 3 1 150
+range_lps 3 2 178
+range_lps 3 3 205
+range_lps 4 0 116
+range_lps 4 1 142
+range_lps 4 2 169
+range_lps 4 3 195
+range_lps 5 0 111
+range_lps 5 1 135
+range_lps 5 2 160
+range_lps 5 3 185
+range_lps 6 0 105
+range_lps 6 1 128
+range_lps 6 2 152
+range_lps 6 3 175
+range_lps 7 0 100
+range_lps 7 1 122
+range_lps 7 2 144
+range_lps 7 3 166
+range_lps 8 0 95
+range_lps 8 1 116
+range_lps 8 2 137
+range_lps 8 3 158
+range_lps 9 0 90
+range_lps 9 1 110
+range_lps 9 2 130
+range_lps 9 3 150
+range_lps 10 0 85
+range_lps 10 1 104
+range_lps 10 2 123
+range_lps 10 3 142
+range_lps 11 0 81
+range_lps 11 1 99
+range_lps 11 2 117
+range_lps 11 3 135
+range_lps 12 0 77
+range_lps 12 1 94
+range_lps 12 2 111
+range_lps 12 3 128
+range_lps 13 0 73
+range_lps 13 1 89
+range_lps 13 2 105
+range_lps 13 3 122
+range_lps 14 0 69
+range_lps 14 1 85
+range_lps 14 2 100
+range_lps 14 3 116
+range_lps 15 0 66
+range_lps 15 1 80
+range_lps 15 2 95
+range_lps 15 3 110
+range_lps 16 0 62
+range_lps 16 1 76
+range_lps 16 2 90
+range_lps 16 3 104
+range_lps 17 0 59
+range_lps 17 1 72
+range_lps 17 2 86
+range_lps 17 3 99
+range_lps 18 0 56
+range_lps 18 1 69
+range_lps 18 2 81
+range_lps 18 3 94
+range_lps 19 0 53
+range_lps 19 1 65
+range_lps 19 2 77
+range_lps 19 3 89
+range_lps 20 0 51
+range_lps 20 1 62
+range_lps 20 2 73
+range_lps 20 3 85
+range_lps 21 0 48
+range_lps 21 1 59
+range_lps 21 2 69
+range_lps 21 3 80
+range_lps 22 0 46
+range_lps 22 1 56
+range_lps 22 2 66
+range_lps 22 3 76
+range_lps 23 0 43
+range_lps 23 1 53
+range_lps 23 2 63
+range_lps 23 3 72
+range_lps 24 0 41
+range_lps 24 1 50
+range_lps 24 2 59
+range_lps 24 3 69
+range_lps 25 0 39
+range_lps 25 1 48
+range_lps 25 2 56
+range_lps 25 3 65
+range_lps 26 0 37
+range_lps 26 1 45
+range_lps 26 2 54
+range_lps 26 3 62
+range_lps 27 0 35
+range_lps 27 1 43
+range_lps 27 2 51
+range_lps 27 3 59
+range_lps 28 0 33
+range_lps 28 1 41
+range_lps 28 2 48
+range_lps 28 3 56
+range_lps 29 0 32
+range_lps 29 1 39
+range_lps 29 2 46
+range_lps 29 3 53
+range_lps 30 0 30
+range_lps 30 1 37
+range_lps 30 2 43
+range_lps 30 3 50
+range_lps 31 0 29
+range_lps 31 1 35
+range_lps 31 2 41
+range_lps 31 3 48
+range_lps 32 0 27
+range_lps 32 1 33
+range_lps 32 2 39
+range_lps 32 3 45
+range_lps 33 0 26
+range_lps 33 1 31
+range_lps 33 2 37
+range_lps 33 3 43
+range_lps 34 0 24
+range_lps 34 1 30
+range_lps 34 2 35
+range_lps 34 3 41
+range_lps 35 0 23
+range_lps 35 1 28
+range_lps 35 2 33
+range_lps 35 3 39
+range_lps 36 0 22
+range_lps 36 1 27
+range_lps 36 2 32
+range_lps 36 3 37
+range_lps 37 0 21
+range_lps 37 1 26
+range_lps 37 2 30
+range_lps 37 3 35
+range_lps 38 0 20
+range_lps 38 1 24
+range_lps 38 2 29
+range_lps 38 3 33
+range_lps 39 0 19
+range_lps 39 1 23
+range_lps 39 2 27
+range_lps 39 3 31
+range_lps 40 0 18
+range_lps 40 1 22
+range_lps 40 2 26
+range_lps 40 3 30
+range_lps 41 0 17
+range_lps 41 1 21
+range_lps 41 2 25
+range_lps 41 3 28
+range_lps 42 0 16
+range_lps 42 1 20
+range_lps 42 2 23
+range_lps 42 3 27
+range_lps 43 0 15
+range_lps 43 1 19
+range_lps 43 2 22
+range_lps 43 3 25
+range_lps 44 0 14
+range_lps 44 1 18
+range_lps 44 2 21
+range_lps 44 3 24
+range_lps 45 0 14
+range_lps 45 1 17
+range_lps 45 2 20
+range_lps 45 3 23
+range_lps 46 0 13
+range_lps 46 1 16
+range_lps 46 2 19
+range_lps 46 3 22
+range_lps 47 0 12
+range_lps 47 1 15
+range_lps 47 2 18
+range_lps 47 3 21
+range_lps 48 0 12
+range_lps 48 1 14
+range_lps 48 2 17
+range_lps 48 3 20
+range_lps 49 0 11
+range_lps 49 1 14
+range_lps 49 2 16
+range_lps 49 3 19
+range_lps 50 0 11
+range_lps 50 1 13
+range_lps 50 2 15
+range_lps 50 3 18
+range_lps 51 0 10
+range_lps 51 1 12
+range_lps 51 2 15
+range_lps 51 3 17
+range_lps 52 0 10
+range_lps 52 1 12
+range_lps 52 2 14
+range_lps 52 3 16
+range_lps 53 0 9
+range_lps 53 1 11
+range_lps 53 2 13
+range_lps 53 3 15
+range_lps 54 0 9
+range_lps 54 1 11
+range_lps 54 2 12
+range_lps 54 3 14
+range_lps 55 0 8
+range_lps 55 1 10
+range_lps 55 2 12
+range_lps 55 3 14
+range_lps 56 0 8
+range_lps 56 1 9
+range_lps 56 2 11
+range_lps 56 3 13
+range_lps 57 0 7
+range_lps 57 1 9
+range_lps 57 2 11
+range_lps 57 3 12
+range_lps 58 0 7
+range_lps 58 1 9
+range_lps 58 2 10
+range_lps 58 3 12
+range_lps 59 0 7
+range_lps 59 1 8
+range_lps 59 2 10
+range_lps 59 3 11
+range_lps 60 0 6
+range_lps 60 1 8
+range_lps 60 2 9
+range_lps 60 3 11
+range_lps 61 0 6
+range_lps 61 1 7
+range_lps 61 2 9
+range_lps 61 3 10
+range_lps 62 0 6
+range_lps 62 1 7
+range_lps 62 2 8
+range_lps 62 3 9
+range_lps 63 0 2
+range_lps 63 1 2
+range_lps 63 2 2
+range_lps 63 3 2
+trans_lps 0 0
+trans_lps 1 0
+trans_lps 2 1
+trans_lps 3 2
+trans_lps 4 2
+trans_lps 5 4
+trans_lps 6 4
+trans_lps 7 5
+trans_lps 8 6
+trans_lps 9 7
+trans_lps 10 8
+trans_lps 11 9
+trans_lps 12 9
+trans_lps 13 11
+trans_lps 14 11
+trans_lps 15 12
+trans_lps 16 13
+trans_lps 17 13
+trans_lps 18 15
+trans_lps 19 15
+trans_lps 20 16
+trans_lps 21 16
+trans_lps 22 18
+trans_lps 23 18
+trans_lps 24 19
+trans_lps 25 19
+trans_lps 26 21
+trans_lps 27 21
+trans_lps 28 22
+trans_lps 29 22
+trans_lps 30 23
+trans_lps 31 24
+trans_lps 32 24
+trans_lps 33 25
+trans_lps 34 26
+trans_lps 35 26
+trans_lps 36 27
+trans_lps 37 27
+trans_lps 38 28
+trans_lps 39 29
+trans_lps 40 29
+trans_lps 41 30
+trans_lps 42 30
+trans_lps 43 30
+trans_lps 44 31
+trans_lps 45 32
+trans_lps 46 32
+trans_lps 47 33
+trans_lps 48 33
+trans_lps 49 33
+trans_lps 50 34
+trans_lps 51 34
+trans_lps 52 35
+trans_lps 53 35
+trans_lps 54 35
+trans_lps 55 36
+trans_lps 56 36
+trans_lps 57 36
+trans_lps 58 37
+trans_lps 59 37
+trans_lps 60 37
+trans_lps 61 38
+trans_lps 62 38
+trans_lps 63 63
+trans_mps 0 1
+trans_mps 1 2
+trans_mps 2 3
+trans_mps 3 4
+trans_mps 4 5
+trans_mps 5 6
+trans_mps 6 7
+trans_mps 7 8
+trans_mps 8 9
+trans_mps 9 10
+trans_mps 10 11
+trans_mps 11 12
+trans_mps 12 13
+trans_mps 13 14
+trans_mps 14 15
+trans_mps 15 16
+trans_mps 16 17
+trans_mps 17 18
+trans_mps 18 19
+trans_mps 19 20
+trans_mps 20 21
+trans_mps 21 22
+trans_mps 22 23
+trans_mps 23 24
+trans_mps 24 25
+trans_mps 25 26
+trans_mps 26 27
+trans_mps 27 28
+trans_mps 28 29
+trans_mps 29 30
+trans_mps 30 31
+trans_mps 31 32
+trans_mps 32 33
+trans_mps 33 34
+trans_mps 34 35
+trans_mps 35 36
+trans_mps 36 37
+trans_mps 37 38
+trans_mps 38 39
+trans_mps 39 40
+trans_mps 40 41
+trans_mps 41 42
+trans_mps 42 43
+trans_mps 43 44
+trans_mps 44 45
+trans_mps 45 46
+trans_mps 46 47
+trans_mps 47 48
+trans_mps 48 49
+trans_mps 49 50
+trans_mps 50 51
+trans_mps 51 52
+trans_mps 52 53
+trans_mps 53 54
+trans_mps 54 55
+trans_mps 55 56
+trans_mps 56 57
+trans_mps 57 58
+trans_mps 58 59
+trans_mps 59 60
+trans_mps 60 61
+trans_mps 61 62
+trans_mps 62 62
+trans_mps 63 63
+sig8x8_frame 0 0
+sig8x8_frame 1 1
+sig8x8_frame 2 2
+sig8x8_frame 3 3
+sig8x8_frame 4 4
+sig8x8_frame 5 5
+sig8x8_frame 6 5
+sig8x8_frame 7 4
+sig8x8_frame 8 4
+sig8x8_frame 9 3
+sig8x8_frame 10 3
+sig8x8_frame 11 4
+sig8x8_frame 12 4
+sig8x8_frame 13 4
+sig8x8_frame 14 5
+sig8x8_frame 15 5
+sig8x8_frame 16 4
+sig8x8_frame 17 4
+sig8x8_frame 18 4
+sig8x8_frame 19 4
+sig8x8_frame 20 3
+sig8x8_frame 21 3
+sig8x8_frame 22 6
+sig8x8_frame 23 7
+sig8x8_frame 24 7
+sig8x8_frame 25 7
+sig8x8_frame 26 8
+sig8x8_frame 27 9
+sig8x8_frame 28 10
+sig8x8_frame 29 9
+sig8x8_frame 30 8
+sig8x8_frame 31 7
+sig8x8_frame 32 7
+sig8x8_frame 33 6
+sig8x8_frame 34 11
+sig8x8_frame 35 12
+sig8x8_frame 36 13
+sig8x8_frame 37 11
+sig8x8_frame 38 6
+sig8x8_frame 39 7
+sig8x8_frame 40 8
+sig8x8_frame 41 9
+sig8x8_frame 42 14
+sig8x8_frame 43 10
+sig8x8_frame 44 9
+sig8x8_frame 45 8
+sig8x8_frame 46 6
+sig8x8_frame 47 11
+sig8x8_frame 48 12
+sig8x8_frame 49 13
+sig8x8_frame 50 11
+sig8x8_frame 51 6
+sig8x8_frame 52 9
+sig8x8_frame 53 14
+sig8x8_frame 54 10
+sig8x8_frame 55 9
+sig8x8_frame 56 11
+sig8x8_frame 57 12
+sig8x8_frame 58 13
+sig8x8_frame 59 11
+sig8x8_frame 60 14
+sig8x8_frame 61 10
+sig8x8_frame 62 12
+sig8x8_field 0 0
+sig8x8_field 1 1
+sig8x8_field 2 1
+sig8x8_field 3 2
+sig8x8_field 4 2
+sig8x8_field 5 3
+sig8x8_field 6 3
+sig8x8_field 7 4
+sig8x8_field 8 5
+sig8x8_field 9 6
+sig8x8_field 10 7
+sig8x8_field 11 7
+sig8x8_field 12 7
+sig8x8_field 13 8
+sig8x8_field 14 4
+sig8x8_field 15 5
+sig8x8_field 16 6
+sig8x8_field 17 9
+sig8x8_field 18 10
+sig8x8_field 19 10
+sig8x8_field 20 8
+sig8x8_field 21 11
+sig8x8_field 22 12
+sig8x8_field 23 11
+sig8x8_field 24 9
+sig8x8_field 25 9
+sig8x8_field 26 10
+sig8x8_field 27 10
+sig8x8_field 28 8
+sig8x8_field 29 11
+sig8x8_field 30 12
+sig8x8_field 31 11
+sig8x8_field 32 9
+sig8x8_field 33 9
+sig8x8_field 34 10
+sig8x8_field 35 10
+sig8x8_field 36 8
+sig8x8_field 37 11
+sig8x8_field 38 12
+sig8x8_field 39 11
+sig8x8_field 40 9
+sig8x8_field 41 9
+sig8x8_field 42 10
+sig8x8_field 43 10
+sig8x8_field 44 8
+sig8x8_field 45 13
+sig8x8_field 46 13
+sig8x8_field 47 9
+sig8x8_field 48 9
+sig8x8_field 49 10
+sig8x8_field 50 10
+sig8x8_field 51 8
+sig8x8_field 52 13
+sig8x8_field 53 13
+sig8x8_field 54 9
+sig8x8_field 55 9
+sig8x8_field 56 10
+sig8x8_field 57 10
+sig8x8_field 58 14
+sig8x8_field 59 14
+sig8x8_field 60 14
+sig8x8_field 61 14
+sig8x8_field 62 14
+last8x8 0 0
+last8x8 1 1
+last8x8 2 1
+last8x8 3 1
+last8x8 4 1
+last8x8 5 1
+last8x8 6 1
+last8x8 7 1
+last8x8 8 1
+last8x8 9 1
+last8x8 10 1
+last8x8 11 1
+last8x8 12 1
+last8x8 13 1
+last8x8 14 1
+last8x8 15 1
+last8x8 16 2
+last8x8 17 2
+last8x8 18 2
+last8x8 19 2
+last8x8 20 2
+last8x8 21 2
+last8x8 22 2
+last8x8 23 2
+last8x8 24 2
+last8x8 25 2
+last8x8 26 2
+last8x8 27 2
+last8x8 28 2
+last8x8 29 2
+last8x8 30 2
+last8x8 31 2
+last8x8 32 3
+last8x8 33 3
+last8x8 34 3
+last8x8 35 3
+last8x8 36 3
+last8x8 37 3
+last8x8 38 3
+last8x8 39 3
+last8x8 40 4
+last8x8 41 4
+last8x8 42 4
+last8x8 43 4
+last8x8 44 4
+last8x8 45 4
+last8x8 46 4
+last8x8 47 4
+last8x8 48 5
+last8x8 49 5
+last8x8 50 5
+last8x8 51 5
+last8x8 52 6
+last8x8 53 6
+last8x8 54 6
+last8x8 55 6
+last8x8 56 7
+last8x8 57 7
+last8x8 58 7
+last8x8 59 7
+last8x8 60 8
+last8x8 61 8
+last8x8 62 8

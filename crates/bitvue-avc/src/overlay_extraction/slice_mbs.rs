@@ -15,7 +15,9 @@
 //! partition A syntax of every macroblock (the nC rule for constrained_intra_pred_flag with data
 //! partitioning, 9.2.1, belongs to partitions B and C and is not needed).
 //!
-//! CABAC: see [`super::cabac`]; only leading skipped macroblocks.
+//! CABAC (I, P, SP and B slices): every macroblock the same way, see [`super::cabac_mb`]; a
+//! slice is complete when end_of_slice_flag 1 ends it with the rbsp_stop_one_bit as the last bit
+//! the arithmetic decoder read.
 //!
 //! Not walked at all (no macroblocks): MBAFF frames (mb_field_decoding_flag and macroblock-pair
 //! addressing and neighbours, 6.4.10), slice groups (FMO: NextMbAddress needs the map), SI
@@ -31,7 +33,7 @@ use crate::sps::Sps;
 use bitvue_engine::BitvueError;
 use std::collections::HashMap;
 
-use super::cabac::walk_cabac_skip_run;
+use super::cabac_mb::walk_cabac_slice;
 use super::cavlc::{cbp, coeff_token_table, read_residual_block, Block};
 use super::types::*;
 
@@ -147,33 +149,7 @@ fn walk_slice(
         return Ok(walk);
     }
 
-    if pps.entropy_coding_mode_flag {
-        if header.slice_type.is_intra() {
-            return Ok(walk);
-        }
-        // cabac_alignment_one_bit until byte aligned (7.3.4); the header parser stops before them.
-        while !reader.is_byte_aligned() {
-            if !reader.read_bit().unwrap_or(false) {
-                return Ok(walk);
-            }
-        }
-        let start = reader.bit_position() / 8;
-        let qp = slice_qp as i16;
-        let mbs = &mut walk.mbs;
-        walk.complete = walk_cabac_skip_run(
-            &nal.payload,
-            start,
-            first_mb,
-            pic_size_in_mbs,
-            header.slice_type.is_b(),
-            header.cabac_init_idc,
-            slice_qp,
-            |mb_addr| mbs.push(skipped_mb(mb_addr, pic_width_in_mbs, &header, qp)),
-        );
-        return Ok(walk);
-    }
-
-    let slice = CavlcSlice {
+    let slice = SliceParams {
         slice_type: header.slice_type,
         num_ref: [
             header.num_ref_idx_l0_active_minus1,
@@ -196,14 +172,37 @@ fn walk_slice(
         on: trace,
         mbs: Vec::new(),
     };
-    walk.complete = walk_cavlc_slice(
-        &mut reader,
-        &slice,
-        first_mb,
-        slice_qp,
-        &mut walk.mbs,
-        &mut trace,
-    );
+    walk.complete = if pps.entropy_coding_mode_flag {
+        // CABAC is not used with slice data partitioning (A.2: no profile has both).
+        if partition_a {
+            return Ok(walk);
+        }
+        // cabac_alignment_one_bit until byte aligned (7.3.4); the header parser stops before them.
+        while !reader.is_byte_aligned() {
+            if !reader.read_bit().unwrap_or(false) {
+                return Ok(walk);
+            }
+        }
+        let start = reader.bit_position() / 8;
+        walk_cabac_slice(
+            &nal.payload,
+            start,
+            &slice,
+            first_mb,
+            slice_qp,
+            &mut walk.mbs,
+            &mut trace,
+        )
+    } else {
+        walk_cavlc_slice(
+            &mut reader,
+            &slice,
+            first_mb,
+            slice_qp,
+            &mut walk.mbs,
+            &mut trace,
+        )
+    };
     walk.syntax = trace.mbs;
     Ok(walk)
 }
@@ -236,7 +235,12 @@ fn chroma_array_type(sps: &Sps) -> u8 {
 
 /// A skipped macroblock (P_Skip or B_Skip) at QP_Y,PRED. P_Skip predicts from refIdxL0 0
 /// (8.4.1.1); B_Skip's references come from direct prediction, which is not derived.
-fn skipped_mb(mb_addr: u32, pic_width_in_mbs: u32, header: &SliceHeader, qp: i16) -> Macroblock {
+pub(super) fn skipped_mb(
+    mb_addr: u32,
+    pic_width_in_mbs: u32,
+    header: &SliceHeader,
+    qp: i16,
+) -> Macroblock {
     if header.slice_type.is_b() {
         Macroblock::at(mb_addr, pic_width_in_mbs, MbType::BSkip, true, Some(qp))
     } else {
@@ -247,29 +251,29 @@ fn skipped_mb(mb_addr: u32, pic_width_in_mbs: u32, header: &SliceHeader, qp: i16
     }
 }
 
-/// What the CAVLC macroblock walk needs from the slice header and its parameter sets.
-struct CavlcSlice<'a> {
-    slice_type: SliceType,
+/// What the macroblock walks need from the slice header and its parameter sets.
+pub(super) struct SliceParams<'a> {
+    pub(super) slice_type: SliceType,
     /// num_ref_idx_l0_active_minus1, num_ref_idx_l1_active_minus1.
-    num_ref: [u32; 2],
+    pub(super) num_ref: [u32; 2],
     /// False in a slice data partition A: the residual is in partitions B and C.
     residual_in_nal: bool,
-    chroma_array_type: u8,
-    transform_8x8_mode: bool,
-    direct_8x8_inference: bool,
+    pub(super) chroma_array_type: u8,
+    pub(super) transform_8x8_mode: bool,
+    pub(super) direct_8x8_inference: bool,
     /// QpBdOffsetY (7-4).
-    qp_bd_offset: i32,
+    pub(super) qp_bd_offset: i32,
     /// BitDepthY, BitDepthC (7-3, 7-5).
-    bit_depth: [usize; 2],
-    pic_width_in_mbs: u32,
-    pic_size_in_mbs: u32,
-    header: &'a SliceHeader,
+    pub(super) bit_depth: [usize; 2],
+    pub(super) pic_width_in_mbs: u32,
+    pub(super) pic_size_in_mbs: u32,
+    pub(super) header: &'a SliceHeader,
 }
 
-impl CavlcSlice<'_> {
+impl SliceParams<'_> {
     /// Width and height of a macroblock's chroma 4x4 block grid for ChromaArrayType 1 and 2
     /// (2x2, 2x4); ChromaArrayType 3 codes Cb and Cr like luma (4x4).
-    fn chroma_blocks(&self) -> (usize, usize) {
+    pub(super) fn chroma_blocks(&self) -> (usize, usize) {
         match self.chroma_array_type {
             1 => (2, 2),
             2 => (2, 4),
@@ -279,13 +283,13 @@ impl CavlcSlice<'_> {
 }
 
 /// The syntax elements recorded for the comparison with the reference decoder (only when `on`).
-struct Trace {
+pub(super) struct Trace {
     on: bool,
     mbs: Vec<MbSyntax>,
 }
 
 impl Trace {
-    fn start(&mut self, mb_addr: u32, offset: Option<usize>) {
+    pub(super) fn start(&mut self, mb_addr: u32, offset: Option<usize>) {
         if self.on {
             self.mbs.push(MbSyntax {
                 mb_addr,
@@ -295,7 +299,7 @@ impl Trace {
         }
     }
 
-    fn element(&mut self, f: impl FnOnce() -> String) {
+    pub(super) fn element(&mut self, f: impl FnOnce() -> String) {
         if let Some(mb) = self.mbs.last_mut().filter(|_| self.on) {
             mb.elements.push(f());
         }
@@ -327,6 +331,36 @@ impl Trace {
                 .map(|&r| char::from_digit(u32::from(r), 17).unwrap_or('?'))
                 .collect();
             code.push_str(&format!("({}/{}/{runs})", levels.join(","), b.total_zeros));
+        }
+        match mb.elements.last_mut() {
+            Some(last) if last.starts_with(kind) && last[1..].starts_with(':') => {
+                last.push_str(&code)
+            }
+            _ => mb.elements.push(format!("{kind}:{code}")),
+        }
+    }
+}
+
+impl Trace {
+    /// A CABAC residual block of `kind`: coded_block_flag (`-` when it is not coded and inferred
+    /// 1), then, with coefficients, `(<levelListIdx>:<level>,...)`.
+    pub(super) fn cabac_block(&mut self, kind: char, coded: Option<bool>, levels: &[i32]) {
+        let Some(mb) = self.mbs.last_mut().filter(|_| self.on) else {
+            return;
+        };
+        let mut code = String::from(match coded {
+            Some(true) => "1",
+            Some(false) => "0",
+            None => "-",
+        });
+        if coded != Some(false) {
+            let nz: Vec<String> = levels
+                .iter()
+                .enumerate()
+                .filter(|(_, &l)| l != 0)
+                .map(|(i, l)| format!("{i}:{l}"))
+                .collect();
+            code.push_str(&format!("({})", nz.join(",")));
         }
         match mb.elements.last_mut() {
             Some(last) if last.starts_with(kind) && last[1..].starts_with(':') => {
@@ -398,7 +432,7 @@ impl Neighbours {
 /// reads onto `mbs` and returns whether the slice data was read to its end.
 fn walk_cavlc_slice(
     reader: &mut BitReader,
-    slice: &CavlcSlice,
+    slice: &SliceParams,
     first_mb: u32,
     slice_qp: i32,
     mbs: &mut Vec<Macroblock>,
@@ -486,7 +520,7 @@ fn ends_at_trailing_bits(reader: &BitReader) -> bool {
 
 /// Prediction list use of a macroblock or sub-macroblock partition (Tables 7-13, 7-14, 7-18).
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Pred {
+pub(super) enum Pred {
     L0,
     L1,
     Bi,
@@ -494,7 +528,7 @@ enum Pred {
 }
 
 impl Pred {
-    fn uses(self, list: usize) -> bool {
+    pub(super) fn uses(self, list: usize) -> bool {
         match self {
             Pred::L0 => list == 0,
             Pred::L1 => list == 1,
@@ -505,7 +539,7 @@ impl Pred {
 }
 
 /// What macroblock_layer() reads after an mb_type.
-enum MbSyntaxKind {
+pub(super) enum MbSyntaxKind {
     /// mb_pred() with these partitions (Pred::Direct for B_Direct_16x16: nothing is read).
     Parts(Vec<Pred>),
     /// sub_mb_pred() (P_8x8, P_8x8ref0, B_8x8); `ref0` for P_8x8ref0 (no ref_idx_l0).
@@ -520,7 +554,7 @@ enum MbSyntaxKind {
 }
 
 /// mb_type of a P or SP slice (Table 7-13, then Table 7-11 from 5).
-fn p_mb_type(raw: u32) -> Option<(MbType, MbSyntaxKind)> {
+pub(super) fn p_mb_type(raw: u32) -> Option<(MbType, MbSyntaxKind)> {
     let parts = |n| MbSyntaxKind::Parts(vec![Pred::L0; n]);
     Some(match raw {
         0 => (MbType::PLuma, parts(1)),
@@ -532,7 +566,7 @@ fn p_mb_type(raw: u32) -> Option<(MbType, MbSyntaxKind)> {
 }
 
 /// mb_type of a B slice (Table 7-14, then Table 7-11 from 23).
-fn b_mb_type(raw: u32) -> Option<(MbType, MbSyntaxKind)> {
+pub(super) fn b_mb_type(raw: u32) -> Option<(MbType, MbSyntaxKind)> {
     use Pred::*;
     // Partition predictions of mb_type 4..=21, two per pair (16x8, 8x16).
     const PAIRS: [(Pred, Pred); 9] = [
@@ -567,7 +601,7 @@ fn b_mb_type(raw: u32) -> Option<(MbType, MbSyntaxKind)> {
 }
 
 /// mb_type of an I macroblock (Table 7-11): I_NxN, I_16x16_<pred>_<chroma>_<luma>, I_PCM.
-fn i_mb_type(raw: u32) -> Option<(MbType, MbSyntaxKind)> {
+pub(super) fn i_mb_type(raw: u32) -> Option<(MbType, MbSyntaxKind)> {
     match raw {
         0 => Some((MbType::I4x4, MbSyntaxKind::IntraNxN)),
         1..=24 => {
@@ -584,7 +618,7 @@ fn i_mb_type(raw: u32) -> Option<(MbType, MbSyntaxKind)> {
 }
 
 /// Prediction and NumSubMbPart of a sub_mb_type (Tables 7-17, 7-18).
-fn sub_mb_type(b_slice: bool, raw: u32) -> Option<(Pred, u32)> {
+pub(super) fn sub_mb_type(b_slice: bool, raw: u32) -> Option<(Pred, u32)> {
     use Pred::*;
     if !b_slice {
         return match raw {
@@ -664,7 +698,7 @@ fn read_ref_idxs(
 /// mb_pred() of an inter macroblock with partitions `preds` (7.3.5.1).
 fn read_mb_pred(
     reader: &mut BitReader,
-    slice: &CavlcSlice,
+    slice: &SliceParams,
     preds: &[Pred],
     trace: &mut Trace,
 ) -> Option<Motion> {
@@ -687,7 +721,7 @@ fn read_mb_pred(
 /// sub_mb_pred() (7.3.5.2).
 fn read_sub_mb_pred(
     reader: &mut BitReader,
-    slice: &CavlcSlice,
+    slice: &SliceParams,
     ref0: bool,
     trace: &mut Trace,
 ) -> Option<Motion> {
@@ -728,7 +762,7 @@ fn read_sub_mb_pred(
 /// mb_pred() of an I_NxN or Intra_16x16 macroblock (7.3.5.1): prev_intra4x4_pred_mode_flag /
 /// rem_intra4x4_pred_mode (16 blocks) or the Intra_8x8 ones (4 blocks), then
 /// intra_chroma_pred_mode for ChromaArrayType 1 and 2.
-fn read_intra_mb_pred(reader: &mut BitReader, slice: &CavlcSlice, blocks: usize) -> Option<()> {
+fn read_intra_mb_pred(reader: &mut BitReader, slice: &SliceParams, blocks: usize) -> Option<()> {
     for _ in 0..blocks {
         if !reader.read_bit().ok()? {
             reader.read_bits(3).ok()?;
@@ -742,7 +776,7 @@ fn read_intra_mb_pred(reader: &mut BitReader, slice: &CavlcSlice, blocks: usize)
 
 /// pcm_alignment_zero_bits and the pcm_sample_luma / pcm_sample_chroma of an I_PCM macroblock
 /// (7.3.5): 256 luma samples and 2 * MbWidthC * MbHeightC chroma samples.
-fn read_pcm(reader: &mut BitReader, slice: &CavlcSlice) -> Option<()> {
+fn read_pcm(reader: &mut BitReader, slice: &SliceParams) -> Option<()> {
     while !reader.is_byte_aligned() {
         if reader.read_bit().ok()? {
             return None;
@@ -761,7 +795,7 @@ fn read_pcm(reader: &mut BitReader, slice: &CavlcSlice) -> Option<()> {
 
 /// The 4x4 blocks of a macroblock in decoding order: luma4x4BlkIdx -> (x, y) in the 4x4 grid
 /// (6.4.3: the 8x8 quadrants in raster order, the 4x4 blocks of each in raster order).
-fn block_xy(blk: usize) -> (usize, usize) {
+pub(super) fn block_xy(blk: usize) -> (usize, usize) {
     let (b8, b4) = (blk / 4, blk % 4);
     ((b8 % 2) * 2 + b4 % 2, (b8 / 2) * 2 + b4 / 2)
 }
@@ -814,7 +848,7 @@ fn read_residual_luma(
 /// residual(0, 15) (7.3.5.3) with CAVLC.
 fn read_residual(
     reader: &mut BitReader,
-    slice: &CavlcSlice,
+    slice: &SliceParams,
     neighbours: &Neighbours,
     mb_addr: u32,
     counts: &mut Counts,
@@ -864,7 +898,7 @@ fn read_residual(
 /// reported and the walk stops.
 fn cavlc_macroblock(
     reader: &mut BitReader,
-    slice: &CavlcSlice,
+    slice: &SliceParams,
     mb_addr: u32,
     qp: &mut i32,
     neighbours: &Neighbours,

@@ -2,7 +2,8 @@
 //! that the walks report only the macroblocks they read, with `complete` only when the slice
 //! data ends where it must.
 
-use super::cabac::{walk_cabac_skip_run, RANGE_LPS, TRANS_LPS, TRANS_MPS};
+use super::cabac::{RANGE_LPS, TRANS_LPS, TRANS_MPS};
+use super::cabac_init::CABAC_INIT_MN;
 use super::cavlc::*;
 use super::grids::*;
 use super::slice_mbs::*;
@@ -887,12 +888,8 @@ impl Encoder {
 /// (end_of_slice_flag 1), otherwise a macroblock with mb_skip_flag 0 follows (and the encoder is
 /// flushed so the data stays readable).
 fn cabac_skips(skips: u32, end: bool, b_slice: bool, idc: u32, qp: i32) -> Vec<bool> {
-    let init = if b_slice {
-        [(18, 64), (26, 34), (20, 40)][idc as usize]
-    } else {
-        [(23, 33), (22, 25), (29, 16)][idc as usize]
-    };
-    let mut ctx = super::cabac::cabac_init_ctx(init, qp);
+    let (m, n) = CABAC_INIT_MN[if b_slice { 24 } else { 11 }][idc as usize + 1];
+    let mut ctx = super::cabac::cabac_init_ctx((i32::from(m), i32::from(n)), qp);
     let mut e = Encoder::new();
     for i in 0..skips {
         e.decision(&mut ctx, 1);
@@ -905,15 +902,47 @@ fn cabac_skips(skips: u32, end: bool, b_slice: bool, idc: u32, qp: i32) -> Vec<b
     e.bits
 }
 
-fn to_bytes(bits: &[bool]) -> Vec<u8> {
-    Bits(bits.to_vec()).bytes()
+/// A CABAC P or B slice NAL unit of a `total` x 1 macroblock picture from `first`, with
+/// cabac_init_idc `idc`, SliceQPY `qp` and slice data `data` after the cabac_alignment_one_bits.
+fn cabac_slice(data: &[bool], first: u32, b: bool, idc: u32, qp: i32) -> NalUnit {
+    let mut h = Bits::default();
+    h.ue(u64::from(first))
+        .ue(if b { 1 } else { 0 })
+        .ue(0)
+        .u(4, 0);
+    if b {
+        h.u(1, 1); // direct_spatial_mv_pred_flag
+    }
+    h.u(1, 0).u(1, 0); // num_ref_idx_override_flag, ref_pic_list_modification_flag_l0
+    if b {
+        h.u(1, 0);
+    }
+    h.ue(u64::from(idc)).se(i64::from(qp - 26));
+    while h.0.len() % 8 != 0 {
+        h.u(1, 1);
+    }
+    h.0.extend_from_slice(data);
+    nal(NalUnitType::NonIdrSlice, 0, h.bytes())
 }
 
-/// The addresses the CABAC walk reports for `data`, and its result.
-fn cabac_walk(data: &[u8], first: u32, total: u32, b: bool, idc: u32, qp: i32) -> (Vec<u32>, bool) {
-    let mut got = Vec::new();
-    let complete = walk_cabac_skip_run(data, 0, first, total, b, idc, qp, |a| got.push(a));
-    (got, complete)
+/// The addresses the CABAC walk reports for slice data `data`, and whether it read it to its end.
+fn cabac_walk(
+    data: &[bool],
+    first: u32,
+    total: u32,
+    b: bool,
+    idc: u32,
+    qp: i32,
+) -> (Vec<u32>, bool) {
+    let m = maps(
+        u64::from(total),
+        PpsFields {
+            cabac: true,
+            ..PpsFields::default()
+        },
+    );
+    let walk = parse_slice_macroblocks(&cabac_slice(data, first, b, idc, qp), &m.0, &m.1).unwrap();
+    (walk.mbs.iter().map(|m| m.mb_addr).collect(), walk.complete)
 }
 
 #[test]
@@ -921,13 +950,14 @@ fn cabac_all_skipped_slice_is_complete_at_its_stop_bit() {
     for b in [false, true] {
         for idc in 0..3 {
             for qp in [0, 13, 26, 34, 51] {
-                let data = to_bytes(&cabac_skips(6, true, b, idc, qp));
+                let data = cabac_skips(6, true, b, idc, qp);
                 let (got, complete) = cabac_walk(&data, 0, 6, b, idc, qp);
                 assert_eq!(got, (0..6).collect::<Vec<_>>(), "b {b} idc {idc} qp {qp}");
                 assert!(complete, "b {b} idc {idc} qp {qp}");
-                // A 1 after the stop bit's byte: not at the end.
+                // A 1 in a byte after the stop bit's byte: not at the end.
                 let mut extra = data.clone();
-                extra.push(1);
+                extra.resize(data.len().div_ceil(8) * 8, false);
+                extra.extend([false, false, false, false, false, false, false, true]);
                 assert!(!cabac_walk(&extra, 0, 6, b, idc, qp).1);
             }
         }
@@ -935,43 +965,39 @@ fn cabac_all_skipped_slice_is_complete_at_its_stop_bit() {
 }
 
 #[test]
-fn cabac_walk_stops_at_the_first_coded_macroblock() {
-    let data = to_bytes(&cabac_skips(3, false, false, 0, 30));
-    let (got, complete) = cabac_walk(&data, 2, 10, false, 0, 30);
-    assert_eq!(got, [2, 3, 4]);
-    assert!(!complete);
+fn cabac_walk_needs_end_of_slice_flag_inside_the_picture() {
     // end_of_slice_flag 0 after the last macroblock of the picture: not complete.
-    let data = to_bytes(&cabac_skips(5, false, false, 0, 30));
+    let data = cabac_skips(5, false, false, 0, 30);
     let (got, complete) = cabac_walk(&data, 0, 4, false, 0, 30);
     assert_eq!(got, [0, 1, 2, 3]);
     assert!(!complete);
     // cabac_init_idc 3 does not exist; data shorter than codIOffset.
     assert_eq!(cabac_walk(&data, 0, 4, false, 3, 30), (vec![], false));
-    assert_eq!(cabac_walk(&[0x12], 0, 4, false, 0, 30), (vec![], false));
+    assert_eq!(cabac_walk(&data[..8], 0, 4, false, 0, 30), (vec![], false));
 }
 
 proptest! {
-    /// Every run of skipped macroblocks the encoder writes reads back, and only a slice that
-    /// ends after them is complete.
+    /// Every run of skipped macroblocks the encoder writes reads back, and the slice is complete
+    /// when it ends after them.
     #[test]
-    fn cabac_skip_runs_read_back(skips in 1u32..40, end: bool, b: bool, idc in 0u32..3, qp in 0i32..52, first in 0u32..5) {
-        let data = to_bytes(&cabac_skips(skips, end, b, idc, qp));
-        let total = first + skips + u32::from(!end);
+    fn cabac_skip_runs_read_back(skips in 1u32..40, b: bool, idc in 0u32..3, qp in 0i32..52, first in 0u32..5) {
+        let data = cabac_skips(skips, true, b, idc, qp);
+        let total = first + skips;
         let (got, complete) = cabac_walk(&data, first, total, b, idc, qp);
         prop_assert_eq!(got, (first..first + skips).collect::<Vec<_>>());
-        prop_assert_eq!(complete, end);
+        prop_assert!(complete);
     }
 
     /// Cutting the data never makes a slice complete that is complete only with all of it, and
     /// never reports more macroblocks.
     #[test]
     fn cabac_truncation_never_reads_more(skips in 1u32..30, qp in 0i32..52, cut in 0usize..64) {
-        let data = to_bytes(&cabac_skips(skips, true, false, 0, qp));
+        let data = cabac_skips(skips, true, false, 0, qp);
         let full = cabac_walk(&data, 0, skips, false, 0, qp);
-        let cut = cut.min(data.len().saturating_sub(1));
-        let short = cabac_walk(&data[..cut], 0, skips, false, 0, qp);
+        let keep = data.len().saturating_sub(8 * cut.max(1));
+        let short = cabac_walk(&data[..keep], 0, skips, false, 0, qp);
         prop_assert!(short.0.len() <= full.0.len());
-        prop_assert!(!short.1 || short == full);
+        prop_assert!(!short.1);
     }
 }
 

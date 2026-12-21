@@ -93,6 +93,8 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `avc_x264_baseline_slices4_64x64.h264`, `avc_x264_baseline_aso_64x64.h264` | x264 0.165, Baseline, 8 frames of `testsrc2` 64x64 (16 MBs), 4 slices per picture, IDR every 4, `--no-deblock`; then the same stream with the slice NAL units of each picture reordered by `scripts/avc_reorder_slices.py` (arbitrary slice order: the first_mb_in_slice 0 slice first, last, in the middle). The frames of both hold the same NAL units and POC (#937; `bitvue-avc` `frames_aso_test.rs`). FFmpeg 9.1 splits the reordered Annex B stream into 16 frames (first_mb_in_slice 0 starts a picture for it); in an MP4 with whole-picture samples it decodes pictures that keep the MB-0 slice first to the same frame MD5s | commands below |
 | `avc_x264_cavlc_*.h264` (10 clips) | x264 0.165, CAVLC (`--no-cabac`), `testsrc2` with `scroll` (motion), 1.3-8.6 KB each: I only (Baseline, I_NxN and I_16x16); P and B with 3 references, weighted prediction and every partition; High with 8x8 transform, B pyramid and temporal direct; 3 slices with constrained intra prediction at QP 44; QP 1 (level escapes with level_prefix 15); 10-bit QP 1 (level_prefix 16); 10-bit lossless (transform bypass, I_PCM); 4:2:2, 4:4:4 (Cb / Cr coded like luma) and 4:0:0. Every macroblock of every picture against FFmpeg `-debug mb_type+qp` (`ffmpeg_mb_oracle_test.rs`) and every macroblock's syntax elements (CBP, mb_qp_delta, bit position; per residual block coeff_token, levelVal, total_zeros and run_before values) against the reference decoder's trace (JM 19.1 `ldecod` with tracing; `scripts/avc_jm_trace_fixture.py`, `tests/fixtures/*.jm`, the crate's `jm_oracle_tests`). JM and FFmpeg decode every clip to the same output (#1105) | commands below |
 | `avc_x264_cavlc_*_noise_*`, `*_gray_*`, `*_desat_*` (7 clips) | x264 0.165, CAVLC, 4 frames each, 1.2-5.9 KB, `--no-psy --deadzone-inter 0 --deadzone-intra 0 --trellis 0`: 4:2:2 with noise at QP 26 and 36, 4:0:0 with noise (intra QP 32, P QP 24), desaturated `testsrc2` (intra QP 36 / 44, P and B QP 44). For the CAVLC table entries the other clips do not decode (4:2:2 chroma DC, coded_block_pattern codeNums); same oracles as the clips above (#1105) | commands below |
+| `avc_x264_cabac_*.h264` (11 clips) | x264 0.165, CABAC, the commands of the `avc_x264_cavlc_*` clips without `--no-cabac` (1.3-8.2 KB): I only; P and B with 3 references, weighted prediction and every partition; High with 8x8 transform, B pyramid and temporal direct; 3 slices with constrained intra prediction at QP 44; QP 1 and 10-bit QP 1 (coeff_abs_level_minus1 escapes); 10-bit lossless; 4:2:2, 4:4:4 and 4:0:0; and `mvjump` (P, 4 frames cropped at jumping offsets, for mvd bin 0 with an absMvdComp sum above 32). Every macroblock of every picture against FFmpeg `-debug mb_type+qp` and every syntax element, coded_block_flag and coefficient of every macroblock, with the arithmetic decoder's codIRange / codIOffset / bit position, against the reference decoder's trace (JM 19.1 `ldecod`, `scripts/avc_jm_trace_fixture.py`, the crate's `jm_oracle_tests`) (#1022) | commands below |
+| `avc_jm_cabac_*.h264` (6 clips) | JM 19.1 `lencod` (encoder_main.cfg), CABAC, 48x32, 1.8-8.8 KB: cabac_init_idc 1 with field pictures and 8x8 transform; cabac_init_idc 2 at QP 0 on noise (every macroblock I_PCM) with explicit B weighting; 4:4:4 field pictures; 4:4:4 Intra16x16 (frame and field, for the Cb / Cr DC and AC contexts); 4:4:4 8x8 transform at QP 6. For what x264 does not write (cabac_init_idc 1 / 2, field pictures, I_PCM under CABAC); with the x264 clips the walk decodes a bin with 1014 of the 1024 ctxIdx (`jm_oracle_tests` pins the rest). Same oracles (#1022) | commands below |
 | `vp9_libvpx_4160x16_tiles.ivf` | FFmpeg 9.1 libvpx-vp9 (libvpx 1.17.0), 4160x16, 2 frames of `testsrc2`, `-tile-columns 6`: `Sb64Cols` 65 gives `minLog2TileCols` 1 and `maxLog2TileCols` 4, so `tile_cols_log2` 4 is three increment bits and no terminating 0 (#848; `bitvue-vp9` `header_oracle_test.rs`) | commands below |
 | `vp9_libvpx_576x32_resize.ivf` | libvpx 1.17.0 through `scripts/vp9_resize_enc.c`, 6 frames of `testsrc2`, no hidden frames: 3 at 576x32 (`tile_cols_log2` 1), then `vpx_codec_enc_config_set` to 288x16, which the 4th frame (inter) codes with `found_ref` 0 0 0 and the 5th and 6th take from slot 0 (`found_ref[0]` 1) (#849; `bitvue-vp9` `header_oracle_test.rs`) | commands below |
 | `jpegxs_svt_64x32_422_10bit.jxs` | SVT-JPEG-XS 0.11 (`ee54e70`), 2 codestreams of `testsrc2`, 64x32 4:2:2 10-bit, 3 bpp: Ppih 0x4A44, Nlx 5, Nly 2, Hsl 4, Lcod 768 (#853; `bitvue-jpegxs` `codestream_test.rs`) | commands below |
@@ -618,6 +620,69 @@ $X --output-csp i400 --bframes 0 --keyint 4 --qp 24 --no-8x8dct -o avc_x264_cavl
 $X --keyint 1 --qp 36 --no-8x8dct --analyse i4x4 -o avc_x264_cavlc_gray_intra_qp36_96x64.h264 s0.y4m
 $X --keyint 4 --bframes 1 --b-adapt 0 --qp 44 --no-8x8dct -o avc_x264_cavlc_gray_pb_qp44_96x64.h264 s0.y4m
 $X --keyint 1 --qp 44 --no-8x8dct --analyse i4x4 -o avc_x264_cavlc_desat_intra_qp44_96x64.h264 s025.y4m
+```
+
+`avc_x264_cabac_*.h264` and `avc_jm_cabac_*.h264` (FFmpeg 9.1, x264 0.165 `b35605a`, JM 19.1 `lencod` from the same
+JM tree as `ldecod`, built with CMake; #1022). The commands reproduce the files byte for byte. The `.jm` fixtures need
+`ldecod` with the second trace patch at the top of `scripts/avc_jm_trace_fixture.py` (arithmetic decoder state per
+macroblock, coded_block_flag and coefficients per residual block); `tests/fixtures/avc_cabac_tables.txt` is
+`python3 -I scripts/avc_cabac_table_fixture.py <JM>/source` (`cabac_table_tests` checks every entry against it). For
+the field clips, FFmpeg prints a frame of two fields: `scripts/avc_mb_fixture.py` takes each field's macroblock rows
+from it.
+
+```bash
+# avc_x264_cabac_400_48x32.h264                sha256 99103120d3033be5463d8255153501f00b8861f7f45b0a21e467dab3ee89714f
+# avc_x264_cabac_422_48x32.h264                sha256 3add571f2e237669fc4cb03d4c0cca901fa72ae9f320df4b9565187b03392a80
+# avc_x264_cabac_444_48x32.h264                sha256 10a0146fe4357740c028c30388a72509fcb2b492f9d8267c26b4658743fbc0fc
+# avc_x264_cabac_8x8dct_96x64.h264             sha256 2841e3bd3a7d041664a35b535c8996da4a33f10754bc120423b787031caaab47
+# avc_x264_cabac_intra_64x48.h264              sha256 1795726bd837cdc85477ffc3173f6557dcc7c359c7af3ed197a22acc2e127ea9
+# avc_x264_cabac_lossless_10bit_48x32.h264     sha256 1d0a842b9bafa0c7f356b04c1e33a8ddd988274cc1ac93fc1c405fa18760d612
+# avc_x264_cabac_mvjump_48x32.h264             sha256 c0c9d84ccefdd347de5ecc6e1bcd53ed1c63504661e06e3cc457920a2f88779c
+# avc_x264_cabac_pb_refs3_96x64.h264           sha256 69fa45f38862e5fa4abf13b4b8a11d8f8061516126e5fbf9c8cb4925eb1ecd2e
+# avc_x264_cabac_qp1_10bit_48x32.h264          sha256 ec68392c81ad1fd5b3ad850aa5e55afb462cebf6e1b3b43615cfc983df7c4f77
+# avc_x264_cabac_qp1_48x32.h264                sha256 1d7965f78ccc71b71144fabee6a2210510667ae9bc455dde12de9e06edf4e651
+# avc_x264_cabac_slices3_cip_qp44_96x64.h264   sha256 2ad1cd49cbcf15cc81bd42968e2d7e30add77f9fc67580e99b1357a8a866ecbd
+# avc_jm_cabac_444_8x8_qp6_48x32.h264          sha256 681e86a2c3d517a217f5540e988e73bf14b3c6331b460810ed616a705e6e9833
+# avc_jm_cabac_444_field_qp10_48x32.h264       sha256 35f4dbd6b095cfa965f627275682b729cb4d980fde18f835977e920040a40825
+# avc_jm_cabac_i16_444_field_qp18_48x32.h264   sha256 092c3f75ba9d08d4815e9487c0c8e58fa98c6152ec3b4ae626472cdfccb21528
+# avc_jm_cabac_i16_444_qp18_48x32.h264         sha256 30d91cd47fa03aa71da59b7e7c040ee2b4ad7985080d529421057bb9b0dcd4cb
+# avc_jm_cabac_idc1_field_48x32.h264           sha256 5f1ebcc4e115f4d4ff1c940f29f9a6cf3d14f14d9eb17bbfef0998326cf284b4
+# avc_jm_cabac_idc2_ipcm_48x32.h264            sha256 d152a10856536d5bec64df9bf0ed2b612a9c31048914406078db0018669e221c
+L=<JM>/bin/umake/<compiler>/<arch>/release/lencod; CFG=<JM>/cfg/encoder_main.cfg
+src() { ffmpeg -v error -y -f lavfi -i "testsrc2=s=$1:r=30,scroll=horizontal=0.013:vertical=0.007$5" -frames:v "$3" -pix_fmt "$2" -strict -1 "$4"; }
+raw() { ffmpeg -v error -y -f lavfi -i "testsrc2=s=48x32:r=30,scroll=horizontal=0.013:vertical=$4" -frames:v "$2" -pix_fmt "$1" -f rawvideo "$3"; }
+# x264
+src 64x48 yuv420p 3 a.y4m; src 96x64 yuv420p 12 b.y4m; src 48x32 yuv420p 4 c.y4m
+src 48x32 yuv420p10le 3 d.y4m; src 48x32 yuv422p 6 e.y4m; src 48x32 yuv444p 6 f.y4m; src 48x32 gray 6 g.y4m
+X="x264 --quiet --no-scenecut"
+$X --keyint 1 --qp 30 --no-8x8dct -o avc_x264_cabac_intra_64x48.h264 a.y4m
+$X --bframes 2 --b-adapt 0 --b-pyramid none --ref 3 --weightp 2 --no-8x8dct --partitions all --direct spatial --keyint 12 --crf 24 -o avc_x264_cabac_pb_refs3_96x64.h264 b.y4m
+$X --profile high --8x8dct --bframes 2 --b-adapt 0 --b-pyramid normal --ref 2 --partitions all --direct temporal --keyint 12 --crf 22 -o avc_x264_cabac_8x8dct_96x64.h264 b.y4m
+$X --slices 3 --constrained-intra --qp 44 --bframes 1 --b-adapt 0 --keyint 12 -o avc_x264_cabac_slices3_cip_qp44_96x64.h264 b.y4m
+$X --profile high --8x8dct --bframes 1 --b-adapt 0 --qp 1 --keyint 4 -o avc_x264_cabac_qp1_48x32.h264 c.y4m
+$X --output-depth 10 --8x8dct --bframes 0 --qp 1 --keyint 2 -o avc_x264_cabac_qp1_10bit_48x32.h264 d.y4m
+$X --output-depth 10 --bframes 0 --qp 0 --keyint 2 -o avc_x264_cabac_lossless_10bit_48x32.h264 d.y4m
+$X --output-csp i422 --8x8dct --bframes 1 --b-adapt 0 --crf 20 --keyint 6 -o avc_x264_cabac_422_48x32.h264 e.y4m
+$X --output-csp i444 --8x8dct --bframes 1 --b-adapt 0 --crf 20 --keyint 6 -o avc_x264_cabac_444_48x32.h264 f.y4m
+$X --output-csp i400 --8x8dct --bframes 1 --b-adapt 0 --crf 18 --keyint 6 -o avc_x264_cabac_400_48x32.h264 g.y4m
+ffmpeg -v error -y -f lavfi -i "testsrc2=s=64x128:r=30" -vf "crop=48:32:mod(n*5\,16):mod(n*23\,96)" -frames:v 4 -pix_fmt yuv420p -f rawvideo jump.yuv
+$X --input-res 48x32 --input-csp i420 --fps 30 --bframes 0 --ref 1 --merange 64 --me esa --qp 30 -o avc_x264_cabac_mvjump_48x32.h264 jump.yuv
+# JM lencod: cabac_init_idc 1 / 2 (ContextInitMethod 0), field pictures, I_PCM, 4:4:4 Intra16x16 and 8x8
+raw yuv420p 6 s420.yuv 0.007
+ffmpeg -v error -y -f lavfi -i "testsrc2=s=48x32:r=30,noise=alls=100:allf=t+u:all_seed=7" -frames:v 3 -pix_fmt yuv420p -f rawvideo noise.yuv
+raw yuv444p 4 n444.yuv "0.007,noise=alls=24:allf=t:all_seed=3"
+raw yuv444p 3 i444.yuv "0.007,noise=alls=40:allf=t:all_seed=5"
+raw yuv444p 3 t444.yuv "0.11,noise=alls=24:allf=t:all_seed=3"
+J="$L -d $CFG -p SourceWidth=48 -p SourceHeight=32 -p ReconFile=rec.yuv -p SymbolMode=1 -p IntraPeriod=0"
+H="-p YUVFormat=3 -p ProfileIDC=244"
+$J -p InputFile=s420.yuv -p FramesToBeEncoded=6 -p ContextInitMethod=0 -p FixedModelNumber=1 -p PicInterlace=1 -p NumberBFrames=1 -p ProfileIDC=100 -p Transform8x8Mode=2 -p QPISlice=22 -p QPPSlice=24 -p QPBSlice=26 -p OutputFile=avc_jm_cabac_idc1_field_48x32.h264 > /dev/null
+$J -p InputFile=noise.yuv -p FramesToBeEncoded=3 -p ContextInitMethod=0 -p FixedModelNumber=2 -p NumberBFrames=1 -p WeightedBiprediction=1 -p EnableIPCM=1 -p QPISlice=0 -p QPPSlice=0 -p QPBSlice=0 -p OutputFile=avc_jm_cabac_idc2_ipcm_48x32.h264 > /dev/null
+$J $H -p InputFile=n444.yuv -p FramesToBeEncoded=3 -p NumberBFrames=1 -p PicInterlace=1 -p Transform8x8Mode=1 -p QPISlice=10 -p QPPSlice=12 -p QPBSlice=14 -p OutputFile=avc_jm_cabac_444_field_qp10_48x32.h264 > /dev/null
+for f in 0: 1:_field; do
+  $J $H -p InputFile=i444.yuv -p FramesToBeEncoded=3 -p NumberBFrames=1 -p PicInterlace=${f%%:*} -p Transform8x8Mode=0 -p DisableIntra4x4=1 -p RandomIntraMBRefresh=2 -p QPISlice=18 -p QPPSlice=18 -p QPBSlice=18 -p OutputFile=avc_jm_cabac_i16_444${f#*:}_qp18_48x32.h264 > /dev/null
+done
+$J $H -p InputFile=t444.yuv -p FramesToBeEncoded=2 -p NumberBFrames=0 -p Transform8x8Mode=2 -p QPISlice=6 -p QPPSlice=6 -p OutputFile=avc_jm_cabac_444_8x8_qp6_48x32.h264 > /dev/null
+rm -f *.y4m *.yuv stats.dat log.dat data.txt leakybucketparam.cfg trace_enc.txt
 ```
 
 `vp9_libvpx_*.ivf` (FFmpeg 9.1, libvpx 1.17.0). Expected header fields in `header_oracle_test.rs` are

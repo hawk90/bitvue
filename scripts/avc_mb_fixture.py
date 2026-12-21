@@ -10,7 +10,9 @@ lists them), so the fixture stays small. Output:
     pictures <access units in the stream>
     <picture, decode order> <FFmpeg picture type> <address>[-<last address>]:<type><partition>:<QP_Y> ...
 
-(a run of consecutive addresses with the same type, partition and QP is one entry), then
+(a run of consecutive addresses with the same type, partition and QP is one entry; addresses of
+a field picture are in the field: FFmpeg prints the two fields of a frame as one picture, each
+field's macroblock rows on every other row), then
 `+<address>:...` for the macroblock after each decoded run, which the walk does not decode.
 
 <type> and <partition> are FFmpeg's characters ('.' for a blank partition); QP_Y is FFmpeg's QP
@@ -36,8 +38,8 @@ dump = run("cargo", "test", "-q", "-p", "bitvue-avc", "--test", "ffmpeg_mb_oracl
 mask = {}
 for line in dump.splitlines():
     f = line.split()
-    if len(f) == 4 and f[0] == "MB" and f[1] == name:
-        mask[int(f[2])] = [int(a) for a in f[3].split(",")]
+    if len(f) == 5 and f[0] == "MB" and f[1] == name:
+        mask[int(f[2])] = ([int(a) for a in f[3].split(",")], f[4])
 
 probe = ["ffprobe", "-v", "error", "-threads", "1", "-f", "h264"]
 packets = [int(l.split(",")[1]) for l in
@@ -48,6 +50,8 @@ frames = [l.split(",") for l in
               clip).stdout.split()]
 depth = int(run(*probe, "-show_entries", "stream=bits_per_raw_sample", "-of", "csv=p=0",
                 clip).stdout.strip())
+width_mbs = (int(run(*probe, "-show_entries", "stream=width", "-of", "csv=p=0",
+                     clip).stdout.strip()) + 15) // 16
 qp_offset = 6 * (depth - 8)
 
 debug = run("ffmpeg", "-v", "debug", "-threads", "1", "-debug", "mb_type+qp", "-f", "h264",
@@ -80,10 +84,20 @@ for (ty, cells), (pos, pict_type) in zip(shown, frames):
 print(f"# scripts/avc_mb_fixture.py {name}: FFmpeg -debug mb_type+qp, walk-decoded MBs only")
 print(f"pictures {len(packets)}")
 for pic in sorted(mask):
-    ty, cells = by_picture[pic]
-    runs = []  # [first address, last address, type+partition, QP_Y]
-    for addr in mask[pic]:
-        c = cells[addr]
+    addrs, parity = mask[pic]
+    # The second field of a frame is the packet after the first; FFmpeg prints the frame once.
+    ty, cells = by_picture[pic] if pic in by_picture else by_picture[pic - 1]
+    if parity == "frame":
+        frame_addr = lambda a: a
+        field_mbs = len(cells)
+    else:
+        # A field's macroblock rows are every other row of the frame FFmpeg prints.
+        bottom = parity == "bottom"
+        frame_addr = lambda a: (2 * (a // width_mbs) + bottom) * width_mbs + a % width_mbs
+        field_mbs = len(cells) // 2
+    runs = []  # [first address, last address, type+partition, QP_Y], field addresses
+    for addr in addrs:
+        c = cells[frame_addr(addr)]
         tp, qp = c[2] + (c[3] if c[3] != " " else "."), int(c[:2]) - qp_offset
         if runs and runs[-1][1] == addr - 1 and runs[-1][2:] == [tp, qp]:
             runs[-1][1] = addr
@@ -91,10 +105,10 @@ for pic in sorted(mask):
             runs.append([addr, addr, tp, qp])
     # The macroblock after each decoded run, where the walk stopped: kept (marked '+') so that a
     # walk that reads one macroblock too many is compared with FFmpeg's type of it.
-    decoded = set(mask[pic])
-    stops = sorted({a + 1 for a in decoded if a + 1 < len(cells) and a + 1 not in decoded})
+    decoded = set(addrs)
+    stops = sorted({a + 1 for a in decoded if a + 1 < field_mbs and a + 1 not in decoded})
     for addr in stops:
-        c = cells[addr]
+        c = cells[frame_addr(addr)]
         runs.append([f"+{addr}", addr, c[2] + (c[3] if c[3] != " " else "."),
                      int(c[:2]) - qp_offset])
     label = lambda a, b: a if isinstance(a, str) else f"{a}" if a == b else f"{a}-{b}"

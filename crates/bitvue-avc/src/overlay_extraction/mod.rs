@@ -15,11 +15,15 @@
 //! 3. **Macroblocks** → extract_*_grid() → overlay grids
 
 mod cabac;
+mod cabac_init;
+mod cabac_mb;
 mod cavlc;
 mod grids;
 mod slice_mbs;
 mod types;
 
+#[cfg(test)]
+mod cabac_table_tests;
 #[cfg(test)]
 mod cavlc_table_tests;
 #[cfg(test)]
