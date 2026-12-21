@@ -91,6 +91,8 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `avc_x264_mmco5_poc0_64x32.h264`, `avc_x264_mmco5_poc2_64x32.h264` | FFmpeg 9.1 libx264 (x264 0.165), 64x32 `testsrc2`, CAVLC, two slices per picture; `scripts/avc_insert_mmco5.py` adds memory_management_control_operation 5 to P pictures (type 0: picture 10 of I P B B ..., 30 frames; type 2: pictures 3 and 9 of 15 P-only frames) and renumbers frame_num / pic_order_cnt_lsb after them. POC oracle only: later slices still reference pictures the mmco 5 removed (#860; `bitvue-avc` `poc_test.rs`) | commands below |
 | `avc_x264_slices4_mbaff_64x128.h264` | FFmpeg 9.1 libx264 (x264 0.165), 12 frames of `testsrc2` 64x128, 4 slices per picture, MBAFF (`interlaced`, `tff`, delta_pic_order_cnt_bottom -1), 3 B frames with B pyramid: pictures that share frame_num, frame POC oracle from FFmpeg `-debug pict` (#931; `bitvue-avc` `frames_poc_test.rs`) | commands below |
 | `avc_x264_baseline_slices4_64x64.h264`, `avc_x264_baseline_aso_64x64.h264` | x264 0.165, Baseline, 8 frames of `testsrc2` 64x64 (16 MBs), 4 slices per picture, IDR every 4, `--no-deblock`; then the same stream with the slice NAL units of each picture reordered by `scripts/avc_reorder_slices.py` (arbitrary slice order: the first_mb_in_slice 0 slice first, last, in the middle). The frames of both hold the same NAL units and POC (#937; `bitvue-avc` `frames_aso_test.rs`). FFmpeg 9.1 splits the reordered Annex B stream into 16 frames (first_mb_in_slice 0 starts a picture for it); in an MP4 with whole-picture samples it decodes pictures that keep the MB-0 slice first to the same frame MD5s | commands below |
+| `avc_x264_cavlc_*.h264` (10 clips) | x264 0.165, CAVLC (`--no-cabac`), `testsrc2` with `scroll` (motion), 1.3-8.6 KB each: I only (Baseline, I_NxN and I_16x16); P and B with 3 references, weighted prediction and every partition; High with 8x8 transform, B pyramid and temporal direct; 3 slices with constrained intra prediction at QP 44; QP 1 (level escapes with level_prefix 15); 10-bit QP 1 (level_prefix 16); 10-bit lossless (transform bypass, I_PCM); 4:2:2, 4:4:4 (Cb / Cr coded like luma) and 4:0:0. Every macroblock of every picture against FFmpeg `-debug mb_type+qp` (`ffmpeg_mb_oracle_test.rs`) and every macroblock's syntax elements (CBP, mb_qp_delta, bit position; per residual block coeff_token, levelVal, total_zeros and run_before values) against the reference decoder's trace (JM 19.1 `ldecod` with tracing; `scripts/avc_jm_trace_fixture.py`, `tests/fixtures/*.jm`, the crate's `jm_oracle_tests`). JM and FFmpeg decode every clip to the same output (#1105) | commands below |
+| `avc_x264_cavlc_*_noise_*`, `*_gray_*`, `*_desat_*` (7 clips) | x264 0.165, CAVLC, 4 frames each, 1.2-5.9 KB, `--no-psy --deadzone-inter 0 --deadzone-intra 0 --trellis 0`: 4:2:2 with noise at QP 26 and 36, 4:0:0 with noise (intra QP 32, P QP 24), desaturated `testsrc2` (intra QP 36 / 44, P and B QP 44). For the CAVLC table entries the other clips do not decode (4:2:2 chroma DC, coded_block_pattern codeNums); same oracles as the clips above (#1105) | commands below |
 | `vp9_libvpx_4160x16_tiles.ivf` | FFmpeg 9.1 libvpx-vp9 (libvpx 1.17.0), 4160x16, 2 frames of `testsrc2`, `-tile-columns 6`: `Sb64Cols` 65 gives `minLog2TileCols` 1 and `maxLog2TileCols` 4, so `tile_cols_log2` 4 is three increment bits and no terminating 0 (#848; `bitvue-vp9` `header_oracle_test.rs`) | commands below |
 | `vp9_libvpx_576x32_resize.ivf` | libvpx 1.17.0 through `scripts/vp9_resize_enc.c`, 6 frames of `testsrc2`, no hidden frames: 3 at 576x32 (`tile_cols_log2` 1), then `vpx_codec_enc_config_set` to 288x16, which the 4th frame (inter) codes with `found_ref` 0 0 0 and the 5th and 6th take from slot 0 (`found_ref[0]` 1) (#849; `bitvue-vp9` `header_oracle_test.rs`) | commands below |
 | `jpegxs_svt_64x32_422_10bit.jxs` | SVT-JPEG-XS 0.11 (`ee54e70`), 2 codestreams of `testsrc2`, 64x32 4:2:2 10-bit, 3 bpp: Ppih 0x4A44, Nlx 5, Nly 2, Hsl 4, Lcod 768 (#853; `bitvue-jpegxs` `codestream_test.rs`) | commands below |
@@ -545,6 +547,77 @@ python3 scripts/avc_reorder_slices.py avc_x264_baseline_slices4_64x64.h264 avc_x
 ffmpeg -y -i avc_x264_baseline_slices4_64x64.h264 -c copy ordered.mp4
 python3 scripts/avc_reorder_slices.py ordered.mp4 aso.mp4 0123 0321 0213 0132 0312 0231 0132 0321
 ffmpeg -i ordered.mp4 -f framemd5 a.md5; ffmpeg -i aso.mp4 -f framemd5 b.md5; diff a.md5 b.md5
+```
+
+`avc_x264_cavlc_*.h264` (FFmpeg 9.1, x264 0.165 `b35605a`; #1105). The commands reproduce the files byte for byte.
+The `.jm` fixtures are `python3 scripts/avc_jm_trace_fixture.py <ldecod> test_data/<clip>.h264` with JM 19.1
+(vcgit.hhi.fraunhofer.de/jvet/JM, built with CMake `-DENABLE_TRACING=ON` and the coefficient trace patch at the top of
+the script; not in the repository); the `.mb` fixtures are
+`python3 scripts/avc_mb_fixture.py test_data/<clip>.h264`.
+
+```bash
+# avc_x264_cavlc_400_48x32.h264               sha256 fe4e4bac728d1201dea685f68abef1df9e9add0900d684b8a983311d7366ed6e
+# avc_x264_cavlc_422_48x32.h264               sha256 29ddb4a5ab2dfe18ebb5317d03e80b984f1f10fc696b220074353cbf94ea319e
+# avc_x264_cavlc_444_48x32.h264               sha256 ba08efd7d74c7021378a78d07a6cb145b48bcf7b8a5f4109768f6847c80c97bf
+# avc_x264_cavlc_8x8dct_96x64.h264            sha256 c20037fd2d6f512afc1d0cd5269fb59eb3fba55da7a5091c4665e58824ebde22
+# avc_x264_cavlc_intra_64x48.h264             sha256 ba4ff146d45e61e730037efdcf0f5037414323bb61457f1332f7eba911a63591
+# avc_x264_cavlc_lossless_10bit_48x32.h264    sha256 f2b2802bed07cbca0f047d162c13d48329d56881c0fe94c7c156c79d2a9970b6
+# avc_x264_cavlc_pb_refs3_96x64.h264          sha256 b355178a8278ed478dca0b0e03e6e5d0c2007d30fdeb6e7447ae44ee87566be1
+# avc_x264_cavlc_qp1_10bit_48x32.h264         sha256 bc1ca45cfabaf7f73ac44a3bcfadbcf6a70f44959f4079690f7bae12ade01692
+# avc_x264_cavlc_qp1_48x32.h264               sha256 a68b7ca6f10e06b8ee1eda61aa1600ac4660192d646493b7a2725b603dcb15ab
+# avc_x264_cavlc_slices3_cip_qp44_96x64.h264  sha256 8801c1020b3a32eddeef4d0267043a04c4ed3f3a7b57843b40a2b27d2fd5fad8
+src() { # <WxH> <pix_fmt> <frames> <out>
+  ffmpeg -v error -y -f lavfi -i "testsrc2=s=$1:r=30,scroll=horizontal=0.013:vertical=0.007" \
+    -frames:v "$3" -pix_fmt "$2" -strict -1 "$4"
+}
+src 64x48 yuv420p 3 a.y4m; src 96x64 yuv420p 12 b.y4m; src 48x32 yuv420p 4 c.y4m
+src 48x32 yuv420p10le 3 d.y4m; src 48x32 yuv422p 6 e.y4m; src 48x32 yuv444p 6 f.y4m; src 48x32 gray 6 g.y4m
+X="x264 --quiet --no-cabac --no-scenecut"
+$X --keyint 1 --qp 30 --no-8x8dct -o avc_x264_cavlc_intra_64x48.h264 a.y4m
+$X --bframes 2 --b-adapt 0 --b-pyramid none --ref 3 --weightp 2 --no-8x8dct --partitions all \
+  --direct spatial --keyint 12 --crf 24 -o avc_x264_cavlc_pb_refs3_96x64.h264 b.y4m
+$X --profile high --8x8dct --bframes 2 --b-adapt 0 --b-pyramid normal --ref 2 --partitions all \
+  --direct temporal --keyint 12 --crf 22 -o avc_x264_cavlc_8x8dct_96x64.h264 b.y4m
+$X --slices 3 --constrained-intra --qp 44 --bframes 1 --b-adapt 0 --keyint 12 \
+  -o avc_x264_cavlc_slices3_cip_qp44_96x64.h264 b.y4m
+$X --profile high --8x8dct --bframes 1 --b-adapt 0 --qp 1 --keyint 4 -o avc_x264_cavlc_qp1_48x32.h264 c.y4m
+$X --output-depth 10 --8x8dct --bframes 0 --qp 1 --keyint 2 -o avc_x264_cavlc_qp1_10bit_48x32.h264 d.y4m
+$X --output-depth 10 --bframes 0 --qp 0 --keyint 2 -o avc_x264_cavlc_lossless_10bit_48x32.h264 d.y4m
+$X --output-csp i422 --8x8dct --bframes 1 --b-adapt 0 --crf 20 --keyint 6 -o avc_x264_cavlc_422_48x32.h264 e.y4m
+$X --output-csp i444 --8x8dct --bframes 1 --b-adapt 0 --crf 20 --keyint 6 -o avc_x264_cavlc_444_48x32.h264 f.y4m
+$X --output-csp i400 --8x8dct --bframes 1 --b-adapt 0 --crf 18 --keyint 6 -o avc_x264_cavlc_400_48x32.h264 g.y4m
+```
+
+The 7 `avc_x264_cavlc_*_noise_*`, `*_gray_*` and `*_desat_*` clips decode CAVLC table entries the clips above do not
+(4:2:2 chroma DC coeff_token / total_zeros, coded_block_pattern codeNums, coeff_token at high TotalCoeff): `jm_oracle_tests`
+pins the entries no clip decodes, and `cavlc_table_tests` checks every entry against
+`tests/fixtures/avc_cavlc_tables.txt` (`python3 -I scripts/avc_cavlc_table_fixture.py <JM>/source/app/ldecod`). x264 with
+no psychovisual tuning, no dead zone and no trellis, so small levels are kept; `noise` adds texture, `hue=s=0` leaves no
+chroma residual. Same tool versions; the commands reproduce the files byte for byte.
+
+```bash
+# avc_x264_cavlc_400_noise_intra_qp32_96x64.h264   sha256 a9c47aba8d5aba8ab6df972b75e5b57400d51e963d68354d07d07a61fd9f92fe
+# avc_x264_cavlc_400_noise_p_qp24_96x64.h264       sha256 115b5e9f20c96dcf319e7a85750516de6d12b04684773eef826bc4a4837fa467
+# avc_x264_cavlc_422_noise_qp26_64x48.h264         sha256 3284bf45320bc290afad25dbe57c9913aa24444698f7dd9d90af579cddbd71bd
+# avc_x264_cavlc_422_noise_qp36_64x48.h264         sha256 350b724c45e25c4e9d963ed8eed3198c3c0710409f2fbbac833ef709fcdd6a04
+# avc_x264_cavlc_desat_intra_qp44_96x64.h264       sha256 2166725c68404961b95c054d7d3d1d577ecdcea314bea5aa1f457b9900968334
+# avc_x264_cavlc_gray_intra_qp36_96x64.h264        sha256 67c5743038c153748fe70e9c19009c7b83760ac80ed5d073f1e744e945ba9e82
+# avc_x264_cavlc_gray_pb_qp44_96x64.h264           sha256 db0e9d2bb26445222193c07a4c2b3c1e797b7007ae870989e9a07bddb812b295
+src() { # <WxH> <pix_fmt> <extra filters> <out>
+  ffmpeg -v error -y -f lavfi -i "testsrc2=s=$1:r=30,scroll=horizontal=0.013:vertical=0.007$3" \
+    -frames:v 4 -pix_fmt "$2" -strict -1 "$4"
+}
+src 64x48 yuv422p ",noise=alls=12:allf=t+u" n422.y4m; src 96x64 gray ",noise=alls=3:allf=t+u" m400.y4m
+src 96x64 yuv420p ",hue=s=0" s0.y4m; src 96x64 yuv420p ",hue=s=0.25" s025.y4m
+X="x264 --quiet --no-cabac --no-scenecut --no-psy --deadzone-inter 0 --deadzone-intra 0 --trellis 0"
+for q in 26 36; do
+  $X --output-csp i422 --8x8dct --bframes 1 --b-adapt 0 --keyint 2 --qp $q -o avc_x264_cavlc_422_noise_qp${q}_64x48.h264 n422.y4m
+done
+$X --output-csp i400 --keyint 1 --qp 32 --no-8x8dct --analyse i4x4 -o avc_x264_cavlc_400_noise_intra_qp32_96x64.h264 m400.y4m
+$X --output-csp i400 --bframes 0 --keyint 4 --qp 24 --no-8x8dct -o avc_x264_cavlc_400_noise_p_qp24_96x64.h264 m400.y4m
+$X --keyint 1 --qp 36 --no-8x8dct --analyse i4x4 -o avc_x264_cavlc_gray_intra_qp36_96x64.h264 s0.y4m
+$X --keyint 4 --bframes 1 --b-adapt 0 --qp 44 --no-8x8dct -o avc_x264_cavlc_gray_pb_qp44_96x64.h264 s0.y4m
+$X --keyint 1 --qp 44 --no-8x8dct --analyse i4x4 -o avc_x264_cavlc_desat_intra_qp44_96x64.h264 s025.y4m
 ```
 
 `vp9_libvpx_*.ivf` (FFmpeg 9.1, libvpx 1.17.0). Expected header fields in `header_oracle_test.rs` are

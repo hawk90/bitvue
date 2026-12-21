@@ -22,27 +22,202 @@ use std::collections::HashMap;
 // ---------------------------------------------------------------------------------------------
 
 #[test]
-fn inter_cbp_is_table_9_4_by_chroma_array_type() {
-    // ChromaArrayType 1 or 2: 48 code words, each CBP 0..=47 once.
-    let mut seen = [false; 48];
-    for code in 0..48 {
-        let (luma, chroma) = inter_cbp(code, 1).unwrap();
-        assert_eq!(inter_cbp(code, 2), Some((luma, chroma)));
-        let cbp = (chroma << 4 | luma) as usize;
-        assert!(!seen[cbp], "CBP {cbp} twice");
-        seen[cbp] = true;
+fn cbp_is_table_9_4_by_chroma_array_type_and_prediction() {
+    for intra in [false, true] {
+        // ChromaArrayType 1 or 2: 48 code words, each CBP 0..=47 once.
+        let mut seen = [false; 48];
+        for code in 0..48 {
+            let (luma, chroma) = cbp(code, 1, intra).unwrap();
+            assert_eq!(cbp(code, 2, intra), Some((luma, chroma)));
+            let v = (chroma << 4 | luma) as usize;
+            assert!(!seen[v], "CBP {v} twice");
+            seen[v] = true;
+        }
+        assert!(seen.iter().all(|&s| s));
+        assert_eq!(cbp(48, 1, intra), None);
+        // ChromaArrayType 0 or 3: 16 code words, no chroma CBP.
+        let mut seen = [false; 16];
+        for code in 0..16 {
+            let (luma, chroma) = cbp(code, 0, intra).unwrap();
+            assert_eq!((chroma, cbp(code, 3, intra)), (0, Some((luma, 0))));
+            assert!(!seen[luma as usize]);
+            seen[luma as usize] = true;
+        }
+        assert_eq!(cbp(16, 3, intra), None);
     }
-    assert!(seen.iter().all(|&s| s));
-    assert_eq!(inter_cbp(0, 1), Some((0, 0)));
-    assert_eq!(inter_cbp(1, 1), Some((0, 1)));
-    assert_eq!(inter_cbp(12, 1), Some((15, 2)));
-    assert_eq!(inter_cbp(48, 1), None);
-    // ChromaArrayType 0 or 3: 16 code words, no chroma CBP.
-    for (code, luma) in [(0, 0), (1, 1), (5, 3), (9, 15), (15, 9)] {
-        assert_eq!(inter_cbp(code, 0), Some((luma, 0)));
-        assert_eq!(inter_cbp(code, 3), Some((luma, 0)));
+    // Spot values of both columns, including the end of the inter column (codeNum 28..47 used
+    // to be out of order).
+    for (code, intra, v) in [
+        (0, false, 0),
+        (1, false, 16),
+        (12, false, 47),
+        (27, false, 40),
+        (28, false, 39),
+        (31, false, 46),
+        (32, false, 17),
+        (46, false, 38),
+        (47, false, 41),
+        (0, true, 47),
+        (3, true, 0),
+        (16, true, 16),
+        (29, true, 1),
+        (47, true, 41),
+    ] {
+        assert_eq!(
+            cbp(code, 1, intra),
+            Some((v & 15, v >> 4)),
+            "{code} {intra}"
+        );
     }
-    assert_eq!(inter_cbp(16, 3), None);
+    for (code, intra, luma) in [
+        (0, false, 0),
+        (9, false, 15),
+        (15, false, 9),
+        (0, true, 15),
+        (1, true, 0),
+        (15, true, 9),
+    ] {
+        assert_eq!(cbp(code, 0, intra), Some((luma, 0)));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// residual_block_cavlc (9.2)
+// ---------------------------------------------------------------------------------------------
+
+/// read_residual_block on the bit string `bits` (spaces ignored) with `nc` / `max`: the block,
+/// the number of bits it read and its levelVal values; `None` when it did not read.
+fn residual_levels(bits: &str, nc: i32, max: u8) -> Option<(u8, u8, usize, Vec<i32>)> {
+    let mut b = Bits::default();
+    b.code(&bits.replace(' ', "")).code("1");
+    let data = b.bytes();
+    let mut reader = crate::bitreader::BitReader::new(&data);
+    let block = read_residual_block(&mut reader, nc, max)?;
+    let levels = block.levels[..usize::from(block.total_coeff)].to_vec();
+    Some((
+        block.total_coeff,
+        block.trailing_ones,
+        reader.bit_position(),
+        levels,
+    ))
+}
+
+/// [`residual_levels`] without the levels.
+fn residual(bits: &str, nc: i32, max: u8) -> Option<(u8, u8, usize)> {
+    residual_levels(bits, nc, max).map(|(t, o, n, _)| (t, o, n))
+}
+
+#[test]
+fn residual_block_reads_levels_total_zeros_and_runs_to_their_end() {
+    // nC 0: coeff_token "01" (TotalCoeff 1, TrailingOnes 1), its sign, total_zeros 2 ("010",
+    // tzVlcIndex 1).
+    assert_eq!(residual_levels("01 0 010", 0, 16), Some((1, 1, 6, vec![1])));
+    assert_eq!(
+        residual_levels("01 1 010", 0, 16),
+        Some((1, 1, 6, vec![-1]))
+    );
+    // The same block coded at nC 2..3 ("10"), 4..7 ("1110"), >= 8 (6-bit FLC "000001").
+    assert_eq!(residual("10 0 010", 2, 16), Some((1, 1, 6)));
+    assert_eq!(residual("1110 0 010", 7, 16), Some((1, 1, 8)));
+    assert_eq!(residual("000001 0 010", 8, 16), Some((1, 1, 10)));
+    // TotalCoeff 0 at every table: coeff_token only.
+    for (nc, code) in [
+        (0, "1"),
+        (3, "11"),
+        (4, "1111"),
+        (9, "000011"),
+        (-1, "01"),
+        (-2, "1"),
+    ] {
+        assert_eq!(residual(code, nc, 16), Some((0, 0, code.len())), "nC {nc}");
+    }
+    // TotalCoeff 1, TrailingOnes 0 ("000101"): level_prefix 14 with suffixLength 0 has a 4-bit
+    // level_suffix; level_prefix 15 a 12-bit one (levelCode += 15); level_prefix 16 a 13-bit
+    // one (levelCode += (1 << 13) - 4096); then total_zeros 0 ("1"). The first level after
+    // fewer than 3 trailing ones has levelCode += 2:
+    // - 14 + 10 + 2 = 26 -> 14;
+    // - 15 + 4095 + 15 + 2 = 4127 -> -2064;
+    // - 15 + 0 + 15 + 4096 + 2 = 4128 -> 2065.
+    let zeros = |n: usize| "0".repeat(n);
+    for (bits, len, level) in [
+        (format!("000101 {}1 1010 1", zeros(14)), 6 + 15 + 4 + 1, 14),
+        (
+            format!("000101 {}1 {} 1", zeros(15), "1".repeat(12)),
+            6 + 16 + 12 + 1,
+            -2064,
+        ),
+        (
+            format!("000101 {}1 {} 1", zeros(16), "0".repeat(13)),
+            6 + 17 + 13 + 1,
+            2065,
+        ),
+    ] {
+        assert_eq!(
+            residual_levels(&bits, 0, 16),
+            Some((1, 0, len, vec![level]))
+        );
+    }
+    // level_prefix 15 at suffixLength 1 (TotalCoeff 11 at nC >= 8, "101000"): levelCode
+    // (15 << 1) + 12-bit suffix 1 + 2 = 33 -> -17 (no +15: that is for suffixLength 0 only);
+    // suffixLength 2 after it: ten levels "100" (levelCode 0 -> 1), total_zeros 0 ("0000").
+    let tail = "100".repeat(10);
+    assert_eq!(
+        residual_levels(
+            &format!("101000 {}1 000000000001 {tail} 0000", zeros(15)),
+            8,
+            16
+        ),
+        Some((
+            11,
+            0,
+            6 + 16 + 12 + 30 + 4,
+            [vec![-17], vec![1; 10]].concat()
+        ))
+    );
+    // suffixLength adaptation: TotalCoeff 3, TrailingOnes 0 at nC 0 ("000000111"), levels
+    // in reverse scan order:
+    // - level_prefix 4 at suffixLength 0: levelCode 4 + 2 = 6, |level| 4 > 3: suffixLength 2;
+    // - level_prefix 0 at suffixLength 2: 2-bit suffix "11", levelCode 3, |level| 2: stays 2;
+    // - level_prefix 1, suffix "00": levelCode 4, |level| 3;
+    // then total_zeros 0 at tzVlcIndex 3 ("0101").
+    assert_eq!(
+        residual_levels("000000111 00001 1 11 01 00 0101", 0, 16),
+        Some((3, 0, 9 + 5 + 3 + 4 + 4, vec![4, -2, 3]))
+    );
+    // TotalCoeff > 10 with TrailingOnes < 3 starts at suffixLength 1: TotalCoeff 11 at nC >= 8
+    // ("101000": TotalCoeff - 1 = 10, TrailingOnes 0), eleven levels "1 0" (level_prefix 0, a
+    // 1-bit suffix 0), total_zeros 0 at tzVlcIndex 11 ("0000").
+    assert_eq!(
+        residual(&format!("101000 {} 0000", "10".repeat(11)), 8, 16),
+        Some((11, 0, 6 + 22 + 4))
+    );
+    // Runs: TotalCoeff 2, TrailingOnes 2 at nC 0 ("001"), signs, total_zeros 3 at tzVlcIndex 2
+    // ("100"), run_before at zerosLeft 3 ("01": run 2).
+    assert_eq!(
+        residual("001 00 100 01", 0, 16),
+        Some((2, 2, 3 + 2 + 3 + 2))
+    );
+    // Chroma DC 4:2:0: TotalCoeff 1, TrailingOnes 1 ("1"), sign, total_zeros 3 ("000").
+    assert_eq!(residual("1 0 000", -1, 4), Some((1, 1, 5)));
+    // Chroma DC 4:2:2: TotalCoeff 1, TrailingOnes 1 ("01"), sign, total_zeros 7 ("00000").
+    assert_eq!(residual("01 0 00000", -2, 8), Some((1, 1, 8)));
+}
+
+#[test]
+fn residual_block_rejects_values_out_of_range() {
+    // nC >= 8: TotalCoeff 1 with TrailingOnes 2 is no coeff_token.
+    assert_eq!(residual("000010", 8, 16), None);
+    // TotalCoeff 16 (FLC "111100") in an AC block of 15 coefficients.
+    assert_eq!(residual("111100", 8, 15), None);
+    // TotalCoeff 1 with total_zeros 15 ("000000001") in a block of 15 coefficients.
+    assert_eq!(residual("01 0 000000001", 0, 15), None);
+    assert_eq!(residual("01 0 000000001", 0, 16), Some((1, 1, 12)));
+    // run_before 14 ("00000000001") with zerosLeft 7: TotalCoeff 2, TrailingOnes 2, total_zeros
+    // 7 at tzVlcIndex 2 ("0011").
+    assert_eq!(residual("001 00 0011 00000000001", 0, 16), None);
+    // nC < -2 is no table; a level_prefix longer than 31 bits does not read.
+    assert_eq!(residual("1", -3, 16), None);
+    assert_eq!(residual(&format!("000101 {}", "0".repeat(40)), 0, 16), None);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -187,30 +362,48 @@ fn cavlc_skip_run_past_the_picture_or_more_data_after_the_last_macroblock_is_not
 
 #[test]
 fn cavlc_mb_qp_delta_follows_7_37_and_its_range() {
-    // P_L0_16x16 with CBP code 1 (chroma DC only, Table 9-4): mb_qp_delta, then residual():
-    // the walk stops after the macroblock, its QP known.
+    // P_L0_16x16 with CBP code 1 (chroma DC only, Table 9-4): mb_qp_delta, then residual(): the
+    // Cb and Cr DC blocks, each coeff_token "01" (TotalCoeff 0, nC -1).
     for (slice_dqp, delta, want) in [(0, 5, 31), (0, -26, 0), (25, 25, 24), (25, -25, 26)] {
         let m = maps(2, PpsFields::default());
         let mut b = p_slice(0, slice_dqp);
-        b.ue(0).ue(0).se(0).se(0).ue(1).se(delta);
+        b.ue(0).ue(0).se(0).se(0).ue(1).se(delta).code("0101");
         let (mbs, complete) = walk_with(b.finish(), false, &m);
         assert_eq!(mbs.len(), 1, "delta {delta}");
         assert_eq!(mbs[0].2, Some(want), "slice dqp {slice_dqp} delta {delta}");
-        assert!(!complete);
+        assert!(complete);
     }
     // QP wraps: 51 + 2 = 1 and 0 - 2 = 50 (7-37 modulo 52).
     let m = maps(1, PpsFields::default());
     for (slice_dqp, delta, want) in [(25, 2, 1), (-26, -2, 50)] {
         let mut b = p_slice(0, slice_dqp);
-        b.ue(0).ue(0).se(0).se(0).ue(1).se(delta);
-        assert_eq!(walk_with(b.finish(), false, &m).0[0].2, Some(want));
+        b.ue(0).ue(0).se(0).se(0).ue(1).se(delta).code("0101");
+        assert_eq!(
+            walk_with(b.finish(), false, &m),
+            (
+                vec![(
+                    MbType::PLuma,
+                    false,
+                    Some(want),
+                    Some((0, 0)),
+                    Some(0),
+                    None,
+                    None
+                )],
+                true
+            )
+        );
     }
     // Out of range (26 for 8-bit): the macroblock is not reported.
     for delta in [26, -27] {
         let mut b = p_slice(0, 0);
-        b.ue(0).ue(0).se(0).se(0).ue(1).se(delta);
+        b.ue(0).ue(0).se(0).se(0).ue(1).se(delta).code("0101");
         assert_eq!(walk_with(b.finish(), false, &m), (vec![], false));
     }
+    // The residual cut short (one chroma DC block): the macroblock is not reported.
+    let mut b = p_slice(0, 0);
+    b.ue(0).ue(0).se(0).se(0).ue(1).se(0).code("01");
+    assert_eq!(walk_with(b.finish(), false, &m), (vec![], false));
 }
 
 #[test]
@@ -225,32 +418,79 @@ fn cavlc_skipped_macroblocks_keep_the_previous_qp() {
     assert!(complete);
 }
 
+/// mb_pred() of an I_NxN macroblock with Intra_4x4: 16 prev_intra4x4_pred_mode_flag 1, then
+/// intra_chroma_pred_mode 0.
+fn intra_4x4_pred(b: &mut Bits) -> &mut Bits {
+    b.code("1111111111111111").ue(0)
+}
+
 #[test]
-fn cavlc_intra_macroblock_stops_the_walk_without_a_qp() {
+fn cavlc_intra_macroblocks_are_read_to_their_end() {
     let m = maps(3, PpsFields::default());
-    // P slice: mb_skip_run 1, mb_type 5 (I_NxN).
+    // P slice: mb_skip_run 1, mb_type 5 (I_NxN), mb_pred, CBP codeNum 3 of the intra column (0:
+    // no mb_qp_delta, no residual), mb_skip_run 1.
     let mut b = p_slice(0, 0);
     b.ue(1).ue(5);
+    intra_4x4_pred(&mut b).ue(3).ue(1);
     let (mbs, complete) = walk_with(b.finish(), false, &m);
+    let skip = (P_SKIP, true, Some(26), None, Some(0), None, None);
     assert_eq!(
         mbs,
         [
-            (P_SKIP, true, Some(26), None, Some(0), None, None),
-            (MbType::I4x4, false, None, None, None, None, None),
+            skip,
+            (MbType::I4x4, false, Some(26), None, None, None, None),
+            skip
         ]
     );
-    assert!(!complete);
-    // I slice: only the first macroblock's mb_type; nothing is filled in after it.
-    for (raw, t) in [(0, MbType::I4x4), (1, MbType::I16x16), (25, MbType::IPCM)] {
-        let mut b = idr_i_slice();
-        b.ue(raw);
-        let (mbs, complete) = walk_with(b.finish(), true, &m);
-        assert_eq!(mbs, [(t, false, None, None, None, None, None)]);
-        assert!(!complete);
-    }
+    assert!(complete);
+    // A rem_intra4x4_pred_mode (flag 0, then 3 bits) in the place of a flag 1.
+    let mut b = p_slice(0, 0);
+    b.ue(0)
+        .ue(5)
+        .code("0101")
+        .code("111111111111111")
+        .ue(0)
+        .ue(3)
+        .ue(2);
+    assert!(walk_with(b.finish(), false, &m).1);
+    // I slice: I_16x16_0_0_0 (mb_type 1: CBP 0 / 0): intra_chroma_pred_mode, mb_qp_delta -2,
+    // the Intra16x16DCLevel block (coeff_token "1": TotalCoeff 0 at nC 0); then I_NxN with
+    // CBP 0; then I_PCM: alignment zero bits, 384 sample bytes.
+    let mut b = idr_i_slice();
+    b.ue(1).ue(0).se(-2).code("1");
+    b.ue(0);
+    intra_4x4_pred(&mut b).ue(3);
+    b.ue(25);
+    let mut bytes = b.bytes();
+    bytes.extend([0x55; 384]);
+    bytes.push(0x80);
+    let (mbs, complete) = walk_with(bytes.clone(), true, &m);
+    assert_eq!(
+        mbs,
+        [
+            (MbType::I16x16, false, Some(24), None, None, None, None),
+            (MbType::I4x4, false, Some(24), None, None, None, None),
+            (MbType::IPCM, false, Some(24), None, None, None, None),
+        ]
+    );
+    assert!(complete);
+    // One PCM sample byte short (the stop bit's byte taken for the last sample): the I_PCM
+    // macroblock is read, the slice is not complete; two bytes short: it is not reported.
+    let mut short = bytes[..bytes.len() - 2].to_vec();
+    short.push(0x80);
+    assert_eq!(walk_with(short.clone(), true, &m).0.len(), 3);
+    assert!(!walk_with(short, true, &m).1);
+    let mut short = bytes[..bytes.len() - 3].to_vec();
+    short.push(0x80);
+    assert_eq!(walk_with(short.clone(), true, &m).0.len(), 2);
+    assert!(!walk_with(short, true, &m).1);
     // mb_type 26 is not an I mb_type: nothing.
     let mut b = idr_i_slice();
     b.ue(26);
+    assert_eq!(walk_with(b.finish(), true, &m), (vec![], false));
+    // intra_chroma_pred_mode 4 is out of range: nothing.
+    let mut b = idr_i_slice();
+    b.ue(1).ue(4).se(0).code("1");
     assert_eq!(walk_with(b.finish(), true, &m), (vec![], false));
 }
 
@@ -464,14 +704,18 @@ fn cavlc_b_macroblocks_read_the_lists_of_table_7_14() {
         )
     );
     assert!(complete);
-    // mb_type 23 is I_NxN in a B slice: the walk stops there.
+    // mb_type 23 is I_NxN in a B slice: mb_pred, CBP 0 (intra codeNum 3), mb_skip_run 1.
     let mut b = b_slice();
     b.ue(0).ue(23);
+    intra_4x4_pred(&mut b).ue(3).ue(1);
     assert_eq!(
         walk(&mut b),
         (
-            vec![(MbType::I4x4, false, None, None, None, None, None)],
-            false
+            vec![
+                (MbType::I4x4, false, Some(26), None, None, None, None),
+                b_skip
+            ],
+            true
         )
     );
 }
@@ -941,5 +1185,60 @@ proptest! {
         prop_assert!(o.units_decoded <= full.units_decoded);
         prop_assert!(rank(o.provenance()) <= rank(full.provenance()));
         prop_assert!(!o.is_verified() || cut == 0);
+    }
+}
+
+/// The slice NAL units of the CAVLC clips with their parameter sets, read once.
+/// A slice NAL unit with the SPSs and PPSs active at it.
+type ClipSlice = (NalUnit, HashMap<u8, Sps>, HashMap<u8, crate::Pps>);
+
+fn cavlc_clip_slices() -> &'static [ClipSlice] {
+    static SLICES: std::sync::OnceLock<Vec<ClipSlice>> = std::sync::OnceLock::new();
+    SLICES.get_or_init(|| {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test_data");
+        let mut out = Vec::new();
+        for name in [
+            "avc_x264_cavlc_400_48x32.h264",
+            "avc_x264_cavlc_422_48x32.h264",
+            "avc_x264_cavlc_444_48x32.h264",
+            "avc_x264_cavlc_lossless_10bit_48x32.h264",
+            "avc_x264_cavlc_qp1_10bit_48x32.h264",
+            "avc_x264_cavlc_slices3_cip_qp44_96x64.h264",
+        ] {
+            let stream = crate::parse_avc(&std::fs::read(root.join(name)).unwrap()).unwrap();
+            for nal in stream
+                .nal_units
+                .iter()
+                .filter(|n| n.header.nal_unit_type.has_slice_header())
+            {
+                out.push((nal.clone(), stream.sps_map.clone(), stream.pps_map.clone()));
+            }
+        }
+        out
+    })
+}
+
+proptest! {
+    /// Error injection: slice data of real CAVLC slices (4:0:0 to 4:4:4, 8 and 10 bit, I_PCM)
+    /// overwritten with arbitrary bytes from some position never makes the walk panic, and it
+    /// reports consecutive addresses inside the picture.
+    #[test]
+    fn arbitrary_cavlc_slice_data_is_read_without_panic(
+        pick in 0usize..1000,
+        from in 1usize..64,
+        noise in proptest::collection::vec(any::<u8>(), 0..96),
+    ) {
+        let slices = cavlc_clip_slices();
+        let (nal, sps, pps) = &slices[pick % slices.len()];
+        let mut bad = nal.clone();
+        let at = from.min(bad.payload.len());
+        bad.payload.truncate(at);
+        bad.payload.extend(&noise);
+        if let Ok(walk) = parse_slice_macroblocks(&bad, sps, pps) {
+            for (k, mb) in walk.mbs.iter().enumerate() {
+                prop_assert_eq!(mb.mb_addr, walk.header.first_mb_in_slice + k as u32);
+                prop_assert!(mb.mb_addr < walk.pic_size_in_mbs);
+            }
+        }
     }
 }

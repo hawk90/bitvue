@@ -152,10 +152,10 @@ pub fn decode_outcome(nal_units: &[NalUnit], sps: &Sps) -> Result<DecodeOutcome,
 ///
 /// - Verified: every macroblock read, and every slice's data ends where 7.3.4 says (CAVLC:
 ///   more_rbsp_data() false exactly at the rbsp_stop_one_bit; CABAC: end_of_slice_flag 1 with the
-///   stop bit as the last bit read). The walk reads no residual, so this is only reachable for
-///   pictures whose coded macroblocks have no residual in the NAL unit (or for partition A).
-/// - Unverified: some macroblocks read, the rest stopped at (intra mb_pred, residual, CABAC
-///   coded macroblock, an MBAFF / FMO / SI slice, a desync).
+///   stop bit as the last bit read). CAVLC slices are read whole, residual included; CABAC
+///   slices only when every macroblock is skipped.
+/// - Unverified: some macroblocks read, the rest stopped at (a CABAC coded macroblock, an
+///   MBAFF / FMO / SI slice, a desync or a value out of range).
 /// - Scaffold: no macroblock read (no slices, headers that do not parse, CABAC I slices, a
 ///   picture size the grids refuse).
 pub fn frame_provenance(nal_units: &[NalUnit], sps: &Sps) -> Provenance {
