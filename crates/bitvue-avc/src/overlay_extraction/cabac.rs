@@ -1,12 +1,5 @@
-//! CABAC slice-data walk (7.3.4, 9.3) as far as it can go without decoding a coded macroblock:
-//! mb_skip_flag and end_of_slice_flag of the skipped macroblocks of a P, SP or B slice.
-//!
-//! At the first macroblock with mb_skip_flag 0 the walk stops: reading on needs the mb_type,
-//! mb_pred, coded_block_pattern, mb_qp_delta and residual binarizations and their context
-//! selection, which are not implemented. The walk it replaces decoded mb_skip_flag with context
-//! init values that are not Table 9-13 / 9-14, skipped end_of_slice_flag, and read the
-//! macroblock types with a wrong binarization (#1022), so everything after the first bin was
-//! noise reported as macroblocks. I slices are not walked at all (they have no mb_skip_flag).
+//! The CABAC arithmetic decoding engine (9.3.1.2, 9.3.3.2) and its tables. The slice-data walk
+//! that uses it is in `cabac_mb`; the context initialisation values are in `cabac_init`.
 
 /// LPS range table (H.264 spec Table 9-44). Rows 41 and 42 used to read [17, 21, 24, 28] and
 /// [16, 20, 23, 26]: with them, 6 of 105 CABAC P/B slices of the clips in test_data decoded a
@@ -41,21 +34,17 @@ pub(super) static TRANS_MPS: [u8; 64] = [
     49,50,51,52,53,54,55,56,57,58,59,60,61,62,62,63,
 ];
 
-/// LPS state transitions (H.264 spec Table 9-45).
+/// LPS state transitions (H.264 spec Table 9-45). pStateIdx 43..63 used to read 31, 32, 32, 33,
+/// 33, 34, 34, ... 41, 41 (a continuation of the pattern of the rows above, not the table): with
+/// them a context in a state above 42 moved to a wrong state on an LPS, which the skip-run walk
+/// before #1022 rarely reached; `cabac_table_tests` now checks every entry against JM's.
 #[rustfmt::skip]
 pub(super) static TRANS_LPS: [u8; 64] = [
      0, 0, 1, 2, 2, 4, 4, 5, 6, 7, 8, 9, 9,11,11,12,
     13,13,15,15,16,16,18,18,19,19,21,21,22,22,23,24,
-    24,25,26,26,27,27,28,29,29,30,30,31,32,32,33,33,
-    34,34,35,35,36,36,37,37,38,38,39,39,40,40,41,41,
+    24,25,26,26,27,27,28,29,29,30,30,30,31,32,32,33,
+    33,33,34,34,35,35,35,36,36,36,37,37,37,38,38,63,
 ];
-
-/// (m, n) of mb_skip_flag ctxIdx 11 (P, SP slices) by cabac_init_idc (Table 9-13). ctxIdx 12 and
-/// 13 (ctxIdxInc 1, 2) are never used by the walk: see [`walk_cabac_skip_run`].
-const P_SKIP_INIT: [(i32, i32); 3] = [(23, 33), (22, 25), (29, 16)];
-
-/// (m, n) of mb_skip_flag ctxIdx 24 (B slices) by cabac_init_idc (Table 9-14).
-const B_SKIP_INIT: [(i32, i32); 3] = [(18, 64), (26, 34), (20, 40)];
 
 /// (pStateIdx, valMPS) of a context variable with `(m, n)` at SliceQPY `qp` (9.3.1.1, 9-5).
 pub(super) fn cabac_init_ctx((m, n): (i32, i32), qp: i32) -> (u8, u8) {
@@ -91,6 +80,31 @@ impl<'a> CabacDecoder<'a> {
             d.cod_i_offset = (d.cod_i_offset << 1) | d.read_bit()?;
         }
         (d.cod_i_offset < 510).then_some(d)
+    }
+
+    /// Bit position in `data` of the next bit the engine reads.
+    pub(super) fn bit_position(&self) -> usize {
+        self.bit
+    }
+
+    /// codIRange and codIOffset (9.3.1.2).
+    pub(super) fn state(&self) -> (u32, u32) {
+        (self.cod_i_range, self.cod_i_offset)
+    }
+
+    /// After mb_type I_PCM (DecodeTerminate 1, whose last bit read is the last bit of the
+    /// arithmetic code): skip the pcm_alignment_zero_bits to the next byte boundary and `bits` bits
+    /// of pcm samples, then initialise the engine again at the byte after them (9.3.1.2). `None`
+    /// when the data ends first or the new codIOffset is out of range. The alignment bits are not
+    /// checked, as the rbsp_alignment_zero_bits of [`Self::ends_at_stop_bit`] are not.
+    pub(super) fn skip_pcm(&mut self, bits: usize) -> Option<()> {
+        let aligned = self.bit.div_ceil(8) * 8;
+        let end = aligned.checked_add(bits)?;
+        if end > self.data.len() * 8 || end % 8 != 0 {
+            return None;
+        }
+        *self = CabacDecoder::new(self.data, end / 8)?;
+        Some(())
     }
 
     /// One bit of the RBSP; `None` past its end (a conformant slice never reads past its
@@ -134,6 +148,17 @@ impl<'a> CabacDecoder<'a> {
         Some(bin)
     }
 
+    /// DecodeBypass (9.3.3.2.3). `None` when the data runs out.
+    pub(super) fn decode_bypass(&mut self) -> Option<u8> {
+        self.cod_i_offset = (self.cod_i_offset << 1) | self.read_bit()?;
+        if self.cod_i_offset >= self.cod_i_range {
+            self.cod_i_offset -= self.cod_i_range;
+            Some(1)
+        } else {
+            Some(0)
+        }
+    }
+
     /// DecodeTerminate (9.3.3.2.2.3). `None` when the data runs out.
     pub(super) fn decode_terminate(&mut self) -> Option<bool> {
         self.cod_i_range -= 2;
@@ -161,50 +186,4 @@ impl<'a> CabacDecoder<'a> {
         let stop_bit = self.data.get(last / 8).map(|b| (b >> (7 - last % 8)) & 1);
         stop_bit == Some(1) && self.data[last / 8 + 1..].iter().all(|&b| b == 0)
     }
-}
-
-/// The skipped macroblocks a CABAC P, SP or B slice starts with: `skipped` is called with each
-/// one's address, in decoding order, from `first_mb`. Returns true when the slice ends after
-/// them (end_of_slice_flag 1, then rbsp_slice_trailing_bits()): every macroblock of the slice was
-/// skipped and read. False when it stops at a coded macroblock, at a bin it cannot decode, or at
-/// the end of the picture without end_of_slice_flag.
-///
-/// `data` is the slice NAL unit's RBSP and `start` the byte after the slice header's
-/// cabac_alignment_one_bits.
-pub(super) fn walk_cabac_skip_run(
-    data: &[u8],
-    start: usize,
-    first_mb: u32,
-    total_mbs: u32,
-    is_b: bool,
-    cabac_init_idc: u32,
-    slice_qp: i32,
-    mut skipped: impl FnMut(u32),
-) -> bool {
-    let table = if is_b { &B_SKIP_INIT } else { &P_SKIP_INIT };
-    let Some(&init) = table.get(cabac_init_idc as usize) else {
-        return false;
-    };
-    let mut ctx = cabac_init_ctx(init, slice_qp);
-    let Some(mut cabac) = CabacDecoder::new(data, start) else {
-        return false;
-    };
-    // Every macroblock before the current one in the slice was skipped, so condTermFlagN
-    // (9.3.3.1.1.1) is 0 for every available neighbour as well as for unavailable ones: the
-    // ctxIdxInc of mb_skip_flag is always 0 here.
-    let mut mb_addr = first_mb;
-    while mb_addr < total_mbs {
-        match cabac.decode_bin(&mut ctx) {
-            Some(1) => {}
-            _ => return false,
-        }
-        skipped(mb_addr);
-        mb_addr += 1;
-        match cabac.decode_terminate() {
-            Some(true) => return cabac.ends_at_stop_bit(),
-            Some(false) => {}
-            None => return false,
-        }
-    }
-    false
 }

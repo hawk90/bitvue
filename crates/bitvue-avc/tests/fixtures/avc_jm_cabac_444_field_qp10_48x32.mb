@@ -1,0 +1,8 @@
+# scripts/avc_mb_fixture.py avc_jm_cabac_444_field_qp10_48x32.h264: FFmpeg -debug mb_type+qp, walk-decoded MBs only
+pictures 6
+0 I 0-2:i.:10
+1 I 0-1:>.:10 2:>|:10
+2 P 0-1:>+:12 2:>-:12
+3 P 0:>-:12 1:>+:12 2:>-:12
+4 B 0:X+:14 1:>.:14 2:X+:14
+5 B 0:X|:14 1:X+:14 2:D.:14
