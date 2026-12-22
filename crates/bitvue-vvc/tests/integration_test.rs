@@ -126,12 +126,12 @@ fn test_vvc_overlay_extraction() {
     let params = bitvue_vvc::ParameterSets::default();
     let qp = bitvue_vvc::extract_qp_grid(&nal_units, &params).unwrap();
     assert_eq!((qp.grid_w, qp.grid_h), (1, 1));
-    // The IDR picture: cu_qp_delta is enabled and the parse stops at the first (intra) CU, so
-    // QpY is not known; it is missing, not a stand-in (#1133).
-    assert_eq!(qp.qp[0], bitvue_engine::qp_heatmap::QP_MISSING);
+    // The IDR picture, cu_qp_delta enabled: QpY of the first coding unit (VTM 24.0's, see
+    // `ctu::vtm_oracle_tests`), every CTU parsed to its end.
+    assert_eq!(qp.qp[0], 35);
     assert_eq!(
         bitvue_vvc::frame_provenance(&nal_units, &params),
-        bitvue_vvc::Provenance::Unverified
+        bitvue_vvc::Provenance::Verified
     );
     let mv = bitvue_vvc::extract_mv_grid(&nal_units, &params).unwrap();
     assert_eq!((mv.coded_width, mv.coded_height), (64, 64));

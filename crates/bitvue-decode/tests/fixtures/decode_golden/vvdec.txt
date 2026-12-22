@@ -1,4 +1,43 @@
 # vvdec 3.3.0
+vvc_vtm_128x128_ra.266 0 128x128 10bit Yuv420 ts=0 type=Some(Key) qp=None strides=832/448/448 y=40b4f7b22968b5d4 u=45620bd5809e4c8d v=cecbbafe2734b9dc frame=6718b97b835792b956f54367dde87841 rgb=c5653a24ae27aac7
+vvc_vtm_128x128_ra.266 1 128x128 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=832/448/448 y=ad327c35d5b22767 u=757d8bae1d440077 v=daa87f168a829924 frame=8731cee2e5a73f7130696411d19cc63e rgb=06e3d0e037e15795
+vvc_vtm_128x128_ra.266 2 128x128 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=832/448/448 y=39401fbcfd7ad33e u=bb8a3c89ac8a9ce6 v=793317f5e7aa3e27 frame=47528100ea680ba287b437986a9c51e2 rgb=1e5c94eac3511939
+vvc_vtm_128x128_ra.266 3 128x128 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=832/448/448 y=396b0e8195a3e4c3 u=1ae77783910ce758 v=5e1e2556375063d3 frame=5fd936688676c4808fd178f70f52efe8 rgb=d086fb132d35ee7c
+vvc_vtm_128x128_ra.266 4 128x128 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=832/448/448 y=52f8df04844560c1 u=7aed95e7a6adbda9 v=e8f3880e0bdb975f frame=d146ae49d9948b23437d894a71ab99cc rgb=ecf8b6e7837e69c3
+vvc_vtm_128x64_alf_b.266 0 128x64 10bit Yuv420 ts=0 type=Some(Key) qp=None strides=448/256/256 y=a55e80867ffaf0ef u=38d44e9ee7b31f83 v=80aa9e9b16e0ab2a frame=52fad81e02d111d0fa362f4a1afbc99e rgb=8fd00ecf4487d803
+vvc_vtm_128x64_alf_b.266 1 128x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=448/256/256 y=86130ce46df1ef73 u=a2254ad12febec4d v=a2a74934ea7a56f4 frame=6ca1d3f662505e41a11034f062eb18e9 rgb=f591fe2beabcd86d
+vvc_vtm_128x64_alf_b.266 2 128x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=448/256/256 y=e30bc3df31acc968 u=da1f5e654ea3525c v=bc4d763f428eceb9 frame=920b8f752f32babd5a6026caa4e2ba1c rgb=ab372f24d709415d
+vvc_vtm_128x64_alf_b.266 3 128x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=448/256/256 y=7e7ed60a3405f1d9 u=5e3d02542f12258f v=65b0fb35e32fd8bd frame=74c9115a23ff9f2a49ca1dad32f4feec rgb=75c9b74de3760fa9
+vvc_vtm_128x64_alf_p.266 0 128x64 10bit Yuv420 ts=0 type=Some(Key) qp=None strides=448/256/256 y=a55e80867ffaf0ef u=38d44e9ee7b31f83 v=80aa9e9b16e0ab2a frame=52fad81e02d111d0fa362f4a1afbc99e rgb=8fd00ecf4487d803
+vvc_vtm_128x64_alf_p.266 1 128x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=448/256/256 y=c408a289c98b6b61 u=8ce5a633568e7c3a v=f54500ed1f23cf6d frame=fe033e0f4bbc2f67a15f77c6124282b6 rgb=fc9bbfcac941edcc
+vvc_vtm_128x64_alf_p.266 2 128x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=448/256/256 y=9262d3fb62f9be94 u=7feaea9247248247 v=ff63cf67ffb21b34 frame=1498257136b65bc2d36bab7ec2b88c8c rgb=b6f432dd9c08ef01
+vvc_vtm_128x64_alf_p.266 3 128x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=448/256/256 y=5565638a0322ea57 u=1bc51f130af1e2c5 v=45fb88ae211ed281 frame=d6f5abd452a5702282f08df46a797a17 rgb=bba55825acdf5e15
+vvc_vtm_128x64_mts_zero_out.266 0 128x64 10bit Yuv420 ts=0 type=Some(Key) qp=None strides=448/256/256 y=65aa98514eb7c3fa u=2a08ec8a5d85e8d8 v=2a08ec8a5d85e8d8 frame=82d9050f08f1317bd69031478dbcdf27 rgb=11b520037b9ac999
+vvc_vtm_128x64_mts_zero_out.266 1 128x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=448/256/256 y=faa4a08ff597d5d2 u=2a08ec8a5d85e8d8 v=2a08ec8a5d85e8d8 frame=58e28c67d9cf01285d8dc8933eca8276 rgb=654602e91ac7af42
+vvc_vtm_128x64_mts_zero_out.266 2 128x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=448/256/256 y=198d525263e987eb u=2a08ec8a5d85e8d8 v=2a08ec8a5d85e8d8 frame=8eb19c63759444e63b4bf02044f53a45 rgb=03241a7bdfbe161b
+vvc_vtm_128x64_subpics_wpp.266 0 128x64 10bit Yuv420 ts=0 type=Some(Key) qp=None strides=448/256/256 y=c719361acae3c716 u=0b815889af2ac026 v=a664cbfcec42745a frame=567f1a06849d27aedde185eca0190d29 rgb=210edef7706a0118
+vvc_vtm_128x64_subpics_wpp.266 1 128x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=448/256/256 y=0ac8d4182888b967 u=614408da0fda351f v=2c52e851874027bb frame=04c590eba2f9e3a8fe0b21265f39dc5a rgb=36c1e922703a9fbb
+vvc_vtm_128x64_subpics_wpp.266 2 128x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=448/256/256 y=0d46698b12a6f8c9 u=1936662cd5500bca v=1efdf9acbd5e2fba frame=870dab8c9c37f51f9e263ae1ad47fde0 rgb=038e43470201c2d3
+vvc_vtm_64x64_422_12bit_rext.266 FAIL call Decode("decoder input data error (vvdec error -4)")
+vvc_vtm_64x64_422_12bit_rext.266#cut FAIL call Decode("decoder input data error (vvdec error -4)")
+vvc_vtm_64x64_422_12bit_rext.266#flip FAIL call Decode("decoder input data error (vvdec error -4)")
+vvc_vtm_64x64_444_scc.266 0 64x64 8bit Yuv444 ts=0 type=Some(Key) qp=None strides=64/64/64 y=1d227ce42be38906 u=615056f5c9714c46 v=762f656a21a8f995 frame=7bdccec5acc96041acbe0c20fdb7ce54 rgb=337b9bfc810f1cfa
+vvc_vtm_64x64_444_scc.266 1 64x64 8bit Yuv444 ts=0 type=Some(Inter) qp=None strides=64/64/64 y=195c957775375af4 u=21505394c850acf6 v=ed8c23792a811b0d frame=c294042b9e94d5e5b973d26da6b10bc6 rgb=6cf1fff6be2724a8
+vvc_vtm_64x64_444_scc.266 2 64x64 8bit Yuv444 ts=0 type=Some(Inter) qp=None strides=64/64/64 y=3db297781e177f08 u=681a8fe5a00c803d v=3fbd0113bab5f7e3 frame=9c721ff597c636a803448cf86d4804e4 rgb=7cf3331286cfccee
+vvc_vtm_64x64_gbr_act.266 0 64x64 8bit Yuv444 ts=0 type=Some(Key) qp=None strides=64/64/64 y=109cebb1589d30c7 u=ae365fb65fa8ba1f v=fb58052b34199a78 frame=00ac9e354f39107e4edca8d0a4aa8e14 rgb=333ea2a486cbee77
+vvc_vtm_64x64_gbr_act.266 1 64x64 8bit Yuv444 ts=0 type=Some(Inter) qp=None strides=64/64/64 y=8d6fffa977443366 u=06dc77a5b43728e1 v=38067c534d700abb frame=e50b8a4e6a33395876804954ecfdecce rgb=1ee3dee1538a04a9
+vvc_vtm_64x64_gbr_act.266 2 64x64 8bit Yuv444 ts=0 type=Some(Inter) qp=None strides=64/64/64 y=e2f66e189d96950e u=22615609d6831478 v=2b70d32d44bc323f frame=8a26eb87ec9dbf5f31d6e3418bff24a9 rgb=c95092080c58f818
+vvc_vtm_64x64_lowdelay_p.266 0 64x64 10bit Yuv420 ts=0 type=Some(Key) qp=None strides=832/448/448 y=d679df57afabc71c u=17bbe663a47df174 v=cd39fc82568c0cb7 frame=4a8e4d8929d56c1cdcdbd592dac25158 rgb=3fc2088ad92522e6
+vvc_vtm_64x64_lowdelay_p.266 1 64x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=832/448/448 y=fb7d52adce5ea703 u=0635386385d0fe82 v=d920d2bc8234cb6b frame=b8b657eddaf5b2047091fca1ab2cf8e9 rgb=37be93caaef4ec43
+vvc_vtm_64x64_lowdelay_p.266 2 64x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=832/448/448 y=8c315073be4ac3f1 u=9fc9ebc17f2d9ec6 v=4f1926507772ce52 frame=86e71acfeb33f165a34a98028575b9e4 rgb=2f021c796a3926bb
+vvc_vtm_64x64_lowdelay_p.266 3 64x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=832/448/448 y=d57beedc846bd876 u=ed36d2c11a42c02d v=7bad607a1ea29c4b frame=7b005abba849cb077b5775c1053b5b07 rgb=45a8e88b2843c1ab
+vvc_vtm_64x64_lowdelay_p.266 4 64x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=832/448/448 y=5cc5f11adc026ba4 u=c3e77eeba60447d0 v=8b4dd85b08af8867 frame=4f43100dbfa8af152cec2058ef5e5677 rgb=ca66a75278b568a6
+vvc_vtm_64x64_lowdelay_p.266 5 64x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=832/448/448 y=93331af577f0c624 u=0cb1383e102b3872 v=76dc19ef2ef2144f frame=a7866584034c7c84d52786efc4826c19 rgb=469d5f8ab4a114a0
+vvc_vtm_64x64_tb64_b.266 0 64x64 10bit Yuv420 ts=0 type=Some(Key) qp=None strides=448/256/256 y=9552293e1d96ac14 u=2f1a2cb5d25d2ea3 v=161a96e6948ddc43 frame=27f920a7860cf09f5cd127b863534b89 rgb=b851afa95223be43
+vvc_vtm_64x64_tb64_b.266 1 64x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=448/256/256 y=9f92b6839a78fd54 u=029b37ff26e644fa v=e1f5f32769be5143 frame=33124c9efcf4253baecf62d647156be7 rgb=890ed909cc3d999e
+vvc_vtm_64x64_tb64_p.266 0 64x64 10bit Yuv420 ts=0 type=Some(Key) qp=None strides=448/256/256 y=9552293e1d96ac14 u=2f1a2cb5d25d2ea3 v=161a96e6948ddc43 frame=27f920a7860cf09f5cd127b863534b89 rgb=b851afa95223be43
+vvc_vtm_64x64_tb64_p.266 1 64x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=448/256/256 y=ea2a034211046723 u=90103dc7789b1eb7 v=a9fed9180d814034 frame=7ae7f75a9ef9eb60d3af033d54b0863f rgb=5561faaafab59b9e
+vvc_vtm_64x64_tb64_p.266#cut FAIL call Decode("decoder input data error (vvdec error -4)")
 vvc_vvenc_128x64_pan_wpp_sao.266 0 128x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=448/256/256 y=5871e983d6e5319f u=18d158fc3b297b50 v=f6a0a07b6937d44b frame=3d7c5e6e94a84437d4952db6898fe6d3 rgb=52b0d8e144798144
 vvc_vvenc_128x64_pan_wpp_sao.266 1 128x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=448/256/256 y=5871e983d6e5319f u=18d158fc3b297b50 v=f6a0a07b6937d44b frame=3d7c5e6e94a84437d4952db6898fe6d3 rgb=52b0d8e144798144
 vvc_vvenc_128x64_pan_wpp_sao.266 2 128x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=448/256/256 y=2b2f3839f510b65b u=93d066abafebb56f v=ed0bf265444fb538 frame=358fe2942830a00794c37195c210e592 rgb=bddb218b6e8f392b
@@ -65,6 +104,15 @@ vvc_vvenc_64x64_cra_rasl.266 31 64x64 10bit Yuv420 ts=0 type=Some(Key) qp=None s
 vvc_vvenc_64x64_cra_rasl.266 32 64x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=448/256/256 y=ccc1e06f8917945f u=2e759583b32e7ebd v=066cc451d68614ff frame=90fa43dca7f4bf1640103b83d9aa3dd8 rgb=85f98f21bb347f07
 vvc_vvenc_64x64_cra_rasl.266 33 64x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=448/256/256 y=ccc1e06f8917945f u=2e759583b32e7ebd v=066cc451d68614ff frame=90fa43dca7f4bf1640103b83d9aa3dd8 rgb=85f98f21bb347f07
 vvc_vvenc_64x64_cra_rasl.266#flip FAIL call Decode("decoder input data error (vvdec error -4)")
+vvc_vvenc_64x64_inter_tools.266 0 64x64 8bit Yuv420 ts=0 type=Some(Inter) qp=None strides=64/32/32 y=78c09dd5eeb486f6 u=9065da60076b138b v=a8fa279bf02188dc frame=69d114d3631fd0ba7ecc24b5ff5c6666 rgb=f712b4ed8828f689
+vvc_vvenc_64x64_inter_tools.266 1 64x64 8bit Yuv420 ts=0 type=Some(Inter) qp=None strides=64/32/32 y=4b5c568f8c3eeee3 u=933253b811405257 v=8d63e35789227e7e frame=6241e27a42ae0d604ee58ef6f2b0cccd rgb=2bb0698eedf2602f
+vvc_vvenc_64x64_inter_tools.266 2 64x64 8bit Yuv420 ts=0 type=Some(Inter) qp=None strides=64/32/32 y=2e76f5bf26cb3bb4 u=424ee3b127e1ca81 v=035e38e9aad02850 frame=91b306d5dd1a7bc1936a8bea840b0443 rgb=06d12fcece4cb245
+vvc_vvenc_64x64_inter_tools.266 3 64x64 8bit Yuv420 ts=0 type=Some(Inter) qp=None strides=64/32/32 y=77da7d3a5bf5efb3 u=e5f1f541e30eb809 v=46b91f38e5e7b339 frame=3628ecbec003c1617f2d56ec25f22ef4 rgb=477618c4fe66624f
+vvc_vvenc_64x64_inter_tools.266 4 64x64 8bit Yuv420 ts=0 type=Some(Inter) qp=None strides=64/32/32 y=42001493a40ecfab u=030f6415ba4b141e v=6684a4619e684220 frame=9dc2f97e1b18933c5309cf5a47df5a74 rgb=d24f890806048d12
+vvc_vvenc_64x64_inter_tools.266 5 64x64 8bit Yuv420 ts=0 type=Some(Inter) qp=None strides=64/32/32 y=6ecaea4d012f8b2d u=c4400f44c7b4232f v=0b59bd9d750d257a frame=e6d354453d59b681c8248bcd6e92299b rgb=d237dc4d366c82d2
+vvc_vvenc_64x64_inter_tools.266 6 64x64 8bit Yuv420 ts=0 type=Some(Inter) qp=None strides=64/32/32 y=c037575b1eed6db6 u=decbffcb5b868840 v=2095318259db9e1c frame=88450efe69f11fd12acad50b4bd761a1 rgb=fbf0a6eb12c40b11
+vvc_vvenc_64x64_inter_tools.266 7 64x64 8bit Yuv420 ts=0 type=Some(Key) qp=None strides=64/32/32 y=5bb3295b5ec6d137 u=71cfcd4bcbbb6cf9 v=85fbe2fed663b7eb frame=dbeb26de3f36975d8682f79daa9ee383 rgb=ef64d1764bffe9f9
+vvc_vvenc_64x64_inter_tools.266 8 64x64 8bit Yuv420 ts=0 type=Some(Inter) qp=None strides=64/32/32 y=4a1ad0552d43422e u=eeae6da0830c8b93 v=3318eeb19426455f frame=38e7aa557f3801f875ceb8625258b8c4 rgb=b367d75ad3492e91
 vvc_vvenc_64x64_lowdelay.266 0 64x64 10bit Yuv420 ts=0 type=Some(Key) qp=None strides=448/256/256 y=48c24642fadae51d u=302d2b7b1808eb79 v=4529acf47a01fe2a frame=6e78df2e49492bd04d5d7f7862230765 rgb=54ff6cd96e378656
 vvc_vvenc_64x64_lowdelay.266 1 64x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=448/256/256 y=48c24642fadae51d u=302d2b7b1808eb79 v=4529acf47a01fe2a frame=6e78df2e49492bd04d5d7f7862230765 rgb=54ff6cd96e378656
 vvc_vvenc_64x64_lowdelay.266 2 64x64 10bit Yuv420 ts=0 type=Some(Inter) qp=None strides=448/256/256 y=ebffc82ae265b40d u=178d8c62548f986a v=5661270cc20fd921 frame=fc79da648f8729e812bc6f329077f922 rgb=27b8aa69782e532a
