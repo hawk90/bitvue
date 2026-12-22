@@ -1,18 +1,26 @@
-//! `slice_data()` (H.266 7.3.11.1) of one slice, parsed with the CABAC of 9.3 as far as this
-//! crate implements the syntax: `coding_tree_unit()` (7.3.11.2) with `sao()` (7.3.11.3) and the
-//! ALF/CC-ALF CTB syntax, `coding_tree()` (7.3.11.4) with every split, `dual_tree_implicit_qt_split()`
-//! (7.3.11.3) and `mode_constraint`, and of each `coding_unit()` (7.3.11.5) the prediction mode
-//! (`cu_skip_flag`, `pred_mode_flag`, `pred_mode_ibc_flag`, `pred_mode_plt_flag`), `merge_data()`
-//! (7.3.11.7), the AMVP syntax with `mvd_coding()` (7.3.11.8) and `cu_coded_flag`.
+//! `slice_data()` (H.266 7.3.11.1) of one slice, parsed with the CABAC of 9.3:
+//! `coding_tree_unit()` (7.3.11.2) with `sao()` (7.3.11.3) and the ALF/CC-ALF CTB syntax,
+//! `coding_tree()` (7.3.11.4) with every split, `dual_tree_implicit_qt_split()` and
+//! `mode_constraint`, and every `coding_unit()` (7.3.11.5): the prediction mode, the intra
+//! prediction syntax (BDPCM, MIP, MRL, ISP, MPM, CCLM, chroma mode; `intra`), `merge_data()`
+//! (7.3.11.7) and the AMVP syntax with `mvd_coding()` (7.3.11.8), `cu_coded_flag`, SBT, ACT,
+//! `transform_tree()`/`transform_unit()` (7.3.11.9-10) with `cu_qp_delta`, the chroma QP
+//! offset and joint Cb-Cr residual, `residual_coding()` and `residual_ts_coding()`
+//! (7.3.11.11; `residual`), `lfnst_idx` and `mts_idx` (`transform`). Each coding unit gets
+//! its QpY (8.7.1).
 //!
-//! What is not implemented ends the parse of the substream at that point: the intra
-//! prediction syntax and palette coding of an intra/palette CU, and `transform_tree()`
-//! (residuals) of any CU with `cu_coded_flag` 1. The CU whose prediction mode was read is
-//! still reported, the rest of the substream is not; a CTU whose syntax was not read to its
-//! end is incomplete. A neighbour that the context selection (9.3.4.2) needs but that lies in
-//! such an unparsed area stops the parse the same way, and so does a WPP row whose
-//! synchronization CTU (9.3.1, the CTU above) was not completed. A new substream (tile,
-//! WPP row) starts again from its entry point.
+//! Palette coding (7.3.11.6) is not implemented: a palette coding unit ends the parse of the
+//! substream there. The CU whose prediction mode was read is still reported, the rest of the
+//! substream is not; a CTU whose syntax was not read to its end is incomplete. A neighbour
+//! that the context selection (9.3.4.2) needs but that lies in such an unparsed area stops the
+//! parse the same way, and so does a WPP row whose synchronization CTU (9.3.1, the CTU above)
+//! was not completed. A new substream (tile, WPP row) starts again from its entry point.
+//!
+//! Motion vectors are not derived (8.5.2): only the parsed MVDs are reported.
+
+mod intra;
+mod residual;
+mod transform;
 
 use crate::aps::AlfAps;
 use crate::cabac::{ArithDecoder, Context};
@@ -22,19 +30,22 @@ use crate::slice::{PictureHeader, PredWeightTable, SliceHeader, SliceType};
 use crate::sps::{sub_width_height_c, Sps};
 use bitvue_engine::ChromaFormat;
 use std::collections::HashMap;
+use std::fmt::Write as _;
 
 /// `CuPredMode`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum CuMode {
     Inter,
+    #[default]
     Intra,
     Ibc,
     Palette,
 }
 
 /// `treeType`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Tree {
+    #[default]
     Single,
     DualLuma,
     DualChroma,
@@ -79,6 +90,9 @@ pub(crate) struct ParsedCu {
     /// `MvdL0`/`MvdL1` (after `AmvrShift`, 1/16 sample) of an AMVP CU; IBC uses L0. Both
     /// `None` when the parse stopped before the end of the CU's prediction syntax.
     pub mvd: [Option<(i32, i32)>; 2],
+    /// QpY (8.7.1); for the chroma CU of a dual or local dual tree the QpY of the luma CU
+    /// covering its centre. `None` when the parse stopped inside the CU.
+    pub qp: Option<i32>,
 }
 
 /// One CTU of the slice: the CUs parsed in it and whether its syntax was read to its end
@@ -98,7 +112,7 @@ pub(crate) struct ParsedCtu {
 pub(crate) enum Stop {
     /// The data ran out, or an arithmetic decoder could not start (truncated or corrupt).
     Data,
-    /// Syntax this parser does not implement (intra, palette, residual coding).
+    /// Syntax this parser does not implement (palette coding).
     Unsupported(&'static str),
     /// A neighbour or synchronization point that was itself not parsed.
     UnknownNeighbour,
@@ -109,13 +123,16 @@ pub(crate) enum Stop {
     Desync,
     /// No entry point, and the previous substream was not parsed to its end.
     NoStart,
+    /// A value outside the range the standard allows (a non-conforming or misparsed
+    /// substream).
+    Invalid(&'static str),
 }
 
 impl Stop {
     pub(crate) fn reason(self) -> &'static str {
         match self {
             Stop::Data => "data ended or arithmetic decoder could not start",
-            Stop::Unsupported(s) | Stop::UnknownParameter(s) => s,
+            Stop::Unsupported(s) | Stop::UnknownParameter(s) | Stop::Invalid(s) => s,
             Stop::UnknownNeighbour => "neighbour or WPP synchronization CTU not parsed",
             Stop::Desync => "substream does not end with its terminating bit where its data ends",
             Stop::NoStart => "no entry point and the previous substream not parsed to its end",
@@ -146,6 +163,16 @@ struct Cell {
     skip: bool,
     /// `merge_subblock_flag || inter_affine_flag`.
     subblock_or_affine: bool,
+    /// `intra_mip_flag`.
+    mip: bool,
+    /// `IntraSubPartitionsSplitType` != ISP_NO_SPLIT.
+    isp: bool,
+    /// QpY.
+    qp: i8,
+    /// The splits from the CTU root to the CU, 3 bits per depth ([`Split`] as u32), and
+    /// their number.
+    series: u32,
+    depth: u8,
 }
 
 /// ALF CTB syntax of a parsed CTU, for the context of its right and lower neighbours.
@@ -191,6 +218,14 @@ struct Derived {
     no_backward_pred: Option<bool>,
     sub_wc: u32,
     sub_hc: u32,
+    /// `MaxTbSizeY`, `MaxTsSize`.
+    max_tb: u32,
+    max_ts: u32,
+    /// `CuQpDeltaSubdiv`, `CuChromaQpOffsetSubdiv`.
+    dqp_subdiv: u32,
+    cqo_subdiv: u32,
+    /// An I slice with `sps_qtbtt_dual_tree_intra_flag`.
+    dual_i: bool,
 }
 
 fn derive(inp: &SliceInput) -> Derived {
@@ -242,6 +277,7 @@ fn derive(inp: &SliceInput) -> Derived {
     };
     let (ref_idx_sym, no_backward_pred) = ref_pocs(inp);
     let (sub_wc, sub_hc) = sub_width_height_c(sps.sps_chroma_format_idc);
+    let is_i = sh.sh_slice_type == SliceType::I;
     Derived {
         pic_w: pps.pps_pic_width_in_luma_samples,
         pic_h: pps.pps_pic_height_in_luma_samples,
@@ -260,6 +296,23 @@ fn derive(inp: &SliceInput) -> Derived {
         no_backward_pred,
         sub_wc,
         sub_hc,
+        max_tb: if sps.sps_max_luma_transform_size_64_flag {
+            64
+        } else {
+            32
+        },
+        max_ts: 1 << (u32::from(sps.sps_log2_transform_skip_max_size_minus2) + 2).min(5),
+        dqp_subdiv: if is_i {
+            ph.ph_cu_qp_delta_subdiv_intra_slice
+        } else {
+            ph.ph_cu_qp_delta_subdiv_inter_slice
+        },
+        cqo_subdiv: if is_i {
+            ph.ph_cu_chroma_qp_offset_subdiv_intra_slice
+        } else {
+            ph.ph_cu_chroma_qp_offset_subdiv_inter_slice
+        },
+        dual_i: is_i && sps.dual_tree.qtbtt_dual_tree_intra_flag,
     }
 }
 
@@ -361,6 +414,29 @@ struct Parser<'a> {
     alf: Vec<Option<AlfCtb>>,
     cur_ctb: u32,
     cus: Vec<ParsedCu>,
+    /// The quantization group state of the luma or single tree (0) and of the chroma tree of a
+    /// dual tree (1).
+    qs: [QgState; 2],
+    /// `StatCoeff` (9.3.3.11, persistent Rice adaptation) per colour component.
+    stat_coeff: [u32; 3],
+    /// The element trace (`vtm_oracle_tests`), when asked for.
+    trace: Option<String>,
+    /// Bits of the slice data before the current substream's decoder, for the trace.
+    trace_base: usize,
+    /// Which contexts a bin was decoded with, when asked for.
+    cov: Option<Vec<bool>>,
+    substream: usize,
+}
+
+/// The quantization group state of a tree (7.3.11.4, 8.7.1): `qPY_PREV` / the QpY of the
+/// previous CU, whether a quantization group started and has no CU yet, `IsCuQpDeltaCoded`,
+/// `IsCuChromaQpOffsetCoded`.
+#[derive(Debug, Clone, Copy, Default)]
+struct QgState {
+    qp: i32,
+    qg_start: bool,
+    dqp_coded: bool,
+    cqo_coded: bool,
 }
 
 fn ctx_init(init_type: usize, qp: i32) -> Vec<Context> {
@@ -404,6 +480,12 @@ impl<'a> Parser<'a> {
             alf: vec![None; pic_ctbs],
             cur_ctb: 0,
             cus: Vec::new(),
+            qs: [QgState::default(); 2],
+            stat_coeff: [0; 3],
+            trace: None,
+            trace_base: 0,
+            cov: None,
+            substream: 0,
         })
     }
 
@@ -424,10 +506,32 @@ impl<'a> Parser<'a> {
     }
 
     fn bin(&mut self, ctx: usize) -> R<bool> {
+        if let Some(c) = self.cov.as_mut() {
+            c[ctx] = true;
+        }
         let dec = self.dec.as_mut().ok_or(Stop::Data)?;
         dec.decision(&mut self.ctx[ctx])
             .map(|b| b == 1)
             .ok_or(Stop::Data)
+    }
+
+    /// Appends ` <tag>=<value>` to the trace.
+    fn tr(&mut self, tag: &str, v: impl std::fmt::Display) {
+        if let Some(t) = self.trace.as_mut() {
+            let _ = write!(t, " {tag}={v}");
+        }
+    }
+
+    /// Starts a trace line (`T` or `U` and its fields) followed by the arithmetic decoder's
+    /// position in the slice data's current substream, `ivlCurrRange` and `ivlOffset`.
+    fn tr_line(&mut self, head: std::fmt::Arguments) {
+        let state = self.dec.as_ref().map(|d| d.state());
+        if let Some(t) = self.trace.as_mut() {
+            let _ = write!(t, "\n{head}");
+            if let Some((bits, range, offset)) = state {
+                let _ = write!(t, " @{},{range},{offset}", bits + self.trace_base);
+            }
+        }
     }
 
     fn bypass(&mut self) -> R<bool> {
@@ -440,7 +544,7 @@ impl<'a> Parser<'a> {
 
     /// TR binarization (9.3.3.3, cRiceParam 0) with the first bin context coded with `ctx`
     /// and the rest bypass coded (or all with `ctx` when `all_ctx`).
-    fn tr(&mut self, c_max: u32, ctx: usize, all_ctx: bool) -> R<u32> {
+    fn tr_bins(&mut self, c_max: u32, ctx: usize, all_ctx: bool) -> R<u32> {
         let mut v = 0;
         while v < c_max {
             let b = if v == 0 || all_ctx {
@@ -531,7 +635,7 @@ impl<'a> Parser<'a> {
         ))
     }
 
-    fn store_cu(&mut self, cu: &ParsedCu, subblock_or_affine: bool) {
+    fn store_cu(&mut self, cu: &ParsedCu, info: &CuInfo, qp: i32) {
         self.fill(
             cu,
             Cell {
@@ -541,7 +645,12 @@ impl<'a> Parser<'a> {
                 cqt_depth: cu.cqt_depth,
                 mode: Some(cu.mode),
                 skip: cu.skip,
-                subblock_or_affine,
+                subblock_or_affine: info.subblock_or_affine,
+                mip: info.mip,
+                isp: info.isp != 0,
+                qp: qp.clamp(-128, 127) as i8,
+                series: info.series,
+                depth: info.depth,
             },
         );
     }
@@ -575,27 +684,42 @@ impl<'a> Parser<'a> {
         let (rx, ry) = (addr % w, addr / w);
         let ctb = 1u32 << self.d.ctb_log2;
         let (x0, y0) = (rx * ctb, ry * ctb);
+        let substream = self.substream;
+        self.tr_line(format_args!("T {addr} {substream}"));
+        // A new CUCtx per CTU and tree (VTM's coding_tree_unit()): QpY carries over.
+        for q in &mut self.qs {
+            *q = QgState {
+                qp: q.qp,
+                ..QgState::default()
+            };
+        }
         let sh = self.sh();
         if sh.sh_sao_luma_used_flag || sh.sh_sao_chroma_used_flag {
             self.sao(rx, ry)?;
         }
         self.alf_ctb(addr, rx, ry)?;
-        if self.is_i() && self.sps().dual_tree.qtbtt_dual_tree_intra_flag {
-            self.dual_tree_implicit_qt_split(x0, y0, ctb, 0)
+        let root = Node {
+            x0,
+            y0,
+            w: ctb,
+            h: ctb,
+            cqt_depth: 0,
+            mtt_depth: 0,
+            depth_offset: 0,
+            part_idx: 0,
+            split: Split::None,
+            tree: Tree::Single,
+            mode_type: ModeType::All,
+            subdiv: 0,
+            qg: true,
+            qgc: true,
+            series: 0,
+            depth: 0,
+        };
+        if self.d.dual_i {
+            self.dual_tree_implicit_qt_split(root)
         } else {
-            self.coding_tree(Node {
-                x0,
-                y0,
-                w: ctb,
-                h: ctb,
-                cqt_depth: 0,
-                mtt_depth: 0,
-                depth_offset: 0,
-                part_idx: 0,
-                split: Split::None,
-                tree: Tree::Single,
-                mode_type: ModeType::All,
-            })
+            self.coding_tree(root)
         }
     }
 
@@ -613,6 +737,7 @@ impl<'a> Parser<'a> {
             merge_up = self.bin(ct::SAO_MERGE_FLAG)?;
         }
         if merge_left || merge_up {
+            self.tr("sm", u8::from(merge_up));
             return Ok(());
         }
         let sh = self.sh();
@@ -623,6 +748,7 @@ impl<'a> Parser<'a> {
         };
         let offset_cmax = (1u32 << (u32::from(self.sps().bit_depth()).min(10) - 5)) - 1;
         let mut type_idx = [0u32; 3];
+        let mut eo_class = 0;
         for c in 0..comps {
             let used = if c == 0 {
                 sh.sh_sao_luma_used_flag
@@ -644,23 +770,32 @@ impl<'a> Parser<'a> {
             if type_idx[c] == 0 {
                 continue;
             }
-            let mut abs = [0u32; 4];
+            let mut abs = [0i32; 4];
             for a in &mut abs {
                 let mut v = 0;
                 while v < offset_cmax && self.bypass()? {
                     v += 1;
                 }
-                *a = v;
+                *a = v as i32;
             }
             if type_idx[c] == 1 {
-                for a in abs {
-                    if a != 0 {
-                        self.bypass()?;
+                for a in &mut abs {
+                    if *a != 0 && self.bypass()? {
+                        *a = -*a;
                     }
                 }
-                self.bypass_bits(5)?;
-            } else if c != 2 {
-                self.bypass_bits(2)?;
+                let band = self.bypass_bits(5)?;
+                let [a, b, c2, d] = abs;
+                self.tr(&format!("s{c}"), format_args!("4,{band},{a},{b},{c2},{d}"));
+            } else {
+                if c != 2 {
+                    eo_class = self.bypass_bits(2)?;
+                }
+                let [a, b, c2, d] = abs;
+                self.tr(
+                    &format!("s{c}"),
+                    format_args!("{eo_class},0,{a},{b},{},{}", -c2, -d),
+                );
             }
         }
         Ok(())
@@ -691,19 +826,24 @@ impl<'a> Parser<'a> {
                     + usize::from(l.is_some_and(|a| a.ctb_flag[c]))
                     + usize::from(u.is_some_and(|a| a.ctb_flag[c]));
                 out.ctb_flag[c] = self.bin(ct::ALF_CTB_FLAG + inc)?;
+                self.tr(&format!("al{c}"), u8::from(out.ctb_flag[c]));
                 if !out.ctb_flag[c] {
                     continue;
                 }
                 if c == 0 {
                     let n = alf.aps_id_luma.len() as u32;
                     let use_aps = n > 0 && self.bin(ct::ALF_USE_APS_FLAG)?;
-                    if use_aps {
+                    let idx = if use_aps {
                         if n > 1 {
-                            self.tb(n - 1)?;
+                            self.tb(n - 1)?
+                        } else {
+                            0
                         }
                     } else {
-                        self.tb(15)?;
-                    }
+                        self.tb(15)?
+                    };
+                    self.tr("au", u8::from(use_aps));
+                    self.tr("ai", idx);
                 } else {
                     let aps = self
                         .inp
@@ -711,9 +851,12 @@ impl<'a> Parser<'a> {
                         .get(&alf.aps_id_chroma)
                         .ok_or(Stop::UnknownParameter("ALF APS of sh_alf_aps_id_chroma"))?;
                     let alts = aps.alf_chroma_num_alt_filters_minus1;
-                    if alts > 0 {
-                        self.tr(alts, ct::ALF_CTB_FILTER_ALT_IDX + c - 1, true)?;
-                    }
+                    let alt = if alts > 0 {
+                        self.tr_bins(alts, ct::ALF_CTB_FILTER_ALT_IDX + c - 1, true)?
+                    } else {
+                        0
+                    };
+                    self.tr(&format!("aa{c}"), alt);
                 }
             }
         }
@@ -746,46 +889,77 @@ impl<'a> Parser<'a> {
                 } + 1;
                 let inc = usize::from(l.is_some_and(|a| a.cc_idc[i]))
                     + usize::from(u.is_some_and(|a| a.cc_idc[i]));
-                out.cc_idc[i] = self.tr(filters, base + inc, false)? != 0;
+                let idc = self.tr_bins(filters, base + inc, false)?;
+                self.tr(&format!("cc{}", i + 1), idc);
+                out.cc_idc[i] = idc != 0;
             }
         }
         self.alf[addr as usize] = Some(out);
         Ok(())
     }
 
-    /// `dual_tree_implicit_qt_split()` (7.3.11.3).
-    fn dual_tree_implicit_qt_split(&mut self, x0: u32, y0: u32, size: u32, cqt: u8) -> R<()> {
-        if size > 64 {
-            let half = size / 2;
-            let (x1, y1) = (x0 + half, y0 + half);
-            self.dual_tree_implicit_qt_split(x0, y0, half, cqt + 1)?;
-            if x1 < self.d.pic_w {
-                self.dual_tree_implicit_qt_split(x1, y0, half, cqt + 1)?;
-            }
-            if y1 < self.d.pic_h {
-                self.dual_tree_implicit_qt_split(x0, y1, half, cqt + 1)?;
-            }
-            if x1 < self.d.pic_w && y1 < self.d.pic_h {
-                self.dual_tree_implicit_qt_split(x1, y1, half, cqt + 1)?;
+    /// `dual_tree_implicit_qt_split()` (7.3.11.3): a node larger than 64 splits in four
+    /// (VTM traces it as a quad split), a 64x64 or smaller node is coded as a luma tree then a
+    /// chroma tree.
+    fn dual_tree_implicit_qt_split(&mut self, n: Node) -> R<()> {
+        if n.w > 64 {
+            self.qg_reset(&n, true);
+            self.tr("sp", Split::Qt as u32);
+            let half = n.w / 2;
+            let child = |x0, y0| Node {
+                x0,
+                y0,
+                w: half,
+                h: half,
+                cqt_depth: n.cqt_depth + 1,
+                subdiv: n.subdiv + 2,
+                qg: n.qg && u32::from(n.subdiv) + 2 <= self.d.dqp_subdiv,
+                qgc: n.qgc && u32::from(n.subdiv) + 2 <= self.d.cqo_subdiv,
+                series: intra::push_split(n.series, n.depth, Split::Qt),
+                depth: n.depth + 1,
+                ..n
+            };
+            let (x1, y1) = (n.x0 + half, n.y0 + half);
+            let kids = [
+                child(n.x0, n.y0),
+                child(x1, n.y0),
+                child(n.x0, y1),
+                child(x1, y1),
+            ];
+            for k in kids {
+                if k.x0 < self.d.pic_w && k.y0 < self.d.pic_h {
+                    self.dual_tree_implicit_qt_split(k)?;
+                }
             }
             return Ok(());
         }
         for tree in [Tree::DualLuma, Tree::DualChroma] {
-            self.coding_tree(Node {
-                x0,
-                y0,
-                w: size,
-                h: size,
-                cqt_depth: cqt,
-                mtt_depth: 0,
-                depth_offset: 0,
-                part_idx: 0,
-                split: Split::None,
-                tree,
-                mode_type: ModeType::All,
-            })?;
+            self.coding_tree(Node { tree, ..n })?;
         }
         Ok(())
+    }
+
+    /// The start of a quantization group at node `n` (7.3.11.4: `IsCuQpDeltaCoded`,
+    /// `IsCuChromaQpOffsetCoded` reset): the luma group of a luma or single tree node, the
+    /// chroma QP offset group of the node's tree and, at a dual tree's implicit split
+    /// (`both`), of the chroma tree too.
+    fn qg_reset(&mut self, n: &Node, both: bool) {
+        if self.inp.pps.pps_cu_qp_delta_enabled_flag && n.qg && n.tree != Tree::DualChroma {
+            self.qs[0].qg_start = true;
+            self.qs[0].dqp_coded = false;
+        }
+        if self.sh().sh_cu_chroma_qp_offset_enabled_flag && n.qgc {
+            self.qs[self.qg_idx(n.tree)].cqo_coded = false;
+            if both {
+                self.qs[1].cqo_coded = false;
+            }
+        }
+    }
+
+    /// The quantization group state of tree `tree`: the chroma tree of a dual tree has its
+    /// own, a local dual tree shares the luma one.
+    fn qg_idx(&self, tree: Tree) -> usize {
+        usize::from(tree == Tree::DualChroma && self.d.dual_i)
     }
 
     /// allowSplitQt/Bt/Tt (6.4.1-6.4.3).
@@ -919,6 +1093,7 @@ impl<'a> Parser<'a> {
             !inside
         };
         if !split_cu_flag {
+            self.tr("sp", Split::None as u32);
             return Ok(Split::None);
         }
         let split_qt = if a.any_mtt() && a.qt {
@@ -931,6 +1106,7 @@ impl<'a> Parser<'a> {
             !a.any_mtt() || a.qt
         };
         if split_qt {
+            self.tr("sp", Split::Qt as u32);
             return Ok(Split::Qt);
         }
         let vertical = if (a.bth || a.tth) && (a.btv || a.ttv) {
@@ -973,12 +1149,14 @@ impl<'a> Parser<'a> {
         } else {
             vertical
         };
-        Ok(match (vertical, binary) {
+        let split = match (vertical, binary) {
             (false, false) => Split::TtHor,
             (false, true) => Split::BtHor,
             (true, false) => Split::TtVer,
             (true, true) => Split::BtVer,
-        })
+        };
+        self.tr("sp", split as u32);
+        Ok(split)
     }
 
     /// `modeTypeCondition` (7.4.11.4).
@@ -1011,6 +1189,7 @@ impl<'a> Parser<'a> {
 
     /// `coding_tree()` (7.3.11.4).
     fn coding_tree(&mut self, n: Node) -> R<()> {
+        self.qg_reset(&n, false);
         let a = self.allowed_splits(&n);
         let split = self.split_mode(&n, &a)?;
         if split == Split::None {
@@ -1023,7 +1202,9 @@ impl<'a> Parser<'a> {
                 let (l, t) = self.left_above(ch, n.x0, n.y0)?;
                 let intra = |c: Option<Cell>| c.is_some_and(|c| c.mode == Some(CuMode::Intra));
                 let inc = usize::from(intra(l) || intra(t));
-                if self.bin(ct::NON_INTER_FLAG + inc)? {
+                let flag = self.bin(ct::NON_INTER_FLAG + inc)?;
+                self.tr("mc", u8::from(flag));
+                if flag {
                     ModeType::Intra
                 } else {
                     ModeType::Inter
@@ -1036,6 +1217,19 @@ impl<'a> Parser<'a> {
         } else {
             n.tree
         };
+        // cbSubdiv of the first child (7.3.11.4): +2 for a quad or ternary split, +1 binary;
+        // the middle part of a ternary split +1.
+        let first_inc = if matches!(split, Split::BtHor | Split::BtVer) {
+            1
+        } else {
+            2
+        };
+        let (qg, qgc) = (
+            n.qg && u32::from(n.subdiv) + first_inc <= self.d.dqp_subdiv,
+            n.qgc && u32::from(n.subdiv) + first_inc <= self.d.cqo_subdiv,
+        );
+        let series = intra::push_split(n.series, n.depth, split);
+        let tt = matches!(split, Split::TtHor | Split::TtVer);
         let child = |x0, y0, w, h, cqt: u8, mtt: u8, depth_offset: u8, part_idx: u8| Node {
             x0,
             y0,
@@ -1048,6 +1242,11 @@ impl<'a> Parser<'a> {
             split,
             tree,
             mode_type,
+            subdiv: n.subdiv + first_inc as u8 - u8::from(tt && part_idx == 1),
+            qg,
+            qgc,
+            series,
+            depth: n.depth + 1,
         };
         let (pw, ph) = (self.d.pic_w, self.d.pic_h);
         let (c, m) = (n.cqt_depth, n.mtt_depth + 1);
@@ -1129,17 +1328,22 @@ impl<'a> Parser<'a> {
                 let inc =
                     usize::from(l.is_some_and(|c| c.skip)) + usize::from(t.is_some_and(|c| c.skip));
                 skip = self.bin(ct::CU_SKIP_FLAG + inc)?;
+                self.tr("sk", u8::from(skip));
             }
             let intra = if !skip && !is_i && !is_4x4 && mode_type == ModeType::All {
                 let (l, t) = self.left_above(ch, n.x0, n.y0)?;
                 let f = |c: Option<Cell>| c.is_some_and(|c| c.mode == Some(CuMode::Intra));
-                self.bin(ct::PRED_MODE_FLAG + usize::from(f(l) || f(t)))?
+                let b = self.bin(ct::PRED_MODE_FLAG + usize::from(f(l) || f(t)))?;
+                self.tr("pm", u8::from(b));
+                b
             } else {
                 is_4x4 || mode_type == ModeType::Intra || (mode_type != ModeType::Inter && is_i)
             };
             mode = if intra { CuMode::Intra } else { CuMode::Inter };
             let read_ibc = ((is_i && !skip)
-                || (!is_i && (mode != CuMode::Intra || (is_4x4 && !skip))))
+                || (!is_i
+                    && (mode != CuMode::Intra
+                        || ((is_4x4 || mode_type == ModeType::Intra) && !skip))))
                 && le64
                 && mode_type != ModeType::Inter
                 && sps.sps_ibc_enabled_flag
@@ -1148,7 +1352,9 @@ impl<'a> Parser<'a> {
                 let (l, t) = self.left_above(ch, n.x0, n.y0)?;
                 let f =
                     |c: Option<Cell>| usize::from(c.is_some_and(|c| c.mode == Some(CuMode::Ibc)));
-                self.bin(ct::PRED_MODE_IBC_FLAG + f(l) + f(t))?
+                let b = self.bin(ct::PRED_MODE_IBC_FLAG + f(l) + f(t))?;
+                self.tr("ibc", u8::from(b));
+                b
             } else if skip && (is_4x4 || mode_type == ModeType::Intra) {
                 true
             } else if !le64 || mode_type == ModeType::Inter || n.tree == Tree::DualChroma {
@@ -1172,22 +1378,41 @@ impl<'a> Parser<'a> {
                     16 * self.d.sub_wc * self.d.sub_hc
                 }
             && (mode_type != ModeType::Intra || n.tree != Tree::DualChroma)
-            && self.bin(ct::PRED_MODE_PLT_FLAG)?
         {
-            mode = CuMode::Palette;
+            let b = self.bin(ct::PRED_MODE_PLT_FLAG)?;
+            self.tr("plt", u8::from(b));
+            if b {
+                mode = CuMode::Palette;
+            }
         }
         Ok((skip, mode))
     }
 
-    /// `coding_unit()` (7.3.11.5) up to the syntax this parser implements.
+    /// `coding_unit()` (7.3.11.5).
     fn coding_unit(&mut self, n: &Node) -> R<()> {
         let (w, h) = (n.w, n.h);
+        let tree_code = match n.tree {
+            Tree::Single => 0,
+            Tree::DualLuma => 1,
+            Tree::DualChroma => 2,
+        };
+        self.tr_line(format_args!("U {tree_code} {} {} {w} {h}", n.x0, n.y0));
         let is_i = self.is_i();
         let mut mode_type = n.mode_type;
         if is_i && (w > 64 || h > 64) {
             mode_type = ModeType::Intra;
         }
+        let qp = self.cu_qp_start(n)?;
         let (skip, mode) = self.cu_pred_mode(n, is_i, mode_type)?;
+        self.tr(
+            "md",
+            match mode {
+                CuMode::Inter => 0,
+                CuMode::Intra => 1,
+                CuMode::Ibc => 2,
+                CuMode::Palette => 3,
+            },
+        );
         let mut cu = ParsedCu {
             x: n.x0,
             y: n.y0,
@@ -1201,16 +1426,106 @@ impl<'a> Parser<'a> {
             skip,
             merge: skip,
             mvd: [None, None],
+            qp: None,
         };
+        let mut info = CuInfo {
+            x: n.x0,
+            y: n.y0,
+            w,
+            h,
+            tree: n.tree,
+            mode,
+            series: n.series,
+            depth: n.depth,
+            ..CuInfo::default()
+        };
+        let r = self.cu_syntax(n, &mut cu, &mut info);
+        if let Err(e) = r {
+            if mode == CuMode::Palette {
+                // The mode was read; what follows is palette coding (not parsed). Later
+                // substreams may still use the CU as a neighbour.
+                self.store_cu(&cu, &info, qp);
+            }
+            self.cus.push(cu);
+            return Err(e);
+        }
+        let qp = if n.tree == Tree::DualChroma {
+            qp
+        } else {
+            self.qs[0].qp
+        };
+        cu.qp = Some(qp);
+        self.tr("qp", qp);
+        self.store_cu(&cu, &info, qp);
+        self.cus.push(cu);
+        Ok(())
+    }
+
+    /// QpY at the start of a coding unit (VTM's coding_tree() before coding_unit()): a
+    /// luma or single tree CU that starts a quantization group predicts it (8.7.1); a chroma
+    /// CU of a dual or local dual tree takes the QpY of the luma CU covering its centre.
+    fn cu_qp_start(&mut self, n: &Node) -> R<i32> {
+        if n.tree == Tree::DualChroma {
+            if !self.inp.pps.pps_cu_qp_delta_enabled_flag {
+                return Ok(self.qs[self.qg_idx(n.tree)].qp);
+            }
+            let (sw, shh) = (self.d.sub_wc, self.d.sub_hc);
+            let lx = (n.x0 / sw + n.w / sw / 2) * sw;
+            let ly = (n.y0 / shh + n.h / shh / 2) * shh;
+            let c = self.cells[0][(ly as usize / 4) * self.w4 + lx as usize / 4];
+            return if c.known {
+                Ok(i32::from(c.qp))
+            } else {
+                Err(Stop::UnknownNeighbour)
+            };
+        }
+        if self.qs[0].qg_start {
+            self.qs[0].qg_start = false;
+            self.qs[0].qp = self.predict_qp(n.x0, n.y0)?;
+        }
+        Ok(self.qs[0].qp)
+    }
+
+    /// `qPY_PRED` (8.7.1) of a quantization group at (`x0`, `y0`): the QpY of the CU above for
+    /// the first group of a CTB row of a tile when that CU is available, else the mean of the
+    /// left and above CUs' QpY where they lie in the current CTB and `qPY_PREV` where not.
+    fn predict_qp(&self, x0: u32, y0: u32) -> R<i32> {
+        let mask = (1u32 << self.d.ctb_log2) - 1;
+        let prev = self.qs[0].qp;
+        let w = self.tiles.pic_width_in_ctbs.max(1);
+        let rx = self.cur_ctb % w;
+        let first_col = rx == self.tiles.col_bd[self.tile_of(self.cur_ctb).0];
+        let (xi, yi) = (i64::from(x0), i64::from(y0));
+        if first_col && x0 & mask == 0 && y0 & mask == 0 {
+            if let Some(c) = self.nb(0, xi, yi - 1)? {
+                return Ok(i32::from(c.qp));
+            }
+        }
+        let qp_at = |p: &Self, x: i64, y: i64| -> R<i32> {
+            Ok(p.nb(0, x, y)?.map_or(prev, |c| i32::from(c.qp)))
+        };
+        let a = if y0 & mask != 0 {
+            qp_at(self, xi, yi - 1)?
+        } else {
+            prev
+        };
+        let b = if x0 & mask != 0 {
+            qp_at(self, xi - 1, yi)?
+        } else {
+            prev
+        };
+        Ok((a + b + 1) >> 1)
+    }
+
+    /// The syntax of a coding unit after its prediction mode.
+    fn cu_syntax(&mut self, n: &Node, cu: &mut ParsedCu, info: &mut CuInfo) -> R<()> {
+        let mode = cu.mode;
         match mode {
-            CuMode::Intra | CuMode::Palette => {
-                self.store_cu(&cu, false);
-                self.cus.push(cu);
-                return Err(Stop::Unsupported(if mode == CuMode::Intra {
-                    "intra prediction syntax"
-                } else {
-                    "palette coding"
-                }));
+            CuMode::Palette => return Err(Stop::Unsupported("palette coding")),
+            CuMode::Intra => {
+                self.act_flag(info)?;
+                self.intra_pred(info)?;
+                return self.cu_residual(info);
             }
             CuMode::Inter | CuMode::Ibc if n.tree == Tree::DualChroma => {
                 // Not reachable for conforming streams: chroma trees are intra.
@@ -1218,54 +1533,48 @@ impl<'a> Parser<'a> {
             }
             _ => {}
         }
-        if !skip {
+        if !cu.skip {
             cu.merge = self.bin(ct::GENERAL_MERGE_FLAG)?;
+            self.tr("mf", u8::from(cu.merge));
         }
-        let r = if cu.merge {
-            self.merge_data(&mut cu)
+        let (subblock_or_affine, ciip) = if cu.merge {
+            self.merge_data(cu)?
         } else if mode == CuMode::Ibc {
-            self.ibc_amvp(&mut cu)
+            (self.ibc_amvp(cu)?, false)
         } else {
-            self.amvp(&mut cu)
+            (self.amvp(cu)?, false)
         };
-        let subblock_or_affine = match r {
-            Ok(s) => s,
-            Err(e) => {
-                // The mode and merge flag were read; motion data read only in part is not
-                // reported.
-                cu.mvd = [None, None];
-                self.cus.push(cu);
-                return Err(e);
-            }
-        };
-        let coded = if !cu.merge {
-            match self.bin(ct::CU_CODED_FLAG) {
-                Ok(c) => c,
-                Err(e) => {
-                    self.cus.push(cu);
-                    return Err(e);
-                }
-            }
-        } else {
-            !skip
-        };
-        self.store_cu(&cu, subblock_or_affine);
-        self.cus.push(cu);
-        if coded {
-            return Err(Stop::Unsupported("transform_tree() / residual coding"));
+        info.subblock_or_affine = subblock_or_affine;
+        info.ciip = ciip;
+        if cu.skip {
+            return Ok(());
         }
-        Ok(())
+        let coded = if !cu.merge {
+            let c = self.bin(ct::CU_CODED_FLAG)?;
+            self.tr("rc", u8::from(c));
+            c
+        } else {
+            true
+        };
+        if !coded {
+            return Ok(());
+        }
+        self.sbt_mode(info)?;
+        self.act_flag(info)?;
+        self.cu_residual(info)
     }
 
-    /// `merge_data()` (7.3.11.7); returns `merge_subblock_flag`.
-    fn merge_data(&mut self, cu: &mut ParsedCu) -> R<bool> {
+    /// `merge_data()` (7.3.11.7); returns `merge_subblock_flag` and `ciip_flag`.
+    fn merge_data(&mut self, cu: &mut ParsedCu) -> R<(bool, bool)> {
         let (w, h) = (cu.w, cu.h);
         let d = &self.d;
         if cu.mode == CuMode::Ibc {
+            let mut idx = 0;
             if d.max_num_ibc_merge_cand > 1 {
-                self.tr(d.max_num_ibc_merge_cand - 1, ct::MERGE_IDX, false)?;
+                idx = self.tr_bins(d.max_num_ibc_merge_cand - 1, ct::MERGE_IDX, false)?;
             }
-            return Ok(false);
+            self.tr("mi", idx);
+            return Ok((false, false));
         }
         let (max_sub, max_merge, max_gpm) = (
             d.max_num_subblock_merge_cand,
@@ -1276,52 +1585,80 @@ impl<'a> Parser<'a> {
         if max_sub > 0 && w >= 8 && h >= 8 {
             let inc = self.affine_inc(cu.x, cu.y)?;
             subblock = self.bin(ct::MERGE_SUBBLOCK_FLAG + inc)?;
+            self.tr("sb", u8::from(subblock));
         }
         if subblock {
+            let mut idx = 0;
             if max_sub > 1 {
-                self.tr(max_sub - 1, ct::MERGE_SUBBLOCK_IDX, false)?;
+                idx = self.tr_bins(max_sub - 1, ct::MERGE_SUBBLOCK_IDX, false)?;
             }
-            return Ok(true);
+            self.tr("mi", idx);
+            return Ok((true, false));
         }
         let sps = self.sps();
         let is_b = self.sh().sh_slice_type == SliceType::B;
         let ciip_ok = sps.sps_ciip_enabled_flag && !cu.skip && w * h >= 64;
         let gpm_ok = sps.sps_gpm_enabled_flag && is_b && w >= 8 && h >= 8 && w < 8 * h && h < 8 * w;
         let regular = if w < 128 && h < 128 && (ciip_ok || gpm_ok) {
-            self.bin(ct::REGULAR_MERGE_FLAG + usize::from(!cu.skip))?
+            let r = self.bin(ct::REGULAR_MERGE_FLAG + usize::from(!cu.skip))?;
+            self.tr("rg", u8::from(r));
+            r
         } else {
             true
         };
+        let mut ciip = false;
         if regular {
-            let mmvd = sps.sps_mmvd_enabled_flag && self.bin(ct::MMVD_MERGE_FLAG)?;
+            let mmvd = sps.sps_mmvd_enabled_flag && {
+                let m = self.bin(ct::MMVD_MERGE_FLAG)?;
+                self.tr("mmf", u8::from(m));
+                m
+            };
             if mmvd {
+                let base = if max_merge > 1 {
+                    u8::from(self.bin(ct::MMVD_CAND_FLAG)?)
+                } else {
+                    0
+                };
+                let step = self.tr_bins(7, ct::MMVD_DISTANCE_IDX, false)?;
+                let dir = self.bypass_bits(2)?;
+                self.tr("mv", format_args!("{base},{step},{dir}"));
+            } else {
+                let mut idx = 0;
                 if max_merge > 1 {
-                    self.bin(ct::MMVD_CAND_FLAG)?;
+                    idx = self.tr_bins(max_merge - 1, ct::MERGE_IDX, false)?;
                 }
-                self.tr(7, ct::MMVD_DISTANCE_IDX, false)?;
-                self.bypass_bits(2)?;
-            } else if max_merge > 1 {
-                self.tr(max_merge - 1, ct::MERGE_IDX, false)?;
+                self.tr("mi", idx);
             }
         } else {
-            let ciip = if ciip_ok && gpm_ok && w < 128 && h < 128 {
-                self.bin(ct::CIIP_FLAG)?
+            ciip = if ciip_ok && gpm_ok && w < 128 && h < 128 {
+                let c = self.bin(ct::CIIP_FLAG)?;
+                self.tr("ci", u8::from(c));
+                c
             } else {
                 ciip_ok
             };
             if ciip {
+                let mut idx = 0;
                 if max_merge > 1 {
-                    self.tr(max_merge - 1, ct::MERGE_IDX, false)?;
+                    idx = self.tr_bins(max_merge - 1, ct::MERGE_IDX, false)?;
                 }
+                self.tr("mi", idx);
             } else {
-                self.bypass_bits(6)?;
-                self.tr(max_gpm.saturating_sub(1), ct::MERGE_IDX, false)?;
+                let dir = self.tb(63)?;
+                let m0 = self.tr_bins(max_gpm.saturating_sub(1), ct::MERGE_IDX, false)?;
+                let mut m1 = 0;
                 if max_gpm > 2 {
-                    self.tr(max_gpm - 2, ct::MERGE_IDX, false)?;
+                    m1 = self.tr_bins(max_gpm - 2, ct::MERGE_IDX, false)?;
                 }
+                if m1 >= m0 {
+                    m1 += 1;
+                }
+                self.tr("gd", dir);
+                self.tr("g0", m0);
+                self.tr("g1", m1);
             }
         }
-        Ok(false)
+        Ok((false, ciip))
     }
 
     /// ctxInc of `merge_subblock_flag` and `inter_affine_flag` (9.3.4.2.2).
@@ -1353,6 +1690,7 @@ impl<'a> Parser<'a> {
                 *o = if self.bypass()? { -v } else { v };
             }
         }
+        self.tr("mvd", format_args!("{},{}", out[0], out[1]));
         Ok((out[0], out[1]))
     }
 
@@ -1360,12 +1698,15 @@ impl<'a> Parser<'a> {
     fn ibc_amvp(&mut self, cu: &mut ParsedCu) -> R<bool> {
         let mvd = self.mvd_coding()?;
         if self.d.max_num_ibc_merge_cand > 1 {
-            self.bin(ct::MVP_FLAG)?;
+            let m = self.bin(ct::MVP_FLAG)?;
+            self.tr("mp", u8::from(m));
         }
         let mut shift = 4;
         if self.sps().sps_amvr_enabled_flag && mvd != (0, 0) {
             // amvr_precision_idx, cMax 1, ctxInc 1.
-            shift = 4 + 2 * self.tr(1, ct::AMVR_PRECISION_IDX + 1, true)?;
+            let idx = self.tr_bins(1, ct::AMVR_PRECISION_IDX + 1, true)?;
+            self.tr("iv", 1 + idx);
+            shift = 4 + 2 * idx;
         }
         cu.mvd[0] = Some((mvd.0 << shift, mvd.1 << shift));
         Ok(false)
@@ -1391,14 +1732,17 @@ impl<'a> Parser<'a> {
             } else {
                 u32::from(self.bin(ct::INTER_PRED_IDC + 5)?)
             };
+            self.tr("id", pred + 1);
         }
         let mut affine = false;
         let mut affine_type = false;
         if sps.sps_affine_enabled_flag && w >= 16 && h >= 16 {
             let inc = self.affine_inc(cu.x, cu.y)?;
             affine = self.bin(ct::INTER_AFFINE_FLAG + inc)?;
+            self.tr("af", u8::from(affine));
             if sps.sps_6param_affine_enabled_flag && affine {
                 affine_type = self.bin(ct::CU_AFFINE_TYPE_FLAG)?;
+                self.tr("at", u8::from(affine_type));
             }
         }
         let num_cp = 1 + usize::from(affine) + usize::from(affine_type);
@@ -1410,6 +1754,7 @@ impl<'a> Parser<'a> {
                 .ok_or(Stop::UnknownParameter("RefIdxSymL0/L1"))?;
             if s[0] > -1 && s[1] > -1 {
                 sym = self.bin(ct::SYM_MVD_FLAG)?;
+                self.tr("sy", u8::from(sym));
             }
         }
         let mut ref_idx = [0usize; 2];
@@ -1423,6 +1768,7 @@ impl<'a> Parser<'a> {
             let n = sh.num_ref_idx_active[lx];
             if n > 1 && !sym {
                 ref_idx[lx] = self.ref_idx(n - 1)? as usize;
+                self.tr(&format!("rf{lx}"), ref_idx[lx]);
             } else if sym {
                 let s = self.d.ref_idx_sym.unwrap_or([0, 0]);
                 ref_idx[lx] = s[lx].max(0) as usize;
@@ -1440,7 +1786,8 @@ impl<'a> Parser<'a> {
                 }
             }
             nonzero |= mvd[lx][..num_cp].iter().any(|m| *m != (0, 0));
-            self.bin(ct::MVP_FLAG)?;
+            let m = self.bin(ct::MVP_FLAG)?;
+            self.tr("mp", u8::from(m));
         }
         let mut shift = 2;
         let amvr = if affine {
@@ -1448,20 +1795,29 @@ impl<'a> Parser<'a> {
         } else {
             sps.sps_amvr_enabled_flag
         };
-        if amvr && nonzero && self.bin(ct::AMVR_FLAG + usize::from(affine))? {
-            shift = if affine {
-                4 * self.tr(1, ct::AMVR_PRECISION_IDX + 2, true)? // 0: 1/16, 1: 1
-            } else {
-                // amvr_precision_idx cMax 2: bins with ctxInc 0 and 1.
-                let mut idx = 0;
-                if self.bin(ct::AMVR_PRECISION_IDX)? {
-                    idx = 1;
-                    if self.bin(ct::AMVR_PRECISION_IDX + 1)? {
-                        idx = 2;
+        if amvr && nonzero {
+            let flag = self.bin(ct::AMVR_FLAG + usize::from(affine))?;
+            // VTM's AMVR mode: 0 quarter sample, 1 full, 2 four (affine 1/16, 1), 3 half.
+            let mut imv = 0;
+            if flag {
+                shift = if affine {
+                    let idx = self.tr_bins(1, ct::AMVR_PRECISION_IDX + 2, true)?; // 0: 1/16, 1: 1
+                    imv = 1 + idx;
+                    4 * idx
+                } else {
+                    // amvr_precision_idx cMax 2: bins with ctxInc 0 and 1.
+                    let mut idx = 0;
+                    if self.bin(ct::AMVR_PRECISION_IDX)? {
+                        idx = 1;
+                        if self.bin(ct::AMVR_PRECISION_IDX + 1)? {
+                            idx = 2;
+                        }
                     }
-                }
-                [3, 4, 6][idx]
-            };
+                    imv = [3, 1, 2][idx];
+                    [3, 4, 6][idx]
+                };
+            }
+            self.tr(if affine { "aiv" } else { "iv" }, imv);
         }
         if pred == 2 && sps.sps_bcw_enabled_flag && w * h >= 256 {
             let pwt = if self.inp.pps.pps_wp_info_in_ph_flag {
@@ -1478,7 +1834,8 @@ impl<'a> Parser<'a> {
                     .d
                     .no_backward_pred
                     .ok_or(Stop::UnknownParameter("NoBackwardPredFlag"))?;
-                self.tr(if nb { 4 } else { 2 }, ct::BCW_IDX, false)?;
+                let idx = self.tr_bins(if nb { 4 } else { 2 }, ct::BCW_IDX, false)?;
+                self.tr("bw", idx);
             }
         }
         for lx in 0..2 {
@@ -1506,6 +1863,34 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// The syntax of a coding unit that its residual coding and later CUs depend on.
+#[derive(Debug, Clone, Copy, Default)]
+struct CuInfo {
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    tree: Tree,
+    mode: CuMode,
+    series: u32,
+    depth: u8,
+    subblock_or_affine: bool,
+    ciip: bool,
+    /// `cu_act_enabled_flag`.
+    act: bool,
+    /// BDPCM of luma and chroma: 0 off, 1 horizontal, 2 vertical.
+    bdpcm: [u8; 2],
+    mip: bool,
+    /// `intra_luma_ref_idx`.
+    mrl: u8,
+    /// 0 no split, 1 horizontal, 2 vertical.
+    isp: u8,
+    /// SBT type (1 vertical half, 2 horizontal half, 3 vertical quarter, 4 horizontal
+    /// quarter) and `cu_sbt_pos_flag`.
+    sbt: Option<(u8, bool)>,
+    lfnst: u8,
+}
+
 /// A `coding_tree()` node.
 #[derive(Debug, Clone, Copy)]
 struct Node {
@@ -1521,6 +1906,14 @@ struct Node {
     split: Split,
     tree: Tree,
     mode_type: ModeType,
+    /// `cbSubdiv`, and whether a luma (`qgOnY`) and a chroma QP offset (`qgOnC`)
+    /// quantization group may start here (7.3.11.4).
+    subdiv: u8,
+    qg: bool,
+    qgc: bool,
+    /// The splits from the CTU root to this node (3 bits each) and their number.
+    series: u32,
+    depth: u8,
 }
 
 /// The CTUs of a slice in a picture larger than the parser handles: none parsed.
@@ -1556,6 +1949,20 @@ fn start_substream<'a>(
         .and_then(|s| rbsp.get(s..))
         .and_then(ArithDecoder::new);
     p.ctx = ctx;
+    // qPY_PREV at the start of a slice, tile or CTB row of a tile with WPP (8.7.1), and the
+    // Rice statistics (VTM resets them at every substream, after a WPP synchronization too).
+    let qp = p.sh().slice_qp_y;
+    p.qs = [QgState {
+        qp,
+        ..QgState::default()
+    }; 2];
+    let sps = p.sps();
+    let stat = if sps.sps_persistent_rice_adaptation_enabled_flag && sps.bit_depth() > 10 {
+        2 * (31 - u32::from(sps.bit_depth() - 10).leading_zeros())
+    } else {
+        0
+    };
+    p.stat_coeff = [stat; 3];
     let mut start_stop = match (sub_start, &p.dec) {
         (None, _) => Some(Stop::NoStart),
         (Some(_), None) => Some(Stop::Data),
@@ -1638,12 +2045,46 @@ fn substream_end(rbsp: &[u8], start: usize, end_bits: usize) -> Option<usize> {
 /// offsets of its substreams (`slice_data()` and each entry point). Every CTB of the slice
 /// gets a [`ParsedCtu`], in decoding order.
 pub(crate) fn parse_slice_data(inp: &SliceInput, rbsp: &[u8], starts: &[usize]) -> Vec<ParsedCtu> {
+    parse_slice(inp, rbsp, starts, false).0
+}
+
+/// What [`parse_slice_data_traced`] gives besides the CTUs: the element trace (the lines after
+/// the `S` line of the VTM trace fixture) and which contexts were used, in `initType`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) struct SliceTrace {
+    pub text: String,
+    pub used: Vec<bool>,
+    pub init_type: usize,
+}
+
+/// [`parse_slice_data`] with the element trace of `vtm_oracle_tests` and the contexts used.
+#[cfg(test)]
+pub(crate) fn parse_slice_data_traced(
+    inp: &SliceInput,
+    rbsp: &[u8],
+    starts: &[usize],
+) -> (Vec<ParsedCtu>, SliceTrace) {
+    let (ctus, trace) = parse_slice(inp, rbsp, starts, true);
+    (ctus, trace.expect("traced"))
+}
+
+#[cfg_attr(not(test), allow(unused_variables))]
+fn parse_slice(
+    inp: &SliceInput,
+    rbsp: &[u8],
+    starts: &[usize],
+    traced: bool,
+) -> (Vec<ParsedCtu>, Option<SliceTrace>) {
     let sps = inp.sps;
     let sh = inp.sh;
     let addrs = sh.ctb_addrs();
     let Some(mut p) = Parser::new(inp, &addrs) else {
-        return unparsed_picture(&addrs);
+        return (unparsed_picture(&addrs), None);
     };
+    if traced {
+        p.trace = Some(String::new());
+        p.cov = Some(vec![false; ct::NUM_CTX]);
+    }
     let pic_ctbs = p.in_slice.len();
     let init_type = ct::init_type(sh.sh_slice_type, sh.sh_cabac_init_flag);
     let qp = sh.slice_qp_y;
@@ -1685,6 +2126,14 @@ pub(crate) fn parse_slice_data(inp: &SliceInput, rbsp: &[u8], starts: &[usize]) 
             } else {
                 // No entry points: the substream follows the previous one's byte_alignment().
                 prev_end
+            };
+            // The trace numbers substreams by entry point (VTM's), 0 without entry points.
+            p.substream = if starts.len() > 1 { substream } else { 0 };
+            // The trace counts bits per substream with entry points (VTM extracts each), from
+            // the start of the slice data without.
+            p.trace_base = match (starts.len() > 1, sub_start, starts.first()) {
+                (false, Some(s), Some(&s0)) => 8 * s.saturating_sub(s0),
+                _ => 0,
             };
             let wpp_row = (wpp && first_in_tile_row).then_some((addr, ry, width));
             let start_stop = start_substream(
@@ -1744,541 +2193,21 @@ pub(crate) fn parse_slice_data(inp: &SliceInput, rbsp: &[u8], starts: &[usize]) 
             alive = false;
         }
     }
-    out
+    #[cfg(test)]
+    if traced {
+        let trace = SliceTrace {
+            text: p.trace.take().unwrap_or_default(),
+            used: p.cov.take().unwrap_or_default(),
+            init_type: ct::init_type(sh.sh_slice_type, sh.sh_cabac_init_flag),
+        };
+        return (out, Some(trace));
+    }
+    (out, None)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::cabac::encoder::ArithEncoder;
-    use crate::pps::CtbRect;
-    use crate::slice::{AlfParams, PhPartition};
-    use crate::sps::AlfConfig;
-    use proptest::prelude::*;
-
-    /// A 64x64 picture of four 32x32 CTUs in one P slice: SAO luma and ALF luma on, no
-    /// QT/MTT split allowed in inter slices (MinQtSizeY 32, MaxMttDepth 0), six merge
-    /// candidates, every other inter tool off.
-    fn p_slice() -> (Sps, Pps, PictureHeader, SliceHeader) {
-        let sps = Sps {
-            sps_log2_ctu_size_minus5: 0,
-            sps_log2_min_luma_coding_block_size_minus2: 0,
-            sps_sao_enabled_flag: true,
-            alf: AlfConfig {
-                alf_enabled_flag: true,
-                ccalf_enabled_flag: false,
-            },
-            ..Sps::default()
-        };
-        let pps = Pps {
-            pps_pic_width_in_luma_samples: 64,
-            pps_pic_height_in_luma_samples: 64,
-            ..Pps::default()
-        };
-        let ph = PictureHeader {
-            partition: PhPartition {
-                log2_diff_min_qt_min_cb_inter_slice: 3,
-                max_mtt_hierarchy_depth_inter_slice: 0,
-                ..PhPartition::default()
-            },
-            ..PictureHeader::default()
-        };
-        let sh = SliceHeader {
-            sh_slice_type: SliceType::P,
-            slice_qp_y: 32,
-            num_ref_idx_active: [1, 0],
-            sh_sao_luma_used_flag: true,
-            alf: AlfParams {
-                enabled_flag: true,
-                aps_id_luma: vec![0],
-                ..AlfParams::default()
-            },
-            pic_width_in_ctbs: 2,
-            ctb_rects: vec![CtbRect {
-                x0: 0,
-                x1: 2,
-                y0: 0,
-                y1: 2,
-            }],
-            ..SliceHeader::default()
-        };
-        (sps, pps, ph, sh)
-    }
-
-    /// Test-side bin writer: the context of each bin is given as table offset + ctxInc
-    /// worked out by hand from 9.3.4.2, not by the parser.
-    struct Bins {
-        e: ArithEncoder,
-        ctx: Vec<Context>,
-    }
-
-    impl Bins {
-        fn new(sh: &SliceHeader) -> Self {
-            Self {
-                e: ArithEncoder::new(),
-                ctx: ctx_init(
-                    ct::init_type(sh.sh_slice_type, sh.sh_cabac_init_flag),
-                    sh.slice_qp_y,
-                ),
-            }
-        }
-        fn ctx(&mut self, i: usize, bin: u32) -> &mut Self {
-            self.e.decision(&mut self.ctx[i], bin);
-            self
-        }
-        fn byp(&mut self, bins: &[u32]) -> &mut Self {
-            for &b in bins {
-                self.e.bypass(b);
-            }
-            self
-        }
-        /// The bytes and the number of bits the flush ends at.
-        fn end_with_bits(mut self) -> (Vec<u8>, usize) {
-            self.e.terminate(1);
-            (self.e.bytes(), self.e.bits.len())
-        }
-    }
-
-    /// The four CTUs of [`p_slice`], every ctxInc by hand:
-    /// - CTU 0 (no neighbours): sao_type_idx_luma 0; alf_ctb_flag ctxInc 0 = 1,
-    ///   alf_use_aps_flag 1; cu_skip_flag ctxInc 0 = 1, merge_idx 0.
-    /// - CTU 1 (left CTU 0): sao_merge_left_flag 0, sao_type_idx_luma 2 (edge), offsets
-    ///   1 0 2 0 (TR cMax 31), eo class 3; alf_ctb_flag ctxInc 1 = 1, alf_use_aps_flag 0,
-    ///   alf_luma_fixed_filter_idx 15 (TB cMax 15: 4 bits); cu_skip_flag ctxInc 1 = 1,
-    ///   merge_idx 2.
-    /// - CTU 2 (above CTU 0): sao_merge_up_flag 1; alf_ctb_flag ctxInc 1 = 1,
-    ///   alf_use_aps_flag 1; cu_skip_flag ctxInc 1 = 0, pred_mode_flag ctxInc 0 = 0,
-    ///   general_merge_flag 0, MVD (3, -1) quarter samples, mvp_l0_flag 1, cu_coded_flag 0.
-    /// - CTU 3 (left CTU 2, above CTU 1): sao_merge_left/up 0 0, sao_type_idx_luma 0;
-    ///   alf_ctb_flag ctxInc 2 = 0; cu_skip_flag ctxInc 1 (left not skipped, above
-    ///   skipped) = 1, merge_idx 0. Then end_of_slice_one_bit.
-    fn p_slice_data(sh: &SliceHeader) -> Vec<u8> {
-        p_slice_data_bits(sh).0
-    }
-
-    /// [`p_slice_data`] and the number of bits its flush ends at.
-    fn p_slice_data_bits(sh: &SliceHeader) -> (Vec<u8>, usize) {
-        let mut b = Bins::new(sh);
-        // CTU 0
-        b.ctx(ct::SAO_TYPE_IDX, 0);
-        b.ctx(ct::ALF_CTB_FLAG, 1).ctx(ct::ALF_USE_APS_FLAG, 1);
-        b.ctx(ct::CU_SKIP_FLAG, 1).ctx(ct::MERGE_IDX, 0);
-        // CTU 1
-        b.ctx(ct::SAO_MERGE_FLAG, 0)
-            .ctx(ct::SAO_TYPE_IDX, 1)
-            .byp(&[1])
-            .byp(&[1, 0, 0, 1, 1, 0, 0])
-            .byp(&[1, 1]);
-        b.ctx(ct::ALF_CTB_FLAG + 1, 1)
-            .ctx(ct::ALF_USE_APS_FLAG, 0)
-            .byp(&[1, 1, 1, 1]);
-        b.ctx(ct::CU_SKIP_FLAG + 1, 1)
-            .ctx(ct::MERGE_IDX, 1)
-            .byp(&[1, 0]);
-        // CTU 2
-        b.ctx(ct::SAO_MERGE_FLAG, 1);
-        b.ctx(ct::ALF_CTB_FLAG + 1, 1).ctx(ct::ALF_USE_APS_FLAG, 1);
-        b.ctx(ct::CU_SKIP_FLAG + 1, 0)
-            .ctx(ct::PRED_MODE_FLAG, 0)
-            .ctx(ct::GENERAL_MERGE_FLAG, 0);
-        // mvd_coding: greater0 x y, greater1 x y, abs_mvd_minus2 x (EG1 of 1: 0 1), sign
-        // x, sign y.
-        b.ctx(ct::ABS_MVD_GREATER0_FLAG, 1)
-            .ctx(ct::ABS_MVD_GREATER0_FLAG, 1)
-            .ctx(ct::ABS_MVD_GREATER1_FLAG, 1)
-            .ctx(ct::ABS_MVD_GREATER1_FLAG, 0)
-            .byp(&[0, 1, 0, 1]);
-        b.ctx(ct::MVP_FLAG, 1).ctx(ct::CU_CODED_FLAG, 0);
-        // CTU 3
-        b.ctx(ct::SAO_MERGE_FLAG, 0)
-            .ctx(ct::SAO_MERGE_FLAG, 0)
-            .ctx(ct::SAO_TYPE_IDX, 0);
-        b.ctx(ct::ALF_CTB_FLAG + 2, 0);
-        b.ctx(ct::CU_SKIP_FLAG + 1, 1).ctx(ct::MERGE_IDX, 0);
-        b.end_with_bits()
-    }
-
-    fn parse(
-        sps: &Sps,
-        pps: &Pps,
-        ph: &PictureHeader,
-        sh: &SliceHeader,
-        data: &[u8],
-        starts: &[usize],
-    ) -> Vec<ParsedCtu> {
-        let aps = HashMap::new();
-        let inp = SliceInput {
-            sps,
-            pps,
-            ph,
-            sh,
-            alf_aps: &aps,
-        };
-        parse_slice_data(&inp, data, starts)
-    }
-
-    fn cu(x: u32, y: u32, skip: bool, merge: bool, mvd: Option<(i32, i32)>) -> ParsedCu {
-        ParsedCu {
-            x,
-            y,
-            w: 32,
-            h: 32,
-            tree: Tree::Single,
-            cqt_depth: 0,
-            mtt_depth: 0,
-            split: Split::None,
-            mode: CuMode::Inter,
-            skip,
-            merge,
-            mvd: [mvd, None],
-        }
-    }
-
-    #[test]
-    fn hand_coded_p_slice() {
-        let (sps, pps, ph, sh) = p_slice();
-        let data = p_slice_data(&sh);
-        let got = parse(&sps, &pps, &ph, &sh, &data, &[0]);
-        let want = [
-            cu(0, 0, true, true, None),
-            cu(32, 0, true, true, None),
-            // AmvrShift 2: quarter samples to 1/16.
-            cu(0, 32, false, false, Some((12, -4))),
-            cu(32, 32, true, true, None),
-        ];
-        assert_eq!(got.len(), 4);
-        for (k, c) in got.iter().enumerate() {
-            assert_eq!(
-                (c.addr, c.complete, c.stop, &c.cus[..]),
-                (k as u32, true, None, std::slice::from_ref(&want[k])),
-                "CTU {k}"
-            );
-        }
-    }
-
-    /// A substream whose bins were read but that does not end with its terminating 1 bit
-    /// (here: the bin string of the slice with CTU 3's skip flag flipped to 0, which reads
-    /// on into the zero padding) is dropped as a whole, with the reason on every CTU.
-    #[test]
-    fn substream_without_terminating_bit_is_dropped() {
-        let (sps, pps, ph, sh) = p_slice();
-        let mut data = p_slice_data(&sh);
-        // Garbage after the flush keeps the decoder going; flipping the last byte keeps
-        // CTUs 0-2 bit-exact up to the point their bins end.
-        let last = data.len() - 1;
-        data[last] ^= 0xff;
-        data.extend([0u8; 4]);
-        let got = parse(&sps, &pps, &ph, &sh, &data, &[0]);
-        if got.iter().all(|c| c.complete) {
-            // The flip happened to leave the bins and the terminating bit intact.
-            return;
-        }
-        for c in &got {
-            assert!(!c.complete && c.cus.is_empty(), "{c:?}");
-        }
-        assert!(got
-            .iter()
-            .any(|c| matches!(c.stop, Some(Stop::Desync) | Some(Stop::Data))));
-    }
-
-    /// The data of a substream must end right after its terminating bit: the flush's last bit 1,
-    /// zero bits to the byte boundary, then (at the end of the slice) only cabac_zero_words.
-    #[test]
-    fn substream_must_end_where_its_data_ends() {
-        let (sps, pps, ph, sh) = p_slice();
-        let dropped = |data: &[u8], starts: &[usize]| {
-            let got = parse(&sps, &pps, &ph, &sh, data, starts);
-            got.iter()
-                .all(|c| !c.complete && c.cus.is_empty() && c.stop == Some(Stop::Desync))
-        };
-        let (data, bits) = p_slice_data_bits(&sh);
-        assert!(!dropped(&data, &[0]));
-        // cabac_zero_words after the trailing bits.
-        let mut zeros = data.clone();
-        zeros.extend([0, 0, 0, 0]);
-        assert!(parse(&sps, &pps, &ph, &sh, &zeros, &[0])
-            .iter()
-            .all(|c| c.complete));
-        // Anything else after them.
-        let mut more = data.clone();
-        more.push(0x80);
-        assert!(dropped(&more, &[0]));
-        // A 1 among the alignment bits after the flush's last bit.
-        assert_ne!(bits % 8, 0, "the hand-coded slice has alignment bits");
-        {
-            let mut one = data.clone();
-            one[bits / 8] |= 0x80 >> (bits % 8);
-            assert!(dropped(&one, &[0]));
-        }
-        // An entry point that does not follow the substream (here one past its end) and an
-        // entry point after the last substream: the data does not end where it should.
-        assert!(dropped(&data, &[0, data.len()]));
-    }
-
-    /// The parse of any prefix of the slice data reports, per CTU, a prefix of the CUs of
-    /// the full parse (the last one's MVDs possibly missing), and complete CTUs only where
-    /// the full parse has them.
-    fn check_prefix(full: &[ParsedCtu], part: &[ParsedCtu]) {
-        assert_eq!(full.len(), part.len());
-        for (f, p) in full.iter().zip(part) {
-            assert!(p.cus.len() <= f.cus.len(), "{p:?} vs {f:?}");
-            for (i, c) in p.cus.iter().enumerate() {
-                let mut fc = f.cus[i].clone();
-                if i + 1 == p.cus.len() && c.mvd == [None, None] {
-                    fc.mvd = [None, None];
-                }
-                assert_eq!(*c, fc);
-            }
-            if p.complete {
-                assert!(f.complete);
-                assert_eq!(p.cus, f.cus);
-            }
-        }
-    }
-
-    #[test]
-    fn truncation_at_every_byte_gives_a_prefix() {
-        let (sps, pps, ph, sh) = p_slice();
-        let data = p_slice_data(&sh);
-        let full = parse(&sps, &pps, &ph, &sh, &data, &[0]);
-        for n in 0..data.len() {
-            let part = parse(&sps, &pps, &ph, &sh, &data[..n], &[0]);
-            check_prefix(&full, &part);
-            assert!(!part.iter().all(|c| c.complete), "{n} bytes");
-        }
-        // No data at all: the decoder cannot start.
-        let none = parse(&sps, &pps, &ph, &sh, &[], &[0]);
-        assert_eq!(none[0].stop, Some(Stop::Data));
-        assert!(none[1..].iter().all(|c| c.stop.is_none() && !c.complete));
-        // slice_data() past the end of the RBSP.
-        let past = parse(&sps, &pps, &ph, &sh, &data, &[data.len() + 5]);
-        assert_eq!(past[0].stop, Some(Stop::Data));
-    }
-
-    /// A neighbour that lies in an unparsed area stops the parse instead of guessing its
-    /// context: CTU 1 of [`p_slice`] needs CTU 0's ALF flag.
-    #[test]
-    fn unknown_neighbour_stops_the_parse() {
-        let (sps, pps, ph, sh) = p_slice();
-        let aps = HashMap::new();
-        let inp = SliceInput {
-            sps: &sps,
-            pps: &pps,
-            ph: &ph,
-            sh: &sh,
-            alf_aps: &aps,
-        };
-        let addrs = sh.ctb_addrs();
-        let mut p = Parser::new(&inp, &addrs).unwrap();
-        let data = p_slice_data(&sh);
-        p.dec = ArithDecoder::new(&data);
-        p.cur_ctb = 1;
-        assert_eq!(p.alf_ctb(1, 1, 0).err(), Some(Stop::UnknownNeighbour));
-        p.alf[0] = Some(AlfCtb::default());
-        // The left CU is unknown too.
-        assert_eq!(p.left_above(0, 32, 0).err(), Some(Stop::UnknownNeighbour));
-        // Outside the picture or the slice: unavailable, not unknown.
-        assert!(matches!(p.nb(0, -1, 0), Ok(None)));
-        assert!(matches!(p.nb(0, 64, 0), Ok(None)));
-        p.in_slice[0] = false;
-        assert!(matches!(p.nb(0, 0, 0), Ok(None)));
-    }
-
-    /// A missing APS that the CTB syntax needs (chroma alternative filters) stops the parse.
-    #[test]
-    fn missing_chroma_alf_aps_stops_the_parse() {
-        let (sps, pps, ph, mut sh) = p_slice();
-        sh.alf.cb_enabled_flag = true;
-        let mut b = Bins::new(&sh);
-        b.ctx(ct::SAO_TYPE_IDX, 0)
-            .ctx(ct::ALF_CTB_FLAG, 0)
-            .ctx(ct::ALF_CTB_FLAG + 3, 1);
-        let data = b.end_with_bits().0;
-        let got = parse(&sps, &pps, &ph, &sh, &data, &[0]);
-        assert_eq!(
-            got[0].stop,
-            Some(Stop::UnknownParameter("ALF APS of sh_alf_aps_id_chroma"))
-        );
-    }
-
-    /// Pictures larger than the highest level allows are not parsed (the neighbour map
-    /// would be unbounded), and say so.
-    #[test]
-    fn oversized_picture_is_not_parsed() {
-        let (sps, mut pps, ph, sh) = p_slice();
-        pps.pps_pic_width_in_luma_samples = 25_000;
-        pps.pps_pic_height_in_luma_samples = 25_000;
-        let got = parse(&sps, &pps, &ph, &sh, &[0xff; 16], &[0]);
-        assert!(matches!(got[0].stop, Some(Stop::UnknownParameter(_))));
-        assert!(got.iter().all(|c| !c.complete && c.cus.is_empty()));
-    }
-
-    fn node(x0: u32, y0: u32, w: u32, h: u32, mtt: u8) -> Node {
-        Node {
-            x0,
-            y0,
-            w,
-            h,
-            cqt_depth: 0,
-            mtt_depth: mtt,
-            depth_offset: 0,
-            part_idx: 0,
-            split: Split::None,
-            tree: Tree::Single,
-            mode_type: ModeType::All,
-        }
-    }
-
-    /// 6.4.1-6.4.3 at picture boundaries, by hand, for a 72x40 picture with 32x32 CTUs,
-    /// MinCbSizeY 4, MinQtSizeY 8, MaxBtSizeY 32, MaxTtSizeY 32, MaxMttDepth 3.
-    #[test]
-    fn allowed_splits_at_picture_boundaries() {
-        let (mut sps, mut pps, mut ph, sh) = p_slice();
-        sps.sps_log2_ctu_size_minus5 = 0;
-        pps.pps_pic_width_in_luma_samples = 72;
-        pps.pps_pic_height_in_luma_samples = 40;
-        ph.partition = PhPartition {
-            log2_diff_min_qt_min_cb_inter_slice: 1,
-            max_mtt_hierarchy_depth_inter_slice: 3,
-            log2_diff_max_bt_min_qt_inter_slice: 2,
-            log2_diff_max_tt_min_qt_inter_slice: 2,
-            ..PhPartition::default()
-        };
-        let aps = HashMap::new();
-        let inp = SliceInput {
-            sps: &sps,
-            pps: &pps,
-            ph: &ph,
-            sh: &sh,
-            alf_aps: &aps,
-        };
-        let p = Parser::new(&inp, &[0]).unwrap();
-        let a = |n: Node| {
-            let s = p.allowed_splits(&n);
-            (s.qt, s.bth, s.btv, s.tth, s.ttv)
-        };
-        // Inside the picture: everything.
-        assert_eq!(a(node(0, 0, 32, 32, 0)), (true, true, true, true, true));
-        // CTU (64, 0) crosses the right edge only (x 64..96 > 72): no TT, no horizontal BT
-        // (y0 + h <= height); vertical BT allowed (h <= 64), QT allowed.
-        assert_eq!(a(node(64, 0, 32, 32, 0)), (true, false, true, false, false));
-        // CTU (0, 32) crosses the bottom edge only: no vertical BT, no TT.
-        assert_eq!(a(node(0, 32, 32, 32, 0)), (true, true, false, false, false));
-        // CTU (64, 32) crosses both and is wider than MinQtSizeY: QT only.
-        assert_eq!(
-            a(node(64, 32, 32, 32, 0)),
-            (true, false, false, false, false)
-        );
-        // An 8x8 node across both edges at MinQtSizeY: no QT (w <= MinQtSizeY), and the
-        // both-edges rule (cbWidth > MinQtSizeY) does not apply, so the bottom-edge rules
-        // leave horizontal BT only.
-        assert_eq!(a(node(68, 36, 8, 8, 0)), (false, true, false, false, false));
-        // After an MTT split: no QT; at MaxMttDepth: no MTT either.
-        assert!(!a(node(0, 0, 16, 16, 1)).0);
-        assert_eq!(
-            a(node(0, 0, 16, 16, 3)),
-            (false, false, false, false, false)
-        );
-        // 8 wide: no vertical TT (w <= 2 * MinCbSizeY); 4 wide: no vertical BT either.
-        assert_eq!(a(node(0, 0, 8, 16, 1)), (false, true, true, true, false));
-        assert_eq!(a(node(0, 0, 4, 16, 1)), (false, true, false, true, false));
-    }
-
-    fn b_slice_all_tools() -> (Sps, Pps, PictureHeader, SliceHeader) {
-        let (mut sps, mut pps, mut ph, mut sh) = p_slice();
-        sps.sps_affine_enabled_flag = true;
-        sps.sps_6param_affine_enabled_flag = true;
-        sps.sps_affine_amvr_enabled_flag = true;
-        sps.sps_amvr_enabled_flag = true;
-        sps.sps_mmvd_enabled_flag = true;
-        sps.sps_ciip_enabled_flag = true;
-        sps.sps_gpm_enabled_flag = true;
-        sps.sps_bcw_enabled_flag = true;
-        sps.sps_sbtmvp_enabled_flag = true;
-        sps.sps_smvd_enabled_flag = true;
-        sps.sps_ibc_enabled_flag = true;
-        sps.sps_palette_enabled_flag = true;
-        sps.alf.ccalf_enabled_flag = true;
-        pps.pps_pic_width_in_luma_samples = 72;
-        pps.pps_pic_height_in_luma_samples = 40;
-        ph.partition = PhPartition {
-            log2_diff_min_qt_min_cb_inter_slice: 1,
-            max_mtt_hierarchy_depth_inter_slice: 3,
-            log2_diff_max_bt_min_qt_inter_slice: 2,
-            log2_diff_max_tt_min_qt_inter_slice: 2,
-            ..PhPartition::default()
-        };
-        ph.ph_temporal_mvp_enabled_flag = true;
-        sh.sh_slice_type = SliceType::B;
-        sh.num_ref_idx_active = [2, 2];
-        sh.sh_sao_chroma_used_flag = true;
-        sh.alf.cc_cb_enabled_flag = true;
-        sh.pic_width_in_ctbs = 3;
-        sh.ctb_rects = vec![CtbRect {
-            x0: 0,
-            x1: 3,
-            y0: 0,
-            y1: 2,
-        }];
-        (sps, pps, ph, sh)
-    }
-
-    /// Structure of what any data gives: no panic, one entry per CTB, CUs inside their
-    /// CTU and the picture, and a complete CTU tiled exactly by its CUs.
-    fn check_structure(sps: &Sps, pps: &Pps, got: &[ParsedCtu], n_ctbs: usize) {
-        assert_eq!(got.len(), n_ctbs);
-        let ctb = sps.ctu_size();
-        let (pw, ph) = (
-            pps.pps_pic_width_in_luma_samples,
-            pps.pps_pic_height_in_luma_samples,
-        );
-        let wc = pw.div_ceil(ctb);
-        for c in got {
-            let (cx, cy) = ((c.addr % wc) * ctb, (c.addr / wc) * ctb);
-            let mut covered = vec![false; (ctb * ctb) as usize];
-            for u in c.cus.iter().filter(|u| u.tree != Tree::DualChroma) {
-                assert!(u.w >= 4 && u.h >= 4 && u.w.is_power_of_two() && u.h.is_power_of_two());
-                assert!(u.x >= cx && u.y >= cy && u.x + u.w <= cx + ctb && u.y + u.h <= cy + ctb);
-                assert!(u.x < pw && u.y < ph, "{u:?}");
-                for y in u.y - cy..u.y - cy + u.h {
-                    for x in u.x - cx..u.x - cx + u.w {
-                        let i = (y * ctb + x) as usize;
-                        assert!(!covered[i], "overlap {u:?}");
-                        covered[i] = true;
-                    }
-                }
-            }
-            if c.complete {
-                for y in 0..ctb.min(ph - cy) {
-                    for x in 0..ctb.min(pw - cx) {
-                        assert!(covered[(y * ctb + x) as usize], "hole at {x},{y} in {c:?}");
-                    }
-                }
-            } else if c.stop.is_none() && !c.cus.is_empty() {
-                panic!("CUs in an incomplete CTU without a reason: {c:?}");
-            }
-        }
-    }
-
-    proptest! {
-        #[test]
-        fn arbitrary_data_p_slice(data in proptest::collection::vec(any::<u8>(), 0..64)) {
-            let (sps, pps, ph, sh) = p_slice();
-            let got = parse(&sps, &pps, &ph, &sh, &data, &[0]);
-            check_structure(&sps, &pps, &got, 4);
-        }
-
-        #[test]
-        fn arbitrary_data_b_slice_all_tools(
-            data in proptest::collection::vec(any::<u8>(), 0..256),
-            cabac_init in any::<bool>(),
-            qp in 0i32..64,
-        ) {
-            let (sps, pps, ph, mut sh) = b_slice_all_tools();
-            sh.sh_cabac_init_flag = cabac_init;
-            sh.slice_qp_y = qp;
-            let got = parse(&sps, &pps, &ph, &sh, &data, &[0]);
-            check_structure(&sps, &pps, &got, 6);
-        }
-    }
-}
+mod table_tests;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod vtm_oracle_tests;

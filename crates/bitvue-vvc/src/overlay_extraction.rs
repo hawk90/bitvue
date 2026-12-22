@@ -1,16 +1,18 @@
 //! Overlay data extraction from VVC/H.266 bitstreams: the QP, MV/prediction mode and
 //! partition grids of one picture.
 //!
-//! The CTU syntax is read by `ctu.rs` with the CABAC of 9.3 (`cabac.rs`): SAO/ALF syntax,
-//! the coding tree with every split, and each coding unit's prediction mode, merge data and
-//! MVDs. Parsing stops at syntax not implemented (intra prediction modes, palette, residual
-//! coding) and resumes at the next substream (tile or WPP row). So:
+//! The CTU syntax is read by `ctu/` with the CABAC of 9.3 (`cabac.rs`): SAO/ALF syntax,
+//! the coding tree with every split, and each coding unit's whole syntax: prediction mode,
+//! intra prediction syntax, merge data and MVDs, the transform tree with every coded block
+//! flag, `cu_qp_delta`, chroma QP offsets, transform skip, the coefficient levels of every
+//! residual block, LFNST and MTS indices. Parsing stops at palette coding (not implemented)
+//! and resumes at the next substream (tile or WPP row). So:
 //!
 //! Nothing is filled in for what was not parsed (#1133, lesson L3):
 //!
-//! - QP: `cu_qp_delta` is residual syntax and never read, so QpY is known only where the spec
-//!   infers it: with `pps_cu_qp_delta_enabled_flag` 0, `CuQpDeltaVal` is 0 throughout and every
-//!   QpY of a slice is its `SliceQpY` (8.7.1). Elsewhere [`QP_MISSING`].
+//! - QP: per CTU, QpY (8.7.1, with `cu_qp_delta`) of its first luma coding unit where it was
+//!   parsed; with `pps_cu_qp_delta_enabled_flag` 0, `CuQpDeltaVal` is 0 throughout and every
+//!   QpY of a slice is its `SliceQpY`, parsed or not. Elsewhere [`QP_MISSING`].
 //! - Prediction mode: the CUs actually parsed; I slices without IBC and palette are intra
 //!   throughout (inferred, 7.4.11.5); every other block is `BlockMode::None` (not known).
 //! - Motion vectors: not derived (merge candidates and MVP, 8.5.2, are not implemented); every
@@ -20,9 +22,8 @@
 //! [`frame_provenance`] says what the grids of a picture are, from [`decode_outcome`] in CTUs:
 //! Verified when every CTU of the picture was parsed to its end and every substream ends with
 //! its terminating bit, the flush's final 1 bit and zero alignment bits exactly at the next
-//! entry point or at the slice's trailing bits (7.3.11.1, 9.3.5.6). The parser stops at the
-//! first coded CU (residual coding is not implemented), so only pictures whose CUs carry no
-//! residual and no intra prediction syntax can be Verified.
+//! entry point or at the slice's trailing bits (7.3.11.1, 9.3.5.6). A picture with palette
+//! coding units is not Verified (the substream stops there).
 
 use crate::aps::{parse_alf_aps, AlfAps};
 use crate::ctu::{self, CuMode, ParsedCu, Split, Tree};
@@ -100,6 +101,10 @@ pub struct CodingUnit {
     /// `MvdL0`, `MvdL1` of an AMVP CU (IBC: L0), after `AmvrShift`, in 1/16 luma samples
     pub mvd_l0: Option<MotionVector>,
     pub mvd_l1: Option<MotionVector>,
+    /// QpY (8.7.1): the luma QP of the quantization group, after `cu_qp_delta`; a chroma
+    /// coding unit of a dual tree has the QpY of the luma coding unit at its centre. `None`
+    /// for a coding unit whose syntax was not parsed to its end (palette).
+    pub qp_y: Option<i32>,
 }
 
 /// Motion vector (difference) in 1/16 luma samples.
@@ -356,24 +361,14 @@ pub fn frame_provenance(nal_units: &[NalUnit], params: &ParameterSets) -> Proven
     decode_outcome(nal_units, params).map_or(Provenance::Scaffold, |o| o.provenance())
 }
 
-/// Extract the QP grid (one value per CTU: QpY of its first coding unit) of the first picture in
-/// `nal_units`. QpY is known only where the spec gives it without the residual syntax
-/// (`cu_qp_delta_abs`), which the CTU parser does not read; every other CTU is [`QP_MISSING`]:
+/// Extract the QP grid (one value per CTU: QpY of its first luma coding unit) of the first
+/// picture in `nal_units`:
 ///
 /// - `pps_cu_qp_delta_enabled_flag` 0: `CuQpDeltaVal` is 0 throughout, so every QpY of a slice
 ///   is its `SliceQpY` (8.7.1), parsed or not.
-/// - Otherwise, a parsed coding unit before the one the parse stopped at read no
-///   `cu_qp_delta_abs` (it is skipped or has `cu_coded_flag` 0), so its QpY is `qPY_PRED`
-///   (8.7.1). The first coding unit of a CTU starts a quantization group whose `qPY_A` and
-///   `qPY_B` are `qPY_PREV` (the neighbours lie in other CTBs): `SliceQpY` at the start of a
-///   slice, tile or WPP row, else the QpY of the previous CTU's last coding unit, which is
-///   itself `SliceQpY` by the same argument, since the parse of a substream is a prefix. The
-///   exception is the first quantization group of a CTB row of a tile, which takes the QpY of
-///   the coding unit above (8.7.1) when that lies in the same slice and tile. So a CTU's
-///   QpY is `SliceQpY` when its first coding unit is not where the parse stopped (the CTU was
-///   parsed to its end, or holds a later coding unit) and the CTU above is in another slice or
-///   was parsed to its end. The tile condition is not checked: that only leaves known values
-///   out.
+/// - Otherwise QpY as the CTU walk derives it (`qPY_PRED` of 8.7.1 from the left, above and
+///   previous quantization groups, plus `CuQpDeltaVal`) where the first luma coding unit was
+///   parsed to its end, [`QP_MISSING`] elsewhere.
 pub fn extract_qp_grid(
     nal_units: &[NalUnit],
     params: &ParameterSets,
@@ -403,27 +398,17 @@ pub fn extract_qp_grid(
         }
         return Ok(QPGrid::new(gw, ctu_rows(h, ctu), ctu, ctu, qp, QP_MISSING));
     }
-    // (slice index, parsed to its end, first coding unit not where the parse stopped) by CTU.
-    let mut state: Vec<Option<(usize, bool, bool)>> = vec![None; total];
-    for (k, (nal, sh)) in pic.slices.iter().enumerate() {
+    for (nal, sh) in &pic.slices {
         for c in parse_slice_ctus(nal, sh, &pic) {
             let i = (c.y / ctu * gw + c.x / ctu) as usize;
-            if let Some(v) = state.get_mut(i) {
-                let first_known = c.complete || c.coding_units.len() >= 2;
-                *v = Some((k, c.complete, first_known));
+            let first = c
+                .coding_units
+                .iter()
+                .find(|cu| cu.tree_type != 2)
+                .and_then(|cu| cu.qp_y);
+            if let (Some(v), Some(q)) = (qp.get_mut(i), first) {
+                *v = q.clamp(i32::from(i16::MIN) + 1, i32::from(i16::MAX)) as i16;
             }
-        }
-    }
-    for i in 0..total {
-        let Some((k, _, true)) = state[i] else {
-            continue;
-        };
-        let above_ok = match i.checked_sub(gw as usize).map(|a| state[a]) {
-            Some(Some((ka, complete, _))) => ka != k || complete,
-            _ => true,
-        };
-        if above_ok {
-            qp[i] = slice_qp(&pic.slices[k].1);
         }
     }
     Ok(QPGrid::new(gw, ctu_rows(h, ctu), ctu, ctu, qp, QP_MISSING))
@@ -587,6 +572,28 @@ pub fn parse_slice_ctus(
     out
 }
 
+/// [`parse_slice_ctus`]'s parse of a slice with the element trace `ctu::vtm_oracle_tests`
+/// compares with the reference decoder's.
+#[cfg(test)]
+pub(crate) fn trace_slice(
+    nal: &NalUnit,
+    sh: &SliceHeader,
+    pic: &PictureSlices,
+) -> Option<(Vec<ctu::ParsedCtu>, ctu::SliceTrace)> {
+    let ph = sh.picture_header(pic.ph.as_ref())?;
+    let rbsp = nal.rbsp();
+    let starts = substream_starts(rbsp, &nal.raw_payload, sh)
+        .unwrap_or_else(|| vec![sh.slice_data_byte_offset]);
+    let input = ctu::SliceInput {
+        sps: &pic.sps,
+        pps: &pic.pps,
+        ph,
+        sh,
+        alf_aps: &pic.alf_aps,
+    };
+    Some(ctu::parse_slice_data_traced(&input, rbsp, &starts))
+}
+
 fn coding_unit(p: &ParsedCu) -> CodingUnit {
     let mv = |m: Option<(i32, i32)>| m.map(|(x, y)| MotionVector::new(x, y));
     CodingUnit {
@@ -620,6 +627,7 @@ fn coding_unit(p: &ParsedCu) -> CodingUnit {
         },
         mvd_l0: mv(p.mvd[0]),
         mvd_l1: mv(p.mvd[1]),
+        qp_y: p.qp,
     }
 }
 

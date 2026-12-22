@@ -1,0 +1,1513 @@
+# scripts/vvc_cabac_table_fixture.py <VTM 24.0 source>: Contexts.cpp
+init alf_ctb_flag 0 0 62
+init alf_ctb_flag 0 1 13
+init alf_ctb_flag 0 2 33
+shift alf_ctb_flag 0 0
+init alf_ctb_flag 1 0 39
+init alf_ctb_flag 1 1 23
+init alf_ctb_flag 1 2 52
+shift alf_ctb_flag 1 0
+init alf_ctb_flag 2 0 39
+init alf_ctb_flag 2 1 46
+init alf_ctb_flag 2 2 46
+shift alf_ctb_flag 2 0
+init alf_ctb_flag 3 0 54
+init alf_ctb_flag 3 1 4
+init alf_ctb_flag 3 2 25
+shift alf_ctb_flag 3 4
+init alf_ctb_flag 4 0 39
+init alf_ctb_flag 4 1 61
+init alf_ctb_flag 4 2 61
+shift alf_ctb_flag 4 0
+init alf_ctb_flag 5 0 39
+init alf_ctb_flag 5 1 54
+init alf_ctb_flag 5 2 54
+shift alf_ctb_flag 5 0
+init alf_ctb_flag 6 0 31
+init alf_ctb_flag 6 1 19
+init alf_ctb_flag 6 2 25
+shift alf_ctb_flag 6 1
+init alf_ctb_flag 7 0 39
+init alf_ctb_flag 7 1 46
+init alf_ctb_flag 7 2 61
+shift alf_ctb_flag 7 0
+init alf_ctb_flag 8 0 39
+init alf_ctb_flag 8 1 54
+init alf_ctb_flag 8 2 54
+shift alf_ctb_flag 8 0
+init alf_use_aps_flag 0 0 46
+init alf_use_aps_flag 0 1 46
+init alf_use_aps_flag 0 2 46
+shift alf_use_aps_flag 0 0
+init alf_ctb_cc_cb_idc 0 0 18
+init alf_ctb_cc_cb_idc 0 1 18
+init alf_ctb_cc_cb_idc 0 2 25
+shift alf_ctb_cc_cb_idc 0 4
+init alf_ctb_cc_cb_idc 1 0 30
+init alf_ctb_cc_cb_idc 1 1 21
+init alf_ctb_cc_cb_idc 1 2 35
+shift alf_ctb_cc_cb_idc 1 1
+init alf_ctb_cc_cb_idc 2 0 31
+init alf_ctb_cc_cb_idc 2 1 38
+init alf_ctb_cc_cb_idc 2 2 38
+shift alf_ctb_cc_cb_idc 2 4
+init alf_ctb_cc_cr_idc 0 0 18
+init alf_ctb_cc_cr_idc 0 1 18
+init alf_ctb_cc_cr_idc 0 2 25
+shift alf_ctb_cc_cr_idc 0 4
+init alf_ctb_cc_cr_idc 1 0 30
+init alf_ctb_cc_cr_idc 1 1 21
+init alf_ctb_cc_cr_idc 1 2 28
+shift alf_ctb_cc_cr_idc 1 1
+init alf_ctb_cc_cr_idc 2 0 31
+init alf_ctb_cc_cr_idc 2 1 38
+init alf_ctb_cc_cr_idc 2 2 38
+shift alf_ctb_cc_cr_idc 2 4
+init alf_ctb_filter_alt_idx 0 0 11
+init alf_ctb_filter_alt_idx 0 1 20
+init alf_ctb_filter_alt_idx 0 2 11
+shift alf_ctb_filter_alt_idx 0 0
+init alf_ctb_filter_alt_idx 1 0 11
+init alf_ctb_filter_alt_idx 1 1 12
+init alf_ctb_filter_alt_idx 1 2 26
+shift alf_ctb_filter_alt_idx 1 0
+init sao_merge_flag 0 0 60
+init sao_merge_flag 0 1 60
+init sao_merge_flag 0 2 2
+shift sao_merge_flag 0 0
+init sao_type_idx 0 0 13
+init sao_type_idx 0 1 5
+init sao_type_idx 0 2 2
+shift sao_type_idx 0 4
+init split_cu_flag 0 0 19
+init split_cu_flag 0 1 11
+init split_cu_flag 0 2 18
+shift split_cu_flag 0 12
+init split_cu_flag 1 0 28
+init split_cu_flag 1 1 35
+init split_cu_flag 1 2 27
+shift split_cu_flag 1 13
+init split_cu_flag 2 0 38
+init split_cu_flag 2 1 53
+init split_cu_flag 2 2 15
+shift split_cu_flag 2 8
+init split_cu_flag 3 0 27
+init split_cu_flag 3 1 12
+init split_cu_flag 3 2 18
+shift split_cu_flag 3 8
+init split_cu_flag 4 0 29
+init split_cu_flag 4 1 6
+init split_cu_flag 4 2 28
+shift split_cu_flag 4 13
+init split_cu_flag 5 0 38
+init split_cu_flag 5 1 30
+init split_cu_flag 5 2 45
+shift split_cu_flag 5 12
+init split_cu_flag 6 0 20
+init split_cu_flag 6 1 13
+init split_cu_flag 6 2 26
+shift split_cu_flag 6 5
+init split_cu_flag 7 0 30
+init split_cu_flag 7 1 15
+init split_cu_flag 7 2 7
+shift split_cu_flag 7 9
+init split_cu_flag 8 0 31
+init split_cu_flag 8 1 31
+init split_cu_flag 8 2 23
+shift split_cu_flag 8 9
+init split_qt_flag 0 0 27
+init split_qt_flag 0 1 20
+init split_qt_flag 0 2 26
+shift split_qt_flag 0 0
+init split_qt_flag 1 0 6
+init split_qt_flag 1 1 14
+init split_qt_flag 1 2 36
+shift split_qt_flag 1 8
+init split_qt_flag 2 0 15
+init split_qt_flag 2 1 23
+init split_qt_flag 2 2 38
+shift split_qt_flag 2 8
+init split_qt_flag 3 0 25
+init split_qt_flag 3 1 18
+init split_qt_flag 3 2 18
+shift split_qt_flag 3 12
+init split_qt_flag 4 0 19
+init split_qt_flag 4 1 19
+init split_qt_flag 4 2 34
+shift split_qt_flag 4 12
+init split_qt_flag 5 0 37
+init split_qt_flag 5 1 6
+init split_qt_flag 5 2 21
+shift split_qt_flag 5 8
+init mtt_split_cu_vertical_flag 0 0 43
+init mtt_split_cu_vertical_flag 0 1 43
+init mtt_split_cu_vertical_flag 0 2 43
+shift mtt_split_cu_vertical_flag 0 9
+init mtt_split_cu_vertical_flag 1 0 42
+init mtt_split_cu_vertical_flag 1 1 35
+init mtt_split_cu_vertical_flag 1 2 42
+shift mtt_split_cu_vertical_flag 1 8
+init mtt_split_cu_vertical_flag 2 0 29
+init mtt_split_cu_vertical_flag 2 1 37
+init mtt_split_cu_vertical_flag 2 2 37
+shift mtt_split_cu_vertical_flag 2 9
+init mtt_split_cu_vertical_flag 3 0 27
+init mtt_split_cu_vertical_flag 3 1 34
+init mtt_split_cu_vertical_flag 3 2 42
+shift mtt_split_cu_vertical_flag 3 8
+init mtt_split_cu_vertical_flag 4 0 44
+init mtt_split_cu_vertical_flag 4 1 52
+init mtt_split_cu_vertical_flag 4 2 44
+shift mtt_split_cu_vertical_flag 4 5
+init mtt_split_cu_binary_flag 0 0 36
+init mtt_split_cu_binary_flag 0 1 43
+init mtt_split_cu_binary_flag 0 2 28
+shift mtt_split_cu_binary_flag 0 12
+init mtt_split_cu_binary_flag 1 0 45
+init mtt_split_cu_binary_flag 1 1 37
+init mtt_split_cu_binary_flag 1 2 29
+shift mtt_split_cu_binary_flag 1 13
+init mtt_split_cu_binary_flag 2 0 36
+init mtt_split_cu_binary_flag 2 1 21
+init mtt_split_cu_binary_flag 2 2 28
+shift mtt_split_cu_binary_flag 2 12
+init mtt_split_cu_binary_flag 3 0 45
+init mtt_split_cu_binary_flag 3 1 22
+init mtt_split_cu_binary_flag 3 2 29
+shift mtt_split_cu_binary_flag 3 13
+init non_inter_flag 0 0 35
+init non_inter_flag 0 1 25
+init non_inter_flag 0 2 25
+shift non_inter_flag 0 1
+init non_inter_flag 1 0 35
+init non_inter_flag 1 1 12
+init non_inter_flag 1 2 20
+shift non_inter_flag 1 0
+init cu_skip_flag 0 0 0
+init cu_skip_flag 0 1 57
+init cu_skip_flag 0 2 57
+shift cu_skip_flag 0 5
+init cu_skip_flag 1 0 26
+init cu_skip_flag 1 1 59
+init cu_skip_flag 1 2 60
+shift cu_skip_flag 1 4
+init cu_skip_flag 2 0 28
+init cu_skip_flag 2 1 45
+init cu_skip_flag 2 2 46
+shift cu_skip_flag 2 8
+init pred_mode_ibc_flag 0 0 17
+init pred_mode_ibc_flag 0 1 0
+init pred_mode_ibc_flag 0 2 0
+shift pred_mode_ibc_flag 0 1
+init pred_mode_ibc_flag 1 0 42
+init pred_mode_ibc_flag 1 1 57
+init pred_mode_ibc_flag 1 2 43
+shift pred_mode_ibc_flag 1 5
+init pred_mode_ibc_flag 2 0 36
+init pred_mode_ibc_flag 2 1 44
+init pred_mode_ibc_flag 2 2 45
+shift pred_mode_ibc_flag 2 8
+init pred_mode_flag 0 0 35
+init pred_mode_flag 0 1 40
+init pred_mode_flag 0 2 40
+shift pred_mode_flag 0 5
+init pred_mode_flag 1 0 35
+init pred_mode_flag 1 1 35
+init pred_mode_flag 1 2 35
+shift pred_mode_flag 1 1
+init pred_mode_plt_flag 0 0 25
+init pred_mode_plt_flag 0 1 0
+init pred_mode_plt_flag 0 2 17
+shift pred_mode_plt_flag 0 1
+init general_merge_flag 0 0 26
+init general_merge_flag 0 1 21
+init general_merge_flag 0 2 6
+shift general_merge_flag 0 4
+init inter_pred_idc 0 0 35
+init inter_pred_idc 0 1 7
+init inter_pred_idc 0 2 14
+shift inter_pred_idc 0 0
+init inter_pred_idc 1 0 35
+init inter_pred_idc 1 1 6
+init inter_pred_idc 1 2 13
+shift inter_pred_idc 1 0
+init inter_pred_idc 2 0 35
+init inter_pred_idc 2 1 5
+init inter_pred_idc 2 2 5
+shift inter_pred_idc 2 1
+init inter_pred_idc 3 0 35
+init inter_pred_idc 3 1 12
+init inter_pred_idc 3 2 4
+shift inter_pred_idc 3 4
+init inter_pred_idc 4 0 35
+init inter_pred_idc 4 1 4
+init inter_pred_idc 4 2 3
+shift inter_pred_idc 4 4
+init inter_pred_idc 5 0 35
+init inter_pred_idc 5 1 40
+init inter_pred_idc 5 2 40
+shift inter_pred_idc 5 0
+init inter_affine_flag 0 0 35
+init inter_affine_flag 0 1 12
+init inter_affine_flag 0 2 19
+shift inter_affine_flag 0 4
+init inter_affine_flag 1 0 35
+init inter_affine_flag 1 1 13
+init inter_affine_flag 1 2 13
+shift inter_affine_flag 1 0
+init inter_affine_flag 2 0 35
+init inter_affine_flag 2 1 14
+init inter_affine_flag 2 2 6
+shift inter_affine_flag 2 0
+init cu_affine_type_flag 0 0 35
+init cu_affine_type_flag 0 1 35
+init cu_affine_type_flag 0 2 35
+shift cu_affine_type_flag 0 4
+init sym_mvd_flag 0 0 35
+init sym_mvd_flag 0 1 28
+init sym_mvd_flag 0 2 28
+shift sym_mvd_flag 0 5
+init ref_idx 0 0 35
+init ref_idx 0 1 20
+init ref_idx 0 2 5
+shift ref_idx 0 0
+init ref_idx 1 0 35
+init ref_idx 1 1 35
+init ref_idx 1 2 35
+shift ref_idx 1 4
+init mvp_flag 0 0 42
+init mvp_flag 0 1 34
+init mvp_flag 0 2 34
+shift mvp_flag 0 12
+init amvr_flag 0 0 35
+init amvr_flag 0 1 59
+init amvr_flag 0 2 59
+shift amvr_flag 0 0
+init amvr_flag 1 0 35
+init amvr_flag 1 1 58
+init amvr_flag 1 2 50
+shift amvr_flag 1 0
+init amvr_precision_idx 0 0 35
+init amvr_precision_idx 0 1 60
+init amvr_precision_idx 0 2 38
+shift amvr_precision_idx 0 4
+init amvr_precision_idx 1 0 34
+init amvr_precision_idx 1 1 48
+init amvr_precision_idx 1 2 26
+shift amvr_precision_idx 1 5
+init amvr_precision_idx 2 0 35
+init amvr_precision_idx 2 1 60
+init amvr_precision_idx 2 2 60
+shift amvr_precision_idx 2 0
+init bcw_idx 0 0 35
+init bcw_idx 0 1 4
+init bcw_idx 0 2 5
+shift bcw_idx 0 1
+init cu_coded_flag 0 0 6
+init cu_coded_flag 0 1 5
+init cu_coded_flag 0 2 12
+shift cu_coded_flag 0 4
+init regular_merge_flag 0 0 35
+init regular_merge_flag 0 1 38
+init regular_merge_flag 0 2 46
+shift regular_merge_flag 0 5
+init regular_merge_flag 1 0 35
+init regular_merge_flag 1 1 7
+init regular_merge_flag 1 2 15
+shift regular_merge_flag 1 5
+init mmvd_merge_flag 0 0 35
+init mmvd_merge_flag 0 1 26
+init mmvd_merge_flag 0 2 25
+shift mmvd_merge_flag 0 4
+init mmvd_cand_flag 0 0 35
+init mmvd_cand_flag 0 1 43
+init mmvd_cand_flag 0 2 43
+shift mmvd_cand_flag 0 10
+init mmvd_distance_idx 0 0 35
+init mmvd_distance_idx 0 1 60
+init mmvd_distance_idx 0 2 59
+shift mmvd_distance_idx 0 0
+init ciip_flag 0 0 35
+init ciip_flag 0 1 57
+init ciip_flag 0 2 57
+shift ciip_flag 0 1
+init merge_subblock_flag 0 0 35
+init merge_subblock_flag 0 1 48
+init merge_subblock_flag 0 2 25
+shift merge_subblock_flag 0 4
+init merge_subblock_flag 1 0 35
+init merge_subblock_flag 1 1 57
+init merge_subblock_flag 1 2 58
+shift merge_subblock_flag 1 4
+init merge_subblock_flag 2 0 35
+init merge_subblock_flag 2 1 44
+init merge_subblock_flag 2 2 45
+shift merge_subblock_flag 2 4
+init merge_subblock_idx 0 0 35
+init merge_subblock_idx 0 1 5
+init merge_subblock_idx 0 2 4
+shift merge_subblock_idx 0 0
+init merge_idx 0 0 34
+init merge_idx 0 1 20
+init merge_idx 0 2 18
+shift merge_idx 0 4
+init abs_mvd_greater0_flag 0 0 14
+init abs_mvd_greater0_flag 0 1 44
+init abs_mvd_greater0_flag 0 2 51
+shift abs_mvd_greater0_flag 0 9
+init abs_mvd_greater1_flag 0 0 45
+init abs_mvd_greater1_flag 0 1 43
+init abs_mvd_greater1_flag 0 2 36
+shift abs_mvd_greater1_flag 0 5
+init cu_act_enabled_flag 0 0 52
+init cu_act_enabled_flag 0 1 46
+init cu_act_enabled_flag 0 2 46
+shift cu_act_enabled_flag 0 1
+init intra_bdpcm_luma_flag 0 0 19
+init intra_bdpcm_luma_flag 0 1 40
+init intra_bdpcm_luma_flag 0 2 19
+shift intra_bdpcm_luma_flag 0 1
+init intra_bdpcm_luma_dir_flag 0 0 35
+init intra_bdpcm_luma_dir_flag 0 1 36
+init intra_bdpcm_luma_dir_flag 0 2 21
+shift intra_bdpcm_luma_dir_flag 0 4
+init intra_bdpcm_chroma_flag 0 0 1
+init intra_bdpcm_chroma_flag 0 1 0
+init intra_bdpcm_chroma_flag 0 2 0
+shift intra_bdpcm_chroma_flag 0 1
+init intra_bdpcm_chroma_dir_flag 0 0 27
+init intra_bdpcm_chroma_dir_flag 0 1 13
+init intra_bdpcm_chroma_dir_flag 0 2 28
+shift intra_bdpcm_chroma_dir_flag 0 0
+init intra_mip_flag 0 0 33
+init intra_mip_flag 0 1 41
+init intra_mip_flag 0 2 56
+shift intra_mip_flag 0 9
+init intra_mip_flag 1 0 49
+init intra_mip_flag 1 1 57
+init intra_mip_flag 1 2 57
+shift intra_mip_flag 1 10
+init intra_mip_flag 2 0 50
+init intra_mip_flag 2 1 58
+init intra_mip_flag 2 2 50
+shift intra_mip_flag 2 9
+init intra_mip_flag 3 0 25
+init intra_mip_flag 3 1 26
+init intra_mip_flag 3 2 26
+shift intra_mip_flag 3 6
+init intra_luma_ref_idx 0 0 25
+init intra_luma_ref_idx 0 1 25
+init intra_luma_ref_idx 0 2 25
+shift intra_luma_ref_idx 0 5
+init intra_luma_ref_idx 1 0 60
+init intra_luma_ref_idx 1 1 58
+init intra_luma_ref_idx 1 2 59
+shift intra_luma_ref_idx 1 8
+init intra_subpartitions_mode_flag 0 0 33
+init intra_subpartitions_mode_flag 0 1 33
+init intra_subpartitions_mode_flag 0 2 33
+shift intra_subpartitions_mode_flag 0 9
+init intra_subpartitions_split_flag 0 0 43
+init intra_subpartitions_split_flag 0 1 36
+init intra_subpartitions_split_flag 0 2 43
+shift intra_subpartitions_split_flag 0 2
+init intra_luma_mpm_flag 0 0 45
+init intra_luma_mpm_flag 0 1 36
+init intra_luma_mpm_flag 0 2 44
+shift intra_luma_mpm_flag 0 6
+init intra_luma_not_planar_flag 0 0 13
+init intra_luma_not_planar_flag 0 1 12
+init intra_luma_not_planar_flag 0 2 13
+shift intra_luma_not_planar_flag 0 1
+init intra_luma_not_planar_flag 1 0 28
+init intra_luma_not_planar_flag 1 1 20
+init intra_luma_not_planar_flag 1 2 6
+shift intra_luma_not_planar_flag 1 5
+init cclm_mode_flag 0 0 59
+init cclm_mode_flag 0 1 34
+init cclm_mode_flag 0 2 26
+shift cclm_mode_flag 0 4
+init cclm_mode_idx 0 0 27
+init cclm_mode_idx 0 1 27
+init cclm_mode_idx 0 2 27
+shift cclm_mode_idx 0 9
+init intra_chroma_pred_mode 0 0 34
+init intra_chroma_pred_mode 0 1 25
+init intra_chroma_pred_mode 0 2 25
+shift intra_chroma_pred_mode 0 5
+init palette_transpose_flag 0 0 42
+init palette_transpose_flag 0 1 42
+init palette_transpose_flag 0 2 35
+shift palette_transpose_flag 0 5
+init copy_above_palette_indices_flag 0 0 42
+init copy_above_palette_indices_flag 0 1 59
+init copy_above_palette_indices_flag 0 2 50
+shift copy_above_palette_indices_flag 0 9
+init run_copy_flag 0 0 50
+init run_copy_flag 0 1 51
+init run_copy_flag 0 2 58
+shift run_copy_flag 0 9
+init run_copy_flag 1 0 37
+init run_copy_flag 1 1 30
+init run_copy_flag 1 2 45
+shift run_copy_flag 1 6
+init run_copy_flag 2 0 45
+init run_copy_flag 2 1 30
+init run_copy_flag 2 2 45
+shift run_copy_flag 2 9
+init run_copy_flag 3 0 30
+init run_copy_flag 3 1 38
+init run_copy_flag 3 2 30
+shift run_copy_flag 3 10
+init run_copy_flag 4 0 46
+init run_copy_flag 4 1 23
+init run_copy_flag 4 2 38
+shift run_copy_flag 4 5
+init run_copy_flag 5 0 45
+init run_copy_flag 5 1 38
+init run_copy_flag 5 2 45
+shift run_copy_flag 5 0
+init run_copy_flag 6 0 38
+init run_copy_flag 6 1 53
+init run_copy_flag 6 2 38
+shift run_copy_flag 6 9
+init run_copy_flag 7 0 46
+init run_copy_flag 7 1 46
+init run_copy_flag 7 2 46
+shift run_copy_flag 7 5
+init cu_sbt_flag 0 0 35
+init cu_sbt_flag 0 1 56
+init cu_sbt_flag 0 2 41
+shift cu_sbt_flag 0 1
+init cu_sbt_flag 1 0 35
+init cu_sbt_flag 1 1 57
+init cu_sbt_flag 1 2 57
+shift cu_sbt_flag 1 5
+init cu_sbt_quad_flag 0 0 35
+init cu_sbt_quad_flag 0 1 42
+init cu_sbt_quad_flag 0 2 42
+shift cu_sbt_quad_flag 0 10
+init cu_sbt_horizontal_flag 0 0 35
+init cu_sbt_horizontal_flag 0 1 20
+init cu_sbt_horizontal_flag 0 2 35
+shift cu_sbt_horizontal_flag 0 8
+init cu_sbt_horizontal_flag 1 0 35
+init cu_sbt_horizontal_flag 1 1 43
+init cu_sbt_horizontal_flag 1 2 51
+shift cu_sbt_horizontal_flag 1 4
+init cu_sbt_horizontal_flag 2 0 35
+init cu_sbt_horizontal_flag 2 1 12
+init cu_sbt_horizontal_flag 2 2 27
+shift cu_sbt_horizontal_flag 2 1
+init cu_sbt_pos_flag 0 0 35
+init cu_sbt_pos_flag 0 1 28
+init cu_sbt_pos_flag 0 2 28
+shift cu_sbt_pos_flag 0 13
+init lfnst_idx 0 0 28
+init lfnst_idx 0 1 37
+init lfnst_idx 0 2 52
+shift lfnst_idx 0 9
+init lfnst_idx 1 0 52
+init lfnst_idx 1 1 45
+init lfnst_idx 1 2 37
+shift lfnst_idx 1 9
+init lfnst_idx 2 0 42
+init lfnst_idx 2 1 27
+init lfnst_idx 2 2 27
+shift lfnst_idx 2 10
+init mts_idx 0 0 29
+init mts_idx 0 1 45
+init mts_idx 0 2 45
+shift mts_idx 0 8
+init mts_idx 1 0 0
+init mts_idx 1 1 40
+init mts_idx 1 2 25
+shift mts_idx 1 0
+init mts_idx 2 0 28
+init mts_idx 2 1 27
+init mts_idx 2 2 27
+shift mts_idx 2 9
+init mts_idx 3 0 0
+init mts_idx 3 1 0
+init mts_idx 3 2 0
+shift mts_idx 3 0
+init tu_y_coded_flag 0 0 15
+init tu_y_coded_flag 0 1 23
+init tu_y_coded_flag 0 2 15
+shift tu_y_coded_flag 0 5
+init tu_y_coded_flag 1 0 12
+init tu_y_coded_flag 1 1 5
+init tu_y_coded_flag 1 2 6
+shift tu_y_coded_flag 1 1
+init tu_y_coded_flag 2 0 5
+init tu_y_coded_flag 2 1 20
+init tu_y_coded_flag 2 2 5
+shift tu_y_coded_flag 2 8
+init tu_y_coded_flag 3 0 7
+init tu_y_coded_flag 3 1 7
+init tu_y_coded_flag 3 2 14
+shift tu_y_coded_flag 3 9
+init tu_cb_coded_flag 0 0 12
+init tu_cb_coded_flag 0 1 25
+init tu_cb_coded_flag 0 2 25
+shift tu_cb_coded_flag 0 5
+init tu_cb_coded_flag 1 0 21
+init tu_cb_coded_flag 1 1 28
+init tu_cb_coded_flag 1 2 37
+shift tu_cb_coded_flag 1 0
+init tu_cr_coded_flag 0 0 33
+init tu_cr_coded_flag 0 1 25
+init tu_cr_coded_flag 0 2 9
+shift tu_cr_coded_flag 0 2
+init tu_cr_coded_flag 1 0 28
+init tu_cr_coded_flag 1 1 29
+init tu_cr_coded_flag 1 2 36
+shift tu_cr_coded_flag 1 1
+init tu_cr_coded_flag 2 0 36
+init tu_cr_coded_flag 2 1 45
+init tu_cr_coded_flag 2 2 45
+shift tu_cr_coded_flag 2 0
+init cu_qp_delta_abs 0 0 35
+init cu_qp_delta_abs 0 1 35
+init cu_qp_delta_abs 0 2 35
+shift cu_qp_delta_abs 0 8
+init cu_qp_delta_abs 1 0 35
+init cu_qp_delta_abs 1 1 35
+init cu_qp_delta_abs 1 2 35
+shift cu_qp_delta_abs 1 8
+init cu_chroma_qp_offset_flag 0 0 35
+init cu_chroma_qp_offset_flag 0 1 35
+init cu_chroma_qp_offset_flag 0 2 35
+shift cu_chroma_qp_offset_flag 0 8
+init cu_chroma_qp_offset_idx 0 0 35
+init cu_chroma_qp_offset_idx 0 1 35
+init cu_chroma_qp_offset_idx 0 2 35
+shift cu_chroma_qp_offset_idx 0 8
+init tu_joint_cbcr_residual_flag 0 0 12
+init tu_joint_cbcr_residual_flag 0 1 27
+init tu_joint_cbcr_residual_flag 0 2 42
+shift tu_joint_cbcr_residual_flag 0 1
+init tu_joint_cbcr_residual_flag 1 0 21
+init tu_joint_cbcr_residual_flag 1 1 36
+init tu_joint_cbcr_residual_flag 1 2 43
+shift tu_joint_cbcr_residual_flag 1 1
+init tu_joint_cbcr_residual_flag 2 0 35
+init tu_joint_cbcr_residual_flag 2 1 45
+init tu_joint_cbcr_residual_flag 2 2 52
+shift tu_joint_cbcr_residual_flag 2 0
+init transform_skip_flag 0 0 25
+init transform_skip_flag 0 1 25
+init transform_skip_flag 0 2 25
+shift transform_skip_flag 0 1
+init transform_skip_flag 1 0 9
+init transform_skip_flag 1 1 9
+init transform_skip_flag 1 2 17
+shift transform_skip_flag 1 1
+init last_sig_coeff_x_prefix 0 0 13
+init last_sig_coeff_x_prefix 0 1 6
+init last_sig_coeff_x_prefix 0 2 6
+shift last_sig_coeff_x_prefix 0 8
+init last_sig_coeff_x_prefix 1 0 5
+init last_sig_coeff_x_prefix 1 1 13
+init last_sig_coeff_x_prefix 1 2 6
+shift last_sig_coeff_x_prefix 1 5
+init last_sig_coeff_x_prefix 2 0 4
+init last_sig_coeff_x_prefix 2 1 12
+init last_sig_coeff_x_prefix 2 2 12
+shift last_sig_coeff_x_prefix 2 4
+init last_sig_coeff_x_prefix 3 0 21
+init last_sig_coeff_x_prefix 3 1 6
+init last_sig_coeff_x_prefix 3 2 14
+shift last_sig_coeff_x_prefix 3 5
+init last_sig_coeff_x_prefix 4 0 14
+init last_sig_coeff_x_prefix 4 1 6
+init last_sig_coeff_x_prefix 4 2 6
+shift last_sig_coeff_x_prefix 4 4
+init last_sig_coeff_x_prefix 5 0 4
+init last_sig_coeff_x_prefix 5 1 12
+init last_sig_coeff_x_prefix 5 2 4
+shift last_sig_coeff_x_prefix 5 4
+init last_sig_coeff_x_prefix 6 0 6
+init last_sig_coeff_x_prefix 6 1 14
+init last_sig_coeff_x_prefix 6 2 14
+shift last_sig_coeff_x_prefix 6 5
+init last_sig_coeff_x_prefix 7 0 14
+init last_sig_coeff_x_prefix 7 1 14
+init last_sig_coeff_x_prefix 7 2 7
+shift last_sig_coeff_x_prefix 7 4
+init last_sig_coeff_x_prefix 8 0 21
+init last_sig_coeff_x_prefix 8 1 13
+init last_sig_coeff_x_prefix 8 2 6
+shift last_sig_coeff_x_prefix 8 1
+init last_sig_coeff_x_prefix 9 0 11
+init last_sig_coeff_x_prefix 9 1 12
+init last_sig_coeff_x_prefix 9 2 4
+shift last_sig_coeff_x_prefix 9 0
+init last_sig_coeff_x_prefix 10 0 14
+init last_sig_coeff_x_prefix 10 1 29
+init last_sig_coeff_x_prefix 10 2 29
+shift last_sig_coeff_x_prefix 10 4
+init last_sig_coeff_x_prefix 11 0 7
+init last_sig_coeff_x_prefix 11 1 7
+init last_sig_coeff_x_prefix 11 2 7
+shift last_sig_coeff_x_prefix 11 1
+init last_sig_coeff_x_prefix 12 0 14
+init last_sig_coeff_x_prefix 12 1 6
+init last_sig_coeff_x_prefix 12 2 6
+shift last_sig_coeff_x_prefix 12 0
+init last_sig_coeff_x_prefix 13 0 5
+init last_sig_coeff_x_prefix 13 1 13
+init last_sig_coeff_x_prefix 13 2 6
+shift last_sig_coeff_x_prefix 13 0
+init last_sig_coeff_x_prefix 14 0 11
+init last_sig_coeff_x_prefix 14 1 36
+init last_sig_coeff_x_prefix 14 2 12
+shift last_sig_coeff_x_prefix 14 0
+init last_sig_coeff_x_prefix 15 0 21
+init last_sig_coeff_x_prefix 15 1 28
+init last_sig_coeff_x_prefix 15 2 28
+shift last_sig_coeff_x_prefix 15 0
+init last_sig_coeff_x_prefix 16 0 30
+init last_sig_coeff_x_prefix 16 1 14
+init last_sig_coeff_x_prefix 16 2 7
+shift last_sig_coeff_x_prefix 16 1
+init last_sig_coeff_x_prefix 17 0 22
+init last_sig_coeff_x_prefix 17 1 13
+init last_sig_coeff_x_prefix 17 2 13
+shift last_sig_coeff_x_prefix 17 0
+init last_sig_coeff_x_prefix 18 0 13
+init last_sig_coeff_x_prefix 18 1 5
+init last_sig_coeff_x_prefix 18 2 13
+shift last_sig_coeff_x_prefix 18 0
+init last_sig_coeff_x_prefix 19 0 42
+init last_sig_coeff_x_prefix 19 1 26
+init last_sig_coeff_x_prefix 19 2 35
+shift last_sig_coeff_x_prefix 19 0
+init last_sig_coeff_x_prefix 20 0 12
+init last_sig_coeff_x_prefix 20 1 12
+init last_sig_coeff_x_prefix 20 2 19
+shift last_sig_coeff_x_prefix 20 5
+init last_sig_coeff_x_prefix 21 0 4
+init last_sig_coeff_x_prefix 21 1 4
+init last_sig_coeff_x_prefix 21 2 5
+shift last_sig_coeff_x_prefix 21 4
+init last_sig_coeff_x_prefix 22 0 3
+init last_sig_coeff_x_prefix 22 1 18
+init last_sig_coeff_x_prefix 22 2 4
+shift last_sig_coeff_x_prefix 22 4
+init last_sig_coeff_y_prefix 0 0 13
+init last_sig_coeff_y_prefix 0 1 5
+init last_sig_coeff_y_prefix 0 2 5
+shift last_sig_coeff_y_prefix 0 8
+init last_sig_coeff_y_prefix 1 0 5
+init last_sig_coeff_y_prefix 1 1 5
+init last_sig_coeff_y_prefix 1 2 5
+shift last_sig_coeff_y_prefix 1 5
+init last_sig_coeff_y_prefix 2 0 4
+init last_sig_coeff_y_prefix 2 1 12
+init last_sig_coeff_y_prefix 2 2 20
+shift last_sig_coeff_y_prefix 2 8
+init last_sig_coeff_y_prefix 3 0 6
+init last_sig_coeff_y_prefix 3 1 6
+init last_sig_coeff_y_prefix 3 2 13
+shift last_sig_coeff_y_prefix 3 5
+init last_sig_coeff_y_prefix 4 0 13
+init last_sig_coeff_y_prefix 4 1 6
+init last_sig_coeff_y_prefix 4 2 13
+shift last_sig_coeff_y_prefix 4 5
+init last_sig_coeff_y_prefix 5 0 11
+init last_sig_coeff_y_prefix 5 1 4
+init last_sig_coeff_y_prefix 5 2 19
+shift last_sig_coeff_y_prefix 5 4
+init last_sig_coeff_y_prefix 6 0 14
+init last_sig_coeff_y_prefix 6 1 6
+init last_sig_coeff_y_prefix 6 2 21
+shift last_sig_coeff_y_prefix 6 5
+init last_sig_coeff_y_prefix 7 0 6
+init last_sig_coeff_y_prefix 7 1 14
+init last_sig_coeff_y_prefix 7 2 6
+shift last_sig_coeff_y_prefix 7 5
+init last_sig_coeff_y_prefix 8 0 5
+init last_sig_coeff_y_prefix 8 1 5
+init last_sig_coeff_y_prefix 8 2 12
+shift last_sig_coeff_y_prefix 8 4
+init last_sig_coeff_y_prefix 9 0 3
+init last_sig_coeff_y_prefix 9 1 12
+init last_sig_coeff_y_prefix 9 2 12
+shift last_sig_coeff_y_prefix 9 0
+init last_sig_coeff_y_prefix 10 0 14
+init last_sig_coeff_y_prefix 10 1 14
+init last_sig_coeff_y_prefix 10 2 14
+shift last_sig_coeff_y_prefix 10 5
+init last_sig_coeff_y_prefix 11 0 22
+init last_sig_coeff_y_prefix 11 1 7
+init last_sig_coeff_y_prefix 11 2 14
+shift last_sig_coeff_y_prefix 11 4
+init last_sig_coeff_y_prefix 12 0 6
+init last_sig_coeff_y_prefix 12 1 13
+init last_sig_coeff_y_prefix 12 2 5
+shift last_sig_coeff_y_prefix 12 1
+init last_sig_coeff_y_prefix 13 0 4
+init last_sig_coeff_y_prefix 13 1 5
+init last_sig_coeff_y_prefix 13 2 4
+shift last_sig_coeff_y_prefix 13 0
+init last_sig_coeff_y_prefix 14 0 3
+init last_sig_coeff_y_prefix 14 1 13
+init last_sig_coeff_y_prefix 14 2 12
+shift last_sig_coeff_y_prefix 14 0
+init last_sig_coeff_y_prefix 15 0 6
+init last_sig_coeff_y_prefix 15 1 21
+init last_sig_coeff_y_prefix 15 2 13
+shift last_sig_coeff_y_prefix 15 1
+init last_sig_coeff_y_prefix 16 0 22
+init last_sig_coeff_y_prefix 16 1 14
+init last_sig_coeff_y_prefix 16 2 7
+shift last_sig_coeff_y_prefix 16 4
+init last_sig_coeff_y_prefix 17 0 29
+init last_sig_coeff_y_prefix 17 1 20
+init last_sig_coeff_y_prefix 17 2 13
+shift last_sig_coeff_y_prefix 17 0
+init last_sig_coeff_y_prefix 18 0 20
+init last_sig_coeff_y_prefix 18 1 12
+init last_sig_coeff_y_prefix 18 2 12
+shift last_sig_coeff_y_prefix 18 0
+init last_sig_coeff_y_prefix 19 0 34
+init last_sig_coeff_y_prefix 19 1 34
+init last_sig_coeff_y_prefix 19 2 41
+shift last_sig_coeff_y_prefix 19 0
+init last_sig_coeff_y_prefix 20 0 12
+init last_sig_coeff_y_prefix 20 1 11
+init last_sig_coeff_y_prefix 20 2 11
+shift last_sig_coeff_y_prefix 20 6
+init last_sig_coeff_y_prefix 21 0 4
+init last_sig_coeff_y_prefix 21 1 4
+init last_sig_coeff_y_prefix 21 2 5
+shift last_sig_coeff_y_prefix 21 5
+init last_sig_coeff_y_prefix 22 0 3
+init last_sig_coeff_y_prefix 22 1 18
+init last_sig_coeff_y_prefix 22 2 27
+shift last_sig_coeff_y_prefix 22 5
+init sb_coded_flag 0 0 18
+init sb_coded_flag 0 1 25
+init sb_coded_flag 0 2 25
+shift sb_coded_flag 0 8
+init sb_coded_flag 1 0 31
+init sb_coded_flag 1 1 30
+init sb_coded_flag 1 2 45
+shift sb_coded_flag 1 5
+init sb_coded_flag 2 0 25
+init sb_coded_flag 2 1 25
+init sb_coded_flag 2 2 25
+shift sb_coded_flag 2 5
+init sb_coded_flag 3 0 15
+init sb_coded_flag 3 1 45
+init sb_coded_flag 3 2 14
+shift sb_coded_flag 3 8
+init sb_coded_flag 4 0 18
+init sb_coded_flag 4 1 18
+init sb_coded_flag 4 2 18
+shift sb_coded_flag 4 5
+init sb_coded_flag 5 0 20
+init sb_coded_flag 5 1 12
+init sb_coded_flag 5 2 35
+shift sb_coded_flag 5 8
+init sb_coded_flag 6 0 38
+init sb_coded_flag 6 1 29
+init sb_coded_flag 6 2 45
+shift sb_coded_flag 6 8
+init sig_coeff_flag 0 0 25
+init sig_coeff_flag 0 1 17
+init sig_coeff_flag 0 2 17
+shift sig_coeff_flag 0 12
+init sig_coeff_flag 1 0 19
+init sig_coeff_flag 1 1 41
+init sig_coeff_flag 1 2 41
+shift sig_coeff_flag 1 9
+init sig_coeff_flag 2 0 28
+init sig_coeff_flag 2 1 42
+init sig_coeff_flag 2 2 49
+shift sig_coeff_flag 2 9
+init sig_coeff_flag 3 0 14
+init sig_coeff_flag 3 1 29
+init sig_coeff_flag 3 2 36
+shift sig_coeff_flag 3 10
+init sig_coeff_flag 4 0 25
+init sig_coeff_flag 4 1 25
+init sig_coeff_flag 4 2 1
+shift sig_coeff_flag 4 9
+init sig_coeff_flag 5 0 20
+init sig_coeff_flag 5 1 49
+init sig_coeff_flag 5 2 49
+shift sig_coeff_flag 5 9
+init sig_coeff_flag 6 0 29
+init sig_coeff_flag 6 1 43
+init sig_coeff_flag 6 2 50
+shift sig_coeff_flag 6 9
+init sig_coeff_flag 7 0 30
+init sig_coeff_flag 7 1 37
+init sig_coeff_flag 7 2 37
+shift sig_coeff_flag 7 10
+init sig_coeff_flag 8 0 19
+init sig_coeff_flag 8 1 33
+init sig_coeff_flag 8 2 48
+shift sig_coeff_flag 8 8
+init sig_coeff_flag 9 0 37
+init sig_coeff_flag 9 1 58
+init sig_coeff_flag 9 2 51
+shift sig_coeff_flag 9 8
+init sig_coeff_flag 10 0 30
+init sig_coeff_flag 10 1 51
+init sig_coeff_flag 10 2 58
+shift sig_coeff_flag 10 8
+init sig_coeff_flag 11 0 38
+init sig_coeff_flag 11 1 30
+init sig_coeff_flag 11 2 45
+shift sig_coeff_flag 11 10
+init sig_coeff_flag 12 0 11
+init sig_coeff_flag 12 1 19
+init sig_coeff_flag 12 2 26
+shift sig_coeff_flag 12 9
+init sig_coeff_flag 13 0 38
+init sig_coeff_flag 13 1 38
+init sig_coeff_flag 13 2 45
+shift sig_coeff_flag 13 13
+init sig_coeff_flag 14 0 46
+init sig_coeff_flag 14 1 38
+init sig_coeff_flag 14 2 53
+shift sig_coeff_flag 14 8
+init sig_coeff_flag 15 0 54
+init sig_coeff_flag 15 1 46
+init sig_coeff_flag 15 2 46
+shift sig_coeff_flag 15 8
+init sig_coeff_flag 16 0 27
+init sig_coeff_flag 16 1 34
+init sig_coeff_flag 16 2 49
+shift sig_coeff_flag 16 8
+init sig_coeff_flag 17 0 39
+init sig_coeff_flag 17 1 54
+init sig_coeff_flag 17 2 54
+shift sig_coeff_flag 17 8
+init sig_coeff_flag 18 0 39
+init sig_coeff_flag 18 1 54
+init sig_coeff_flag 18 2 61
+shift sig_coeff_flag 18 8
+init sig_coeff_flag 19 0 39
+init sig_coeff_flag 19 1 39
+init sig_coeff_flag 19 2 39
+shift sig_coeff_flag 19 5
+init sig_coeff_flag 20 0 44
+init sig_coeff_flag 20 1 6
+init sig_coeff_flag 20 2 35
+shift sig_coeff_flag 20 8
+init sig_coeff_flag 21 0 39
+init sig_coeff_flag 21 1 39
+init sig_coeff_flag 21 2 39
+shift sig_coeff_flag 21 0
+init sig_coeff_flag 22 0 39
+init sig_coeff_flag 22 1 39
+init sig_coeff_flag 22 2 39
+shift sig_coeff_flag 22 0
+init sig_coeff_flag 23 0 39
+init sig_coeff_flag 23 1 39
+init sig_coeff_flag 23 2 39
+shift sig_coeff_flag 23 0
+init sig_coeff_flag 24 0 18
+init sig_coeff_flag 24 1 19
+init sig_coeff_flag 24 2 19
+shift sig_coeff_flag 24 8
+init sig_coeff_flag 25 0 39
+init sig_coeff_flag 25 1 39
+init sig_coeff_flag 25 2 54
+shift sig_coeff_flag 25 8
+init sig_coeff_flag 26 0 39
+init sig_coeff_flag 26 1 54
+init sig_coeff_flag 26 2 39
+shift sig_coeff_flag 26 8
+init sig_coeff_flag 27 0 39
+init sig_coeff_flag 27 1 39
+init sig_coeff_flag 27 2 39
+shift sig_coeff_flag 27 8
+init sig_coeff_flag 28 0 27
+init sig_coeff_flag 28 1 19
+init sig_coeff_flag 28 2 50
+shift sig_coeff_flag 28 8
+init sig_coeff_flag 29 0 39
+init sig_coeff_flag 29 1 39
+init sig_coeff_flag 29 2 39
+shift sig_coeff_flag 29 0
+init sig_coeff_flag 30 0 39
+init sig_coeff_flag 30 1 39
+init sig_coeff_flag 30 2 39
+shift sig_coeff_flag 30 4
+init sig_coeff_flag 31 0 39
+init sig_coeff_flag 31 1 39
+init sig_coeff_flag 31 2 39
+shift sig_coeff_flag 31 4
+init sig_coeff_flag 32 0 0
+init sig_coeff_flag 32 1 56
+init sig_coeff_flag 32 2 0
+shift sig_coeff_flag 32 0
+init sig_coeff_flag 33 0 39
+init sig_coeff_flag 33 1 39
+init sig_coeff_flag 33 2 39
+shift sig_coeff_flag 33 0
+init sig_coeff_flag 34 0 39
+init sig_coeff_flag 34 1 39
+init sig_coeff_flag 34 2 39
+shift sig_coeff_flag 34 0
+init sig_coeff_flag 35 0 39
+init sig_coeff_flag 35 1 39
+init sig_coeff_flag 35 2 39
+shift sig_coeff_flag 35 0
+init sig_coeff_flag 36 0 25
+init sig_coeff_flag 36 1 17
+init sig_coeff_flag 36 2 9
+shift sig_coeff_flag 36 12
+init sig_coeff_flag 37 0 27
+init sig_coeff_flag 37 1 34
+init sig_coeff_flag 37 2 49
+shift sig_coeff_flag 37 12
+init sig_coeff_flag 38 0 28
+init sig_coeff_flag 38 1 35
+init sig_coeff_flag 38 2 50
+shift sig_coeff_flag 38 9
+init sig_coeff_flag 39 0 37
+init sig_coeff_flag 39 1 21
+init sig_coeff_flag 39 2 36
+shift sig_coeff_flag 39 13
+init sig_coeff_flag 40 0 34
+init sig_coeff_flag 40 1 41
+init sig_coeff_flag 40 2 48
+shift sig_coeff_flag 40 4
+init sig_coeff_flag 41 0 53
+init sig_coeff_flag 41 1 59
+init sig_coeff_flag 41 2 59
+shift sig_coeff_flag 41 5
+init sig_coeff_flag 42 0 53
+init sig_coeff_flag 42 1 60
+init sig_coeff_flag 42 2 59
+shift sig_coeff_flag 42 8
+init sig_coeff_flag 43 0 46
+init sig_coeff_flag 43 1 38
+init sig_coeff_flag 43 2 38
+shift sig_coeff_flag 43 9
+init sig_coeff_flag 44 0 19
+init sig_coeff_flag 44 1 35
+init sig_coeff_flag 44 2 34
+shift sig_coeff_flag 44 8
+init sig_coeff_flag 45 0 46
+init sig_coeff_flag 45 1 45
+init sig_coeff_flag 45 2 45
+shift sig_coeff_flag 45 12
+init sig_coeff_flag 46 0 38
+init sig_coeff_flag 46 1 53
+init sig_coeff_flag 46 2 38
+shift sig_coeff_flag 46 12
+init sig_coeff_flag 47 0 39
+init sig_coeff_flag 47 1 54
+init sig_coeff_flag 47 2 31
+shift sig_coeff_flag 47 8
+init sig_coeff_flag 48 0 52
+init sig_coeff_flag 48 1 44
+init sig_coeff_flag 48 2 58
+shift sig_coeff_flag 48 4
+init sig_coeff_flag 49 0 39
+init sig_coeff_flag 49 1 39
+init sig_coeff_flag 49 2 39
+shift sig_coeff_flag 49 0
+init sig_coeff_flag 50 0 39
+init sig_coeff_flag 50 1 39
+init sig_coeff_flag 50 2 39
+shift sig_coeff_flag 50 0
+init sig_coeff_flag 51 0 39
+init sig_coeff_flag 51 1 39
+init sig_coeff_flag 51 2 39
+shift sig_coeff_flag 51 0
+init sig_coeff_flag 52 0 11
+init sig_coeff_flag 52 1 34
+init sig_coeff_flag 52 2 34
+shift sig_coeff_flag 52 8
+init sig_coeff_flag 53 0 39
+init sig_coeff_flag 53 1 38
+init sig_coeff_flag 53 2 38
+shift sig_coeff_flag 53 8
+init sig_coeff_flag 54 0 39
+init sig_coeff_flag 54 1 62
+init sig_coeff_flag 54 2 54
+shift sig_coeff_flag 54 8
+init sig_coeff_flag 55 0 39
+init sig_coeff_flag 55 1 39
+init sig_coeff_flag 55 2 39
+shift sig_coeff_flag 55 8
+init sig_coeff_flag 56 0 19
+init sig_coeff_flag 56 1 26
+init sig_coeff_flag 56 2 41
+shift sig_coeff_flag 56 4
+init sig_coeff_flag 57 0 39
+init sig_coeff_flag 57 1 39
+init sig_coeff_flag 57 2 39
+shift sig_coeff_flag 57 0
+init sig_coeff_flag 58 0 39
+init sig_coeff_flag 58 1 39
+init sig_coeff_flag 58 2 39
+shift sig_coeff_flag 58 0
+init sig_coeff_flag 59 0 39
+init sig_coeff_flag 59 1 39
+init sig_coeff_flag 59 2 39
+shift sig_coeff_flag 59 0
+init sig_coeff_flag 60 0 25
+init sig_coeff_flag 60 1 40
+init sig_coeff_flag 60 2 25
+shift sig_coeff_flag 60 13
+init sig_coeff_flag 61 0 28
+init sig_coeff_flag 61 1 35
+init sig_coeff_flag 61 2 50
+shift sig_coeff_flag 61 13
+init sig_coeff_flag 62 0 38
+init sig_coeff_flag 62 1 44
+init sig_coeff_flag 62 2 37
+shift sig_coeff_flag 62 8
+init par_level_flag 0 0 33
+init par_level_flag 0 1 18
+init par_level_flag 0 2 33
+shift par_level_flag 0 8
+init par_level_flag 1 0 25
+init par_level_flag 1 1 17
+init par_level_flag 1 2 40
+shift par_level_flag 1 9
+init par_level_flag 2 0 18
+init par_level_flag 2 1 33
+init par_level_flag 2 2 25
+shift par_level_flag 2 12
+init par_level_flag 3 0 26
+init par_level_flag 3 1 18
+init par_level_flag 3 2 41
+shift par_level_flag 3 13
+init par_level_flag 4 0 34
+init par_level_flag 4 1 26
+init par_level_flag 4 2 26
+shift par_level_flag 4 13
+init par_level_flag 5 0 27
+init par_level_flag 5 1 42
+init par_level_flag 5 2 42
+shift par_level_flag 5 13
+init par_level_flag 6 0 25
+init par_level_flag 6 1 25
+init par_level_flag 6 2 25
+shift par_level_flag 6 10
+init par_level_flag 7 0 26
+init par_level_flag 7 1 33
+init par_level_flag 7 2 33
+shift par_level_flag 7 13
+init par_level_flag 8 0 19
+init par_level_flag 8 1 26
+init par_level_flag 8 2 26
+shift par_level_flag 8 13
+init par_level_flag 9 0 42
+init par_level_flag 9 1 42
+init par_level_flag 9 2 34
+shift par_level_flag 9 13
+init par_level_flag 10 0 35
+init par_level_flag 10 1 27
+init par_level_flag 10 2 27
+shift par_level_flag 10 13
+init par_level_flag 11 0 33
+init par_level_flag 11 1 25
+init par_level_flag 11 2 25
+shift par_level_flag 11 13
+init par_level_flag 12 0 19
+init par_level_flag 12 1 34
+init par_level_flag 12 2 41
+shift par_level_flag 12 13
+init par_level_flag 13 0 27
+init par_level_flag 13 1 42
+init par_level_flag 13 2 42
+shift par_level_flag 13 13
+init par_level_flag 14 0 35
+init par_level_flag 14 1 42
+init par_level_flag 14 2 42
+shift par_level_flag 14 13
+init par_level_flag 15 0 35
+init par_level_flag 15 1 35
+init par_level_flag 15 2 35
+shift par_level_flag 15 13
+init par_level_flag 16 0 34
+init par_level_flag 16 1 26
+init par_level_flag 16 2 33
+shift par_level_flag 16 10
+init par_level_flag 17 0 42
+init par_level_flag 17 1 27
+init par_level_flag 17 2 27
+shift par_level_flag 17 13
+init par_level_flag 18 0 20
+init par_level_flag 18 1 42
+init par_level_flag 18 2 35
+shift par_level_flag 18 13
+init par_level_flag 19 0 43
+init par_level_flag 19 1 20
+init par_level_flag 19 2 42
+shift par_level_flag 19 13
+init par_level_flag 20 0 20
+init par_level_flag 20 1 20
+init par_level_flag 20 2 43
+shift par_level_flag 20 13
+init par_level_flag 21 0 33
+init par_level_flag 21 1 25
+init par_level_flag 21 2 33
+shift par_level_flag 21 8
+init par_level_flag 22 0 25
+init par_level_flag 22 1 25
+init par_level_flag 22 2 25
+shift par_level_flag 22 12
+init par_level_flag 23 0 26
+init par_level_flag 23 1 26
+init par_level_flag 23 2 26
+shift par_level_flag 23 12
+init par_level_flag 24 0 42
+init par_level_flag 24 1 11
+init par_level_flag 24 2 34
+shift par_level_flag 24 12
+init par_level_flag 25 0 19
+init par_level_flag 25 1 19
+init par_level_flag 25 2 19
+shift par_level_flag 25 13
+init par_level_flag 26 0 27
+init par_level_flag 26 1 27
+init par_level_flag 26 2 27
+shift par_level_flag 26 13
+init par_level_flag 27 0 26
+init par_level_flag 27 1 33
+init par_level_flag 27 2 33
+shift par_level_flag 27 13
+init par_level_flag 28 0 50
+init par_level_flag 28 1 42
+init par_level_flag 28 2 42
+shift par_level_flag 28 13
+init par_level_flag 29 0 35
+init par_level_flag 29 1 35
+init par_level_flag 29 2 43
+shift par_level_flag 29 13
+init par_level_flag 30 0 20
+init par_level_flag 30 1 35
+init par_level_flag 30 2 35
+shift par_level_flag 30 13
+init par_level_flag 31 0 43
+init par_level_flag 31 1 43
+init par_level_flag 31 2 43
+shift par_level_flag 31 13
+init par_level_flag 32 0 11
+init par_level_flag 32 1 3
+init par_level_flag 32 2 11
+shift par_level_flag 32 6
+init abs_level_gtx_flag 0 0 25
+init abs_level_gtx_flag 0 1 0
+init abs_level_gtx_flag 0 2 0
+shift abs_level_gtx_flag 0 9
+init abs_level_gtx_flag 1 0 25
+init abs_level_gtx_flag 1 1 17
+init abs_level_gtx_flag 1 2 0
+shift abs_level_gtx_flag 1 5
+init abs_level_gtx_flag 2 0 11
+init abs_level_gtx_flag 2 1 26
+init abs_level_gtx_flag 2 2 33
+shift abs_level_gtx_flag 2 10
+init abs_level_gtx_flag 3 0 27
+init abs_level_gtx_flag 3 1 19
+init abs_level_gtx_flag 3 2 34
+shift abs_level_gtx_flag 3 13
+init abs_level_gtx_flag 4 0 20
+init abs_level_gtx_flag 4 1 35
+init abs_level_gtx_flag 4 2 35
+shift abs_level_gtx_flag 4 13
+init abs_level_gtx_flag 5 0 21
+init abs_level_gtx_flag 5 1 21
+init abs_level_gtx_flag 5 2 21
+shift abs_level_gtx_flag 5 10
+init abs_level_gtx_flag 6 0 33
+init abs_level_gtx_flag 6 1 25
+init abs_level_gtx_flag 6 2 25
+shift abs_level_gtx_flag 6 9
+init abs_level_gtx_flag 7 0 12
+init abs_level_gtx_flag 7 1 34
+init abs_level_gtx_flag 7 2 34
+shift abs_level_gtx_flag 7 10
+init abs_level_gtx_flag 8 0 28
+init abs_level_gtx_flag 8 1 20
+init abs_level_gtx_flag 8 2 35
+shift abs_level_gtx_flag 8 13
+init abs_level_gtx_flag 9 0 21
+init abs_level_gtx_flag 9 1 28
+init abs_level_gtx_flag 9 2 28
+shift abs_level_gtx_flag 9 13
+init abs_level_gtx_flag 10 0 22
+init abs_level_gtx_flag 10 1 29
+init abs_level_gtx_flag 10 2 29
+shift abs_level_gtx_flag 10 13
+init abs_level_gtx_flag 11 0 34
+init abs_level_gtx_flag 11 1 33
+init abs_level_gtx_flag 11 2 40
+shift abs_level_gtx_flag 11 9
+init abs_level_gtx_flag 12 0 28
+init abs_level_gtx_flag 12 1 27
+init abs_level_gtx_flag 12 2 42
+shift abs_level_gtx_flag 12 10
+init abs_level_gtx_flag 13 0 29
+init abs_level_gtx_flag 13 1 28
+init abs_level_gtx_flag 13 2 43
+shift abs_level_gtx_flag 13 10
+init abs_level_gtx_flag 14 0 29
+init abs_level_gtx_flag 14 1 29
+init abs_level_gtx_flag 14 2 29
+shift abs_level_gtx_flag 14 10
+init abs_level_gtx_flag 15 0 30
+init abs_level_gtx_flag 15 1 22
+init abs_level_gtx_flag 15 2 30
+shift abs_level_gtx_flag 15 13
+init abs_level_gtx_flag 16 0 36
+init abs_level_gtx_flag 16 1 34
+init abs_level_gtx_flag 16 2 49
+shift abs_level_gtx_flag 16 8
+init abs_level_gtx_flag 17 0 29
+init abs_level_gtx_flag 17 1 28
+init abs_level_gtx_flag 17 2 36
+shift abs_level_gtx_flag 17 9
+init abs_level_gtx_flag 18 0 45
+init abs_level_gtx_flag 18 1 44
+init abs_level_gtx_flag 18 2 37
+shift abs_level_gtx_flag 18 10
+init abs_level_gtx_flag 19 0 30
+init abs_level_gtx_flag 19 1 37
+init abs_level_gtx_flag 19 2 45
+shift abs_level_gtx_flag 19 10
+init abs_level_gtx_flag 20 0 23
+init abs_level_gtx_flag 20 1 38
+init abs_level_gtx_flag 20 2 38
+shift abs_level_gtx_flag 20 13
+init abs_level_gtx_flag 21 0 40
+init abs_level_gtx_flag 21 1 0
+init abs_level_gtx_flag 21 2 0
+shift abs_level_gtx_flag 21 8
+init abs_level_gtx_flag 22 0 33
+init abs_level_gtx_flag 22 1 25
+init abs_level_gtx_flag 22 2 40
+shift abs_level_gtx_flag 22 8
+init abs_level_gtx_flag 23 0 27
+init abs_level_gtx_flag 23 1 19
+init abs_level_gtx_flag 23 2 34
+shift abs_level_gtx_flag 23 9
+init abs_level_gtx_flag 24 0 28
+init abs_level_gtx_flag 24 1 20
+init abs_level_gtx_flag 24 2 43
+shift abs_level_gtx_flag 24 12
+init abs_level_gtx_flag 25 0 21
+init abs_level_gtx_flag 25 1 13
+init abs_level_gtx_flag 25 2 36
+shift abs_level_gtx_flag 25 12
+init abs_level_gtx_flag 26 0 37
+init abs_level_gtx_flag 26 1 14
+init abs_level_gtx_flag 26 2 37
+shift abs_level_gtx_flag 26 10
+init abs_level_gtx_flag 27 0 36
+init abs_level_gtx_flag 27 1 57
+init abs_level_gtx_flag 27 2 57
+shift abs_level_gtx_flag 27 5
+init abs_level_gtx_flag 28 0 37
+init abs_level_gtx_flag 28 1 44
+init abs_level_gtx_flag 28 2 52
+shift abs_level_gtx_flag 28 9
+init abs_level_gtx_flag 29 0 45
+init abs_level_gtx_flag 29 1 30
+init abs_level_gtx_flag 29 2 45
+shift abs_level_gtx_flag 29 9
+init abs_level_gtx_flag 30 0 38
+init abs_level_gtx_flag 30 1 30
+init abs_level_gtx_flag 30 2 38
+shift abs_level_gtx_flag 30 9
+init abs_level_gtx_flag 31 0 46
+init abs_level_gtx_flag 31 1 23
+init abs_level_gtx_flag 31 2 46
+shift abs_level_gtx_flag 31 13
+init abs_level_gtx_flag 32 0 25
+init abs_level_gtx_flag 32 1 17
+init abs_level_gtx_flag 32 2 25
+shift abs_level_gtx_flag 32 1
+init abs_level_gtx_flag 33 0 1
+init abs_level_gtx_flag 33 1 0
+init abs_level_gtx_flag 33 2 0
+shift abs_level_gtx_flag 33 5
+init abs_level_gtx_flag 34 0 40
+init abs_level_gtx_flag 34 1 1
+init abs_level_gtx_flag 34 2 0
+shift abs_level_gtx_flag 34 9
+init abs_level_gtx_flag 35 0 25
+init abs_level_gtx_flag 35 1 17
+init abs_level_gtx_flag 35 2 17
+shift abs_level_gtx_flag 35 9
+init abs_level_gtx_flag 36 0 33
+init abs_level_gtx_flag 36 1 25
+init abs_level_gtx_flag 36 2 25
+shift abs_level_gtx_flag 36 9
+init abs_level_gtx_flag 37 0 11
+init abs_level_gtx_flag 37 1 18
+init abs_level_gtx_flag 37 2 26
+shift abs_level_gtx_flag 37 6
+init abs_level_gtx_flag 38 0 17
+init abs_level_gtx_flag 38 1 0
+init abs_level_gtx_flag 38 2 0
+shift abs_level_gtx_flag 38 5
+init abs_level_gtx_flag 39 0 25
+init abs_level_gtx_flag 39 1 9
+init abs_level_gtx_flag 39 2 9
+shift abs_level_gtx_flag 39 9
+init abs_level_gtx_flag 40 0 25
+init abs_level_gtx_flag 40 1 25
+init abs_level_gtx_flag 40 2 25
+shift abs_level_gtx_flag 40 10
+init abs_level_gtx_flag 41 0 18
+init abs_level_gtx_flag 41 1 33
+init abs_level_gtx_flag 41 2 33
+shift abs_level_gtx_flag 41 10
+init abs_level_gtx_flag 42 0 4
+init abs_level_gtx_flag 42 1 34
+init abs_level_gtx_flag 42 2 19
+shift abs_level_gtx_flag 42 9
+init abs_level_gtx_flag 43 0 17
+init abs_level_gtx_flag 43 1 9
+init abs_level_gtx_flag 43 2 0
+shift abs_level_gtx_flag 43 9
+init abs_level_gtx_flag 44 0 33
+init abs_level_gtx_flag 44 1 25
+init abs_level_gtx_flag 44 2 25
+shift abs_level_gtx_flag 44 9
+init abs_level_gtx_flag 45 0 26
+init abs_level_gtx_flag 45 1 18
+init abs_level_gtx_flag 45 2 33
+shift abs_level_gtx_flag 45 9
+init abs_level_gtx_flag 46 0 19
+init abs_level_gtx_flag 46 1 26
+init abs_level_gtx_flag 46 2 26
+shift abs_level_gtx_flag 46 9
+init abs_level_gtx_flag 47 0 13
+init abs_level_gtx_flag 47 1 20
+init abs_level_gtx_flag 47 2 20
+shift abs_level_gtx_flag 47 9
+init abs_level_gtx_flag 48 0 33
+init abs_level_gtx_flag 48 1 25
+init abs_level_gtx_flag 48 2 25
+shift abs_level_gtx_flag 48 6
+init abs_level_gtx_flag 49 0 19
+init abs_level_gtx_flag 49 1 18
+init abs_level_gtx_flag 49 2 33
+shift abs_level_gtx_flag 49 8
+init abs_level_gtx_flag 50 0 20
+init abs_level_gtx_flag 50 1 19
+init abs_level_gtx_flag 50 2 27
+shift abs_level_gtx_flag 50 9
+init abs_level_gtx_flag 51 0 28
+init abs_level_gtx_flag 51 1 27
+init abs_level_gtx_flag 51 2 35
+shift abs_level_gtx_flag 51 9
+init abs_level_gtx_flag 52 0 22
+init abs_level_gtx_flag 52 1 29
+init abs_level_gtx_flag 52 2 22
+shift abs_level_gtx_flag 52 10
+init abs_level_gtx_flag 53 0 40
+init abs_level_gtx_flag 53 1 17
+init abs_level_gtx_flag 53 2 25
+shift abs_level_gtx_flag 53 1
+init abs_level_gtx_flag 54 0 9
+init abs_level_gtx_flag 54 1 9
+init abs_level_gtx_flag 54 2 1
+shift abs_level_gtx_flag 54 5
+init abs_level_gtx_flag 55 0 25
+init abs_level_gtx_flag 55 1 25
+init abs_level_gtx_flag 55 2 25
+shift abs_level_gtx_flag 55 8
+init abs_level_gtx_flag 56 0 18
+init abs_level_gtx_flag 56 1 10
+init abs_level_gtx_flag 56 2 33
+shift abs_level_gtx_flag 56 8
+init abs_level_gtx_flag 57 0 26
+init abs_level_gtx_flag 57 1 18
+init abs_level_gtx_flag 57 2 26
+shift abs_level_gtx_flag 57 9
+init abs_level_gtx_flag 58 0 35
+init abs_level_gtx_flag 58 1 4
+init abs_level_gtx_flag 58 2 12
+shift abs_level_gtx_flag 58 6
+init abs_level_gtx_flag 59 0 25
+init abs_level_gtx_flag 59 1 17
+init abs_level_gtx_flag 59 2 25
+shift abs_level_gtx_flag 59 6
+init abs_level_gtx_flag 60 0 26
+init abs_level_gtx_flag 60 1 33
+init abs_level_gtx_flag 60 2 33
+shift abs_level_gtx_flag 60 9
+init abs_level_gtx_flag 61 0 35
+init abs_level_gtx_flag 61 1 19
+init abs_level_gtx_flag 61 2 27
+shift abs_level_gtx_flag 61 8
+init abs_level_gtx_flag 62 0 28
+init abs_level_gtx_flag 62 1 20
+init abs_level_gtx_flag 62 2 28
+shift abs_level_gtx_flag 62 8
+init abs_level_gtx_flag 63 0 37
+init abs_level_gtx_flag 63 1 29
+init abs_level_gtx_flag 63 2 37
+shift abs_level_gtx_flag 63 9
+init abs_level_gtx_flag 64 0 11
+init abs_level_gtx_flag 64 1 18
+init abs_level_gtx_flag 64 2 19
+shift abs_level_gtx_flag 64 4
+init abs_level_gtx_flag 65 0 5
+init abs_level_gtx_flag 65 1 11
+init abs_level_gtx_flag 65 2 11
+shift abs_level_gtx_flag 65 2
+init abs_level_gtx_flag 66 0 5
+init abs_level_gtx_flag 66 1 4
+init abs_level_gtx_flag 66 2 4
+shift abs_level_gtx_flag 66 1
+init abs_level_gtx_flag 67 0 14
+init abs_level_gtx_flag 67 1 28
+init abs_level_gtx_flag 67 2 6
+shift abs_level_gtx_flag 67 6
+init abs_level_gtx_flag 68 0 10
+init abs_level_gtx_flag 68 1 2
+init abs_level_gtx_flag 68 2 3
+shift abs_level_gtx_flag 68 1
+init abs_level_gtx_flag 69 0 3
+init abs_level_gtx_flag 69 1 10
+init abs_level_gtx_flag 69 2 4
+shift abs_level_gtx_flag 69 1
+init abs_level_gtx_flag 70 0 3
+init abs_level_gtx_flag 70 1 3
+init abs_level_gtx_flag 70 2 4
+shift abs_level_gtx_flag 70 1
+init abs_level_gtx_flag 71 0 3
+init abs_level_gtx_flag 71 1 3
+init abs_level_gtx_flag 71 2 5
+shift abs_level_gtx_flag 71 1
+init coeff_sign_flag 0 0 12
+init coeff_sign_flag 0 1 5
+init coeff_sign_flag 0 2 35
+shift coeff_sign_flag 0 1
+init coeff_sign_flag 1 0 17
+init coeff_sign_flag 1 1 10
+init coeff_sign_flag 1 2 25
+shift coeff_sign_flag 1 4
+init coeff_sign_flag 2 0 46
+init coeff_sign_flag 2 1 53
+init coeff_sign_flag 2 2 46
+shift coeff_sign_flag 2 4
+init coeff_sign_flag 3 0 28
+init coeff_sign_flag 3 1 43
+init coeff_sign_flag 3 2 28
+shift coeff_sign_flag 3 5
+init coeff_sign_flag 4 0 25
+init coeff_sign_flag 4 1 25
+init coeff_sign_flag 4 2 33
+shift coeff_sign_flag 4 8
+init coeff_sign_flag 5 0 46
+init coeff_sign_flag 5 1 46
+init coeff_sign_flag 5 2 38
+shift coeff_sign_flag 5 8

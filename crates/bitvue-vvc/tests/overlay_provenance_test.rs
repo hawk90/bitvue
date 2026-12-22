@@ -3,9 +3,10 @@ bitvue_test_alloc::install!();
 // Frame provenance of the H.266 overlay grids on the clips in test_data (#1133): Verified only
 // when every CTU was parsed to its end and every substream ends with its terminating bit, the
 // flush's final 1 bit and zero alignment bits at the next entry point or the slice's trailing
-// bits. No value is reported for what was not parsed: QP only where the spec infers it from the
-// headers (8.7.1, no cu_qp_delta), Intra only for I slices without IBC / palette (7.4.11.5),
-// no motion vector, no partition block outside the parsed CUs.
+// bits. No value is reported for what was not parsed: QP from a parsed coding unit or where the
+// spec infers it from the headers (8.7.1, no cu_qp_delta), Intra only on parsed CUs or for I
+// slices without IBC / palette (7.4.11.5), no motion vector, no partition block outside the
+// parsed CUs.
 
 use bitvue_engine::mv_overlay::BlockMode;
 use bitvue_engine::qp_heatmap::QP_MISSING;
@@ -99,12 +100,23 @@ fn rank(p: Provenance) -> u8 {
     }
 }
 
-const CLIPS: [&str; 10] = [
+const CLIPS: [&str; 21] = [
     "sample_176x144_9f_10bit.266",
+    "vvc_vtm_128x128_ra.266",
+    "vvc_vtm_128x64_alf_b.266",
+    "vvc_vtm_128x64_alf_p.266",
+    "vvc_vtm_128x64_subpics_wpp.266",
+    "vvc_vtm_64x64_422_12bit_rext.266",
+    "vvc_vtm_64x64_444_scc.266",
+    "vvc_vtm_64x64_gbr_act.266",
+    "vvc_vtm_64x64_lowdelay_p.266",
+    "vvc_vtm_64x64_tb64_b.266",
+    "vvc_vtm_64x64_tb64_p.266",
     "vvc_vvenc_128x64_pan_wpp_sao.266",
     "vvc_vvenc_128x64_tiles_wpp.266",
     "vvc_vvenc_64x48_static_ra.266",
     "vvc_vvenc_64x64_cra_rasl.266",
+    "vvc_vvenc_64x64_inter_tools.266",
     "vvc_vvenc_64x64_lowdelay.266",
     "vvc_vvenc_64x64_mono8_ctu32_lmcs.266",
     "vvc_vvenc_64x64_pan_slow.266",
@@ -122,28 +134,38 @@ fn with_raw(nal: &NalUnit, raw: Vec<u8>) -> NalUnit {
 
 #[test]
 fn real_clips_give_the_expected_provenance() {
-    // Static or panning content: the pictures whose CUs are all skipped or AMVP without
-    // residual are parsed to their end; the VTM CU oracle (cu_vtm_oracle_test) holds every CU of
-    // their complete CTUs.
-    assert_eq!(census("vvc_vvenc_128x64_pan_wpp_sao.266"), (14, 3, 0));
-    assert_eq!(census("vvc_vvenc_64x48_static_ra.266"), (8, 1, 0));
-    assert_eq!(census("vvc_vvenc_64x64_cra_rasl.266"), (22, 12, 0));
-    assert_eq!(census("vvc_vvenc_64x64_lowdelay.266"), (4, 6, 0));
-    assert_eq!(census("vvc_vvenc_64x64_mono8_ctu32_lmcs.266"), (3, 1, 0));
-    assert_eq!(census("vvc_vvenc_64x64_pan_slow.266"), (8, 1, 0));
-    assert_eq!(
-        census("vvc_vvenc_70x38_confwin_hrd_vui_ctu128.266"),
-        (4, 2, 0)
-    );
-    // Tiles and WPP, with and without entry points.
-    assert_eq!(census("vvc_vvenc_96x64_tiles_wpp_noep.266"), (4, 1, 0));
-    // Every picture has coded CUs the parser stops at.
-    assert_eq!(census("vvc_vvenc_128x64_tiles_wpp.266"), (0, 4, 0));
-    assert_eq!(census("sample_176x144_9f_10bit.266"), (0, 9, 0));
+    // The CTU walk parses every coding unit of these clips (no palette) to its end, element by
+    // element as VTM does (`ctu::vtm_oracle_tests`): every picture is Verified.
+    for (name, pictures) in [
+        ("sample_176x144_9f_10bit.266", 9),
+        ("vvc_vtm_128x128_ra.266", 5),
+        ("vvc_vtm_128x64_alf_b.266", 4),
+        ("vvc_vtm_128x64_alf_p.266", 4),
+        ("vvc_vtm_128x64_subpics_wpp.266", 3),
+        ("vvc_vtm_64x64_422_12bit_rext.266", 2),
+        ("vvc_vtm_64x64_444_scc.266", 3),
+        ("vvc_vtm_64x64_gbr_act.266", 3),
+        ("vvc_vtm_64x64_lowdelay_p.266", 6),
+        ("vvc_vtm_64x64_tb64_b.266", 2),
+        ("vvc_vtm_64x64_tb64_p.266", 2),
+        ("vvc_vvenc_128x64_pan_wpp_sao.266", 17),
+        ("vvc_vvenc_128x64_tiles_wpp.266", 4),
+        ("vvc_vvenc_64x48_static_ra.266", 9),
+        ("vvc_vvenc_64x64_cra_rasl.266", 34),
+        ("vvc_vvenc_64x64_inter_tools.266", 9),
+        ("vvc_vvenc_64x64_lowdelay.266", 10),
+        ("vvc_vvenc_64x64_mono8_ctu32_lmcs.266", 4),
+        ("vvc_vvenc_64x64_pan_slow.266", 9),
+        ("vvc_vvenc_70x38_confwin_hrd_vui_ctu128.266", 6),
+        ("vvc_vvenc_96x64_tiles_wpp_noep.266", 5),
+    ] {
+        assert_eq!(census(name), (pictures, 0, 0), "{name}");
+    }
 }
 
 /// The values of a picture's grids are those the parse or a cited rule gives, nothing else:
-/// QP only `SliceQpY` without cu_qp_delta (8.7.1), a mode only on a parsed CU or in an I slice
+/// QP the first luma CU's QpY, `SliceQpY` without cu_qp_delta (8.7.1), a mode only on a parsed CU
+/// or in an I slice
 /// without IBC / palette (7.4.11.5), no motion vector, one partition block per parsed CU.
 fn assert_no_filler(pic: &[NalUnit], what: &str) {
     let ps = none();
@@ -171,9 +193,14 @@ fn assert_no_filler(pic: &[NalUnit], what: &str) {
             let i = (c.y / ctu * gw + c.x / ctu) as usize;
             let q = qp.qp[i];
             if p.pps.pps_cu_qp_delta_enabled_flag {
-                // Read from a parsed coding unit, and then the slice's SliceQpY.
+                // QpY of the CTU's first luma coding unit, parsed to its end.
+                let first = c
+                    .coding_units
+                    .iter()
+                    .find(|cu| cu.tree_type != 2)
+                    .and_then(|cu| cu.qp_y);
                 assert!(
-                    q == QP_MISSING || (!c.coding_units.is_empty() && q == sh.slice_qp_y as i16),
+                    q == QP_MISSING && first.is_none() || Some(i32::from(q)) == first,
                     "{what}: QP {q} of CTU {i}"
                 );
             } else {

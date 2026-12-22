@@ -119,6 +119,11 @@ impl<'a> ArithDecoder<'a> {
         Some(bin)
     }
 
+    /// Bits read, `ivlCurrRange` and `ivlOffset`.
+    pub(crate) fn state(&self) -> (usize, u32, u32) {
+        (self.bits, self.range, self.offset)
+    }
+
     /// DecodeBypass (9.3.4.3.4).
     pub(crate) fn bypass(&mut self) -> Option<u32> {
         self.offset = (self.offset << 1) | self.read_bit()?;

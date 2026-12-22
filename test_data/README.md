@@ -112,6 +112,7 @@ expected sample sizes are ffprobe's packet sizes of `sample_h264.mp4`), and the 
 | `vvc_vvenc_64x64_cra_rasl.266`, `vvc_vvenc_64x64_lowdelay.266` | vvenc 1.14, 64x64 `testsrc2`, 10-bit Main 10: 34 frames random access with an access unit delimiter and an MD5 suffix SEI per picture, IDR_W_RADL + RADL, then a CRA (SPS/PPS repeated) + RASL, STSA (types 20 15 16 7 24 2 9 3 1); 10 frames low delay, IDR_N_LP + TRAIL (15 16 8 0). (#968; `bitvue-vvc` `ffmpeg_nal_oracle_test.rs`) | commands below |
 | `vvc_vvenc_64x64_mono8_ctu32_lmcs.266`, `vvc_vvenc_128x64_tiles_wpp.266`, `vvc_vvenc_70x38_confwin_hrd_vui_ctu128.266` | vvenc 1.14, `testsrc2`, 4-6 frames each: 4:0:0 8-bit CTU 32 with LMCS and SAO, no ALF; 4:2:0 10-bit CTU 32 with 2 tile columns and WPP (3 entry points per slice); 70x38 4:2:0 8-bit CTU 128 with a conformance window, reference picture resampling, HRD and VUI (colour description, chroma location). With the two clips above and the decoder's `sample_176x144_9f_10bit.266`, the FFmpeg `trace_headers` oracle of the SPS/PPS/PH/slice header parsers (#974, #975; `sps_ffmpeg_oracle_test.rs`) | commands below |
 | `vvc_vvenc_64x48_static_ra.266`, `vvc_vvenc_96x64_tiles_wpp_noep.266`, `vvc_vvenc_64x64_pan_slow.266`, `vvc_vvenc_128x64_pan_wpp_sao.266` | vvenc 1.14, `testsrc2` 4:2:0 10-bit, CU syntax oracle against VTM 24.0 block statistics: one frame repeated 9 times, 64x48 (bottom CTU row cut by the picture edge, CTU 64), all-skip B pictures; one frame repeated 5 times, 96x64 CTU 32, 2x2 tiles with WPP and no entry points (substreams follow each other's `byte_alignment()`); 9 moving frames 64x64, `--preset slow`, single-tree I slices; a 320x64 frame panned 1 pixel per frame through a 128x64 window, 17 frames, CTU 32, WPP and SAO, merge/AMVP CUs and skipped CTUs with SAO merge flags. (#986; `bitvue-vvc` `cu_vtm_oracle_test.rs`) | commands below |
+| `vvc_vvenc_64x64_inter_tools.266`, `vvc_vtm_64x64_lowdelay_p.266`, `vvc_vtm_64x64_444_scc.266`, `vvc_vtm_64x64_gbr_act.266`, `vvc_vtm_64x64_422_12bit_rext.266`, `vvc_vtm_128x64_subpics_wpp.266`, `vvc_vtm_64x64_tb64_p.266`, `vvc_vtm_64x64_tb64_b.266`, `vvc_vtm_128x128_ra.266`, `vvc_vtm_128x64_alf_p.266`, `vvc_vtm_128x64_alf_b.266` | vvenc 1.14 / VTM 24.0 `EncoderApp`, `testsrc2` (rotated, panned, blurred or with `noise`), CTU walk oracle against the VTM 24.0 element trace (`.vtm` fixtures): 9 frames 8-bit random access with affine, SBT, CIIP, BCW, MMVD, SMVD, GPM, AMVR, explicit MTS, sign hiding without dependent quantization, `cabac_init_flag`, QPA cu_qp_delta; 6 frames low delay P (dependent quantization, cu_qp_delta, cu_chroma_qp_offset lists, LFNST, MTS, ISP, MIP, SBT, affine AMVR, max TB 32); 3 frames 4:4:4 YUV and 3 frames GBR screen content (IBC, BDPCM, ACT, transform skip incl. chroma, joint Cb-Cr; B and P slices); 2 frames 4:2:2 12-bit (extended precision, RRC Rice extension, persistent Rice adaptation, reverse last position, TSRC Rice in the slice header, chroma QP offsets); 3 frames 128x64 CTU 32 with 2 subpictures, 2 tiles, 3 rectangular slices and WPP; 2+2 frames of 64x64 CUs only (64x64 transform blocks, P and B); 5 frames 128x128 random access with 128-wide CUs; 4+4 frames CTU 32 with ALF in P and B slices. The 12-bit clip needs VTM built with `-DENABLE_HIGH_BITDEPTH=ON`; vvdec 3.3.0 refuses it. VTM 24.0's encoder fails with palette enabled (`CodingStructure::addCU`), so no clip has palette (#1137; `bitvue-vvc` `ctu::vtm_oracle_tests`) | commands below |
 | `av1_test.ivf` | AV1, 320x240, 25 fps, 250 frames | command not recorded |
 | `avc_test.h264`, `hevc_test.hevc`, `vp9_test.ivf` | 320x240 | x264 / x265 / libvpx; content and command not recorded |
 
@@ -903,6 +904,60 @@ ffmpeg -f lavfi -i "testsrc2=s=320x64:r=30:d=0.04" \
   -vf "loop=loop=16:size=1:start=0,crop=128:64:x='n':y=0,gblur=sigma=1" -pix_fmt yuv420p -f rawvideo p1.yuv
 vvencFFapp -i p1.yuv -s 128x64 -fr 30 -f 17 --preset medium --QP 42 --CTUSize 32 --SAO 1 --WaveFrontSynchro 1 \
   -b vvc_vvenc_128x64_pan_wpp_sao.266
+
+# CTU walk clips (#1137): vvenc 1.14, VTM 24.0 (https://vcgit.hhi.fraunhofer.de/jvet/VVCSoftware_VTM, $VTM is its
+# source tree; EncoderApp a Release build, EncoderAppHBD one with -DENABLE_HIGH_BITDEPTH=ON), FFmpeg 9.1.
+# vvc_vtm_128x128_ra.266               sha256 555bc388bb3dcfe73a8755635b1700bdf1c349be36dda7cd150224085543b7e7
+# vvc_vtm_128x64_alf_b.266             sha256 4665c5e076c8aa7e93752482b29370d3b2548ae51d6ba8bae5fd5fdcc03d28ac
+# vvc_vtm_128x64_alf_p.266             sha256 45a2a65cbfbb3e7f3516424bb6f49acddf2d339e4975f13959a2134fe175cba9
+# vvc_vtm_128x64_subpics_wpp.266       sha256 35fb9e832403597b20f3dc8e80d72a504d851c1b9945f8346ba9dd358c21c6fe
+# vvc_vtm_64x64_422_12bit_rext.266     sha256 5b838db823e37b0153373acf46ebae94f2f97b98270a4897acba3b8953bf1b41
+# vvc_vtm_64x64_444_scc.266            sha256 212d0ae5e44484589eb28a75f31ecfceb19bf9f52fe57c63f1d1a24d48dd3f0e
+# vvc_vtm_64x64_gbr_act.266            sha256 b8304ced46b49e48c6d6ff6e1c1d9d36fdcdbc1113d84662466a166509cbd6cf
+# vvc_vtm_64x64_lowdelay_p.266         sha256 d6dc6d9a6f4691e891196a3f114768d9ab290453592f23a35ad79aee7d48f4c1
+# vvc_vtm_64x64_tb64_b.266             sha256 e39735592bb51c2d8a3457f0e0ab9ec4897f17f57294335246c98c194e1f3ab2
+# vvc_vtm_64x64_tb64_p.266             sha256 523d041ac07bd3b4166577e3d1af6217b71ec45f34ee55fe3280282a0c76c025
+# vvc_vvenc_64x64_inter_tools.266      sha256 9ff601de5a0b7871287f5ded8de46e28cfe0f520fedf3e2b9d550a13f67593e0
+# vvenc
+ffmpeg -loglevel error -y -f lavfi -i "testsrc2=s=64x64:r=30:d=0.3" -vf "rotate=a='0.04*n':c=black,noise=alls=10:allf=t" -pix_fmt yuv420p -f rawvideo rot.yuv
+vvencFFapp -i rot.yuv -s 64x64 -fr 30 -f 9 --preset medium --QP 32 --InternalBitDepth 8 --Affine 1 --AffineType 1 --SBT 1 --CIIP 1 --BCW 1 --MMVD 1 --SMVD 1 --Geo 1 --AMVR 1 --MTS 1 --DepQuant 0 --SignHideFlag 1 --CabacInitPresent 1 --MaxCuDQPSubdiv 2 --PerceptQPA 1 -b vvc_vvenc_64x64_inter_tools.266
+# VTM, P slices
+ffmpeg -loglevel error -y -f lavfi -i "testsrc2=s=64x64:r=30:d=0.2" -vf "rotate=a='0.05*n':c=black,noise=alls=8:allf=t" -pix_fmt yuv420p -f rawvideo p6.yuv
+EncoderApp -c $VTM/cfg/encoder_lowdelay_P_vtm.cfg -i p6.yuv -wdt 64 -hgt 64 -fr 30 -f 6 -q 30 --InputBitDepth=8 --InternalBitDepth=10 --Log2MaxTbSize=5 --MaxCuDQPSubdiv=2 --MaxDeltaQP=3 --SliceCuChromaQpOffsetEnabled=1 --MaxCuChromaQpOffsetSubdiv=4 "--CbQpOffsetList=-2 3 1" "--CrQpOffsetList=1 -1 2" "--CbCrQpOffsetList=0 1 -1" --LFNST=1 --MTS=3 --ISP=1 --MIP=1 --SBT=1 --Affine=1 --AffineType=1 --AffineAmvr=1 --IMV=1 --MMVD=1 --JointCbCr=1 --DepQuant=1 -b vvc_vtm_64x64_lowdelay_p.266 -o /dev/null
+# VTM, 4:4:4 screen content
+ffmpeg -loglevel error -y -f lavfi -i "testsrc2=s=64x64:r=30:d=0.1" -vf "crop=64:64:x='2*n':y=0" -pix_fmt yuv444p -f rawvideo s444.yuv
+EncoderApp -c $VTM/cfg/encoder_lowdelay_vtm.cfg -c $VTM/cfg/per-class/classSCC.cfg -c $VTM/cfg/444/yuv444.cfg -i s444.yuv -wdt 64 -hgt 64 -fr 30 -f 3 -q 27 --InputBitDepth=8 --InternalBitDepth=8 --InputChromaFormat=444 --ChromaFormatIDC=444 --PLT=0 --ColorTransform=1 --Log2MaxTbSize=5 --TransformSkip=1 --TransformSkipFast=0 --ChromaTS=1 --TransformSkipLog2MaxSize=4 --MaxCuDQPSubdiv=1 --MaxDeltaQP=2 -b vvc_vtm_64x64_444_scc.266 -o /dev/null
+ffmpeg -loglevel error -y -f lavfi -i "testsrc2=s=64x64:r=30:d=0.1" -vf "crop=64:64:x='2*n':y=0" -pix_fmt gbrp -f rawvideo s_gbr.yuv
+EncoderApp -c $VTM/cfg/encoder_lowdelay_P_vtm.cfg -c $VTM/cfg/per-class/classSCC.cfg -c $VTM/cfg/444/yuv444.cfg -c $VTM/cfg/per-class/formatGBR.cfg -i s_gbr.yuv -wdt 64 -hgt 64 -fr 30 -f 3 -q 27 --InputBitDepth=8 --InternalBitDepth=8 --InputChromaFormat=444 --ChromaFormatIDC=444 --PLT=0 --ColorTransform=1 --Log2MaxTbSize=5 --TransformSkip=1 --TransformSkipFast=0 --ChromaTS=1 --MaxCuDQPSubdiv=1 --MaxDeltaQP=2 -b vvc_vtm_64x64_gbr_act.266 -o /dev/null
+# VTM (ENABLE_HIGH_BITDEPTH), 4:2:2 12-bit range extension
+ffmpeg -loglevel error -y -f lavfi -i "testsrc2=s=64x64:r=30:d=0.1" -vf "noise=alls=20:allf=t" -pix_fmt yuv422p -f rawvideo s422.yuv
+EncoderAppHBD -c $VTM/cfg/encoder_lowdelay_vtm.cfg -c $VTM/cfg/hbd/hbd.cfg -c $VTM/cfg/hbd/12-bit.cfg -i s422.yuv -wdt 64 -hgt 64 -fr 30 -f 2 -q 12 --InputBitDepth=8 --InputChromaFormat=422 --ChromaFormatIDC=422 --LFNST=1 --MTS=3 --MaxCuDQPSubdiv=2 --MaxDeltaQP=2 --SliceCuChromaQpOffsetEnabled=1 --MaxCuChromaQpOffsetSubdiv=6 "--CbQpOffsetList=-2 3" "--CrQpOffsetList=1 -1" "--CbCrQpOffsetList=0 1" --TransformSkip=1 --TransformSkipFast=0 -b vvc_vtm_64x64_422_12bit_rext.266 -o /dev/null
+# VTM, subpictures + rectangular slices + tiles + WPP
+ffmpeg -loglevel error -y -f lavfi -i "testsrc2=s=128x64:r=30:d=0.1" -vf "noise=alls=6:allf=t" -pix_fmt yuv420p -f rawvideo w128n.yuv
+EncoderApp -c $VTM/cfg/encoder_randomaccess_vtm.cfg -i w128n.yuv -wdt 128 -hgt 64 -fr 30 -f 3 -q 34 --InputBitDepth=8 --InternalBitDepth=10 --CTUSize=32 --Log2MaxTbSize=5 --MaxBTLumaISlice=32 --MaxBTChromaISlice=32 --MaxBTNonISlice=32 --MaxTTLumaISlice=32 --MaxTTChromaISlice=32 --MaxTTNonISlice=32 --SubPicInfoPresentFlag=1 --NumSubPics=2 "--SubPicCtuTopLeftX=0 2" "--SubPicCtuTopLeftY=0 0" "--SubPicWidth=2 2" "--SubPicHeight=2 2" "--SubPicTreatedAsPicFlag=1 1" "--LoopFilterAcrossSubpicEnabledFlag=0 0" --EnablePicPartitioning=1 --TileColumnWidthArray=2 --TileRowHeightArray=2 --RasterScanSlices=0 --RectSliceFixedWidth=0 --RectSliceFixedHeight=0 "--RectSlicePositions=0 1 4 5 2 7" --WaveFrontSynchro=1 --IntraPeriod=32 -b vvc_vtm_128x64_subpics_wpp.266 -o /dev/null
+# VTM, 64x64 CUs only (64x64 transform blocks)
+ffmpeg -loglevel error -y -f lavfi -i "testsrc2=s=64x64:r=30:d=0.07" -vf "noise=alls=30:allf=t" -pix_fmt yuv420p -f rawvideo big.yuv
+for c in lowdelay_P:p lowdelay:b; do
+EncoderApp -c $VTM/cfg/encoder_${c%%:*}_vtm.cfg -i big.yuv -wdt 64 -hgt 64 -fr 30 -f 2 -q 22 --InputBitDepth=8 --InternalBitDepth=10 --CTUSize=64 --MinQTLumaISlice=64 --MinQTChromaISliceInChromaSamples=32 --MinQTNonISlice=64 --MaxMTTHierarchyDepth=0 --MaxMTTHierarchyDepthI=0 --MaxMTTHierarchyDepthISliceL=0 --MaxMTTHierarchyDepthISliceC=0 --MaxBTLumaISlice=64 --MaxBTChromaISlice=64 --MaxBTNonISlice=64 --MaxTTLumaISlice=64 --MaxTTChromaISlice=64 --MaxTTNonISlice=64 --ISP=0 -b vvc_vtm_64x64_tb64_${c##*:}.266 -o /dev/null
+done
+# VTM, random access 128x128 (CTU-wide CUs, BCW, SMVD, CIIP, GPM)
+ffmpeg -loglevel error -y -f lavfi -i "testsrc2=s=192x128:r=30:d=0.2" -vf "crop=128:128:x='n':y=0,gblur=sigma=2" -pix_fmt yuv420p -f rawvideo ra128.yuv
+EncoderApp -c $VTM/cfg/encoder_randomaccess_vtm_gop8.cfg -i ra128.yuv -wdt 128 -hgt 128 -fr 30 -f 5 -q 37 --InputBitDepth=8 --InternalBitDepth=10 --BCW=1 --SMVD=1 --AffineAmvr=1 --CIIP=1 --Geo=1 --MMVD=1 --IntraPeriod=32 -b vvc_vtm_128x128_ra.266 -o /dev/null
+# VTM, ALF in P and B slices with CTU 32
+ffmpeg -loglevel error -y -f lavfi -i "testsrc2=s=128x64:r=30:d=0.14" -vf "noise=alls=25:allf=t,gblur=sigma=0.7" -pix_fmt yuv420p -f rawvideo alf.yuv
+for c in lowdelay_P:p lowdelay:b; do
+EncoderApp -c $VTM/cfg/encoder_${c%%:*}_vtm.cfg -i alf.yuv -wdt 128 -hgt 64 -fr 30 -f 4 -q 32 --InputBitDepth=8 --InternalBitDepth=10 --CTUSize=32 --Log2MaxTbSize=5 --MaxBTLumaISlice=32 --MaxBTChromaISlice=32 --MaxBTNonISlice=32 --MaxTTLumaISlice=32 --MaxTTChromaISlice=32 --MaxTTNonISlice=32 --ALF=1 --CCALF=1 --MaxNumAlfAlternativesChroma=4 -b vvc_vtm_128x64_alf_${c##*:}.266 -o /dev/null
+done
+
+# crates/bitvue-vvc/tests/fixtures/<clip stem>.vtm: the VTM 24.0 element trace (`ctu::vtm_oracle_tests`), from a
+# DecoderApp patched and built by scripts/vvc_vtm_trace_fixture.py (its docstring); the HBD build for the 12-bit
+# clip. --pictures (decoding order) keeps a subset: sample_176x144_9f_10bit 0,1,2; vvc_vvenc_64x64_cra_rasl
+# 0..8; vvc_vtm_64x64_tb64_b 1.
+scripts/vvc_vtm_trace_fixture.py patch $VTM   # then: cmake -DCMAKE_BUILD_TYPE=Release -DENABLE_TRACING=ON, ninja DecoderApp
+scripts/vvc_vtm_trace_fixture.py trace DecoderApp <clip>.266 [--pictures 0,1,2] \
+  > crates/bitvue-vvc/tests/fixtures/<clip stem>.vtm
+# crates/bitvue-vvc/tests/fixtures/vvc_cabac_tables.txt: VTM 24.0 Contexts.cpp init values and shifts
+scripts/vvc_cabac_table_fixture.py $VTM/source > crates/bitvue-vvc/tests/fixtures/vvc_cabac_tables.txt
 
 # crates/bitvue-vvc/tests/fixtures/<clip stem>.cus: luma CUs from VTM 24.0 (commit 010584cf, built with
 # -DENABLE_TRACING=ON; its dtrace_blockstatistics.cpp throws on IBC CUs, replace that THROW with nothing)

@@ -188,7 +188,9 @@ fn check(name: &str, data: &[u8]) -> (usize, usize, usize, usize) {
                         o
                     );
                     n_amvp += 1;
-                } else {
+                } else if v.4 != 2 {
+                    // (IBC CUs: VTM prints no merge flag; their MVDs are compared by
+                    // `ctu::vtm_oracle_tests`.)
                     assert_eq!(
                         (cu.mvd_l0, cu.mvd_l1),
                         (None, None),

@@ -5,7 +5,24 @@
 //! The same walk runs on damaged copies of each clip (each NAL unit truncated or with a bit
 //! flipped, the byte stream cut short), so error paths are pinned too.
 //!
-//! To re-record after an intentional output change, run with `GOLDEN_PRINT=1`.
+//! Re-recorded for the full CTU walk (#1137 step 4) after comparing the walk text of every
+//! clip against the previous revision line by line (`GOLDEN_DUMP`); every difference fell in
+//! one of these categories, nothing else changed:
+//!
+//! - `CodingUnit` gains `qp_y` (QpY, 8.7.1) on every coding unit (363 CTUs).
+//! - CTUs parsed further: more coding units after the previous stop (a prefix of the new
+//!   list), `complete` false → true (154), stops at intra prediction syntax (15), residual
+//!   coding (30) and the substreams depending on them (6) gone.
+//! - QP grid: `QP_MISSING` → the parsed QpY (140 CTUs); no known value changed.
+//! - MV grid modes: `None` → the parsed CU's mode (1297 blocks); 16 blocks of 16x16 holding
+//!   several CUs now show the last CU parsed in them (Inter → Skip/Intra, Intra → IntraBc).
+//! - Partition grid: more blocks, a superset of the previous ones (40 pictures).
+//! - Decode outcome: `end_conformant` false → true and `units_decoded` up to every CTU
+//!   (40 pictures).
+//! - The damaged copies' digests follow from the above.
+//!
+//! To re-record after an intentional output change, run with `GOLDEN_PRINT=1`;
+//! `GOLDEN_DUMP=<dir>` writes each clip's walk text there, to compare two revisions.
 
 bitvue_test_alloc::install!();
 
@@ -201,53 +218,108 @@ fn damaged(data: &[u8], units: &[NalUnit]) -> String {
 const GOLDEN: &[(&str, u64, u64)] = &[
     (
         "sample_176x144_9f_10bit.266",
-        0x258e1f129270a497,
-        0xcd6afc98ec2393d3,
+        0x05150fbed27aa92d,
+        0xd4cec4828d5402d2,
+    ),
+    (
+        "vvc_vtm_128x128_ra.266",
+        0x37adb084571a8e3d,
+        0xa1852286f2aa43d9,
+    ),
+    (
+        "vvc_vtm_128x64_alf_b.266",
+        0x68216fe940d538f5,
+        0xb69fbc9c3b21fa86,
+    ),
+    (
+        "vvc_vtm_128x64_alf_p.266",
+        0xcc60658500ff6ef2,
+        0xc7b857047a8665c9,
+    ),
+    (
+        "vvc_vtm_128x64_subpics_wpp.266",
+        0x5d7421384258df2d,
+        0xd590c4f0b46de265,
+    ),
+    (
+        "vvc_vtm_64x64_422_12bit_rext.266",
+        0x306bdfa6ed4b2f73,
+        0x7102d08c09ad2488,
+    ),
+    (
+        "vvc_vtm_64x64_444_scc.266",
+        0x53b1bf6c9a812cd0,
+        0xbbd9f03c53fbf1b5,
+    ),
+    (
+        "vvc_vtm_64x64_gbr_act.266",
+        0x9de584bd1392b4a0,
+        0xad5fe3c0a61d84f3,
+    ),
+    (
+        "vvc_vtm_64x64_lowdelay_p.266",
+        0xc91321e5295b1049,
+        0xd646dd7853ba41d4,
+    ),
+    (
+        "vvc_vtm_64x64_tb64_b.266",
+        0x938ca52a2bc2089a,
+        0x3ec5aab3beba21ad,
+    ),
+    (
+        "vvc_vtm_64x64_tb64_p.266",
+        0x3869fb0a1375a11c,
+        0x112650e3b5d097e8,
     ),
     (
         "vvc_vvenc_128x64_pan_wpp_sao.266",
-        0x32c228feb37448b9,
-        0x11cf45ca6fd295bb,
+        0x76fc016872478155,
+        0x86ba6fea66532751,
     ),
     (
         "vvc_vvenc_128x64_tiles_wpp.266",
-        0x2a37a74f7153d405,
-        0x9f1d33e793107b91,
+        0xfd73598eacdc582e,
+        0x662319a915fb320a,
     ),
     (
         "vvc_vvenc_64x48_static_ra.266",
-        0xba25ecbc5a671f4d,
-        0x71d59eab4f5c0ffe,
+        0x2b93c1bc6bf03ae1,
+        0xaaa3278cf0ead46b,
     ),
     (
         "vvc_vvenc_64x64_cra_rasl.266",
-        0xb21a299ceed3271c,
-        0x260a5286e3dc8925,
+        0x0b5ce296b598d816,
+        0x55db5e6b884cf1a2,
+    ),
+    (
+        "vvc_vvenc_64x64_inter_tools.266",
+        0x12d42986728ced11,
+        0x0e5f0309b7747437,
     ),
     (
         "vvc_vvenc_64x64_lowdelay.266",
-        0xf0d27bab0de61c0a,
-        0x20bed092d38d47b6,
+        0x941f44ff1a0b6b75,
+        0xf64ba0f119fabe45,
     ),
     (
         "vvc_vvenc_64x64_mono8_ctu32_lmcs.266",
-        0xa65b8276ae14680f,
-        0x38238663715bcdf9,
+        0x10a66ba09ac4ac54,
+        0x382cf1a63cf2f1b4,
     ),
     (
         "vvc_vvenc_64x64_pan_slow.266",
-        0xc1230ae0ebff1ad7,
-        0xb578d0c1a358432b,
+        0x747b36a97ba5bda4,
+        0x4fcffff245fd8880,
     ),
     (
         "vvc_vvenc_70x38_confwin_hrd_vui_ctu128.266",
-        0x51b91bd0c50ded68,
-        0xe1f740799941df95,
+        0x4c41257cf60f0a54,
+        0x1e2b009e93daad52,
     ),
     (
         "vvc_vvenc_96x64_tiles_wpp_noep.266",
-        0xcb782b9514c7dc07,
-        0x412bfbd49c64691d,
+        0xe57e5287b13d7fc4,
+        0xf8d9110ad9820d6c,
     ),
 ];
 
@@ -264,6 +336,9 @@ fn every_clip_parses_to_the_recorded_output() {
             full.contains("CodingUnit {"),
             "{name}: no coding unit parsed"
         );
+        if let Some(dir) = std::env::var_os("GOLDEN_DUMP") {
+            std::fs::write(PathBuf::from(dir).join(format!("{name}.txt")), &full).unwrap();
+        }
         let bad = damaged(&data, &units);
         got.push((name, fnv1a(full.as_bytes()), fnv1a(bad.as_bytes())));
     }
