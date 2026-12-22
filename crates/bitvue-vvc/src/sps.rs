@@ -894,6 +894,71 @@ const MAX_REF_ENTRIES: u32 = MAX_DPB_SIZE + 13;
 /// Upper bound of `sps_num_subpics_minus1 + 1` (MaxSlicesPerAu of the highest level, A.4.1).
 const MAX_SLICES: u32 = 1000;
 
+/// One group of partition constraints of 7.3.2.4 / 7.3.2.8 for a slice type and tree
+/// (`kind`: `intra_slice_luma`, `intra_slice_chroma`, `inter_slice`), elements prefixed
+/// `prefix` (`sps`, `ph`): `log2_diff_min_qt_min_cb`, `max_mtt_hierarchy_depth` and, with a
+/// depth other than 0, `log2_diff_max_bt_min_qt` and `log2_diff_max_tt_min_qt`.
+pub(crate) struct QtMtt {
+    pub(crate) qt: u32,
+    pub(crate) mtt: u32,
+    /// The BT and TT values, `None` where not present (depth 0: inferred or inherited).
+    pub(crate) bt_tt: Option<(u32, u32)>,
+}
+
+/// [`QtMtt`] with the 7.4.3.4 / 7.4.3.8 ranges: `MinQtLog2SizeY` up to `Min(6, CtbLog2SizeY)`,
+/// the depth up to `2 * (CtbLog2SizeY - MinCbLog2SizeY)`, the BT size up to `bt_top` and the TT
+/// size up to `Min(6, CtbLog2SizeY)`.
+pub(crate) fn read_qt_mtt(
+    r: &mut BitReader,
+    prefix: &str,
+    kind: &str,
+    ctb_log2: u32,
+    min_cb_log2: u32,
+    bt_top: u32,
+) -> Result<QtMtt> {
+    let max_6 = ctb_log2.min(6);
+    let qt = r.read_ue_in(
+        &format!("{prefix}_log2_diff_min_qt_min_cb_{kind}"),
+        0,
+        max_6 - min_cb_log2,
+    )?;
+    let mtt = r.read_ue_in(
+        &format!("{prefix}_max_mtt_hierarchy_depth_{kind}"),
+        0,
+        2 * (ctb_log2 - min_cb_log2),
+    )?;
+    let bt_tt = if mtt != 0 {
+        let min_qt = qt + min_cb_log2;
+        let bt = r.read_ue_in(
+            &format!("{prefix}_log2_diff_max_bt_min_qt_{kind}"),
+            0,
+            bt_top - min_qt,
+        )?;
+        let tt = r.read_ue_in(
+            &format!("{prefix}_log2_diff_max_tt_min_qt_{kind}"),
+            0,
+            max_6 - min_qt,
+        )?;
+        Some((bt, tt))
+    } else {
+        None
+    };
+    Ok(QtMtt { qt, mtt, bt_tt })
+}
+
+impl QtMtt {
+    /// Stores the values read through `to` into `qt`, `mtt`, `bt` and `tt`; BT and TT only
+    /// where present (the others keep their inferred or inherited value).
+    pub(crate) fn store<T>(self, to: impl Fn(u32) -> T, [qt, mtt, bt, tt]: [&mut T; 4]) {
+        *qt = to(self.qt);
+        *mtt = to(self.mtt);
+        if let Some((b, t)) = self.bt_tt {
+            *bt = to(b);
+            *tt = to(t);
+        }
+    }
+}
+
 /// The block partitioning constraints of the SPS (7.3.2.4, `sps_partition_constraints_override_enabled_flag`
 /// ... `sps_log2_diff_max_tt_min_qt_inter_slice`, ranges 7.4.3.4).
 fn parse_partition_constraints(
@@ -905,82 +970,49 @@ fn parse_partition_constraints(
 ) -> Result<()> {
     let max_6 = ctb_log2.min(6);
     let p = &mut sps.partition;
+    let dt = &mut sps.dual_tree;
     p.sps_partition_constraints_override_enabled_flag = r.read_bit()?;
-    p.sps_log2_diff_min_qt_min_cb_intra_slice_luma = r.read_ue_in(
-        "sps_log2_diff_min_qt_min_cb_intra_slice_luma",
-        0,
-        max_6 - min_cb_log2,
-    )? as u8;
-    let min_qt_intra_y = u32::from(p.sps_log2_diff_min_qt_min_cb_intra_slice_luma) + min_cb_log2;
-    sps.dual_tree.max_mtt_hierarchy_depth_intra_slice_luma = r.read_ue_in(
-        "sps_max_mtt_hierarchy_depth_intra_slice_luma",
-        0,
-        2 * (ctb_log2 - min_cb_log2),
-    )? as u8;
-    if sps.dual_tree.max_mtt_hierarchy_depth_intra_slice_luma != 0 {
-        p.sps_log2_diff_max_bt_min_qt_intra_slice_luma = r.read_ue_in(
-            "sps_log2_diff_max_bt_min_qt_intra_slice_luma",
-            0,
-            ctb_log2 - min_qt_intra_y,
-        )? as u8;
-        p.sps_log2_diff_max_tt_min_qt_intra_slice_luma = r.read_ue_in(
-            "sps_log2_diff_max_tt_min_qt_intra_slice_luma",
-            0,
-            max_6 - min_qt_intra_y,
-        )? as u8;
-    }
+    let u8_of = |v: u32| v as u8;
+    read_qt_mtt(
+        r,
+        "sps",
+        "intra_slice_luma",
+        ctb_log2,
+        min_cb_log2,
+        ctb_log2,
+    )?
+    .store(
+        u8_of,
+        [
+            &mut p.sps_log2_diff_min_qt_min_cb_intra_slice_luma,
+            &mut dt.max_mtt_hierarchy_depth_intra_slice_luma,
+            &mut p.sps_log2_diff_max_bt_min_qt_intra_slice_luma,
+            &mut p.sps_log2_diff_max_tt_min_qt_intra_slice_luma,
+        ],
+    );
     if chroma_present {
-        sps.dual_tree.qtbtt_dual_tree_intra_flag = r.read_bit()?;
+        dt.qtbtt_dual_tree_intra_flag = r.read_bit()?;
     }
-    if sps.dual_tree.qtbtt_dual_tree_intra_flag {
-        p.sps_log2_diff_min_qt_min_cb_intra_slice_chroma = r.read_ue_in(
-            "sps_log2_diff_min_qt_min_cb_intra_slice_chroma",
-            0,
-            max_6 - min_cb_log2,
-        )? as u8;
-        sps.dual_tree.max_mtt_hierarchy_depth_intra_slice_chroma = r.read_ue_in(
-            "sps_max_mtt_hierarchy_depth_intra_slice_chroma",
-            0,
-            2 * (ctb_log2 - min_cb_log2),
-        )? as u8;
-        if sps.dual_tree.max_mtt_hierarchy_depth_intra_slice_chroma != 0 {
-            let min_qt_intra_c =
-                u32::from(p.sps_log2_diff_min_qt_min_cb_intra_slice_chroma) + min_cb_log2;
-            p.sps_log2_diff_max_bt_min_qt_intra_slice_chroma = r.read_ue_in(
-                "sps_log2_diff_max_bt_min_qt_intra_slice_chroma",
-                0,
-                max_6 - min_qt_intra_c,
-            )? as u8;
-            p.sps_log2_diff_max_tt_min_qt_intra_slice_chroma = r.read_ue_in(
-                "sps_log2_diff_max_tt_min_qt_intra_slice_chroma",
-                0,
-                max_6 - min_qt_intra_c,
-            )? as u8;
-        }
+    if dt.qtbtt_dual_tree_intra_flag {
+        read_qt_mtt(r, "sps", "intra_slice_chroma", ctb_log2, min_cb_log2, max_6)?.store(
+            u8_of,
+            [
+                &mut p.sps_log2_diff_min_qt_min_cb_intra_slice_chroma,
+                &mut dt.max_mtt_hierarchy_depth_intra_slice_chroma,
+                &mut p.sps_log2_diff_max_bt_min_qt_intra_slice_chroma,
+                &mut p.sps_log2_diff_max_tt_min_qt_intra_slice_chroma,
+            ],
+        );
     }
-    p.sps_log2_diff_min_qt_min_cb_inter_slice = r.read_ue_in(
-        "sps_log2_diff_min_qt_min_cb_inter_slice",
-        0,
-        max_6 - min_cb_log2,
-    )? as u8;
-    let min_qt_inter_y = u32::from(p.sps_log2_diff_min_qt_min_cb_inter_slice) + min_cb_log2;
-    sps.dual_tree.max_mtt_hierarchy_depth_inter_slice = r.read_ue_in(
-        "sps_max_mtt_hierarchy_depth_inter_slice",
-        0,
-        2 * (ctb_log2 - min_cb_log2),
-    )? as u8;
-    if sps.dual_tree.max_mtt_hierarchy_depth_inter_slice != 0 {
-        p.sps_log2_diff_max_bt_min_qt_inter_slice = r.read_ue_in(
-            "sps_log2_diff_max_bt_min_qt_inter_slice",
-            0,
-            ctb_log2 - min_qt_inter_y,
-        )? as u8;
-        p.sps_log2_diff_max_tt_min_qt_inter_slice = r.read_ue_in(
-            "sps_log2_diff_max_tt_min_qt_inter_slice",
-            0,
-            max_6 - min_qt_inter_y,
-        )? as u8;
-    }
+    read_qt_mtt(r, "sps", "inter_slice", ctb_log2, min_cb_log2, ctb_log2)?.store(
+        u8_of,
+        [
+            &mut p.sps_log2_diff_min_qt_min_cb_inter_slice,
+            &mut dt.max_mtt_hierarchy_depth_inter_slice,
+            &mut p.sps_log2_diff_max_bt_min_qt_inter_slice,
+            &mut p.sps_log2_diff_max_tt_min_qt_inter_slice,
+        ],
+    );
     Ok(())
 }
 

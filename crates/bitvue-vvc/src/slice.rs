@@ -12,7 +12,8 @@ use crate::error::{Result, VvcError};
 use crate::nal::NalUnitType;
 use crate::pps::{rect_ctb_addrs, CtbRect, Pps, SliceLayout, TileLayout};
 use crate::sps::{
-    ceil_log2, parse_ref_pic_list_struct, ChromaFormat, RefPicListStruct, RplContext, Sps,
+    ceil_log2, parse_ref_pic_list_struct, read_qt_mtt, ChromaFormat, RefPicListStruct, RplContext,
+    Sps,
 };
 use serde::{Deserialize, Serialize};
 
@@ -450,39 +451,34 @@ pub fn parse_picture_header_structure(
         h.ph_partition_constraints_override_flag = r.read_bit()?;
     }
     h.partition = sps_partition_constraints(sps);
-    let b = PartitionBounds::of(sps);
-    let (ctb_log2, min_cb_log2) = (b.ctb_log2, b.min_cb_log2);
+    let bounds = ph_partition_bounds(sps);
     if h.ph_intra_slice_allowed_flag {
         let pc = &mut h.partition;
         if h.ph_partition_constraints_override_flag {
-            parse_ph_intra_partition(r, pc, sps.dual_tree.qtbtt_dual_tree_intra_flag, &b)?;
+            parse_ph_intra_partition(r, pc, sps)?;
         }
-        let qt = pc.log2_diff_min_qt_min_cb_intra_slice_luma + min_cb_log2;
-        let subdiv_max = 2 * (ctb_log2 - qt + pc.max_mtt_hierarchy_depth_intra_slice_luma);
-        if pps.pps_cu_qp_delta_enabled_flag {
-            h.ph_cu_qp_delta_subdiv_intra_slice =
-                r.read_ue_in("ph_cu_qp_delta_subdiv_intra_slice", 0, subdiv_max)?;
-        }
-        if pps.pps_cu_chroma_qp_offset_list_enabled_flag {
-            h.ph_cu_chroma_qp_offset_subdiv_intra_slice =
-                r.read_ue_in("ph_cu_chroma_qp_offset_subdiv_intra_slice", 0, subdiv_max)?;
-        }
+        let (qt, mtt) = (
+            pc.log2_diff_min_qt_min_cb_intra_slice_luma,
+            pc.max_mtt_hierarchy_depth_intra_slice_luma,
+        );
+        (
+            h.ph_cu_qp_delta_subdiv_intra_slice,
+            h.ph_cu_chroma_qp_offset_subdiv_intra_slice,
+        ) = read_subdivs(r, pps, "intra_slice", bounds, qt, mtt)?;
     }
     if h.ph_inter_slice_allowed_flag {
         let pc = &mut h.partition;
         if h.ph_partition_constraints_override_flag {
-            parse_ph_inter_partition(r, pc, &b)?;
+            parse_ph_inter_partition(r, pc, sps)?;
         }
-        let qt = pc.log2_diff_min_qt_min_cb_inter_slice + min_cb_log2;
-        let subdiv_max = 2 * (ctb_log2 - qt + pc.max_mtt_hierarchy_depth_inter_slice);
-        if pps.pps_cu_qp_delta_enabled_flag {
-            h.ph_cu_qp_delta_subdiv_inter_slice =
-                r.read_ue_in("ph_cu_qp_delta_subdiv_inter_slice", 0, subdiv_max)?;
-        }
-        if pps.pps_cu_chroma_qp_offset_list_enabled_flag {
-            h.ph_cu_chroma_qp_offset_subdiv_inter_slice =
-                r.read_ue_in("ph_cu_chroma_qp_offset_subdiv_inter_slice", 0, subdiv_max)?;
-        }
+        let (qt, mtt) = (
+            pc.log2_diff_min_qt_min_cb_inter_slice,
+            pc.max_mtt_hierarchy_depth_inter_slice,
+        );
+        (
+            h.ph_cu_qp_delta_subdiv_inter_slice,
+            h.ph_cu_chroma_qp_offset_subdiv_inter_slice,
+        ) = read_subdivs(r, pps, "inter_slice", bounds, qt, mtt)?;
         parse_ph_inter_tools(r, &mut h, sps, pps)?;
     }
     if pps.pps_qp_delta_info_in_ph_flag {
@@ -556,118 +552,96 @@ fn sps_partition_constraints(sps: &Sps) -> PhPartition {
     }
 }
 
-/// Bounds of the picture header partition constraint ranges (7.4.3.8): `CtbLog2SizeY`,
-/// `MinCbLog2SizeY`, `Min(6, CtbLog2SizeY)` and `2 * (CtbLog2SizeY - MinCbLog2SizeY)`.
-#[derive(Clone, Copy)]
-struct PartitionBounds {
-    ctb_log2: u32,
-    min_cb_log2: u32,
-    max6: u32,
-    mtt_max: u32,
-}
-
-impl PartitionBounds {
-    fn of(sps: &Sps) -> Self {
-        let ctb_log2 = sps.ctb_log2_size();
-        let min_cb_log2 = u32::from(sps.sps_log2_min_luma_coding_block_size_minus2) + 2;
-        Self {
-            ctb_log2,
-            min_cb_log2,
-            max6: ctb_log2.min(6),
-            mtt_max: 2 * (ctb_log2 - min_cb_log2),
-        }
-    }
-}
-
 /// The intra slice partition constraints of a picture header with
 /// `ph_partition_constraints_override_flag` = 1 (7.3.2.8): luma, then chroma with a dual tree.
-fn parse_ph_intra_partition(
-    r: &mut BitReader,
-    pc: &mut PhPartition,
-    qtbtt_dual_tree_intra_flag: bool,
-    b: &PartitionBounds,
-) -> Result<()> {
-    let PartitionBounds {
+/// The BT size of luma is bounded by `Min(6, CtbLog2SizeY)` with a dual tree (7.4.3.8). Values
+/// not present keep the SPS ones.
+fn parse_ph_intra_partition(r: &mut BitReader, pc: &mut PhPartition, sps: &Sps) -> Result<()> {
+    let (ctb_log2, min_cb_log2) = ph_partition_bounds(sps);
+    let max6 = ctb_log2.min(6);
+    let dual = sps.dual_tree.qtbtt_dual_tree_intra_flag;
+    let luma_bt_top = if dual { max6 } else { ctb_log2 };
+    read_qt_mtt(
+        r,
+        "ph",
+        "intra_slice_luma",
         ctb_log2,
         min_cb_log2,
-        max6,
-        mtt_max,
-    } = *b;
-    pc.log2_diff_min_qt_min_cb_intra_slice_luma = r.read_ue_in(
-        "ph_log2_diff_min_qt_min_cb_intra_slice_luma",
-        0,
-        max6 - min_cb_log2,
-    )?;
-    pc.max_mtt_hierarchy_depth_intra_slice_luma =
-        r.read_ue_in("ph_max_mtt_hierarchy_depth_intra_slice_luma", 0, mtt_max)?;
-    if pc.max_mtt_hierarchy_depth_intra_slice_luma != 0 {
-        let qt = pc.log2_diff_min_qt_min_cb_intra_slice_luma + min_cb_log2;
-        let bt_max = if qtbtt_dual_tree_intra_flag {
-            max6
-        } else {
-            ctb_log2
-        };
-        pc.log2_diff_max_bt_min_qt_intra_slice_luma = r.read_ue_in(
-            "ph_log2_diff_max_bt_min_qt_intra_slice_luma",
-            0,
-            bt_max - qt,
-        )?;
-        pc.log2_diff_max_tt_min_qt_intra_slice_luma =
-            r.read_ue_in("ph_log2_diff_max_tt_min_qt_intra_slice_luma", 0, max6 - qt)?;
-    }
-    if qtbtt_dual_tree_intra_flag {
-        pc.log2_diff_min_qt_min_cb_intra_slice_chroma = r.read_ue_in(
-            "ph_log2_diff_min_qt_min_cb_intra_slice_chroma",
-            0,
-            max6 - min_cb_log2,
-        )?;
-        pc.max_mtt_hierarchy_depth_intra_slice_chroma =
-            r.read_ue_in("ph_max_mtt_hierarchy_depth_intra_slice_chroma", 0, mtt_max)?;
-        if pc.max_mtt_hierarchy_depth_intra_slice_chroma != 0 {
-            let qt = pc.log2_diff_min_qt_min_cb_intra_slice_chroma + min_cb_log2;
-            pc.log2_diff_max_bt_min_qt_intra_slice_chroma = r.read_ue_in(
-                "ph_log2_diff_max_bt_min_qt_intra_slice_chroma",
-                0,
-                max6 - qt,
-            )?;
-            pc.log2_diff_max_tt_min_qt_intra_slice_chroma = r.read_ue_in(
-                "ph_log2_diff_max_tt_min_qt_intra_slice_chroma",
-                0,
-                max6 - qt,
-            )?;
-        }
+        luma_bt_top,
+    )?
+    .store(
+        |v| v,
+        [
+            &mut pc.log2_diff_min_qt_min_cb_intra_slice_luma,
+            &mut pc.max_mtt_hierarchy_depth_intra_slice_luma,
+            &mut pc.log2_diff_max_bt_min_qt_intra_slice_luma,
+            &mut pc.log2_diff_max_tt_min_qt_intra_slice_luma,
+        ],
+    );
+    if dual {
+        read_qt_mtt(r, "ph", "intra_slice_chroma", ctb_log2, min_cb_log2, max6)?.store(
+            |v| v,
+            [
+                &mut pc.log2_diff_min_qt_min_cb_intra_slice_chroma,
+                &mut pc.max_mtt_hierarchy_depth_intra_slice_chroma,
+                &mut pc.log2_diff_max_bt_min_qt_intra_slice_chroma,
+                &mut pc.log2_diff_max_tt_min_qt_intra_slice_chroma,
+            ],
+        );
     }
     Ok(())
 }
 
 /// The inter slice partition constraints of a picture header with
-/// `ph_partition_constraints_override_flag` = 1 (7.3.2.8).
-fn parse_ph_inter_partition(
-    r: &mut BitReader,
-    pc: &mut PhPartition,
-    b: &PartitionBounds,
-) -> Result<()> {
-    let PartitionBounds {
-        ctb_log2,
-        min_cb_log2,
-        max6,
-        mtt_max,
-    } = *b;
-    pc.log2_diff_min_qt_min_cb_inter_slice = r.read_ue_in(
-        "ph_log2_diff_min_qt_min_cb_inter_slice",
-        0,
-        max6 - min_cb_log2,
-    )?;
-    pc.max_mtt_hierarchy_depth_inter_slice =
-        r.read_ue_in("ph_max_mtt_hierarchy_depth_inter_slice", 0, mtt_max)?;
-    if pc.max_mtt_hierarchy_depth_inter_slice != 0 {
-        let qt = pc.log2_diff_min_qt_min_cb_inter_slice + min_cb_log2;
-        pc.log2_diff_max_bt_min_qt_inter_slice =
-            r.read_ue_in("ph_log2_diff_max_bt_min_qt_inter_slice", 0, ctb_log2 - qt)?;
-        pc.log2_diff_max_tt_min_qt_inter_slice =
-            r.read_ue_in("ph_log2_diff_max_tt_min_qt_inter_slice", 0, max6 - qt)?;
-    }
+/// `ph_partition_constraints_override_flag` = 1 (7.3.2.8). Values not present keep the SPS
+/// ones.
+fn parse_ph_inter_partition(r: &mut BitReader, pc: &mut PhPartition, sps: &Sps) -> Result<()> {
+    let (ctb_log2, min_cb_log2) = ph_partition_bounds(sps);
+    read_qt_mtt(r, "ph", "inter_slice", ctb_log2, min_cb_log2, ctb_log2)?.store(
+        |v| v,
+        [
+            &mut pc.log2_diff_min_qt_min_cb_inter_slice,
+            &mut pc.max_mtt_hierarchy_depth_inter_slice,
+            &mut pc.log2_diff_max_bt_min_qt_inter_slice,
+            &mut pc.log2_diff_max_tt_min_qt_inter_slice,
+        ],
+    );
     Ok(())
+}
+
+/// `ph_cu_qp_delta_subdiv_{kind}` and `ph_cu_chroma_qp_offset_subdiv_{kind}` (7.3.2.8), 0 where
+/// not present, each up to `2 * (CtbLog2SizeY - MinQtLog2SizeY + MaxMttDepth)` (7.4.3.8) of
+/// the slice type's `qt_diff` (`log2_diff_min_qt_min_cb`) and `mtt` depth.
+fn read_subdivs(
+    r: &mut BitReader,
+    pps: &Pps,
+    kind: &str,
+    (ctb_log2, min_cb_log2): (u32, u32),
+    qt_diff: u32,
+    mtt: u32,
+) -> Result<(u32, u32)> {
+    let max = 2 * (ctb_log2 - (qt_diff + min_cb_log2) + mtt);
+    let mut read = |present: bool, name: &str| {
+        if present {
+            r.read_ue_in(&format!("ph_{name}_{kind}"), 0, max)
+        } else {
+            Ok(0)
+        }
+    };
+    let dqp = read(pps.pps_cu_qp_delta_enabled_flag, "cu_qp_delta_subdiv")?;
+    let cqo = read(
+        pps.pps_cu_chroma_qp_offset_list_enabled_flag,
+        "cu_chroma_qp_offset_subdiv",
+    )?;
+    Ok((dqp, cqo))
+}
+
+/// `CtbLog2SizeY` and `MinCbLog2SizeY`.
+fn ph_partition_bounds(sps: &Sps) -> (u32, u32) {
+    (
+        sps.ctb_log2_size(),
+        u32::from(sps.sps_log2_min_luma_coding_block_size_minus2) + 2,
+    )
 }
 
 /// The inter tools of a picture header that allows inter slices (7.3.2.8, inferences
