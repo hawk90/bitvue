@@ -332,6 +332,39 @@ mod tests {
         }
     }
 
+    /// A picture with no SPS in effect (every SPS NAL unit removed): scaffold, nothing decoded,
+    /// no size and no grid -- never `verified` or a grid of defaults.
+    #[test]
+    fn a_picture_without_an_sps_is_scaffold_with_no_grids() {
+        let data = clip("avc_test.h264");
+        let mut no_sps = Vec::new();
+        for nal in bitvue_avc::parse_nal_units(&data).unwrap() {
+            if nal.nal_type() != bitvue_avc::NalUnitType::Sps {
+                no_sps.extend_from_slice(&data[nal.offset..nal.offset + nal.size]);
+            }
+        }
+        let (core, _guard) = open(&no_sps);
+        for frame_index in [0, 1] {
+            let (result, qp) = frame(&core, frame_index);
+            assert_eq!(result["provenance"], "scaffold", "frame {frame_index}");
+            assert_eq!(result["decode_outcome"]["units_decoded"], 0);
+            assert_eq!(
+                (result["width"].as_u64(), result["height"].as_u64()),
+                (Some(0), Some(0))
+            );
+            for grid in [
+                "qp_grid",
+                "mv_grid",
+                "partition_grid",
+                "mb_type_grid",
+                "ref_idx_grid",
+            ] {
+                assert!(result.get(grid).is_none(), "{grid}");
+            }
+            assert!(qp.is_empty());
+        }
+    }
+
     /// MBAFF frames are not walked: scaffold, the frame size, and no grid at all.
     #[test]
     fn an_mbaff_frame_is_scaffold_with_no_grids() {

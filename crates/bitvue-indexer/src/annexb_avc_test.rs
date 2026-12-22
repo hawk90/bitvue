@@ -492,3 +492,42 @@ fn frame_pictures_refuse_other_streams_and_frames() {
         .unwrap_err()
         .starts_with("No unit found"));
 }
+
+/// A picture with no SPS in effect (every SPS NAL unit removed): nothing of it can be read, so
+/// its tree says `scaffold` and lists no slice data or macroblock -- never `verified` by default.
+#[test]
+fn syntax_tree_of_a_picture_without_an_sps_is_scaffold() {
+    let data = clip("avc_test.h264");
+    let nals = bitvue_avc::parse_nal_units(&data).unwrap();
+    let mut no_sps = Vec::new();
+    for nal in &nals {
+        if nal.nal_type() != bitvue_avc::NalUnitType::Sps {
+            no_sps.extend_from_slice(&data[nal.offset..nal.offset + nal.size]);
+        }
+    }
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), &no_sps).unwrap();
+    let core = bitvue_engine::Core::new();
+    core.handle_command(bitvue_engine::Command::OpenFile {
+        stream: StreamId::A,
+        path: file.path().to_path_buf(),
+    });
+    crate::index_stream(&core, StreamId::A);
+
+    for frame_index in [0, 1] {
+        let input = crate::avc_frame_pictures(&core, StreamId::A, frame_index).unwrap();
+        assert!(input.pictures.iter().all(|p| p.sps().is_none()));
+        let model = crate::get_frame_syntax(&core, StreamId::A, frame_index).unwrap();
+        let provenances: Vec<&str> = model
+            .nodes
+            .values()
+            .filter(|n| n.field_name == "decode_provenance")
+            .map(|n| n.value.as_deref().unwrap())
+            .collect();
+        assert_eq!(provenances, ["scaffold"], "frame {frame_index}");
+        assert!(model
+            .nodes
+            .values()
+            .all(|n| !n.field_name.starts_with("macroblock") && n.field_name != "slice_data"));
+    }
+}
