@@ -1166,3 +1166,46 @@ fn picture_header_partition_override_with_a_dual_tree() {
     assert_eq!(h.partition.log2_diff_max_bt_min_qt_intra_slice_luma, 3);
     assert_eq!(h.partition.max_mtt_hierarchy_depth_intra_slice_chroma, 0);
 }
+
+/// Picture header values not present (7.4.3.8): `ph_pic_output_flag` 1, `ph_collocated_from_l0_flag`
+/// 1 and the PPS deblocking (disabled here); and the range of `ph_cu_qp_delta_subdiv_intra_slice`,
+/// `2 * (CtbLog2SizeY - MinQtLog2SizeIntraY + MaxMttDepthY)`.
+#[test]
+fn picture_header_inferences_and_qp_delta_subdiv_range() {
+    let sps = base_sps();
+    let pps = bitvue_vvc::Pps {
+        pps_pic_width_in_luma_samples: 64,
+        pps_pic_height_in_luma_samples: 64,
+        pps_cu_qp_delta_enabled_flag: true,
+        pps_deblocking_filter_control_present_flag: true,
+        pps_deblocking_filter_disabled_flag: true,
+        ..bitvue_vvc::Pps::default()
+    };
+    let mut ps = ParameterSets::default();
+    ps.sps.insert(0, sps.clone());
+    ps.pps.insert(0, pps.clone());
+    let read = |subdiv: u32| {
+        let ph = PictureHeader {
+            ph_cu_qp_delta_subdiv_intra_slice: subdiv,
+            ..intra_ph()
+        };
+        let mut w = W::new();
+        write_ph_nal(&mut w, &sps, &pps, &ph);
+        parse_picture_header(&w.bytes()[2..], &ps)
+    };
+    let ctb_log2 = u32::from(sps.sps_log2_ctu_size_minus5) + 5;
+    let min_cb_log2 = u32::from(sps.sps_log2_min_luma_coding_block_size_minus2) + 2;
+    let qt = u32::from(sps.partition.sps_log2_diff_min_qt_min_cb_intra_slice_luma) + min_cb_log2;
+    let mtt = u32::from(sps.dual_tree.max_mtt_hierarchy_depth_intra_slice_luma);
+    let max = 2 * (ctb_log2 - qt + mtt);
+    assert!(
+        max != 2 + ctb_log2 - qt + mtt && max > 2,
+        "{max}: the bound tells the formulas apart"
+    );
+    let h = read(max).unwrap();
+    assert_eq!(h.ph_cu_qp_delta_subdiv_intra_slice, max);
+    assert!(h.ph_pic_output_flag && h.ph_collocated_from_l0_flag);
+    assert!(h.deblocking.disabled_flag);
+    let e = read(max + 1).unwrap_err().to_string();
+    assert!(e.contains("ph_cu_qp_delta_subdiv_intra_slice"), "{e}");
+}

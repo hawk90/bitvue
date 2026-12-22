@@ -182,12 +182,12 @@ mod tests {
             }
             w.u(0, 12);
         }
-        // CC Cb: 2 filters, CC Cr: 4 filters; coefficients alternate abs 0 (no sign) and
-        // abs 3 with a sign bit.
+        // CC Cb: 2 filters, CC Cr: 4 filters; coefficients abs 0 (no sign) two times in three,
+        // otherwise abs 3 with a sign bit.
         for filters in [2, 4] {
             w.ue(filters - 1);
             for k in 0..filters * 7 {
-                if k % 2 == 0 {
+                if k % 3 != 0 {
                     w.u(0, 3);
                 } else {
                     w.u(3, 3).u(k % 4 / 2, 1);

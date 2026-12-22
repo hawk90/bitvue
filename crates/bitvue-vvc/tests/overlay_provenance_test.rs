@@ -398,6 +398,15 @@ fn check_picture_grids(pic: &[NalUnit], ps: &ParameterSets, what: &str) -> bool 
             "{what}: 16x16 block {k}: {x:?} vs {y:?}"
         );
     }
+    // Both grids paint with the same code: every 16x16 block under a luma coding unit (its
+    // first and last) has a mode, independently of that code.
+    for b in &g.partition.blocks {
+        let (x1, y1) = (b.x + b.width - 1, b.y + b.height - 1);
+        for (x, y) in [(b.x, b.y), (x1, y1)] {
+            let i = (y / 16 * g.mv.grid_w + x / 16) as usize;
+            assert_ne!(a[i], BlockMode::None, "{what}: CU at {}x{}", b.x, b.y);
+        }
+    }
     assert!(g
         .mv
         .mv_l0
@@ -510,6 +519,10 @@ fn grid_cells_double_up_to_the_allocation_limit() {
     let ps = none();
     for (w, h, block, (gw, gh)) in [
         (2048, 64, 4, (512, 16)),
+        // Exactly MAX_GRID_BLOCKS cells.
+        (2048, 2048, 4, (512, 512)),
+        // 4 gives 750 columns, 8 gives 375 (a step of 6 would fit already).
+        (3000, 64, 8, (375, 8)),
         (4096, 64, 8, (512, 8)),
         (8192, 4352, 16, (512, 272)),
         (64, 8192, 16, (4, 512)),
