@@ -394,10 +394,6 @@ pub fn extract_qp_grid(
     let (w, h) = pic.size();
     let (gw, _gh, total) = grid_dims(w, h, ctu)?;
     let mut qp = vec![QP_MISSING; total];
-    let slice_qp = |sh: &SliceHeader| {
-        sh.slice_qp_y
-            .clamp(i32::from(i16::MIN) + 1, i32::from(i16::MAX)) as i16
-    };
     if !pic.pps.pps_cu_qp_delta_enabled_flag {
         for (_, sh) in &pic.slices {
             for a in sh.ctb_addrs() {
@@ -407,7 +403,7 @@ pub fn extract_qp_grid(
                 );
                 if x < gw {
                     if let Some(v) = qp.get_mut((y * gw + x) as usize) {
-                        *v = slice_qp(sh);
+                        *v = qp_cell(sh.slice_qp_y);
                     }
                 }
             }
@@ -423,7 +419,7 @@ pub fn extract_qp_grid(
                 .find(|cu| cu.tree_type != 2)
                 .and_then(|cu| cu.qp_y);
             if let (Some(v), Some(q)) = (qp.get_mut(i), first) {
-                *v = q.clamp(i32::from(i16::MIN) + 1, i32::from(i16::MAX)) as i16;
+                *v = qp_cell(q);
             }
         }
     }
@@ -432,6 +428,42 @@ pub fn extract_qp_grid(
 
 fn ctu_rows(h: u32, ctu: u32) -> u32 {
     h.div_ceil(ctu)
+}
+
+/// A QpY as a QP grid cell: clamped above [`QP_MISSING`] (`i16::MIN`) into `i16`.
+fn qp_cell(q: i32) -> i16 {
+    q.clamp(i32::from(i16::MIN) + 1, i32::from(i16::MAX)) as i16
+}
+
+/// Paints `m` into the cells of a `gw` x `gh` grid of `block`-sample cells that the
+/// rectangle `x`, `y`, `w`, `h` overlaps.
+fn paint_modes(
+    modes: &mut [BlockMode],
+    (gw, gh, block): (u32, u32, u32),
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    m: BlockMode,
+) {
+    for by in y / block..y.saturating_add(h).div_ceil(block).min(gh) {
+        for bx in x / block..x.saturating_add(w).div_ceil(block).min(gw) {
+            modes[(by * gw + bx) as usize] = m;
+        }
+    }
+}
+
+/// The partition block of a coding unit.
+fn partition_block(cu: &CodingUnit) -> PartitionBlock {
+    PartitionBlock::new_vvc(
+        cu.x,
+        cu.y,
+        cu.width,
+        cu.height,
+        partition_type(cu.split_mode),
+        cu.cqt_depth.saturating_add(cu.mtt_depth),
+        cu.tree_type,
+    )
 }
 
 /// Overlay block mode of a CU.
@@ -458,19 +490,28 @@ pub fn extract_mv_grid(
     let mv_l0 = vec![CoreMV::MISSING; total];
     let mv_l1 = vec![CoreMV::MISSING; total];
     let mut modes = vec![BlockMode::None; total];
-    let mut paint = |x: u32, y: u32, cw: u32, ch: u32, m: BlockMode| {
-        for by in y / block..(y + ch).div_ceil(block).min(gh) {
-            for bx in x / block..(x + cw).div_ceil(block).min(gw) {
-                modes[(by * gw + bx) as usize] = m;
-            }
-        }
-    };
     for c in picture_ctus(&pic) {
         if c.all_intra {
-            paint(c.x, c.y, c.size, c.size, BlockMode::Intra);
+            paint_modes(
+                &mut modes,
+                (gw, gh, block),
+                c.x,
+                c.y,
+                c.size,
+                c.size,
+                BlockMode::Intra,
+            );
         }
         for cu in c.coding_units.iter().filter(|cu| cu.tree_type != 2) {
-            paint(cu.x, cu.y, cu.width, cu.height, block_mode(cu));
+            paint_modes(
+                &mut modes,
+                (gw, gh, block),
+                cu.x,
+                cu.y,
+                cu.width,
+                cu.height,
+                block_mode(cu),
+            );
         }
     }
     Ok(MVGrid::new(w, h, block, block, mv_l0, mv_l1, Some(modes)))
@@ -488,15 +529,7 @@ pub fn extract_partition_grid(
     let mut grid = PartitionGrid::new(w, h, ctu);
     for c in picture_ctus(&pic) {
         for cu in &c.coding_units {
-            grid.add_block(PartitionBlock::new_vvc(
-                cu.x,
-                cu.y,
-                cu.width,
-                cu.height,
-                partition_type(cu.split_mode),
-                cu.cqt_depth.saturating_add(cu.mtt_depth),
-                cu.tree_type,
-            ));
+            grid.add_block(partition_block(cu));
         }
     }
     Ok(grid)
@@ -602,28 +635,14 @@ pub fn picture_grids(
             continue;
         }
         for cell in cells(cu.x, cu.y, cu.width, cu.height) {
-            qp[cell] = cu.qp_y.map_or(QP_MISSING, |q| {
-                q.clamp(i32::from(i16::MIN) + 1, i32::from(i16::MAX)) as i16
-            });
+            qp[cell] = cu.qp_y.map_or(QP_MISSING, qp_cell);
             pred_mode[cell] = Some(pred_mode_code(cu.pred_mode));
             ref_idx_l0[cell] = cu.ref_idx_l0;
             ref_idx_l1[cell] = cu.ref_idx_l1;
         }
-        let m = block_mode(cu);
-        for by in cu.y / 16..cu.y.saturating_add(cu.height).div_ceil(16).min(mv_h) {
-            for bx in cu.x / 16..cu.x.saturating_add(cu.width).div_ceil(16).min(mv_w) {
-                modes[(by * mv_w + bx) as usize] = m;
-            }
-        }
-        partition.add_block(PartitionBlock::new_vvc(
-            cu.x,
-            cu.y,
-            cu.width,
-            cu.height,
-            partition_type(cu.split_mode),
-            cu.cqt_depth.saturating_add(cu.mtt_depth),
-            cu.tree_type,
-        ));
+        let (x, y, w, h) = (cu.x, cu.y, cu.width, cu.height);
+        paint_modes(&mut modes, (mv_w, mv_h, 16), x, y, w, h, block_mode(cu));
+        partition.add_block(partition_block(cu));
     }
     let mv = MVGrid::new(
         width,

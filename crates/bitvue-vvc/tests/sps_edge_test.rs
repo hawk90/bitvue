@@ -336,6 +336,71 @@ fn subpicture_conformance() {
     );
 }
 
+/// The SPS requirements the tests above leave out: `dpb_max_num_reorder_pics` non-decreasing
+/// over sublayers, same-size subpictures whose height does not divide the picture, and
+/// inter-layer reference entries (`sps_video_parameter_set_id` > 0), which are neither short-
+/// nor long-term (`NumLtrpEntries` 0).
+#[test]
+fn sublayer_reorder_same_size_height_and_inter_layer_entries() {
+    let two = |s: &mut Sps, a: u8, b: u8| {
+        s.sps_max_sublayers_minus1 = 1;
+        s.profile_tier_level.ptl_sublayer_level_present_flag = vec![false];
+        s.profile_tier_level.sublayer_level_idc = vec![16, 16];
+        s.sps_sublayer_dpb_params_flag = true;
+        s.dpb_parameters = [a, b]
+            .map(|r| DpbParameters {
+                dpb_max_dec_pic_buffering_minus1: 3,
+                dpb_max_num_reorder_pics: r,
+                ..DpbParameters::default()
+            })
+            .to_vec();
+    };
+    check(|s| two(s, 1, 2), true, "");
+    check(
+        |s| two(s, 2, 1),
+        false,
+        "dpb_parameters of sublayer 1 below",
+    );
+    // 2x3 CTUs in subpictures of 1x2 CTUs: the width divides, the height does not.
+    check(
+        |s| {
+            s.sps_pic_width_max_in_luma_samples = 128;
+            s.sps_pic_height_max_in_luma_samples = 192;
+            s.sps_subpic_info_present_flag = true;
+            s.sps_num_subpics_minus1 = 1;
+            s.sps_subpic_same_size_flag = true;
+            s.subpics = (0..2)
+                .map(|x| SubpicLayout {
+                    ctu_top_left_x: x,
+                    height_minus1: 1,
+                    treated_as_pic_flag: true,
+                    ..SubpicLayout::default()
+                })
+                .collect();
+        },
+        false,
+        "sps_subpic_same_size_flag",
+    );
+    let mut s = base_sps();
+    s.sps_video_parameter_set_id = 1;
+    s.sps_inter_layer_prediction_enabled_flag = true;
+    let ilrp = RefPicListEntry {
+        inter_layer_ref_pic_flag: true,
+        st_ref_pic_flag: true,
+        ilrp_idx: Some(2),
+        ..RefPicListEntry::default()
+    };
+    let mut both = s.ref_pic_list_structs[0][0].clone();
+    both.num_ref_entries = 2;
+    both.entries.push(ilrp);
+    s.ref_pic_list_structs = [vec![both.clone()], vec![both]];
+    let p = parse(&s).unwrap();
+    let rpl = &p.ref_pic_list_structs[0][0];
+    assert_eq!(rpl.entries, s.ref_pic_list_structs[0][0].entries);
+    assert_eq!(rpl.entries[1].ilrp_idx, Some(2));
+    assert_eq!(rpl.num_ltrp_entries(), 0);
+}
+
 #[test]
 fn dpb_and_partition_ranges() {
     edge(
@@ -497,6 +562,80 @@ fn dpb_and_partition_ranges() {
         },
         5,
     );
+}
+
+/// The four partition constraint values of group `g` (0 intra luma, 1 intra chroma, 2 inter):
+/// `log2_diff_min_qt_min_cb`, `max_mtt_hierarchy_depth`, `log2_diff_max_bt_min_qt`,
+/// `log2_diff_max_tt_min_qt`.
+fn partition_group(s: &mut Sps, g: usize) -> [&mut u8; 4] {
+    let (p, d) = (&mut s.partition, &mut s.dual_tree);
+    match g {
+        0 => [
+            &mut p.sps_log2_diff_min_qt_min_cb_intra_slice_luma,
+            &mut d.max_mtt_hierarchy_depth_intra_slice_luma,
+            &mut p.sps_log2_diff_max_bt_min_qt_intra_slice_luma,
+            &mut p.sps_log2_diff_max_tt_min_qt_intra_slice_luma,
+        ],
+        1 => [
+            &mut p.sps_log2_diff_min_qt_min_cb_intra_slice_chroma,
+            &mut d.max_mtt_hierarchy_depth_intra_slice_chroma,
+            &mut p.sps_log2_diff_max_bt_min_qt_intra_slice_chroma,
+            &mut p.sps_log2_diff_max_tt_min_qt_intra_slice_chroma,
+        ],
+        _ => [
+            &mut p.sps_log2_diff_min_qt_min_cb_inter_slice,
+            &mut d.max_mtt_hierarchy_depth_inter_slice,
+            &mut p.sps_log2_diff_max_bt_min_qt_inter_slice,
+            &mut p.sps_log2_diff_max_tt_min_qt_inter_slice,
+        ],
+    }
+}
+
+/// CTU 128 (CtbLog2SizeY 7, MinCbLog2SizeY 2), where Min(6, CtbLog2SizeY) is not CtbLog2SizeY,
+/// for each SPS group (7.4.3.4): MinQtLog2 up to 6 (qt 4), the depth up to 2 * (7 - 2) = 10,
+/// the TT size up to 6 and the BT size up to 7 for luma and inter but 6 for chroma.
+#[test]
+fn partition_bounds_at_ctu_128() {
+    let groups = [
+        ("intra_slice_luma", 5),
+        ("intra_slice_chroma", 4),
+        ("inter_slice", 5),
+    ];
+    for (g, (kind, bt_max)) in groups.into_iter().enumerate() {
+        let set = move |s: &mut Sps, field: usize, mtt: u8, v: u32| {
+            s.sps_log2_ctu_size_minus5 = 2;
+            s.sps_log2_min_luma_coding_block_size_minus2 = 0;
+            if g == 1 {
+                s.dual_tree.qtbtt_dual_tree_intra_flag = true;
+            }
+            let f = partition_group(s, g);
+            *f[0] = 0;
+            *f[1] = mtt;
+            *f[2] = 0;
+            *f[3] = 0;
+            *partition_group(s, g)[field] = v as u8;
+        };
+        edge(
+            &format!("sps_log2_diff_min_qt_min_cb_{kind}"),
+            |s, v| set(s, 0, 0, v),
+            4,
+        );
+        edge(
+            &format!("sps_max_mtt_hierarchy_depth_{kind}"),
+            |s, v| set(s, 1, 0, v),
+            10,
+        );
+        edge(
+            &format!("sps_log2_diff_max_bt_min_qt_{kind}"),
+            |s, v| set(s, 2, 1, v),
+            bt_max,
+        );
+        edge(
+            &format!("sps_log2_diff_max_tt_min_qt_{kind}"),
+            |s, v| set(s, 3, 1, v),
+            4,
+        );
+    }
 }
 
 #[test]

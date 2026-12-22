@@ -10,7 +10,18 @@
 #![allow(unused_comparisons)]
 #![allow(unused_doc_comments)]
 // Stress tests for VVC codec - large inputs, random patterns, boundary conditions
-use bitvue_vvc::{parse_nal_header, parse_pps, parse_sps, parse_vvc, NalUnitType};
+mod common;
+
+use bitvue_vvc::{
+    parse_nal_header, parse_nal_units, parse_pps, parse_sps, parse_vvc, parse_vvc_quick,
+    NalUnitType, Sps,
+};
+use common::{annex_b, base_sps, sps_bytes};
+
+/// An Annex B stream of one SPS NAL unit written from `s`.
+fn sps_stream(s: &Sps) -> Vec<u8> {
+    annex_b(&[sps_bytes(s).0])
+}
 
 #[test]
 fn test_parse_vvc_large_input_10kb() {
@@ -82,15 +93,21 @@ fn test_parse_vvc_max_nal_count() {
 
 #[test]
 fn test_parse_nal_header_all_temporal_ids() {
-    // Test all temporal_id values
-    for temporal_id in 0u8..=7u8 {
-        let mut data = vec![0u8; 4];
-        data[0] = 0x20; // VPS NAL type
-        data[1] = 0x00; // nuh_layer_id
-        data[2] = temporal_id + 1; // nuh_temporal_id_plus1
-
+    // Every nuh_temporal_id_plus1 of a VPS header (type 14): 0 is an error (7.4.2.2), 1..=7 are
+    // read as written.
+    for tid_plus1 in 0u8..=7 {
+        let data = [0x00, (14 << 3) | tid_plus1, 0x00, 0x00];
         let result = parse_nal_header(&data);
-        assert!(result.is_ok() || result.is_err());
+        if tid_plus1 == 0 {
+            let e = result.unwrap_err().to_string();
+            assert!(e.contains("nuh_temporal_id_plus1 is zero"), "{e}");
+        } else {
+            let h = result.unwrap();
+            assert_eq!(
+                (h.nal_unit_type, h.nuh_temporal_id_plus1, h.temporal_id()),
+                (NalUnitType::VpsNut, tid_plus1, tid_plus1 - 1)
+            );
+        }
     }
 }
 
@@ -110,7 +127,8 @@ fn test_parse_vvc_no_nals() {
 
 #[test]
 fn test_parse_vvc_all_nal_types() {
-    // Test various NAL unit types
+    // Each listed nal_unit_type as one NAL unit (header and one payload byte): read back with
+    // its type.
     let nal_types = [
         0u8, 1, 2, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20,
     ];
@@ -118,33 +136,47 @@ fn test_parse_vvc_all_nal_types() {
     for nal_type in nal_types {
         let mut data = vec![0u8; 64];
         data[0..4].copy_from_slice(&[0x00, 0x00, 0x00, 0x01]);
-        data[4] = nal_type;
+        data[4] = 0x00;
+        data[5] = (nal_type << 3) | 1;
+        data[6] = 0x80;
 
-        let result = parse_vvc(&data);
-        assert!(result.is_ok() || result.is_err());
+        let stream = parse_vvc(&data).unwrap();
+        assert_eq!(stream.nal_units.len(), 1, "type {nal_type}");
+        assert_eq!(
+            stream.nal_units[0].nal_type(),
+            NalUnitType::from_u8(nal_type)
+        );
+        assert_eq!(stream.nal_units[0].payload, [0x80], "type {nal_type}");
     }
 }
 
 #[test]
 fn test_parse_vvc_stress_1mb() {
+    // 256 NAL units 4096 bytes apart (VPS/SPS/PPS headers, 122 payload bytes each) in 1 MiB:
+    // every one found with its type and payload.
     let mut data = vec![0u8; 1_048_576];
-    // Add NAL units periodically
     for i in 0..256 {
         let offset = i * 4096;
         data[offset..offset + 4].copy_from_slice(&[0x00, 0x00, 0x00, 0x01]);
-        data[offset + 4] = 0x21 + (i as u8 % 3);
-        // Add payload
-        for j in 5..128 {
-            data[offset + j] = ((j + i) % 256) as u8;
+        data[offset + 4] = 0x00;
+        data[offset + 5] = ((14 + (i as u8 % 3)) << 3) | 1;
+        for j in 6..128 {
+            data[offset + j] = ((j + i) % 256) as u8 | 1;
         }
     }
 
-    let result = parse_vvc(&data);
-    assert!(result.is_ok() || result.is_err());
+    let stream = parse_vvc(&data).unwrap();
+    assert_eq!(stream.nal_units.len(), 256);
+    for (i, n) in stream.nal_units.iter().enumerate() {
+        assert_eq!(n.nal_type() as u8, 14 + (i as u8 % 3));
+        assert_eq!(n.payload.len(), 122);
+    }
 }
 
 #[test]
 fn test_parse_vvc_boundary_sizes() {
+    // A start code and an SPS header at the front of zeros: no NAL unit until the header fits
+    // (6 bytes), then one SPS NAL unit with no payload whatever the trailing zeros.
     let sizes = [
         1, 2, 3, 4, 7, 8, 15, 16, 31, 32, 63, 64, 127, 128, 255, 256, 511, 512,
     ];
@@ -153,11 +185,20 @@ fn test_parse_vvc_boundary_sizes() {
         let mut data = vec![0u8; size];
         if size >= 5 {
             data[0..4].copy_from_slice(&[0x00, 0x00, 0x00, 0x01]);
-            data[4] = 0x21;
+            data[4] = 0x00;
+        }
+        if size >= 6 {
+            data[5] = (15 << 3) | 1;
         }
 
-        let result = parse_vvc(&data);
-        assert!(result.is_ok() || result.is_err(), "Failed at size {}", size);
+        let stream = parse_vvc(&data).unwrap();
+        let types: Vec<_> = stream.nal_units.iter().map(|n| n.nal_type()).collect();
+        let want: &[NalUnitType] = if size >= 6 {
+            &[NalUnitType::SpsNut]
+        } else {
+            &[]
+        };
+        assert_eq!(types, want, "Failed at size {}", size);
     }
 }
 
@@ -227,109 +268,111 @@ fn test_parse_vvc_with_eos() {
 
 #[test]
 fn test_parse_vvc_different_profiles() {
-    let profiles = [1u8, 2, 3, 4]; // Main, Main 10, Main Still Intra, etc.
+    // general_profile_idc of a written SPS, through parse_vvc and parse_vvc_quick.
+    use bitvue_vvc::Profile;
+    let profiles = [
+        Profile::Main10,
+        Profile::Main10StillPicture,
+        Profile::Main12,
+        Profile::Main10444,
+    ];
 
     for profile in profiles {
-        let mut data = vec![0u8; 64];
-        data[0..4].copy_from_slice(&[0x00, 0x00, 0x00, 0x01]);
-        data[4] = 0x20; // VPS
-
-        let result = parse_vvc(&data);
-        assert!(result.is_ok() || result.is_err());
+        let mut s = base_sps();
+        s.profile_tier_level.general_profile_idc = profile;
+        let data = sps_stream(&s);
+        let stream = parse_vvc(&data).unwrap();
+        assert_eq!(
+            stream.sps_map[&0].profile_tier_level.general_profile_idc,
+            profile
+        );
+        assert_eq!(parse_vvc_quick(&data).unwrap().profile, Some(profile.idc()));
     }
 }
 
 #[test]
 fn test_parse_vvc_max_layers() {
+    // nuh_layer_id 63 (the largest, reserved) is kept as read.
     let mut data = vec![0u8; 128];
-    // VPS with max_layers_minus1
     data[0..4].copy_from_slice(&[0x00, 0x00, 0x00, 0x01]);
-    data[4] = 0x20;
-    data[5] = 0x3F; // max_layers_minus1 = 63
+    data[4] = 0x3F;
+    data[5] = (14 << 3) | 1;
+    data[6] = 0x80;
 
-    let result = parse_vvc(&data);
-    assert!(result.is_ok() || result.is_err());
+    let stream = parse_vvc(&data).unwrap();
+    assert_eq!(stream.nal_units.len(), 1);
+    assert_eq!(stream.nal_units[0].header.nuh_layer_id, 63);
+    assert_eq!(stream.nal_units[0].nal_type(), NalUnitType::VpsNut);
 }
 
 #[test]
 fn test_parse_vvc_chroma_formats() {
-    // Test different chroma formats
-    for chroma in [0u8, 1, 2, 3] {
-        // 400, 420, 422, 444
-        let mut data = vec![0u8; 64];
-        data[0..4].copy_from_slice(&[0x00, 0x00, 0x00, 0x01]);
-        data[4] = 0x21; // SPS
-        data[5] = 0x01; // sps_seq_parameter_set_id
-        data[6] = (chroma << 6) | 0x80; // chroma_format_idc
-
-        let result = parse_vvc(&data);
-        assert!(result.is_ok() || result.is_err());
+    // sps_chroma_format_idc 0..=3 of a written SPS.
+    use bitvue_vvc::ChromaFormat;
+    for chroma in [
+        ChromaFormat::Monochrome,
+        ChromaFormat::Chroma420,
+        ChromaFormat::Chroma422,
+        ChromaFormat::Chroma444,
+    ] {
+        let mut s = base_sps();
+        s.sps_chroma_format_idc = chroma;
+        let stream = parse_vvc(&sps_stream(&s)).unwrap();
+        assert_eq!(stream.chroma_format(), Some(chroma));
     }
 }
 
 #[test]
 fn test_parse_vvc_with_tiles() {
-    let mut data = vec![0u8; 1024];
-    let mut offset = 0;
-
-    // VPS
-    data[offset..offset + 4].copy_from_slice(&[0x00, 0x00, 0x00, 0x01]);
-    data[offset + 4] = 0x20;
-    offset += 64;
-
-    // SPS with tiles
-    data[offset..offset + 4].copy_from_slice(&[0x00, 0x00, 0x00, 0x01]);
-    data[offset + 4] = 0x21;
-    offset += 128;
-
-    // Slice with tiles
-    data[offset..offset + 4].copy_from_slice(&[0x00, 0x00, 0x00, 0x01]);
-    data[offset + 4] = 0x09;
-
-    let result = parse_vvc(&data);
-    assert!(result.is_ok() || result.is_err());
+    // A vvenc clip with 2x1 tiles: the PPS tile layout.
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test_data/vvc_vvenc_128x64_tiles_wpp.266"
+    );
+    let stream = parse_vvc(&std::fs::read(path).unwrap()).unwrap();
+    let pps = stream.pps_map.values().next().unwrap();
+    let sps = stream.get_sps(pps.pps_seq_parameter_set_id).unwrap();
+    assert!(!pps.pps_no_pic_partition_flag);
+    assert!(pps.tile_layout(sps).num_tiles_in_pic() > 1);
 }
 
 #[test]
 fn test_parse_vvc_with_alf() {
-    let mut data = vec![0u8; 512];
-
-    // SPS with ALF
-    data[0..4].copy_from_slice(&[0x00, 0x00, 0x00, 0x01]);
-    data[4] = 0x21;
-    data[5] = 0x01; // sps_seq_parameter_set_id
-    data[6] = 0x80; // alf_enabled_flag
-
-    let result = parse_vvc(&data);
-    assert!(result.is_ok() || result.is_err());
+    // The tool flag of a written SPS, through parse_vvc and parse_vvc_quick; off in the base.
+    let mut s = base_sps();
+    let data = sps_stream(&s);
+    assert!(!parse_vvc(&data).unwrap().uses_alf());
+    assert!(!parse_vvc_quick(&data).unwrap().uses_alf);
+    s.alf.alf_enabled_flag = true;
+    let data = sps_stream(&s);
+    assert!(parse_vvc(&data).unwrap().uses_alf());
+    assert!(parse_vvc_quick(&data).unwrap().uses_alf);
 }
 
 #[test]
 fn test_parse_vvc_with_lmcs() {
-    let mut data = vec![0u8; 512];
-
-    // SPS with LMCS
-    data[0..4].copy_from_slice(&[0x00, 0x00, 0x00, 0x01]);
-    data[4] = 0x21;
-    data[5] = 0x01; // sps_seq_parameter_set_id
-    data[6] = 0x40; // lmcs_enabled_flag
-
-    let result = parse_vvc(&data);
-    assert!(result.is_ok() || result.is_err());
+    // The tool flag of a written SPS, through parse_vvc and parse_vvc_quick; off in the base.
+    let mut s = base_sps();
+    let data = sps_stream(&s);
+    assert!(!parse_vvc(&data).unwrap().uses_lmcs());
+    assert!(!parse_vvc_quick(&data).unwrap().uses_lmcs);
+    s.lmcs.lmcs_enabled_flag = true;
+    let data = sps_stream(&s);
+    assert!(parse_vvc(&data).unwrap().uses_lmcs());
+    assert!(parse_vvc_quick(&data).unwrap().uses_lmcs);
 }
 
 #[test]
 fn test_parse_vvc_dual_tree() {
-    let mut data = vec![0u8; 512];
-
-    // SPS with dual tree
-    data[0..4].copy_from_slice(&[0x00, 0x00, 0x00, 0x01]);
-    data[4] = 0x21;
-    data[5] = 0x01; // sps_seq_parameter_set_id
-    data[6] = 0x20; // dual_tree_enabled_flag
-
-    let result = parse_vvc(&data);
-    assert!(result.is_ok() || result.is_err());
+    // The tool flag of a written SPS, through parse_vvc and parse_vvc_quick; off in the base.
+    let mut s = base_sps();
+    let data = sps_stream(&s);
+    assert!(!parse_vvc(&data).unwrap().uses_dual_tree());
+    assert!(!parse_vvc_quick(&data).unwrap().uses_dual_tree);
+    s.dual_tree.qtbtt_dual_tree_intra_flag = true;
+    let data = sps_stream(&s);
+    assert!(parse_vvc(&data).unwrap().uses_dual_tree());
+    assert!(parse_vvc_quick(&data).unwrap().uses_dual_tree);
 }
 
 #[test]
@@ -357,18 +400,33 @@ fn test_parse_vvc_qp_grid() {
 
 #[test]
 fn test_parse_vvc_motion_vectors() {
-    let mut data = vec![0u8; 512];
-
-    // SPS
-    data[0..4].copy_from_slice(&[0x00, 0x00, 0x00, 0x01]);
-    data[4] = 0x21;
-
-    // Slice with motion vectors
-    data[64..68].copy_from_slice(&[0x00, 0x00, 0x00, 0x01]);
-    data[68] = 0x09;
-
-    let result = parse_vvc(&data);
-    assert!(result.is_ok() || result.is_err());
+    // The MVDs of AMVP coding units in the P pictures of a low-delay clip, each picture's
+    // slices parsed with the parameter sets before them.
+    use bitvue_vvc::overlay_extraction::picture_slices;
+    use bitvue_vvc::ParameterSets;
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test_data/vvc_vvenc_64x64_lowdelay.266"
+    );
+    let units = parse_nal_units(&std::fs::read(path).unwrap()).unwrap();
+    let mut mvds = 0;
+    for i in (0..units.len()).filter(|&i| units[i].is_vcl()) {
+        let mut pic: Vec<_> = units[..i].iter().filter(|u| !u.is_vcl()).cloned().collect();
+        pic.push(units[i].clone());
+        let Some(p) = picture_slices(&pic, &ParameterSets::default()) else {
+            continue;
+        };
+        for (nal, sh) in &p.slices {
+            for c in p.ctus(nal, sh) {
+                mvds += c
+                    .coding_units
+                    .iter()
+                    .filter(|cu| cu.mvd_l0.is_some())
+                    .count();
+            }
+        }
+    }
+    assert!(mvds > 0, "no MVD parsed");
 }
 
 #[test]

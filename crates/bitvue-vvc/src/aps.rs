@@ -48,7 +48,11 @@ fn cc_coeffs(r: &mut BitReader, filters: u32) -> Result<()> {
 
 /// The ALF APS in an APS RBSP; `Ok(None)` for the LMCS and scaling list types.
 pub fn parse_alf_aps(rbsp: &[u8]) -> Result<Option<AlfAps>> {
-    let mut r = BitReader::new(rbsp);
+    read_alf_aps(&mut BitReader::new(rbsp))
+}
+
+/// [`parse_alf_aps`] from `r`, which is left after the last ALF syntax element read.
+fn read_alf_aps(r: &mut BitReader) -> Result<Option<AlfAps>> {
     let aps_params_type = r.read_bits(3)? as u8;
     let id = r.read_bits(5)? as u8;
     let chroma = r.read_bit()?;
@@ -91,7 +95,7 @@ pub fn parse_alf_aps(rbsp: &[u8]) -> Result<Option<AlfAps>> {
                 r.read_u_in("alf_luma_coeff_delta_idx", bits, 0, n)?;
             }
         }
-        coeffs(&mut r, n + 1, 12, "alf_luma_coeff_abs")?;
+        coeffs(r, n + 1, 12, "alf_luma_coeff_abs")?;
         if clip {
             for _ in 0..(n + 1) * 12 {
                 r.read_bits(2)?;
@@ -103,7 +107,7 @@ pub fn parse_alf_aps(rbsp: &[u8]) -> Result<Option<AlfAps>> {
         a.alf_chroma_num_alt_filters_minus1 =
             r.read_ue_in("alf_chroma_num_alt_filters_minus1", 0, 7)?;
         for _ in 0..=a.alf_chroma_num_alt_filters_minus1 {
-            coeffs(&mut r, 1, 6, "alf_chroma_coeff_abs")?;
+            coeffs(r, 1, 6, "alf_chroma_coeff_abs")?;
             if clip {
                 r.read_bits(12)?;
             }
@@ -112,12 +116,12 @@ pub fn parse_alf_aps(rbsp: &[u8]) -> Result<Option<AlfAps>> {
     if a.alf_cc_cb_filter_signal_flag {
         a.alf_cc_cb_filters_signalled_minus1 =
             r.read_ue_in("alf_cc_cb_filters_signalled_minus1", 0, 3)?;
-        cc_coeffs(&mut r, a.alf_cc_cb_filters_signalled_minus1 + 1)?;
+        cc_coeffs(r, a.alf_cc_cb_filters_signalled_minus1 + 1)?;
     }
     if a.alf_cc_cr_filter_signal_flag {
         a.alf_cc_cr_filters_signalled_minus1 =
             r.read_ue_in("alf_cc_cr_filters_signalled_minus1", 0, 3)?;
-        cc_coeffs(&mut r, a.alf_cc_cr_filters_signalled_minus1 + 1)?;
+        cc_coeffs(r, a.alf_cc_cr_filters_signalled_minus1 + 1)?;
     }
     Ok(Some(a))
 }
@@ -153,8 +157,9 @@ mod tests {
     }
 
     /// A chroma + CC-ALF APS: luma with 2 filters and clipping, 3 alternative chroma filters
-    /// with clipping, 2 Cb and 4 Cr CC filters; the counts come back and the whole RBSP is
-    /// consumed in the right order (a wrong count would read the CC fields from coefficients).
+    /// with clipping, 2 Cb and 4 Cr CC filters (non-zero coefficients with their sign); the
+    /// counts come back and exactly the written bits are read (a wrong count or a sign read
+    /// for the wrong coefficients ends the read elsewhere).
     #[test]
     fn alf_aps_counts() {
         let mut w = W::default();
@@ -177,12 +182,25 @@ mod tests {
             }
             w.u(0, 12);
         }
-        // CC Cb: 2 filters, CC Cr: 4 filters, coefficient abs 0 (no sign).
-        w.ue(1);
-        w.u(0, 2 * 7 * 3);
-        w.ue(3);
-        w.u(0, 4 * 7 * 3);
-        let a = parse_alf_aps(&w.bytes()).unwrap().unwrap();
+        // CC Cb: 2 filters, CC Cr: 4 filters; coefficients abs 0 (no sign) two times in three,
+        // otherwise abs 3 with a sign bit.
+        for filters in [2, 4] {
+            w.ue(filters - 1);
+            for k in 0..filters * 7 {
+                if k % 3 != 0 {
+                    w.u(0, 3);
+                } else {
+                    w.u(3, 3).u(k % 4 / 2, 1);
+                }
+            }
+        }
+        let bits = w.0.len() as u64;
+        let data = w.bytes();
+        let mut r = BitReader::new(&data);
+        let a = read_alf_aps(&mut r).unwrap().unwrap();
+        assert_eq!(r.position(), bits);
+        assert_eq!(a, parse_alf_aps(&data).unwrap().unwrap());
+        assert!(a.aps_chroma_present_flag);
         assert_eq!(a.aps_adaptation_parameter_set_id, 5);
         assert_eq!(a.alf_luma_num_filters_signalled_minus1, 1);
         assert_eq!(a.alf_chroma_num_alt_filters_minus1, 2);

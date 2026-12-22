@@ -202,16 +202,20 @@ fn test_parse_nal_units_empty() {
 
 #[test]
 fn test_profile_variants() {
-    // Test Profile variants
-    let profiles = [
-        Profile::Main10,
-        Profile::Main10,
-        Profile::Main10StillPicture,
-    ];
-
-    for profile in profiles {
-        // Just verify we can create all profile types
-        let _ = profile;
+    // general_profile_idc values of A.3 map to their Profile and back.
+    for (profile, idc) in [
+        (Profile::Main10, 1),
+        (Profile::Main12, 2),
+        (Profile::Main10StillPicture, 65),
+        (Profile::Main10444, 33),
+    ] {
+        assert_eq!(profile.idc(), idc, "{profile:?}");
+        assert_eq!(Profile::from(idc), profile);
+    }
+    assert_eq!(Profile::from(100), Profile::Unknown(100));
+    // Every value round-trips.
+    for v in 0..=u8::MAX {
+        assert_eq!(Profile::from(v).idc(), v);
     }
 }
 

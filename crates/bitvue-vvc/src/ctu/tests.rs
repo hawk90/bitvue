@@ -367,6 +367,58 @@ fn unknown_neighbour_stops_the_parse() {
     assert!(matches!(p.nb(0, 0, 0), Ok(None)));
 }
 
+/// A palette coding unit (palette coding is not parsed): CTU 0 of [`p_slice`] with
+/// `sps_palette_enabled_flag`, cu_skip_flag 0, pred_mode_flag 1 (intra), pred_mode_plt_flag 1.
+/// The CU is kept with its mode and no QpY, the CTU is not complete and says why, and the rest
+/// of the substream is not parsed. With pred_mode_plt_flag 0 the CU is intra and the parse
+/// goes on into its intra syntax.
+#[test]
+fn palette_cu_stops_its_substream() {
+    let (mut sps, pps, ph, sh) = p_slice();
+    sps.sps_palette_enabled_flag = true;
+    let bins = |plt: u32| {
+        let mut b = Bins::new(&sh);
+        b.ctx(ct::SAO_TYPE_IDX, 0);
+        b.ctx(ct::ALF_CTB_FLAG, 1).ctx(ct::ALF_USE_APS_FLAG, 1);
+        b.ctx(ct::CU_SKIP_FLAG, 0)
+            .ctx(ct::PRED_MODE_FLAG, 1)
+            .ctx(ct::PRED_MODE_PLT_FLAG, plt);
+        b.end_with_bits().0
+    };
+    let got = parse(&sps, &pps, &ph, &sh, &bins(1), &[0]);
+    assert_eq!(got.len(), 4);
+    let want = ParsedCu {
+        mode: CuMode::Palette,
+        qp: None,
+        mvd: [None, None],
+        ref_idx: [None, None],
+        ..cu(0, 0, false, false, None)
+    };
+    assert_eq!(
+        (got[0].complete, got[0].stop, &got[0].cus[..]),
+        (
+            false,
+            Some(Stop::Unsupported("palette coding")),
+            std::slice::from_ref(&want)
+        )
+    );
+    for c in &got[1..] {
+        assert_eq!(
+            (c.complete, c.stop, c.cus.len()),
+            (false, None, 0),
+            "CTU {}",
+            c.addr
+        );
+    }
+    let got = parse(&sps, &pps, &ph, &sh, &bins(0), &[0]);
+    assert_eq!(
+        got[0].cus.first().map(|c| c.mode),
+        Some(CuMode::Intra),
+        "{got:?}"
+    );
+    assert_ne!(got[0].stop, Some(Stop::Unsupported("palette coding")));
+}
+
 /// A missing APS that the CTB syntax needs (chroma alternative filters) stops the parse.
 #[test]
 fn missing_chroma_alf_aps_stops_the_parse() {

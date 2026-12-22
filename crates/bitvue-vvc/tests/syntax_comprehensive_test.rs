@@ -24,13 +24,22 @@ use bitvue_vvc::{
 
 #[test]
 fn test_node_type_all_variants_exist() {
-    let _root = SyntaxNodeType::Root;
-    let _nal = SyntaxNodeType::NalUnit;
-    let _param = SyntaxNodeType::ParameterSet;
-    let _slice = SyntaxNodeType::SliceHeader;
-    let _field = SyntaxNodeType::Field;
-    let _array = SyntaxNodeType::Array;
-    let _structure = SyntaxNodeType::Structure;
+    // Every variant, each different from the others.
+    let all = [
+        SyntaxNodeType::Root,
+        SyntaxNodeType::NalUnit,
+        SyntaxNodeType::ParameterSet,
+        SyntaxNodeType::PictureHeader,
+        SyntaxNodeType::SliceHeader,
+        SyntaxNodeType::Field,
+        SyntaxNodeType::Array,
+        SyntaxNodeType::Structure,
+    ];
+    for (i, a) in all.iter().enumerate() {
+        for b in &all[i + 1..] {
+            assert_ne!(a, b);
+        }
+    }
 }
 
 #[test]
