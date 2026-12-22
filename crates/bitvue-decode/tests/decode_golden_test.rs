@@ -14,7 +14,7 @@
 //! |---|---|---|
 //! | `av1.txt` | 58 of 63 (`-c:v libdav1d`) | the 5 with a failed packet: every picture FFmpeg gives is equal, FFmpeg stops sooner (`lossless_segq_mixed` and both `oversized` give none in either) |
 //! | `ffmpeg.txt` | 18 of 32 | 4:4:4 / 4:2:2 / 10-bit / gray / GBR / full-range sources (this crate converts them to 8-bit 4:2:0 with its own swscale settings); `vp9_libvpx_576x32_resize` (FFmpeg rescales after the size change, 3 of 6 equal); `avc_x264_baseline_aso` (FFmpeg gives 16 pictures for 8: no arbitrary slice order); `hevc_x265_slices` (FFmpeg's own pictures 5 and 6 change with `-threads`); `hevc_synthetic_scc_headers` (refused) |
-//! | `vvdec.txt` | 20 of 21 (FFmpeg's native VVC decoder) | `vvc_vtm_64x64_422_12bit_rext` (vvdec 3.3.0 refuses the 4:2:2 12-bit range extension stream, error -4; FFmpeg decodes its 2 pictures) |
+//! | `vvdec.txt` | 21 of 22 (FFmpeg's native VVC decoder) | `vvc_vtm_64x64_422_12bit_rext` (vvdec 3.3.0 refuses the 4:2:2 12-bit range extension stream, error -4; FFmpeg decodes its 2 pictures) |
 //!
 //! The rest is pinned to this crate's own output.
 //!

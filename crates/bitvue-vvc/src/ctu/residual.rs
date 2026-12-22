@@ -126,6 +126,29 @@ pub(super) struct ResidualStats {
     pub mts_last_scan_pos: bool,
 }
 
+/// `LfnstZeroOutSigCoeffFlag` = 0 (7.3.11.11): the last significant scan position `last_pos`
+/// of a `w` x `h` block (4x4 or larger, 4x4 subblocks) lies past the coefficients LFNST
+/// keeps: the first 8 of a 4x4 or 8x8 block, the first 16 (the first subblock) otherwise.
+pub(super) fn past_lfnst_region(w: u32, h: u32, last_pos: usize) -> bool {
+    let max = if (w == 4 && h == 4) || (w == 8 && h == 8) {
+        7
+    } else {
+        15
+    };
+    last_pos > max
+}
+
+/// `LfnstDcOnly` / `MtsDcOnly` stay 1 (7.3.11.11): the last significant position is the DC.
+pub(super) fn dc_only(last_pos: usize) -> bool {
+    last_pos == 0
+}
+
+/// `MtsZeroOutSigCoeffFlag` = 0 (7.3.11.11): a coded luma subblock at (`sx`, `sy`) (in 4x4
+/// subblocks) outside the top-left 16x16 samples.
+pub(super) fn outside_mts_region(sx: u32, sy: u32) -> bool {
+    sx > 3 || sy > 3
+}
+
 /// The up-right diagonal scan (6.5.3) of a `w` x `h` array.
 fn diag_scan(w: u32, h: u32) -> Vec<(u32, u32)> {
     let mut out = Vec::with_capacity((w * h) as usize);
@@ -409,16 +432,11 @@ impl Parser<'_> {
                 "last significant coefficient outside the block",
             ))?;
         if !ts && w >= 4 && h >= 4 {
-            let max = if (w == 4 && h == 4) || (w == 8 && h == 8) {
-                7
-            } else {
-                15
-            };
-            stats.violates_lfnst[usize::from(!luma)] |= last_pos > max;
-            stats.lfnst_last_scan_pos |= last_pos >= 1;
+            stats.violates_lfnst[usize::from(!luma)] |= past_lfnst_region(w, h, last_pos);
+            stats.lfnst_last_scan_pos |= !dc_only(last_pos);
         }
         if luma && !ts {
-            stats.mts_last_scan_pos |= last_pos >= 1;
+            stats.mts_last_scan_pos |= !dc_only(last_pos);
         }
         let trans: u32 = if sh.sh_dep_quant_used_flag { 32040 } else { 0 };
         let mut state = 0u32;
@@ -468,7 +486,7 @@ impl Parser<'_> {
                 self.bin(ct::SB_CODED_FLAG + inc)?
             };
             sb_coded[(sy * scan.grid.0 + sx) as usize] = coded;
-            if luma && coded && (sx > 3 || sy > 3) {
+            if luma && coded && outside_mts_region(sx, sy) {
                 stats.violates_mts = true;
             }
             if !coded {
@@ -815,4 +833,54 @@ impl Parser<'_> {
 
 fn floor_log2(v: i64) -> u32 {
     63 - (v.max(1) as u64).leading_zeros()
+}
+
+#[cfg(test)]
+mod zero_out_tests {
+    //! The conditions on the residual blocks that decide whether `lfnst_idx` and `mts_idx`
+    //! are present (7.3.11.5, 7.3.11.11), at their boundaries.
+    use super::{dc_only, outside_mts_region, past_lfnst_region};
+
+    #[test]
+    fn mts_region_is_the_top_left_4x4_subblocks() {
+        for s in 0..=3 {
+            for t in 0..=3 {
+                assert!(!outside_mts_region(s, t), "({s}, {t})");
+            }
+            assert!(outside_mts_region(4, s), "(4, {s})");
+            assert!(outside_mts_region(s, 4), "({s}, 4)");
+        }
+        assert!(outside_mts_region(4, 4));
+        assert!(outside_mts_region(7, 0));
+        assert!(outside_mts_region(0, 7));
+    }
+
+    #[test]
+    fn lfnst_region_is_8_positions_of_4x4_and_8x8_else_16() {
+        for (w, h) in [(4, 4), (8, 8)] {
+            assert!(!past_lfnst_region(w, h, 7), "{w}x{h}");
+            assert!(past_lfnst_region(w, h, 8), "{w}x{h}");
+        }
+        for (w, h) in [
+            (4, 8),
+            (8, 4),
+            (4, 16),
+            (16, 4),
+            (8, 16),
+            (16, 16),
+            (32, 32),
+            (64, 64),
+        ] {
+            assert!(!past_lfnst_region(w, h, 8), "{w}x{h}");
+            assert!(!past_lfnst_region(w, h, 15), "{w}x{h}");
+            assert!(past_lfnst_region(w, h, 16), "{w}x{h}");
+        }
+    }
+
+    #[test]
+    fn dc_only_is_last_position_0() {
+        assert!(dc_only(0));
+        assert!(!dc_only(1));
+        assert!(!dc_only(15));
+    }
 }

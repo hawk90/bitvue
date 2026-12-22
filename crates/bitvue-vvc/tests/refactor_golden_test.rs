@@ -237,6 +237,11 @@ const GOLDEN: &[(&str, u64, u64)] = &[
         0xc7b857047a8665c9,
     ),
     (
+        "vvc_vtm_128x64_mts_zero_out.266",
+        0x9385719fe1b1df29,
+        0x818e90911633895a,
+    ),
+    (
         "vvc_vtm_128x64_subpics_wpp.266",
         0x5d7421384258df2d,
         0xd590c4f0b46de265,

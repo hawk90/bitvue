@@ -100,11 +100,12 @@ fn rank(p: Provenance) -> u8 {
     }
 }
 
-const CLIPS: [&str; 21] = [
+const CLIPS: [&str; 22] = [
     "sample_176x144_9f_10bit.266",
     "vvc_vtm_128x128_ra.266",
     "vvc_vtm_128x64_alf_b.266",
     "vvc_vtm_128x64_alf_p.266",
+    "vvc_vtm_128x64_mts_zero_out.266",
     "vvc_vtm_128x64_subpics_wpp.266",
     "vvc_vtm_64x64_422_12bit_rext.266",
     "vvc_vtm_64x64_444_scc.266",
@@ -141,6 +142,7 @@ fn real_clips_give_the_expected_provenance() {
         ("vvc_vtm_128x128_ra.266", 5),
         ("vvc_vtm_128x64_alf_b.266", 4),
         ("vvc_vtm_128x64_alf_p.266", 4),
+        ("vvc_vtm_128x64_mts_zero_out.266", 3),
         ("vvc_vtm_128x64_subpics_wpp.266", 3),
         ("vvc_vtm_64x64_422_12bit_rext.266", 2),
         ("vvc_vtm_64x64_444_scc.266", 3),

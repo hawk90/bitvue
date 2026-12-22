@@ -133,6 +133,11 @@ const CLIPS: &[Clip] = &[
         0
     ),
     clip!(
+        "vvc_vtm_128x64_mts_zero_out",
+        "../../../../test_data/vvc_vtm_128x64_mts_zero_out.266",
+        0
+    ),
+    clip!(
         "vvc_vtm_128x64_alf_p",
         "../../../../test_data/vvc_vtm_128x64_alf_p.266",
         0
