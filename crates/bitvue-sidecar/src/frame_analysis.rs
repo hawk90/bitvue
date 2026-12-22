@@ -303,8 +303,8 @@ pub fn get_frame_analysis_command(
 
     let data = crate::command_support::read_all(&byte_cache);
 
-    // An indexed H.264 / H.265 stream: the macroblock grids of `avc_analysis`, the coding unit
-    // grids of `hevc_analysis`. Everything else keeps the AV1 path (which also answers for a
+    // An indexed H.264 / H.265 / H.266 stream: the macroblock grids of `avc_analysis`, the
+    // coding unit grids of `hevc_analysis` / `vvc_analysis`. Everything else keeps the AV1 path (which also answers for a
     // stream not indexed yet, as before).
     let analysis =
         match crate::command_support::indexed_codec(core, bitvue_engine::StreamId::A).as_deref() {
@@ -312,6 +312,7 @@ pub fn get_frame_analysis_command(
                 crate::avc_analysis::get_avc_frame_analysis(core, params.frame_index, params.field)
             }
             Some("hevc") => crate::hevc_analysis::get_hevc_frame_analysis(core, params.frame_index),
+            Some("vvc") => crate::vvc_analysis::get_vvc_frame_analysis(core, params.frame_index),
             _ => get_frame_analysis(data, params.frame_index),
         };
     let mut value = match analysis {

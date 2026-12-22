@@ -53,12 +53,13 @@ fn build_timeline_mapper(core: &Core, stream: StreamId) -> Result<TimelineMapper
         (units, codec)
     };
 
-    // The timeline sorts frames by PTS, which only the IVF/AV1 units carry. An H.264 / H.265 byte
-    // stream has no timestamps: its frames carry their display order (from POC) in the unit list.
+    // The timeline sorts frames by PTS, which only the IVF/AV1 units carry. An H.264 / H.265 /
+    // H.266 byte stream has no timestamps: its frames carry their display order (from POC) in
+    // the unit list.
     if codec != "av1" {
         return Err(format!(
             "Timeline building is not available for this stream's codec ({codec:?}); an H.264 \
-             / H.265 stream's frames carry their display order in the frame list"
+             / H.265 / H.266 stream's frames carry their display order in the frame list"
         ));
     }
 

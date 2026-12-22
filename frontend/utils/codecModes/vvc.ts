@@ -6,7 +6,7 @@ import type { CodecModeEntry } from "./types";
  * F1 Dual Tree | F2 Coding Flow | F3 Predictions | F4 Transform
  * F5 Reconstruction | F6 Inverse Map | F7 Loop Filter | F8 SAO
  * F9 Adaptive Filter (ALF) | F10 YUV
- * Info overlays: QP Map, Heat Map, Inter Memory Reads
+ * Info overlays: QP Map, Heat Map, Inter Memory Reads, PU Type, Ref Indices
  */
 export const VVC_MODES: CodecModeEntry[] = [
   {
@@ -90,6 +90,20 @@ export const VVC_MODES: CodecModeEntry[] = [
     mode: "inter-memory",
     label: "Inter Mem",
     description: "Inter prediction memory access frequency heatmap",
+    isInfoOverlay: true,
+  },
+  {
+    fKey: null,
+    mode: "pu-type",
+    label: "PU Type",
+    description: "CU prediction mode color map (INTRA/INTER/SKIP/IBC/PALETTE)",
+    isInfoOverlay: true,
+  },
+  {
+    fKey: null,
+    mode: "reference-indices",
+    label: "Ref Indices",
+    description: "Coded ref_idx_l0 / ref_idx_l1 per coding unit",
     isInfoOverlay: true,
   },
 ];

@@ -47,7 +47,8 @@ pub use nal::{
 };
 pub use overlay_extraction::{
     decode_outcome, extract_mv_grid, extract_partition_grid, extract_qp_grid, frame_provenance,
-    CodingTreeUnit, CodingUnit, DecodeOutcome, MotionVector, PredMode, Provenance, SplitMode,
+    picture_grids, picture_slices, pred_mode_code, CodingTreeUnit, CodingUnit, DecodeOutcome,
+    MotionVector, PictureGrids, PictureSlices, PredMode, Provenance, SplitMode,
 };
 pub use pps::{parse_pps, Pps};
 pub use slice::{

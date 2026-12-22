@@ -110,3 +110,26 @@ describe("unitNodeToFrameInfo for H.265 units", () => {
     expect(unitNodeToFrameInfo(unit()).picture_type).toBeUndefined();
   });
 });
+
+// H.266 units: IDR / CRA, and a GDR picture that is its own recovery point ("GDR"), are key
+// frames; a GDR picture with a later recovery point is typed by its slices and is not.
+describe("unitNodeToFrameInfo for H.266 units", () => {
+  it.each([
+    ["IDR", "IDR_W_RADL", true],
+    ["IDR", "IDR_N_LP", true],
+    ["CRA", "CRA_NUT", true],
+    ["GDR", "GDR_NUT", true],
+    ["P", "GDR_NUT", false],
+    ["I", "GDR_NUT", true],
+    ["B", "RASL_NUT", false],
+    ["B", "STSA_NUT", false],
+    ["?", "TRAIL_NUT", false],
+  ])("%s (%s): key frame %s", (frame_type, picture_type, key) => {
+    const f = unitNodeToFrameInfo({
+      ...unit({ frame_type, poc: 4, display_order: 2 }),
+      picture_type,
+    } as BridgeUnitNode);
+    expect(f.key_frame).toBe(key);
+    expect(f.picture_type).toBe(picture_type);
+  });
+});

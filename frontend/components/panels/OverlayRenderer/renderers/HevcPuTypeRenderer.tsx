@@ -1,9 +1,9 @@
 /**
- * H.265 Prediction Mode Overlay Renderer ("PU Type")
+ * H.265 / H.266 Prediction Mode Overlay Renderer ("PU Type")
  *
- * Info overlay: colors each cell of the frame's reference index grid (an H.265 minimum coding
- * block) by the CuPredMode of the coding unit holding it -- MODE_INTRA, MODE_INTER or MODE_SKIP,
- * as the CTU walk read it (`ref_idx_grid.pred_mode`). A cell the walk did not read (`null`) is not
+ * Info overlay: colors each cell of the frame's reference index grid (a minimum coding block)
+ * by the CuPredMode of the coding unit holding it -- MODE_INTRA, MODE_INTER or MODE_SKIP, and for
+ * H.266 also MODE_IBC and MODE_PLT (palette), as the CTU walk read it (`ref_idx_grid.pred_mode`). A cell the walk did not read (`null`) is not
  * drawn -- no data, never a default mode. Merge is not told apart from other inter prediction
  * units here: the syntax tree lists merge_idx per prediction unit.
  */
@@ -15,12 +15,16 @@ const PRED_MODE_COLORS: Record<number, string> = {
   0: "rgba(234, 67, 53,0.55)", // MODE_INTRA
   1: "rgba( 66,135,245,0.55)", // MODE_INTER
   2: "rgba( 52,168, 83,0.55)", // MODE_SKIP
+  3: "rgba(171, 71,188,0.55)", // MODE_IBC (H.266)
+  4: "rgba(251,188,  5,0.55)", // MODE_PLT (H.266)
 };
 
 const PRED_MODE_LABELS: Record<number, string> = {
   0: "Intra",
   1: "Inter",
   2: "Skip",
+  3: "IBC",
+  4: "Palette",
 };
 
 export function HevcPuTypeOverlay({

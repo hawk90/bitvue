@@ -21,6 +21,10 @@
 //!   (40 pictures).
 //! - The damaged copies' digests follow from the above.
 //!
+//! Re-recorded when `CodingUnit` gained `ref_idx_l0` / `ref_idx_l1` (#643): with those two
+//! fields removed, the walk text of every clip and of its damaged copies is the previous one
+//! byte for byte, and every CU with an index has the MVD of that list.
+//!
 //! To re-record after an intentional output change, run with `GOLDEN_PRINT=1`;
 //! `GOLDEN_DUMP=<dir>` writes each clip's walk text there, to compare two revisions.
 
@@ -218,113 +222,113 @@ fn damaged(data: &[u8], units: &[NalUnit]) -> String {
 const GOLDEN: &[(&str, u64, u64)] = &[
     (
         "sample_176x144_9f_10bit.266",
-        0x05150fbed27aa92d,
-        0xd4cec4828d5402d2,
+        0xddd3d39c8147b8f8,
+        0x698f821d3bb47dff,
     ),
     (
         "vvc_vtm_128x128_ra.266",
-        0x37adb084571a8e3d,
-        0xa1852286f2aa43d9,
+        0x25f09200e402d05c,
+        0xc61b4c3917dcc20a,
     ),
     (
         "vvc_vtm_128x64_alf_b.266",
-        0x68216fe940d538f5,
-        0xb69fbc9c3b21fa86,
+        0x08dc3597bd7b4cdb,
+        0xe9daaf9ff0f8b99e,
     ),
     (
         "vvc_vtm_128x64_alf_p.266",
-        0xcc60658500ff6ef2,
-        0xc7b857047a8665c9,
+        0x98d243ad22903b47,
+        0xc501a1e65092d7d6,
     ),
     (
         "vvc_vtm_128x64_mts_zero_out.266",
-        0x9385719fe1b1df29,
-        0x818e90911633895a,
+        0x801b9951fc29ebb9,
+        0xf2aa6e236779dee6,
     ),
     (
         "vvc_vtm_128x64_subpics_wpp.266",
-        0x5d7421384258df2d,
-        0xd590c4f0b46de265,
+        0x0c350a8956543678,
+        0x23e2c0942a3c56f8,
     ),
     (
         "vvc_vtm_64x64_422_12bit_rext.266",
-        0x306bdfa6ed4b2f73,
-        0x7102d08c09ad2488,
+        0x528eeecb0f4f259d,
+        0x67257475b4e56688,
     ),
     (
         "vvc_vtm_64x64_444_scc.266",
-        0x53b1bf6c9a812cd0,
-        0xbbd9f03c53fbf1b5,
+        0x66351364f3f3f61c,
+        0x9441b47f8ece98b8,
     ),
     (
         "vvc_vtm_64x64_gbr_act.266",
-        0x9de584bd1392b4a0,
-        0xad5fe3c0a61d84f3,
+        0x1a307cb9c619bb9d,
+        0xd8d67b580617bb12,
     ),
     (
         "vvc_vtm_64x64_lowdelay_p.266",
-        0xc91321e5295b1049,
-        0xd646dd7853ba41d4,
+        0x68158dc73375bdea,
+        0x771ad1f0711e9e03,
     ),
     (
         "vvc_vtm_64x64_tb64_b.266",
-        0x938ca52a2bc2089a,
-        0x3ec5aab3beba21ad,
+        0x49261c31220f8319,
+        0x27f606793cbfe989,
     ),
     (
         "vvc_vtm_64x64_tb64_p.266",
-        0x3869fb0a1375a11c,
-        0x112650e3b5d097e8,
+        0x2fd80dacaf447a3f,
+        0x5076c9d5a268d66c,
     ),
     (
         "vvc_vvenc_128x64_pan_wpp_sao.266",
-        0x76fc016872478155,
-        0x86ba6fea66532751,
+        0x2b37782152b926ae,
+        0x7b47dabc56498f27,
     ),
     (
         "vvc_vvenc_128x64_tiles_wpp.266",
-        0xfd73598eacdc582e,
-        0x662319a915fb320a,
+        0x624b317a7e965958,
+        0x8efaa76e306f93fd,
     ),
     (
         "vvc_vvenc_64x48_static_ra.266",
-        0x2b93c1bc6bf03ae1,
-        0xaaa3278cf0ead46b,
+        0xf29b549f9266b64b,
+        0xd048808c25701bc6,
     ),
     (
         "vvc_vvenc_64x64_cra_rasl.266",
-        0x0b5ce296b598d816,
-        0x55db5e6b884cf1a2,
+        0xb0d8710ef8147897,
+        0xa120ec6c70d0fc75,
     ),
     (
         "vvc_vvenc_64x64_inter_tools.266",
-        0x12d42986728ced11,
-        0x0e5f0309b7747437,
+        0x214d651990c60b50,
+        0x57fd352efe6d3ac7,
     ),
     (
         "vvc_vvenc_64x64_lowdelay.266",
-        0x941f44ff1a0b6b75,
-        0xf64ba0f119fabe45,
+        0x73ce5a821259b0a7,
+        0xcfc97bce52939af6,
     ),
     (
         "vvc_vvenc_64x64_mono8_ctu32_lmcs.266",
-        0x10a66ba09ac4ac54,
-        0x382cf1a63cf2f1b4,
+        0x1cf9986e76507b76,
+        0xeac95a2346682906,
     ),
     (
         "vvc_vvenc_64x64_pan_slow.266",
-        0x747b36a97ba5bda4,
-        0x4fcffff245fd8880,
+        0x460087711feeb046,
+        0xbc71428e71d47012,
     ),
     (
         "vvc_vvenc_70x38_confwin_hrd_vui_ctu128.266",
-        0x4c41257cf60f0a54,
-        0x1e2b009e93daad52,
+        0x6cf730a3240d08da,
+        0xe24514d20829df61,
     ),
     (
         "vvc_vvenc_96x64_tiles_wpp_noep.266",
-        0xe57e5287b13d7fc4,
-        0xf8d9110ad9820d6c,
+        0xf1f03faa057cc6aa,
+        0x9b62ac2f7356e3b3,
     ),
 ];
 

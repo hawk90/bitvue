@@ -186,6 +186,8 @@ fn cu(x: u32, y: u32, skip: bool, merge: bool, mvd: Option<(i32, i32)>) -> Parse
         skip,
         merge,
         mvd: [mvd, None],
+        // one active reference: ref_idx_l0 not coded, 0 (7.4.11.7)
+        ref_idx: [mvd.map(|_| 0), None],
         qp: Some(32),
     }
 }
@@ -303,6 +305,7 @@ fn check_prefix(full: &[ParsedCtu], part: &[ParsedCtu]) {
             let mut fc = f.cus[i].clone();
             if i + 1 == p.cus.len() && c.mvd == [None, None] {
                 fc.mvd = [None, None];
+                fc.ref_idx = [None, None];
             }
             if i + 1 == p.cus.len() && c.qp.is_none() {
                 fc.qp = None;

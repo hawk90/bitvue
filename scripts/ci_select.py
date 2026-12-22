@@ -269,7 +269,10 @@ def self_test(graph: Graph) -> int:
     check("hevc: av1-codec tests use it as a dev-dependency", "bitvue-av1-codec" in r["crates"], str(r["crates"]))
 
     r = sel(["crates/bitvue-vvc/src/lib.rs"])
-    check("vvc: not in the sidecar build, so no desktop/Electron", r["app"] == "false", str(r))
+    check("vvc: in the sidecar build (#643), so desktop/Electron", r["app"] == "true", str(r))
+
+    r = sel(["crates/bitvue-vp9/src/lib.rs"])
+    check("vp9: not in the sidecar build, so no desktop/Electron", r["app"] == "false", str(r))
 
     r = sel(["crates/bitvue-metrics/src/lib.rs"])
     check("metrics: vmaf job runs", r["vmaf"] == "true" and r["app"] == "true", str(r))

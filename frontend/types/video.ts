@@ -573,7 +573,7 @@ export interface RefIdxGrid {
   grid_h: number;
   ref_idx_l0: (number | null)[]; // L0 reference index per macroblock
   ref_idx_l1: (number | null)[]; // L1 reference index per macroblock
-  /** H.265: CuPredMode per cell (0 MODE_INTRA, 1 MODE_INTER, 2 MODE_SKIP), null where no coding
+  /** H.265 / H.266: CuPredMode per cell (0 MODE_INTRA, 1 MODE_INTER, 2 MODE_SKIP; H.266 also 3 MODE_IBC, 4 MODE_PLT), null where no coding
    *  unit was read -- tells "no L0 index" from "not read" as `mb_type_grid` does for H.264. */
   pred_mode?: (number | null)[];
 }

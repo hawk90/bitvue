@@ -37,11 +37,10 @@ const logger = createLogger("useAppFileOperations");
 const toMessage = (err: unknown): string =>
   err instanceof Error ? err.message : String(err);
 
-/** Extensions that are shown in the file picker but not yet fully supported. */
-const UNSUPPORTED_CODEC_EXTENSIONS: Record<string, string> = {
-  vvc: "VVC (H.266) analysis is not yet implemented. File structure can be opened, but frame-level analysis, QP heatmap, and motion vector overlays are unavailable.",
-  h266: "VVC (H.266) analysis is not yet implemented. File structure can be opened, but frame-level analysis, QP heatmap, and motion vector overlays are unavailable.",
-};
+/** Extensions that are shown in the file picker but not yet fully supported (none at present:
+ *  H.266 Annex B is indexed and analysed like H.264 / H.265 -- frames, syntax tree, overlays --
+ *  and its decoded-picture view says there is no decoder). */
+const UNSUPPORTED_CODEC_EXTENSIONS: Record<string, string> = {};
 
 /** Get the file extension (lowercase, no dot) from a path. */
 const getExtension = (path: string): string =>
@@ -241,6 +240,7 @@ export function useAppFileOperations(
             "264",
             "vvc",
             "h266",
+            "266",
             "mp4",
             "mkv",
             "webm",
@@ -290,6 +290,7 @@ export function useAppFileOperations(
             "264",
             "vvc",
             "h266",
+            "266",
             "mp4",
             "mkv",
             "webm",

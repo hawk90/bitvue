@@ -666,6 +666,16 @@ describe("YuvViewerPanel with no decoder for the codec", () => {
     );
   });
 
+  it("an H.266 stream: no picture requested, the notice names H.266/VVC", async () => {
+    noDecoder({ codec: "vvc" });
+    await renderPanel();
+    expect(getDecodedFrameYuvCancellable).not.toHaveBeenCalled();
+    expect(getFrameAnalysis).toHaveBeenCalledWith(1);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "No H.266/VVC decoder in this build",
+    );
+  });
+
   it("the canvas is the analysed frame's size, with no picture", async () => {
     noDecoder();
     await renderPanel();

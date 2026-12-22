@@ -1,8 +1,8 @@
 /**
- * Reference Frame Index Overlay Renderer (H.264 / H.265)
+ * Reference Frame Index Overlay Renderer (H.264 / H.265 / H.266)
  *
  * Info overlay: colors each cell (an H.264 16×16 macroblock, an H.265 minimum coding block) by
- * its L0 reference frame index. Cells without an L0 index (intra, direct / merged / skipped,
+ * its L0 reference frame index (H.266: a minimum coding block too). Cells without an L0 index (intra, direct / merged / skipped,
  * L1 only) are shown as dark gray; a cell that was not read (no entry in the frame's MB type
  * grid, or the grid's own `pred_mode` for H.265) is not drawn -- no data.
  *

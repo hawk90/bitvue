@@ -10,9 +10,15 @@ import { Av1BlockTypeOverlay } from "@/components/panels/OverlayRenderer/rendere
 import { AvcMbTypeOverlay } from "@/components/panels/OverlayRenderer/renderers/AvcMbTypeRenderer";
 import { AvcRefIdxOverlay } from "@/components/panels/OverlayRenderer/renderers/AvcRefIdxRenderer";
 import { HevcPuTypeOverlay } from "@/components/panels/OverlayRenderer/renderers/HevcPuTypeRenderer";
-import { VvcAdaptiveFilterRenderer } from "@/components/panels/OverlayRenderer/renderers/VvcAdaptiveFilterRenderer";
+import {
+  ALF_NOT_EXTRACTED,
+  VvcAdaptiveFilterRenderer,
+} from "@/components/panels/OverlayRenderer/renderers/VvcAdaptiveFilterRenderer";
 import { VvcDualTreeRenderer } from "@/components/panels/OverlayRenderer/renderers/VvcDualTreeRenderer";
-import { VvcInverseMapRenderer } from "@/components/panels/OverlayRenderer/renderers/VvcInverseMapRenderer";
+import {
+  LMCS_NOT_EXTRACTED,
+  VvcInverseMapRenderer,
+} from "@/components/panels/OverlayRenderer/renderers/VvcInverseMapRenderer";
 import type { OverlayRendererProps } from "@/components/panels/OverlayRenderer/types";
 
 interface Rect {
@@ -393,6 +399,34 @@ describe("HevcPuTypeOverlay", () => {
     expect(f.texts).toEqual(["Intra", "Inter", "Skip"]);
   });
 
+  it("H.266: IBC (3) and palette (4) cells get their own colour and legend rows", () => {
+    const f = run(
+      HevcPuTypeOverlay,
+      frameWith({
+        ref_idx_grid: hevcRefGrid(
+          [null, null, null, null, 0],
+          [0, 3, 4, null, 1],
+          5,
+          1,
+        ),
+      }),
+      40,
+      8,
+    );
+    const cells = f.rects.filter((r) => r.w === 8 && r.h === 8);
+    expect(cells.map((r) => r.x)).toEqual([0, 8, 16, 32]);
+    expect(new Set(cells.map((r) => r.fill)).size).toBe(4);
+    expect(f.texts).toEqual(["Intra", "Inter", "IBC", "Palette"]);
+  });
+
+  it("a mode code it does not know is not drawn", () => {
+    const f = run(
+      HevcPuTypeOverlay,
+      frameWith({ ref_idx_grid: hevcRefGrid([null], [7], 1, 1) }),
+    );
+    expect(f.calls()).toBe(0);
+  });
+
   it("a picture with no coding unit read draws nothing", () => {
     const f = run(
       HevcPuTypeOverlay,
@@ -414,95 +448,26 @@ function qpGrid(qp: number[], grid_w: number, grid_h: number) {
   };
 }
 
-describe("VvcAdaptiveFilterRenderer", () => {
-  it("without a QP grid it says so", () => {
-    const f = run(VvcAdaptiveFilterRenderer, frameWith({}));
-    expect(f.texts).toEqual([
-      "ALF data requires QP grid — not available for this frame",
-    ]);
-  });
-
-  it("an empty grid draws no cell, only the legend and the estimate note", () => {
-    const f = run(
-      VvcAdaptiveFilterRenderer,
-      frameWith({ qp_grid: qpGrid([], 0, 0) }),
-    );
-    expect(f.texts).toEqual([
-      "ALF applied (est.)",
-      "No ALF",
-      "⚠ ALF per-CTU estimation (full parsing pending)",
-    ]);
-  });
-
-  it("uniform QP: every CTU at the average counts as ALF applied", () => {
-    const f = run(
-      VvcAdaptiveFilterRenderer,
-      frameWith({ qp_grid: qpGrid([30, 30, 30, 30], 2, 2) }),
-    );
-    const cells = f.rects.slice(0, 4).map((r) => r.fill);
-    expect(new Set(cells)).toEqual(new Set(["rgba(68,136,255,0.40)"]));
-  });
-
-  it("below-average QP is applied, above-average is not", () => {
-    const f = run(
-      VvcAdaptiveFilterRenderer,
-      frameWith({ qp_grid: qpGrid([20, 40], 2, 1) }),
-    );
-    expect(f.rects[0].fill).toBe("rgba(68,136,255,0.40)");
-    expect(f.rects[1].fill).toBe("rgba(136,136,136,0.15)");
-  });
-
-  it("a 0x0 canvas draws zero-size cells", () => {
-    const f = run(
-      VvcAdaptiveFilterRenderer,
-      frameWith({ qp_grid: qpGrid([1, 2], 2, 1) }),
-      0,
-      0,
-    );
-    expect(f.rects.slice(0, 2).every((r) => r.w === 0 && r.h === 0)).toBe(true);
-  });
-});
-
-describe("VvcInverseMapRenderer", () => {
-  it("without a QP grid it says so", () => {
-    expect(run(VvcInverseMapRenderer, frameWith({})).texts).toEqual([
-      "LMCS data requires QP grid — not available",
-    ]);
-  });
-
-  it("uniform QP (zero spread): every cell is neutral grey", () => {
-    const f = run(
-      VvcInverseMapRenderer,
-      frameWith({ qp_grid: qpGrid([27, 27, 27], 3, 1) }),
-    );
-    const cells = f.rects.slice(0, 3).map((r) => r.fill);
-    expect(new Set(cells)).toEqual(new Set(["rgba(136,136,136,0.55)"]));
-  });
-
-  it("low QP leans orange, high QP leans blue, symmetric around the average", () => {
-    const f = run(
-      VvcInverseMapRenderer,
-      frameWith({ qp_grid: qpGrid([10, 30, 50], 3, 1) }),
-    );
-    const [low, mid, high] = f.rects.slice(0, 3).map((r) => r.fill);
-    expect(mid).toBe("rgba(136,136,136,0.55)");
-    const rgb = (s: string) => s.match(/\d+/g)!.slice(0, 3).map(Number);
-    expect(rgb(low)[0]).toBeGreaterThan(136);
-    expect(rgb(low)[2]).toBeLessThan(136);
-    expect(rgb(high)[2]).toBeGreaterThan(136);
-    expect(rgb(high)[0]).toBeLessThan(136);
-  });
-
-  it("an empty grid draws only the legend bar and labels", () => {
-    const f = run(
-      VvcInverseMapRenderer,
-      frameWith({ qp_grid: qpGrid([], 0, 0) }),
-    );
-    expect(f.texts).toEqual([
-      "−Δ luma (dark)",
-      "+Δ luma (light)",
-      "⚠ LMCS inverse map approximation (QP proxy)",
-    ]);
+// The per-CTU ALF flags and the LMCS mapping are not extracted: F9 / F6 draw no cell, whatever
+// the frame carries (a cell coloured from the QP grid would be a made-up value), and say so.
+describe.each([
+  ["VvcAdaptiveFilterRenderer", VvcAdaptiveFilterRenderer, ALF_NOT_EXTRACTED],
+  ["VvcInverseMapRenderer", VvcInverseMapRenderer, LMCS_NOT_EXTRACTED],
+] as const)("%s", (_name, renderer, notice) => {
+  it.each([
+    ["no QP grid", frameWith({})],
+    ["an empty QP grid", frameWith({ qp_grid: qpGrid([], 0, 0) })],
+    ["a QP grid", frameWith({ qp_grid: qpGrid([20, 30, 40, -1], 2, 2) })],
+    [
+      "an H.266 QP grid with a missing cell",
+      frameWith({
+        qp_grid: { ...qpGrid([20, -32768], 2, 1), missing: -32768 },
+      }),
+    ],
+  ])("%s: no cell, only the notice", (_what, frame) => {
+    const f = run(renderer, frame, 64, 64);
+    expect(f.texts).toEqual([notice]);
+    expect(f.rects.filter((r) => r.w === 32 || r.w === 64)).toEqual([]);
   });
 });
 
@@ -524,80 +489,6 @@ function partition(
     })),
   } as unknown as FrameInfo["partition_grid"];
 }
-
-describe("VVC QP-proxy renderers skip missing QP (-1) like QPMapRenderer (#896)", () => {
-  // 30x10 canvas, 3x1 grid: cells are 10x10 at x = 0, 10, 20, y = 0
-  const cells = (f: ReturnType<typeof run>) =>
-    f.rects.filter((r) => r.y === 0 && r.w === 10 && r.h === 10);
-
-  it("ALF: qp [30, 30, -1] -> both real CTUs applied, the missing one not drawn", () => {
-    const f = run(
-      VvcAdaptiveFilterRenderer,
-      frameWith({ qp_grid: qpGrid([30, 30, -1], 3, 1) }),
-      30,
-      10,
-    );
-    expect(cells(f).map((r) => [r.x, r.fill])).toEqual([
-      [0, "rgba(68,136,255,0.40)"],
-      [10, "rgba(68,136,255,0.40)"],
-    ]);
-  });
-
-  it("ALF: the average leaves -1 out (20 is below the 30 average of 20 and 40)", () => {
-    const f = run(
-      VvcAdaptiveFilterRenderer,
-      frameWith({ qp_grid: qpGrid([20, 40, -1, -1], 4, 1) }),
-      40,
-      10,
-    );
-    expect(cells(f).map((r) => r.fill)).toEqual([
-      "rgba(68,136,255,0.40)",
-      "rgba(136,136,136,0.15)",
-    ]);
-  });
-
-  it("ALF: an all-missing grid draws no cell, only the legend and note", () => {
-    const f = run(
-      VvcAdaptiveFilterRenderer,
-      frameWith({ qp_grid: qpGrid([-1, -1, -1], 3, 1) }),
-      30,
-      10,
-    );
-    expect(cells(f)).toEqual([]);
-    expect(f.texts).toHaveLength(3);
-  });
-
-  it("LMCS: qp [27, 27, -1] -> two neutral cells, the missing one not drawn", () => {
-    const f = run(
-      VvcInverseMapRenderer,
-      frameWith({ qp_grid: qpGrid([27, 27, -1], 3, 1) }),
-      30,
-      10,
-    );
-    expect(cells(f).map((r) => [r.x, r.fill])).toEqual([
-      [0, "rgba(136,136,136,0.55)"],
-      [10, "rgba(136,136,136,0.55)"],
-    ]);
-  });
-
-  it("LMCS: -1 does not widen the spread (10/50 around 30 stay symmetric)", () => {
-    const withMissing = run(
-      VvcInverseMapRenderer,
-      frameWith({ qp_grid: qpGrid([10, 50, -1], 3, 1) }),
-      30,
-      10,
-    );
-    const without = run(
-      VvcInverseMapRenderer,
-      frameWith({ qp_grid: qpGrid([10, 50], 2, 1) }),
-      20,
-      10,
-    );
-    expect(cells(withMissing).map((r) => r.fill)).toEqual(
-      cells(without).map((r) => r.fill),
-    );
-  });
-});
 
 describe("VvcDualTreeRenderer", () => {
   it("without a partition grid it says so", () => {
@@ -630,6 +521,32 @@ describe("VvcDualTreeRenderer", () => {
     expect(f.rects[1].fill).toBe("rgba(68,136,255,0.12)");
     expect(f.rects[2].fill).toBe("rgba(68,136,255,0.12)");
     expect(f.texts).toEqual(["Luma tree", "Chroma tree"]);
+  });
+
+  it("the luma tree of a dual tree only (H.266 sidecar): the legend says luma only", () => {
+    const f = run(
+      VvcDualTreeRenderer,
+      frameWith({
+        partition_grid: partition([
+          { depth: 0, tree_type: 1 },
+          { depth: 1, tree_type: 1 },
+        ]),
+      }),
+    );
+    expect(f.rects.slice(0, 2).map((r) => r.fill)).toEqual([
+      "rgba(68,136,255,0.12)",
+      "rgba(68,136,255,0.12)",
+    ]);
+    expect(f.rects.some((r) => r.fill === "rgba(255,68,68,0.15)")).toBe(false);
+    expect(f.texts).toEqual(["Luma tree only"]);
+  });
+
+  it("a single tree with tree_type 0: legend names the luma tree only", () => {
+    const f = run(
+      VvcDualTreeRenderer,
+      frameWith({ partition_grid: partition([{ depth: 0, tree_type: 0 }]) }),
+    );
+    expect(f.texts).toEqual(["Luma tree"]);
   });
 
   it("single tree: shaded by depth, alpha floored at 0.1, no legend", () => {

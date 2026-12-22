@@ -487,6 +487,41 @@ pub(crate) mod tests {
         ));
     }
 
+    /// The two wrap conditions of 8-3 at their boundaries (MaxPicOrderCntLsb 16, half 8):
+    /// MSB + Max when prevPicOrderCntLsb - lsb >= Max / 2, MSB - Max when
+    /// lsb - prevPicOrderCntLsb > Max / 2; an IDR picture starts from (0, 0).
+    #[test]
+    fn type0_msb_wraps_at_exactly_half_forward_and_past_half_backward() {
+        let poc = |prev: (i64, i64), lsb: u32, idr: bool| {
+            let mut h = header();
+            h.pic_order_cnt_lsb = lsb;
+            let mut state = PocState {
+                prev_pic_order_cnt_msb: prev.0,
+                prev_pic_order_cnt_lsb: prev.1,
+                ..PocState::default()
+            };
+            derive(&sps(0), &PocInput::new(&h, idr, 1), &mut state).value()
+        };
+        // forward: differences 7, 8, 9
+        assert_eq!(poc((0, 9), 2, false), 2);
+        assert_eq!(poc((0, 10), 2, false), 18);
+        assert_eq!(poc((0, 11), 2, false), 18);
+        assert_eq!(poc((32, 10), 2, false), 50);
+        // backward: differences 7, 8, 9
+        assert_eq!(poc((0, 2), 9, false), 9);
+        assert_eq!(poc((0, 2), 10, false), 10);
+        assert_eq!(poc((0, 2), 11, false), -5);
+        assert_eq!(poc((32, 2), 10, false), 42);
+        assert_eq!(poc((32, 2), 11, false), 27);
+        // equal LSBs
+        assert_eq!(poc((32, 2), 2, false), 34);
+        // an IDR picture: prevPicOrderCntMsb = prevPicOrderCntLsb = 0 whatever came before, so
+        // its LSB is compared with 0 (an LSB past half gives a negative count, as 8-3 says)
+        assert_eq!(poc((32, 10), 2, true), 2);
+        assert_eq!(poc((32, 2), 8, true), 8);
+        assert_eq!(poc((32, 2), 11, true), -5);
+    }
+
     #[test]
     fn a_field_has_only_its_own_count() {
         for (bottom_field_flag, top, bottom) in [(false, true, false), (true, false, true)] {

@@ -9,6 +9,10 @@
  *
  * When no dual-tree data is available (non-VVC stream or pre-v0.12 data that
  * predates the tree_type field), falls back to the standard CodingFlow palette.
+ *
+ * The legend lists the trees present. The H.266 sidecar sends the luma tree only
+ * (tree_type 1 of a dual tree); then the legend says "Luma tree only" -- the chroma tree is not
+ * drawn; its coding units are in the syntax tree.
  */
 
 import type { OverlayRendererProps } from "../types";
@@ -66,12 +70,21 @@ export function VvcDualTreeRenderer({
 
   // Legend
   if (hasDualTree) {
+    const hasChroma = blocks.some((b) => b.tree_type === 2);
+    const hasDualLuma = blocks.some((b) => b.tree_type === 1);
     drawSwatchRow(
       ctx,
-      [
-        { color: "rgba(68,136,255,0.8)", label: "Luma tree" },
-        { color: "rgba(255,68,68,0.8)", label: "Chroma tree" },
-      ],
+      hasChroma
+        ? [
+            { color: "rgba(68,136,255,0.8)", label: "Luma tree" },
+            { color: "rgba(255,68,68,0.8)", label: "Chroma tree" },
+          ]
+        : [
+            {
+              color: "rgba(68,136,255,0.8)",
+              label: hasDualLuma ? "Luma tree only" : "Luma tree",
+            },
+          ],
       90,
     );
   }
