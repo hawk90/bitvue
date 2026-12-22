@@ -56,14 +56,18 @@ export function unitNodeToFrameInfo(unit: BridgeUnitNode): FrameInfo {
     temporal_id: unit.temporal_id ?? undefined,
     qp_avg: unit.qp_avg ?? undefined,
     // AV1 "I" is a key frame; H.264 marks its random access points "IDR", H.265 its IRAP
-    // pictures "IDR" / "CRA" / "BLA".
-    key_frame: ["I", "IDR", "CRA", "BLA"].includes(unit.frame_type ?? ""),
+    // pictures "IDR" / "CRA" / "BLA", H.266 its IRAP pictures "IDR" / "CRA" and a GDR picture
+    // that is its own recovery point "GDR" (a GDR picture with a later recovery point is typed
+    // by its slices, its picture_type GDR_NUT: not a key frame).
+    key_frame: ["I", "IDR", "CRA", "BLA", "GDR"].includes(
+      unit.frame_type ?? "",
+    ),
     ref_frames: unit.ref_frames ?? undefined,
     ref_slots: unit.ref_slots ?? undefined,
   };
   // H.264: POC and display order come with the unit (the stream has no timestamps).
   if (unit.poc !== undefined && unit.poc !== null) info.poc = unit.poc;
-  // H.265: the picture's NAL unit type (TRAIL_R, RASL_N, CRA_NUT, ...).
+  // H.265 / H.266: the picture's NAL unit type (TRAIL_R, RASL_N, CRA_NUT, GDR_NUT, ...).
   if (unit.picture_type) info.picture_type = unit.picture_type;
   if (unit.display_order !== undefined && unit.display_order !== null) {
     info.display_order = unit.display_order;

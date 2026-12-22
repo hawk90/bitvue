@@ -7,10 +7,11 @@
  * code in `crates/bitvue-formats`.
  *
  * `available` is a deliberate editorial flag, not derived from file existence: AV1/IVF and raw
- * H.264 / H.265 (Annex B) are the combinations with a real end-to-end path (bitvue-indexer
- * indexes those three; H.264 and H.265 have frames, syntax and overlays but no decoded picture -- MP4/MKV/WebM/TS demuxing
- * exists in bitvue-formats but isn't wired into the live bitvue-sidecar, and VP9/VVC have no
- * container-extraction code there at all). Several of the "unavailable" rows below DO have real
+ * H.264 / H.265 / H.266 (Annex B) are the combinations with a real end-to-end path (bitvue-indexer
+ * indexes those four; H.264, H.265 and H.266 have frames, syntax and overlays but no decoded
+ * picture -- MP4/MKV/WebM/TS demuxing exists in bitvue-formats but isn't wired into the live
+ * bitvue-sidecar, and VP9 has no container-extraction code there at all). The raw H.266 row
+ * stays unavailable only because `sample_vvc.vvc` is not in `test_data/`. Several of the "unavailable" rows below DO have real
  * sample files already sitting in `test_data/` (sample_hevc.mp4, sample_h264.mp4,
  * sample_vp9.webm, sample_vp9.mkv) -- they're still marked unavailable because opening them
  * today only produces the sidecar's honest "indexing ... is not available in this build yet"

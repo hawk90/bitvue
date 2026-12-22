@@ -677,49 +677,11 @@ exports[`overlay renderers: legends with data > CodingFlow: block count box 1`] 
 
 exports[`overlay renderers: legends with data > VvcAdaptiveFilter: cells, inline legend, footer note 1`] = `
 [
-  "fillStyle="rgba(68, 136, 255, 0.40)"",
-  "strokeStyle="rgba(68, 136, 255, 0.70)"",
-  "fillRect(0,0,106.66666666666667,90)",
-  "lineWidth=0.5",
-  "strokeRect(0,0,106.66666666666667,90)",
-  "fillStyle="rgba(68, 136, 255, 0.40)"",
-  "strokeStyle="rgba(68, 136, 255, 0.70)"",
-  "fillRect(106.66666666666667,0,106.66666666666667,90)",
-  "lineWidth=0.5",
-  "strokeRect(106.66666666666667,0,106.66666666666667,90)",
-  "fillStyle="rgba(136, 136, 136, 0.15)"",
-  "strokeStyle="rgba(136, 136, 136, 0.40)"",
-  "fillRect(0,90,106.66666666666667,90)",
-  "lineWidth=0.5",
-  "strokeRect(0,90,106.66666666666667,90)",
-  "fillStyle="rgba(68, 136, 255, 0.40)"",
-  "strokeStyle="rgba(68, 136, 255, 0.70)"",
-  "fillRect(106.66666666666667,90,106.66666666666667,90)",
-  "lineWidth=0.5",
-  "strokeRect(106.66666666666667,90,106.66666666666667,90)",
-  "fillStyle="rgba(136, 136, 136, 0.15)"",
-  "strokeStyle="rgba(136, 136, 136, 0.40)"",
-  "fillRect(213.33333333333334,90,106.66666666666667,90)",
-  "lineWidth=0.5",
-  "strokeRect(213.33333333333334,90,106.66666666666667,90)",
-  "font="11px sans-serif"",
-  "fillStyle="rgba(0,0,0,0.6)"",
-  "fillRect(10,12,10,10)",
-  "fillStyle="rgba(68,136,255,0.7)"",
-  "fillRect(10,12,10,10)",
+  "fillStyle="rgba(0,0,0,0.7)"",
+  "fillRect(10,10,150,30)",
   "fillStyle="#fff"",
-  "fillText("ALF applied (est.)",24,21)",
-  "fillStyle="rgba(0,0,0,0.6)"",
-  "fillRect(140,12,10,10)",
-  "fillStyle="rgba(136,136,136,0.5)"",
-  "fillRect(140,12,10,10)",
-  "fillStyle="#fff"",
-  "fillText("No ALF",154,21)",
-  "fillStyle="rgba(0,0,0,0.55)"",
-  "fillRect(10,154,295,18)",
-  "fillStyle="#ffdd88"",
-  "font="10px sans-serif"",
-  "fillText("⚠ ALF per-CTU estimation (full parsing pending)",14,167)",
+  "font="12px sans-serif"",
+  "fillText("ALF: not extracted",20,30)",
 ]
 `;
 
@@ -778,30 +740,11 @@ exports[`overlay renderers: legends with data > VvcDualTree: no tree_type falls 
 
 exports[`overlay renderers: legends with data > VvcInverseMap: cells, gradient bar, note 1`] = `
 [
-  "fillStyle="rgba(220,136,40,0.55)"",
-  "fillRect(0,0,106.66666666666667,90)",
-  "fillStyle="rgba(136,136,136,0.55)"",
-  "fillRect(106.66666666666667,0,106.66666666666667,90)",
-  "fillStyle="rgba(88,88,181,0.55)"",
-  "fillRect(0,90,106.66666666666667,90)",
-  "fillStyle="rgba(178,136,88,0.55)"",
-  "fillRect(106.66666666666667,90,106.66666666666667,90)",
-  "fillStyle="rgba(112,112,159,0.55)"",
-  "fillRect(213.33333333333334,90,106.66666666666667,90)",
-  "createLinearGradient(10,0,190,0)",
-  "addColorStop(0,"rgba(68,68,200,0.8)")",
-  "addColorStop(0.5,"rgba(136,136,136,0.8)")",
-  "addColorStop(1,"rgba(255,136,0,0.8)")",
-  "fillStyle=[object]",
-  "fillRect(10,156,180,10)",
+  "fillStyle="rgba(0,0,0,0.7)"",
+  "fillRect(10,10,140,30)",
   "fillStyle="#fff"",
-  "font="10px sans-serif"",
-  "fillText("−Δ luma (dark)",10,154)",
-  "fillText("+Δ luma (light)",110,154)",
-  "fillStyle="rgba(0,0,0,0.55)"",
-  "fillRect(10,138,290,15)",
-  "fillStyle="#ffdd88"",
-  "fillText("⚠ LMCS inverse map approximation (QP proxy)",14,149)",
+  "font="12px sans-serif"",
+  "fillText("LMCS: not parsed",20,30)",
 ]
 `;
 
@@ -838,10 +781,10 @@ exports[`overlay renderers: top-left 'not available' notices > Transform 1`] = `
 exports[`overlay renderers: top-left 'not available' notices > VvcAdaptiveFilter 1`] = `
 [
   "fillStyle="rgba(0,0,0,0.7)"",
-  "fillRect(10,10,310,30)",
+  "fillRect(10,10,150,30)",
   "fillStyle="#fff"",
   "font="12px sans-serif"",
-  "fillText("ALF data requires QP grid — not available for this frame",20,30)",
+  "fillText("ALF: not extracted",20,30)",
 ]
 `;
 
@@ -858,10 +801,10 @@ exports[`overlay renderers: top-left 'not available' notices > VvcDualTree 1`] =
 exports[`overlay renderers: top-left 'not available' notices > VvcInverseMap 1`] = `
 [
   "fillStyle="rgba(0,0,0,0.7)"",
-  "fillRect(10,10,295,30)",
+  "fillRect(10,10,140,30)",
   "fillStyle="#fff"",
   "font="12px sans-serif"",
-  "fillText("LMCS data requires QP grid — not available",20,30)",
+  "fillText("LMCS: not parsed",20,30)",
 ]
 `;
 

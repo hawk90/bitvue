@@ -101,6 +101,11 @@ pub struct CodingUnit {
     /// `MvdL0`, `MvdL1` of an AMVP CU (IBC: L0), after `AmvrShift`, in 1/16 luma samples
     pub mvd_l0: Option<MotionVector>,
     pub mvd_l1: Option<MotionVector>,
+    /// `ref_idx_l0`, `ref_idx_l1` of an inter AMVP CU for the lists it uses (as coded, 0 with
+    /// one active reference, or `RefIdxSymLX` with `sym_mvd_flag`); `None` for merge, skip,
+    /// intra, IBC and palette CUs (merge candidates are not derived) and lists not used.
+    pub ref_idx_l0: Option<u8>,
+    pub ref_idx_l1: Option<u8>,
     /// QpY (8.7.1): the luma QP of the quantization group, after `cu_qp_delta`; a chroma
     /// coding unit of a dual tree has the QpY of the luma coding unit at its centre. `None`
     /// for a coding unit whose syntax was not parsed to its end (palette).
@@ -195,6 +200,12 @@ impl PictureSlices<'_> {
     /// The CTUs of slice `sh` (one of [`Self::slices`]).
     pub fn ctus(&self, nal: &NalUnit, sh: &SliceHeader) -> Vec<CodingTreeUnit> {
         parse_slice_ctus(nal, sh, self)
+    }
+
+    /// [`decode_outcome`] of the picture from the CTUs of all its slices, already parsed with
+    /// [`Self::ctus`] (in slice order), so the picture is not walked twice.
+    pub fn outcome(&self, ctus: &[CodingTreeUnit]) -> Result<DecodeOutcome, BitvueError> {
+        outcome_of(self, ctus)
     }
 }
 
@@ -332,13 +343,18 @@ pub fn decode_outcome(
 /// cover, and `Verified` needs it to equal `units_total`. A CTU outside the picture is never
 /// complete (`ctu::parse_slice_data` stops before it).
 fn picture_outcome(pic: &PictureSlices) -> Result<DecodeOutcome, BitvueError> {
+    outcome_of(pic, &picture_ctus(pic))
+}
+
+/// [`picture_outcome`] from the CTUs of the picture's slices, already parsed.
+fn outcome_of(pic: &PictureSlices, ctus: &[CodingTreeUnit]) -> Result<DecodeOutcome, BitvueError> {
     let ctu = pic.sps.ctu_size();
     let (w, h) = pic.size();
     let (gw, _gh, total) = grid_dims(w, h, ctu)?;
     let mut seen = vec![false; total];
     let mut decoded = vec![false; total];
     let mut end_conformant = !pic.slices.is_empty() && pic.failed_slices == 0;
-    for c in picture_ctus(pic) {
+    for c in ctus {
         end_conformant &= c.complete;
         let i = (c.y / ctu * gw + c.x / ctu) as usize;
         match seen.get_mut(i) {
@@ -472,26 +488,179 @@ pub fn extract_partition_grid(
     let mut grid = PartitionGrid::new(w, h, ctu);
     for c in picture_ctus(&pic) {
         for cu in &c.coding_units {
-            let partition_type = match cu.split_mode {
-                SplitMode::None => PartitionType::None,
-                SplitMode::QuadTree => PartitionType::Split,
-                SplitMode::HorzB => PartitionType::Horz,
-                SplitMode::VertB => PartitionType::Vert,
-                SplitMode::HorzT => PartitionType::Horz4,
-                SplitMode::VertT => PartitionType::Vert4,
-            };
             grid.add_block(PartitionBlock::new_vvc(
                 cu.x,
                 cu.y,
                 cu.width,
                 cu.height,
-                partition_type,
+                partition_type(cu.split_mode),
                 cu.cqt_depth.saturating_add(cu.mtt_depth),
                 cu.tree_type,
             ));
         }
     }
     Ok(grid)
+}
+
+/// The block grids of one picture from one walk of its slices (each `extract_*_grid` walks the
+/// picture on its own), for the application's overlays. Every cell is MinCbSizeY square (doubled
+/// while the grid would pass the allocation limits) and carries the value of the luma coding
+/// unit holding its top-left sample: `None` / [`QP_MISSING`] where no coding unit was read
+/// there. Nothing is inferred for what was not read (no `SliceQpY` without a parsed coding
+/// unit, no intra mode for an I slice's CTU that was not parsed).
+///
+/// A dual tree (`sps_qtbtt_dual_tree_intra_flag`, or the local dual tree of a mode constraint)
+/// has a luma and a chroma coding tree over the same area: the grids show the luma tree (single
+/// tree and DUAL_TREE_LUMA coding units); the chroma tree's coding units are counted in
+/// [`PictureGrids::chroma_tree_cus`] and are on [`PictureSlices::ctus`].
+#[derive(Debug, Clone)]
+pub struct PictureGrids {
+    /// What the walk got through ([`decode_outcome`]).
+    pub outcome: DecodeOutcome,
+    /// CtbSizeY.
+    pub ctu_size: u32,
+    /// pps_pic_width / pps_pic_height_in_luma_samples.
+    pub width: u32,
+    pub height: u32,
+    /// Cell size, grid width and height in cells.
+    pub block: u32,
+    pub grid_w: u32,
+    pub grid_h: u32,
+    /// QpY (8.7.1) per cell, [`QP_MISSING`] where no luma coding unit was read to its QP.
+    pub qp: QPGrid,
+    /// CuPredMode per cell: 0 MODE_INTRA, 1 MODE_INTER, 2 MODE_INTER with cu_skip_flag,
+    /// 3 MODE_IBC, 4 MODE_PLT; `None` where no coding unit was read.
+    pub pred_mode: Vec<Option<u8>>,
+    /// ref_idx_l0 / ref_idx_l1 per cell of an inter AMVP coding unit ([`CodingUnit::ref_idx_l0`]);
+    /// `None` also for merge, skip, intra, IBC and palette coding units and lists not used:
+    /// `pred_mode` tells read cells from unread ones.
+    pub ref_idx_l0: Vec<Option<u8>>,
+    pub ref_idx_l1: Vec<Option<u8>>,
+    /// One block per luma coding unit read.
+    pub partition: PartitionGrid,
+    /// Modes per 16x16 block from the luma coding units read, every vector missing (not
+    /// derived, 8.5.2).
+    pub mv: MVGrid,
+    /// Coding units of a chroma tree that were read (not in the grids).
+    pub chroma_tree_cus: usize,
+}
+
+impl PictureGrids {
+    pub fn provenance(&self) -> Provenance {
+        self.outcome.provenance()
+    }
+}
+
+/// `CuPredMode` as [`PictureGrids::pred_mode`] numbers it.
+pub fn pred_mode_code(mode: PredMode) -> u8 {
+    match mode {
+        PredMode::Intra => 0,
+        PredMode::Inter => 1,
+        PredMode::Skip => 2,
+        PredMode::Ibc => 3,
+        PredMode::Palette => 4,
+    }
+}
+
+/// [`PictureGrids`] of the first picture in `nal_units`; an error when no slice of it parses
+/// with its parameter sets (nothing to show: scaffold).
+pub fn picture_grids(
+    nal_units: &[NalUnit],
+    params: &ParameterSets,
+) -> Result<PictureGrids, BitvueError> {
+    let pic = picture_slices(nal_units, params).ok_or_else(no_picture)?;
+    let ctus = picture_ctus(&pic);
+    let outcome = outcome_of(&pic, &ctus)?;
+    let (width, height) = pic.size();
+    let ctu_size = pic.sps.ctu_size();
+    let mut block = pic.sps.min_cb_size().clamp(4, ctu_size);
+    let (grid_w, grid_h, total) = loop {
+        match grid_dims(width, height, block) {
+            Ok(size) => break size,
+            Err(e) if block >= ctu_size => return Err(e),
+            Err(_) => block *= 2,
+        }
+    };
+    // The cells whose top-left sample is inside the rectangle.
+    let cells = |x: u32, y: u32, w: u32, h: u32| {
+        let (bx0, by0) = (x.div_ceil(block), y.div_ceil(block));
+        let bx1 = x.saturating_add(w).div_ceil(block).min(grid_w);
+        let by1 = y.saturating_add(h).div_ceil(block).min(grid_h);
+        (by0..by1).flat_map(move |by| (bx0..bx1).map(move |bx| (by * grid_w + bx) as usize))
+    };
+    let mut qp = vec![QP_MISSING; total];
+    let mut pred_mode = vec![None; total];
+    let mut ref_idx_l0 = vec![None; total];
+    let mut ref_idx_l1 = vec![None; total];
+    let mut partition = PartitionGrid::new(width, height, ctu_size);
+    let (mv_w, mv_h, mv_total) = grid_dims(width, height, 16)?;
+    let mut modes = vec![BlockMode::None; mv_total];
+    let mut chroma_tree_cus = 0;
+    for cu in ctus.iter().flat_map(|c| &c.coding_units) {
+        if cu.tree_type == 2 {
+            chroma_tree_cus += 1;
+            continue;
+        }
+        for cell in cells(cu.x, cu.y, cu.width, cu.height) {
+            qp[cell] = cu.qp_y.map_or(QP_MISSING, |q| {
+                q.clamp(i32::from(i16::MIN) + 1, i32::from(i16::MAX)) as i16
+            });
+            pred_mode[cell] = Some(pred_mode_code(cu.pred_mode));
+            ref_idx_l0[cell] = cu.ref_idx_l0;
+            ref_idx_l1[cell] = cu.ref_idx_l1;
+        }
+        let m = block_mode(cu);
+        for by in cu.y / 16..cu.y.saturating_add(cu.height).div_ceil(16).min(mv_h) {
+            for bx in cu.x / 16..cu.x.saturating_add(cu.width).div_ceil(16).min(mv_w) {
+                modes[(by * mv_w + bx) as usize] = m;
+            }
+        }
+        partition.add_block(PartitionBlock::new_vvc(
+            cu.x,
+            cu.y,
+            cu.width,
+            cu.height,
+            partition_type(cu.split_mode),
+            cu.cqt_depth.saturating_add(cu.mtt_depth),
+            cu.tree_type,
+        ));
+    }
+    let mv = MVGrid::new(
+        width,
+        height,
+        16,
+        16,
+        vec![CoreMV::MISSING; mv_total],
+        vec![CoreMV::MISSING; mv_total],
+        Some(modes),
+    );
+    Ok(PictureGrids {
+        outcome,
+        ctu_size,
+        width,
+        height,
+        block,
+        grid_w,
+        grid_h,
+        qp: QPGrid::new(grid_w, grid_h, block, block, qp, QP_MISSING),
+        pred_mode,
+        ref_idx_l0,
+        ref_idx_l1,
+        partition,
+        mv,
+        chroma_tree_cus,
+    })
+}
+
+fn partition_type(split: SplitMode) -> PartitionType {
+    match split {
+        SplitMode::None => PartitionType::None,
+        SplitMode::QuadTree => PartitionType::Split,
+        SplitMode::HorzB => PartitionType::Horz,
+        SplitMode::VertB => PartitionType::Vert,
+        SplitMode::HorzT => PartitionType::Horz4,
+        SplitMode::VertT => PartitionType::Vert4,
+    }
 }
 
 /// RBSP offsets of `slice_data()`'s substreams (7.4.8): `sh_entry_point_offset_minus1` counts
@@ -627,6 +796,8 @@ fn coding_unit(p: &ParsedCu) -> CodingUnit {
         },
         mvd_l0: mv(p.mvd[0]),
         mvd_l1: mv(p.mvd[1]),
+        ref_idx_l0: p.ref_idx[0],
+        ref_idx_l1: p.ref_idx[1],
         qp_y: p.qp,
     }
 }

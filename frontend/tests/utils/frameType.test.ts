@@ -23,6 +23,8 @@ describe("frameKind", () => {
     // H.265 IRAP pictures (the indexer's labels for an IRAP picture of I slices)
     ["BLA", "i"],
     ["CRA", "i"],
+    // H.266: a GDR picture that is its own recovery point
+    ["GDR", "i"],
     ["P", "p"],
     ["INTER", "p"],
     ["SP", "p"],
@@ -71,6 +73,7 @@ describe("frameTypeColor (one colour source, #707)", () => {
     ["SW", "var(--frame-switch)"],
     ["BLA", "var(--frame-i)"],
     ["CRA", "var(--frame-i)"],
+    ["GDR", "var(--frame-i)"],
     ["RASL", "var(--frame-unknown)"],
     ["", "var(--frame-unknown)"],
     [null, "var(--frame-unknown)"],

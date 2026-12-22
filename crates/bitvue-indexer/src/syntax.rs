@@ -10,7 +10,7 @@ use bitvue_engine::{Core, StreamId, SyntaxModel};
 
 /// Parses one unit's syntax tree on demand (through the stream's codec adapter: an AV1 frame's
 /// Frame / FrameHeader OBU, an H.264 frame's access units, see `avc_syntax`; an H.265 picture's access unit, see
-/// `hevc_syntax`) and
+/// `hevc_syntax`; an H.266 picture's access unit, see `vvc_syntax`) and
 /// writes it into `StreamState.syntax` -- `Core::handle_command`'s `SelectBitRange` handler
 /// already does an on-demand nearest-node lookup against whatever `.syntax` holds, so this is
 /// what actually makes that lookup meaningful instead of always empty. Returns the parsed model
@@ -55,6 +55,9 @@ pub fn get_frame_syntax(
         }
         Some(CodecAdapter::AnnexBHevc) => {
             crate::hevc_syntax::frame_syntax(core, stream, frame_index)?
+        }
+        Some(CodecAdapter::AnnexBVvc) => {
+            crate::vvc_syntax::frame_syntax(core, stream, frame_index)?
         }
         None => {
             return Err(format!(

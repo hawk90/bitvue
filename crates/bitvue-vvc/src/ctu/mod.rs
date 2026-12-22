@@ -90,6 +90,10 @@ pub(crate) struct ParsedCu {
     /// `MvdL0`/`MvdL1` (after `AmvrShift`, 1/16 sample) of an AMVP CU; IBC uses L0. Both
     /// `None` when the parse stopped before the end of the CU's prediction syntax.
     pub mvd: [Option<(i32, i32)>; 2],
+    /// `ref_idx_l0` / `ref_idx_l1` of an inter AMVP CU, for the lists it uses: as coded, 0 when
+    /// one reference is active (not coded, 7.4.11.7), or `RefIdxSymL0/L1` with `sym_mvd_flag`.
+    /// `None` for merge, skip, intra, IBC and palette CUs and for lists not used.
+    pub ref_idx: [Option<u8>; 2],
     /// QpY (8.7.1); for the chroma CU of a dual or local dual tree the QpY of the luma CU
     /// covering its centre. `None` when the parse stopped inside the CU.
     pub qp: Option<i32>,
@@ -1426,6 +1430,7 @@ impl<'a> Parser<'a> {
             skip,
             merge: skip,
             mvd: [None, None],
+            ref_idx: [None, None],
             qp: None,
         };
         let mut info = CuInfo {
@@ -1843,6 +1848,7 @@ impl<'a> Parser<'a> {
             if used {
                 let m = mvd[lx][0];
                 cu.mvd[lx] = Some((m.0 << shift, m.1 << shift));
+                cu.ref_idx[lx] = u8::try_from(ref_idx[lx]).ok();
             }
         }
         Ok(affine)

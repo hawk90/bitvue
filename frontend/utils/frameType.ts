@@ -20,6 +20,7 @@ export function frameKind(frameType: string | null | undefined): FrameKind {
     type === "IDR" ||
     type === "CRA" ||
     type === "BLA" ||
+    type === "GDR" ||
     type === "IRAP" ||
     type === "KEY" ||
     type === "INTRA" ||

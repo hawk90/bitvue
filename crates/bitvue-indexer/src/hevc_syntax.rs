@@ -231,7 +231,29 @@ fn add_sei(b: &mut Builder, parent: &str, depth: usize, nal: &NalUnit, rbsp: Bit
         "sei_rbsp (suffix)"
     };
     let id = b.add(Some(parent), depth, name, None, rbsp);
-    let data = &nal.payload;
+    add_sei_messages(
+        b,
+        &id,
+        depth + 1,
+        &nal.payload,
+        &|byte| file_bit(nal, byte * 8),
+        rbsp.end_bit,
+        sei_name,
+    );
+}
+
+/// The sei_message()s of an SEI RBSP `data` (H.265 7.3.5, H.266 7.3.6, the same syntax):
+/// payloadType and payloadSize of each, named by `name`, payloads not parsed. `bit_of` is the
+/// file bit position of an RBSP byte, `end_bit` the end of the RBSP.
+pub(crate) fn add_sei_messages(
+    b: &mut Builder,
+    id: &str,
+    depth: usize,
+    data: &[u8],
+    bit_of: &dyn Fn(usize) -> u64,
+    end_bit: u64,
+    name: fn(usize) -> &'static str,
+) {
     let mut pos = 0usize;
     let mut k = 0;
     // more_rbsp_data(): stop at the rbsp_trailing_bits byte (0x80) at the end.
@@ -251,50 +273,46 @@ fn add_sei(b: &mut Builder, parent: &str, depth: usize, nal: &NalUnit, rbsp: Bit
         let (Some(payload_type), Some(payload_size)) = (read_value(&mut pos), read_value(&mut pos))
         else {
             b.add(
-                Some(&id),
-                depth + 1,
+                Some(id),
+                depth,
                 format!("sei_message[{k}]"),
                 Some("cut short: payloadType / payloadSize past the end".to_string()),
-                BitRange::new(file_bit(nal, start * 8), rbsp.end_bit),
+                BitRange::new(bit_of(start), end_bit),
             );
             return;
         };
         let payload_end = pos.saturating_add(payload_size);
         let cut = payload_end > data.len();
-        let end_bit = if cut {
-            rbsp.end_bit
-        } else {
-            file_bit(nal, payload_end * 8)
-        };
+        let message_end = if cut { end_bit } else { bit_of(payload_end) };
         let message = b.add(
-            Some(&id),
-            depth + 1,
+            Some(id),
+            depth,
             format!("sei_message[{k}]"),
             Some(format!(
                 "{} ({payload_type}), {payload_size} bytes{}",
-                sei_name(payload_type),
+                name(payload_type),
                 if cut { ", cut short" } else { "" }
             )),
-            BitRange::new(file_bit(nal, start * 8), end_bit),
+            BitRange::new(bit_of(start), message_end),
         );
-        let bit = file_bit(nal, start * 8);
+        let bit = bit_of(start);
         b.add(
             Some(&message),
-            depth + 2,
+            depth + 1,
             "payloadType",
             Some(payload_type.to_string()),
             at(bit),
         );
         b.add(
             Some(&message),
-            depth + 2,
+            depth + 1,
             "payloadSize",
             Some(payload_size.to_string()),
             at(bit),
         );
         b.add(
             Some(&message),
-            depth + 2,
+            depth + 1,
             "sei_payload",
             Some("not parsed".to_string()),
             at(bit),

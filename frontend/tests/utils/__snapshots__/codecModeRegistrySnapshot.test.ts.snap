@@ -1031,6 +1031,8 @@ exports[`codec mode registry snapshot (#650) > H.266: derived views (main, overl
     null,
     null,
     null,
+    null,
+    null,
   ],
   "fkeys": [
     [
@@ -1098,6 +1100,8 @@ exports[`codec mode registry snapshot (#650) > H.266: derived views (main, overl
     "qp-map",
     "heat-map",
     "inter-memory",
+    "pu-type",
+    "reference-indices",
   ],
 }
 `;
@@ -1184,6 +1188,20 @@ exports[`codec mode registry snapshot (#650) > H.266: full entry list 1`] = `
     "isInfoOverlay": true,
     "label": "Inter Mem",
     "mode": "inter-memory",
+  },
+  {
+    "description": "CU prediction mode color map (INTRA/INTER/SKIP/IBC/PALETTE)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "PU Type",
+    "mode": "pu-type",
+  },
+  {
+    "description": "Coded ref_idx_l0 / ref_idx_l1 per coding unit",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Ref Indices",
+    "mode": "reference-indices",
   },
 ]
 `;
@@ -1551,6 +1569,8 @@ exports[`codec mode registry snapshot (#650) > H266: derived views (main, overla
     null,
     null,
     null,
+    null,
+    null,
   ],
   "fkeys": [
     [
@@ -1618,6 +1638,8 @@ exports[`codec mode registry snapshot (#650) > H266: derived views (main, overla
     "qp-map",
     "heat-map",
     "inter-memory",
+    "pu-type",
+    "reference-indices",
   ],
 }
 `;
@@ -1704,6 +1726,20 @@ exports[`codec mode registry snapshot (#650) > H266: full entry list 1`] = `
     "isInfoOverlay": true,
     "label": "Inter Mem",
     "mode": "inter-memory",
+  },
+  {
+    "description": "CU prediction mode color map (INTRA/INTER/SKIP/IBC/PALETTE)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "PU Type",
+    "mode": "pu-type",
+  },
+  {
+    "description": "Coded ref_idx_l0 / ref_idx_l1 per coding unit",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Ref Indices",
+    "mode": "reference-indices",
   },
 ]
 `;
@@ -2799,6 +2835,8 @@ exports[`codec mode registry snapshot (#650) > VVC: derived views (main, overlay
     null,
     null,
     null,
+    null,
+    null,
   ],
   "fkeys": [
     [
@@ -2866,6 +2904,8 @@ exports[`codec mode registry snapshot (#650) > VVC: derived views (main, overlay
     "qp-map",
     "heat-map",
     "inter-memory",
+    "pu-type",
+    "reference-indices",
   ],
 }
 `;
@@ -2952,6 +2992,20 @@ exports[`codec mode registry snapshot (#650) > VVC: full entry list 1`] = `
     "isInfoOverlay": true,
     "label": "Inter Mem",
     "mode": "inter-memory",
+  },
+  {
+    "description": "CU prediction mode color map (INTRA/INTER/SKIP/IBC/PALETTE)",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "PU Type",
+    "mode": "pu-type",
+  },
+  {
+    "description": "Coded ref_idx_l0 / ref_idx_l1 per coding unit",
+    "fKey": null,
+    "isInfoOverlay": true,
+    "label": "Ref Indices",
+    "mode": "reference-indices",
   },
 ]
 `;
