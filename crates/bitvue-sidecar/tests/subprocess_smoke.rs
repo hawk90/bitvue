@@ -758,3 +758,104 @@ fn the_a_b_scan_over_a_whole_stream_answers_in_linear_time() {
 }
 
 bitvue_test_alloc::install!();
+
+/// An H.264 Annex B clip through the real process: indexed into frames, a syntax tree, verified
+/// macroblock grids (QP values as a data frame), and a clear "no decoder" answer for the
+/// decoded picture.
+#[test]
+fn an_avc_clip_is_indexed_and_analysed_but_not_decoded() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../test_data/avc_test.h264");
+    let mut child = spawn_sidecar(&[]);
+    let mut stdin = child.stdin.take().unwrap();
+    let rx = reply_channel(child.stdout.take().unwrap());
+    let mut id = 0;
+    let mut call = |method: &str, params: serde_json::Value| {
+        id += 1;
+        write_request(&mut stdin, id, method, params);
+        next_response(&rx, method)
+    };
+
+    assert!(
+        call(
+            "hello",
+            serde_json::json!({"client_version": "0.1.0-smoke"})
+        )
+        .ok
+    );
+    assert!(
+        call(
+            "open_stream",
+            serde_json::json!({"stream": "A", "path": path})
+        )
+        .ok
+    );
+    let index = call("index_stream", serde_json::json!({"stream": "A"}));
+    assert!(index.ok, "{index:?}");
+
+    let info = call("get_stream_info", serde_json::json!({"stream": "A"}))
+        .result
+        .unwrap();
+    assert_eq!(info["container"]["codec"], "avc");
+    assert_eq!(info["container"]["width"], 320);
+    assert_eq!(info["decode_available"], false);
+
+    let chunk = call(
+        "get_frames_chunk",
+        serde_json::json!({"stream": "A", "offset": 0, "limit": 100}),
+    )
+    .result
+    .unwrap();
+    assert_eq!(chunk["total_count"], 30);
+    let units = chunk["units"].as_array().unwrap();
+    assert_eq!(units[0]["frame_type"], "IDR");
+    assert_eq!(units[0]["poc"], 0);
+    assert_eq!(units[0]["display_order"], 0);
+    assert!(units.iter().all(|u| u["pts"].is_null()));
+
+    let syntax = call(
+        "get_frame_syntax",
+        serde_json::json!({"stream": "A", "frame_index": 0}),
+    );
+    assert!(syntax.ok, "{syntax:?}");
+    let tree = syntax.result.unwrap();
+    assert_eq!(tree["name"], "Frame 0");
+    let provenance = tree["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "decode_provenance")
+        .unwrap();
+    assert_eq!(provenance["value"], "verified");
+
+    id += 1;
+    write_request(
+        &mut stdin,
+        id,
+        "get_frame_analysis",
+        serde_json::json!({"frame_index": 0}),
+    );
+    let analysis = next_response(&rx, "get_frame_analysis");
+    assert!(analysis.ok, "{analysis:?}");
+    let result = analysis.result.unwrap();
+    assert_eq!(result["provenance"], "verified");
+    assert_eq!(result["qp_grid"]["missing"], i16::MIN);
+    let (header, qp_bytes) = rx
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the QP data frame");
+    assert_eq!(header.kind, FrameKind::Data);
+    assert_eq!(qp_bytes.len(), 300 * 2);
+
+    id += 1;
+    write_request(
+        &mut stdin,
+        id,
+        "get_decoded_frame_yuv",
+        serde_json::json!({"stream": "A", "frame_index": 0}),
+    );
+    let decoded = next_response(&rx, "get_decoded_frame_yuv");
+    assert_eq!(decoded.error.unwrap().code, WireErrorCode::UnsupportedCodec);
+
+    drop(stdin);
+    let status = child.wait().expect("sidecar process failed to exit");
+    assert!(status.success(), "sidecar exited with {status:?}");
+}

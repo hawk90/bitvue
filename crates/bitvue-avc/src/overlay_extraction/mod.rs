@@ -39,5 +39,6 @@ pub use bitvue_engine::decode_provenance::{DecodeOutcome, Provenance};
 pub use grids::{
     decode_outcome, extract_mb_type_grid, extract_mv_grid, extract_partition_grid,
     extract_prediction_mode_grid, extract_qp_grid, extract_ref_idx_grid, frame_provenance,
+    picture_slices, SliceMacroblocks,
 };
 pub use types::{Macroblock, MbType, MotionVector};

@@ -46,7 +46,11 @@ fn fold(hash: &mut u64, data: &[u8], cancel: &AtomicBool) -> Option<(usize, usiz
                 format!("{}x{}", header.width, header.height).as_bytes(),
             );
             for unit in &units {
-                fnv(hash, format!("{unit:?}").as_bytes());
+                // `poc` / `display_order` came after these hashes were recorded; AV1 units never
+                // set them, so the folded text is the one the hashes were recorded from.
+                assert_eq!((unit.poc, unit.display_order), (None, None));
+                let text = format!("{unit:?}").replace(", poc: None, display_order: None", "");
+                fnv(hash, text.as_bytes());
             }
             for event in &diagnostics {
                 if let bitvue_engine::Event::DiagnosticAdded { diagnostic: d } = event {

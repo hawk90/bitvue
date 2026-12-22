@@ -192,7 +192,7 @@ describe("overlay renderers: legends with data", () => {
     expect(record((c) => AvcMbTypeOverlay(props(c, f)))).toMatchSnapshot();
   });
 
-  it("AvcRefIdx: intra first, refs sorted, ref beyond the palette wraps", () => {
+  it("AvcRefIdx: no-L0 first, refs sorted, ref beyond the palette wraps", () => {
     const f = frameWith({
       ref_idx_grid: {
         grid_w: 3,
@@ -201,6 +201,14 @@ describe("overlay renderers: legends with data", () => {
         block_h: 16,
         ref_idx_l0: [2, null, 0, 9, 2],
         ref_idx_l1: [],
+      },
+      // every macroblock was read: a null ref_idx is "no L0 index", not "no data"
+      mb_type_grid: {
+        grid_w: 3,
+        grid_h: 2,
+        block_w: 16,
+        block_h: 16,
+        mb_types: [3, 0, 3, 3, 3, 5],
       },
     });
     expect(record((c) => AvcRefIdxOverlay(props(c, f)))).toMatchSnapshot();

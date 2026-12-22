@@ -35,6 +35,11 @@ export interface BridgeUnitNode {
   temporal_id: number | null;
   ref_frames: number[] | null;
   ref_slots: number[] | null;
+  /** H.264: PicOrderCnt of the frame (of a field pair: the smaller of its fields'); absent for
+   *  AV1 (the sidecar leaves the key out). */
+  poc?: number;
+  /** H.264: position in output order, from POC; absent when the stream does not give it. */
+  display_order?: number;
 }
 
 /** Mirrors `get_stream_info`'s hand-mapped JSON (`bitvue-sidecar::container_model_to_json`). */
@@ -55,6 +60,9 @@ export interface BridgeContainerModel {
 export interface StreamInfoResult {
   indexed: boolean;
   container: BridgeContainerModel | null;
+  /** `false` when this build has no decoder for the stream's codec (`getDecodedFrameYuv` then
+   *  fails with UNSUPPORTED_CODEC); absent when it has one. */
+  decode_available?: boolean;
 }
 
 export interface FramesChunkResult {

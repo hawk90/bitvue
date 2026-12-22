@@ -82,6 +82,7 @@ export function MVFieldOverlay({
   ctx.lineWidth = 2;
 
   let drawnCount = 0;
+  let missingCount = 0;
 
   // Draw MV arrows with stride sampling
   for (let row = 0; row < grid_h; row += stride) {
@@ -90,7 +91,10 @@ export function MVFieldOverlay({
       const mv = mv_l0[idx];
 
       // Check for missing MV (sentinel value)
-      if (mv.dx_qpel === 2147483647 || mv.dy_qpel === 2147483647) continue;
+      if (!mv || mv.dx_qpel === 2147483647 || mv.dy_qpel === 2147483647) {
+        missingCount++;
+        continue;
+      }
 
       // Convert quarter-pel to pixels
       const dx = mv.dx_qpel / 4;
@@ -104,11 +108,14 @@ export function MVFieldOverlay({
     }
   }
 
-  // Draw MV statistics
+  // Draw MV statistics. A grid with no vector at all (H.264: the analysis reads mvd, not the
+  // motion vector) says so instead of "0 vectors".
   drawInfoBadge(
     ctx,
     width,
-    [`MV vectors: ${drawnCount}`, `Stride: ${stride}`],
+    drawnCount === 0 && missingCount > 0
+      ? ["No motion vector data"]
+      : [`MV vectors: ${drawnCount}`, `Stride: ${stride}`],
     "12px monospace",
     getCssVar("--text-tooltip", "#fff"),
   );

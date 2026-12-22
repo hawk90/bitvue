@@ -521,4 +521,57 @@ describe("FileStateContext", () => {
       expect(result.current.data.streamInfo?.frameRate).toBeNull(),
     );
   });
+
+  // H.264: display order comes with each unit (from POC) and the codec has no decoder in this
+  // build; no timeline is asked for and the stream info says decoding is unavailable.
+  it("an H.264 stream keeps the units' display order and records that it cannot be decoded", async () => {
+    getFramesChunk.mockResolvedValueOnce(
+      chunk(
+        [
+          unit({ frame_index: 0, frame_type: "IDR", poc: 0, display_order: 0 }),
+          unit({ frame_index: 1, frame_type: "P", poc: 4, display_order: 2 }),
+          unit({ frame_index: 2, frame_type: "B", poc: 2, display_order: 1 }),
+        ],
+        3,
+      ),
+    );
+    getStreamInfo.mockResolvedValueOnce({
+      indexed: true,
+      decode_available: false,
+      container: {
+        format: "Raw",
+        codec: "avc",
+        track_count: 1,
+        duration_ms: null,
+        bitrate_bps: null,
+        width: 320,
+        height: 240,
+        bit_depth: 8,
+        frame_rate_num: null,
+        frame_rate_den: null,
+      },
+    } satisfies StreamInfoResult);
+
+    const { result } = renderHook(
+      () => ({ file: useFileState(), data: useFrameData() }),
+      { wrapper },
+    );
+    await act(async () => {
+      await result.current.file.refreshFrames();
+    });
+
+    expect(getTimeline).not.toHaveBeenCalled();
+    await waitFor(() => expect(result.current.data.frames).toHaveLength(3));
+    expect(result.current.data.frames.map((f) => f.display_order)).toEqual([
+      0, 2, 1,
+    ]);
+    expect(result.current.data.frames[0].key_frame).toBe(true);
+    await waitFor(() =>
+      expect(result.current.data.streamInfo).toMatchObject({
+        codec: "avc",
+        decodeAvailable: false,
+        ptsQuality: null,
+      }),
+    );
+  });
 });

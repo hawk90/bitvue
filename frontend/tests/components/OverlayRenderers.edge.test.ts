@@ -249,24 +249,74 @@ describe("AvcRefIdxOverlay", () => {
     ).toBe(0);
   });
 
-  it("intra first in the legend, then refs ascending; refs past 7 wrap the palette", () => {
+  it("no-L0 first in the legend, then refs ascending; refs past 7 wrap the palette", () => {
     const f = run(
       AvcRefIdxOverlay,
-      frameWith({ ref_idx_grid: refGrid([9, null, 0, 1], 4, 1) }),
+      frameWith({
+        ref_idx_grid: refGrid([9, null, 0, 1], 4, 1),
+        mb_type_grid: mbGrid([3, 0, 3, 3], 4, 1),
+      }),
     );
-    expect(f.texts).toEqual(["INTRA", "Ref L0[0]", "Ref L0[1]", "Ref L0[9]"]);
+    expect(f.texts).toEqual([
+      "No L0 ref",
+      "Ref L0[0]",
+      "Ref L0[1]",
+      "Ref L0[9]",
+    ]);
     const cells = f.rects.slice(0, 4).map((r) => r.fill);
     expect(cells[0]).toBe(cells[3]); // 9 % 8 == 1
     expect(cells[1]).toBe("rgba(60,60,60,0.50)");
   });
 
-  it("cells beyond the L0 list count as intra", () => {
+  it("a read macroblock beyond the L0 list has no L0 index", () => {
     const f = run(
       AvcRefIdxOverlay,
-      frameWith({ ref_idx_grid: refGrid([0], 2, 1) }),
+      frameWith({
+        ref_idx_grid: refGrid([0], 2, 1),
+        mb_type_grid: mbGrid([3, 0], 2, 1),
+      }),
     );
     expect(f.rects[1].fill).toBe("rgba(60,60,60,0.50)");
-    expect(f.texts).toEqual(["INTRA", "Ref L0[0]"]);
+    expect(f.texts).toEqual(["No L0 ref", "Ref L0[0]"]);
+  });
+
+  // A macroblock the analysis did not read has neither a type nor a ref_idx: no data, not intra.
+  it("an unread macroblock (no MB type) is not drawn, never as intra", () => {
+    const f = run(
+      AvcRefIdxOverlay,
+      frameWith({
+        ref_idx_grid: refGrid([0, null, null], 3, 1),
+        mb_type_grid: mbGrid([3, 0, null], 3, 1),
+      }),
+      48,
+      16,
+    );
+    const cells = f.rects.filter((r) => r.w === 16 && r.h === 16);
+    expect(cells.map((r) => r.x)).toEqual([0, 16]);
+    expect(f.texts).toEqual(["No L0 ref", "Ref L0[0]"]);
+  });
+
+  it("without an MB type grid no null cell is drawn", () => {
+    const f = run(
+      AvcRefIdxOverlay,
+      frameWith({ ref_idx_grid: refGrid([null, 1], 2, 1) }),
+      32,
+      16,
+    );
+    const cells = f.rects.filter((r) => r.w === 16 && r.h === 16);
+    expect(cells.map((r) => r.x)).toEqual([16]);
+    expect(f.texts).toEqual(["Ref L0[1]"]);
+  });
+
+  it("a frame with no macroblock read draws nothing", () => {
+    const f = run(
+      AvcRefIdxOverlay,
+      frameWith({
+        ref_idx_grid: refGrid([null, null], 2, 1),
+        mb_type_grid: mbGrid([null, null], 2, 1),
+      }),
+    );
+    expect(f.calls()).toBe(0);
   });
 });
 

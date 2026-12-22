@@ -2,7 +2,8 @@
  * AVC Reference Frame Index Overlay Renderer
  *
  * Info overlay: colors each 16×16 macroblock by its L0 reference frame index.
- * Intra macroblocks (ref_idx_l0 = null) are shown as dark gray.
+ * Macroblocks without an L0 index (intra, direct, L1 only) are shown as dark gray; a macroblock
+ * that was not read (no entry in the frame's MB type grid) is not drawn -- no data.
  *
  * Color scheme uses a hue-based palette for up to 8 reference frames:
  *   ref 0 → green   (most common reference, previous frame)
@@ -13,7 +14,7 @@
  *   ref 5 → red
  *   ref 6 → yellow
  *   ref 7 → purple
- *   intra → dark gray (null)
+ *   no L0 index → dark gray (null)
  */
 
 import type { OverlayRendererProps } from "../types";
@@ -49,12 +50,16 @@ export function AvcRefIdxOverlay({
   const bw = block_w * scaleX;
   const bh = block_h * scaleY;
 
+  // `null` means both "no L0 index" and "not read"; the MB type grid tells them apart (a
+  // macroblock that was not read has no type). Without that grid nothing is assumed read.
+  const mbTypes = frame.mb_type_grid?.mb_types;
   const presentRefs = new Set<number | null>();
 
   for (let row = 0; row < grid_h; row++) {
     for (let col = 0; col < grid_w; col++) {
       const idx = row * grid_w + col;
       const refIdx = ref_idx_l0[idx] ?? null;
+      if (refIdx == null && (mbTypes?.[idx] ?? null) == null) continue;
       presentRefs.add(refIdx);
 
       const color =
@@ -71,7 +76,7 @@ export function AvcRefIdxOverlay({
   // ── Legend ────────────────────────────────────────────────────────────────
   const legendItems: { color: string; label: string }[] = [];
   if (presentRefs.has(null)) {
-    legendItems.push({ color: "rgba(60,60,60,0.85)", label: "INTRA" });
+    legendItems.push({ color: "rgba(60,60,60,0.85)", label: "No L0 ref" });
   }
   Array.from(presentRefs)
     .filter((r): r is number => r !== null)

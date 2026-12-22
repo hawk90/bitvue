@@ -97,9 +97,9 @@ fn files_too_short_or_not_ivf_get_one_error_and_no_model() {
     ] {
         let (core, _file) = open_bytes(bytes);
         let message = only_error(&index_stream(&core, StreamId::A));
-        assert_eq!(
-            message, "Indexing is only implemented for IVF/AV1 streams so far",
-            "{bytes:?}"
+        assert!(
+            message.starts_with("Unrecognised input: "),
+            "{bytes:?}: {message}"
         );
         assert_unindexed(&core);
     }
@@ -388,20 +388,21 @@ fn get_frame_syntax_refuses_units_it_cannot_read() {
     set(&|state| state.container.as_mut().unwrap().codec = "vp9".into());
     assert_eq!(
         get_frame_syntax(&core, StreamId::A, 0).unwrap_err(),
-        "Syntax parsing is only implemented for AV1 so far (this stream's codec: \"vp9\")"
+        "Syntax parsing is not available for this stream's codec (\"vp9\")"
     );
     assert_eq!(
         get_timeline(&core, StreamId::A).unwrap_err(),
-        "Timeline building is only implemented for AV1 so far (this stream's codec: \"vp9\")"
+        "Timeline building is not available for this stream's codec (\"vp9\"); an H.264 \
+         stream's frames carry their display order in the frame list"
     );
     // No container at all reads as codec ""
     set(&|state| state.container = None);
     assert!(get_frame_syntax(&core, StreamId::A, 0)
         .unwrap_err()
-        .ends_with("(this stream's codec: \"\")"));
+        .contains("codec (\"\")"));
     assert!(build_frame_index_map(&core, StreamId::A)
         .unwrap_err()
-        .ends_with("(this stream's codec: \"\")"));
+        .contains("codec (\"\")"));
 }
 
 /// A frame OBU that `parse_obu_syntax` cannot read is an error naming that step.

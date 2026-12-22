@@ -45,10 +45,19 @@ pub fn get_stream_info(core: &Core, request: &Request) -> Response {
     let stream_state = core.get_stream(stream);
     let state = stream_state.read();
     match &state.container {
-        Some(container) => Response::success(
-            request.id,
-            serde_json::json!({ "indexed": true, "container": container_model_to_json(container) }),
-        ),
+        Some(container) => {
+            let mut result = serde_json::json!({
+                "indexed": true,
+                "container": container_model_to_json(container),
+            });
+            // `decode_available: false` when this build has no decoder for the codec
+            // (`get_decoded_frame_yuv` answers UNSUPPORTED_CODEC); absent means it has one, so the
+            // AV1 reply is what it always was.
+            if !crate::command_support::decoder_available(&container.codec) {
+                result["decode_available"] = false.into();
+            }
+            Response::success(request.id, result)
+        }
         None => Response::success(
             request.id,
             serde_json::json!({ "indexed": false, "container": null }),

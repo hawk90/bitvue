@@ -188,6 +188,22 @@ pub fn event_to_json(event: &Event) -> serde_json::Value {
     }
 }
 
+/// The codec `index_stream` found for `stream` (`ContainerModel::codec`: "av1", "avc"), if it ran.
+pub fn indexed_codec(
+    core: &bitvue_engine::Core,
+    stream: bitvue_engine::StreamId,
+) -> Option<String> {
+    let state = core.get_stream(stream);
+    let state = state.read();
+    state.container.as_ref().map(|c| c.codec.clone())
+}
+
+/// Whether this build decodes pictures of `codec` (an indexed `ContainerModel::codec`): only AV1
+/// so far (#1150 tracks the others).
+pub fn decoder_available(codec: &str) -> bool {
+    codec == "av1"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

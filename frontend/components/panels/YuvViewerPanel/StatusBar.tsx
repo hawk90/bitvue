@@ -29,6 +29,8 @@ interface StatusBarProps {
   /** How far the current frame's analysis (overlays, grids) can be trusted; omitted until it has
    *  loaded or for codecs that do not report it. */
   analysisProvenance?: AnalysisProvenance;
+  /** H.264 frame of two field pictures: which field the overlays show. */
+  analysisField?: { index: number; count: number; parity: "top" | "bottom" };
 }
 
 /** What the status bar says about a frame whose decode failed the spec's own checks (#549). A
@@ -41,12 +43,12 @@ export const ANALYSIS_NOTICES: Record<
   unverified: {
     label: "Analysis unverified",
     detail:
-      "Decoding of this frame stopped early, or its tile data did not end where the AV1 spec says it must, so its overlays and block data may be incomplete or wrong.",
+      "Decoding of this frame stopped early, or its coded data (AV1 tiles, H.264 slices) did not end where the spec says it must, so its overlays and block data may be incomplete or wrong; blocks that were not read show no data.",
   },
   scaffold: {
     label: "No analysis data",
     detail:
-      "This frame could not be decoded, so there are no overlays or block data for it.",
+      "Nothing of this frame was decoded (for example an H.264 MBAFF frame, which the analysis does not read yet), so there are no overlays or block data for it.",
   },
 };
 
@@ -59,6 +61,7 @@ export const StatusBar = memo(function StatusBar({
   playbackSpeed,
   availableModes,
   analysisProvenance,
+  analysisField,
 }: StatusBarProps) {
   const notice =
     analysisProvenance && analysisProvenance !== "verified"
@@ -85,6 +88,15 @@ export const StatusBar = memo(function StatusBar({
           ? `${modeName} (F${currentModeData.fKey})`
           : modeName}
       </span>
+      {analysisField && (
+        <span
+          className="status-section"
+          title="This frame is two field pictures; the overlays show one field, in frame rows"
+        >
+          Field {analysisField.index + 1}/{analysisField.count} (
+          {analysisField.parity})
+        </span>
+      )}
       {notice && (
         <span
           className="status-section yuv-analysis-notice"

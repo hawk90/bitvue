@@ -2,6 +2,8 @@
  * Loading / load-error / no-frame overlays over the player area.
  */
 
+import { codecDisplayName } from "../../../utils/codecName";
+
 interface ViewerOverlaysProps {
   currentFrameIndex: number;
   isLoading: boolean;
@@ -9,6 +11,9 @@ interface ViewerOverlaysProps {
   /** Something is on screen (a decoded frame or an image). */
   hasFrame: boolean;
   onRetry: () => void;
+  /** The stream's codec when this build has no decoder for it: the picture area says so (not
+   *  an error) and the overlays are drawn over an empty frame-sized canvas. */
+  noDecoderCodec?: string | null;
 }
 
 export function ViewerOverlays({
@@ -17,7 +22,21 @@ export function ViewerOverlays({
   loadError,
   hasFrame,
   onRetry,
+  noDecoderCodec,
 }: ViewerOverlaysProps) {
+  if (noDecoderCodec) {
+    const name = codecDisplayName(noDecoderCodec);
+    return (
+      <div className="yuv-no-decoder-notice" role="status">
+        <span className="codicon codicon-info"></span>
+        <span>
+          <strong>No {name} decoder in this build</strong> -- the decoded
+          picture is not shown. Overlays, syntax and frame data are read from
+          the bitstream.
+        </span>
+      </div>
+    );
+  }
   return (
     <>
       {isLoading && (

@@ -84,3 +84,22 @@ pub(crate) fn container_warning(stream: StreamId, offset_bytes: u64, message: St
         message,
     )
 }
+
+/// A per-frame parse issue at a known byte offset (Warn, bitstream category): the frame is still
+/// listed, with what could be read of it.
+pub(crate) fn frame_parse_diagnostic_at(
+    stream: StreamId,
+    frame_index: usize,
+    offset_bytes: u64,
+    message: String,
+) -> Event {
+    diagnostic(
+        stream,
+        Severity::Warn,
+        Category::Bitstream,
+        offset_bytes,
+        Some(frame_index),
+        30,
+        message,
+    )
+}

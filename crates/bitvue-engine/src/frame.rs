@@ -83,6 +83,8 @@ impl VideoFrame {
             temporal_id: self.temporal_id,
             ref_frames: None,
             ref_slots: None,
+            poc: None,
+            display_order: None,
         }
     }
 }

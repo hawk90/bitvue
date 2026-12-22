@@ -519,3 +519,24 @@
   color: var(--text-tooltip);
   opacity: 0.75;
 }
+
+/* "No decoder for this codec in this build": a plain line in the viewer's own flow, between the
+   picture area and the status bar -- it covers neither the toolbar nor the overlays, and is not
+   styled as an error. */
+.yuv-no-decoder-notice {
+  display: flex;
+  flex-shrink: 0;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 10px;
+  color: var(--text-secondary, #ccc);
+  background: var(--bitvue-panel-header-bg, #252526);
+  border-top: 1px solid var(--bitvue-border, #3c3c3c);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.yuv-no-decoder-notice .codicon {
+  flex: none;
+  margin-top: 2px;
+}

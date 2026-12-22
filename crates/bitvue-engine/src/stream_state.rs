@@ -266,6 +266,19 @@ pub struct UnitNode {
     /// Reference slot indices (raw slot numbers from bitstream)
     /// e.g., [2, 4, 7] for AV1 means slots LAST(2), GOLDEN(4), ALTREF(7)
     pub ref_slots: Option<Vec<u8>>,
+
+    /// Picture order count of the frame, for codecs that code one (H.264 8.2.1: PicOrderCnt of a
+    /// frame or complementary field pair, the smaller of its two fields'). `None` for AV1, and
+    /// left out of the serialized unit then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poc: Option<i32>,
+
+    /// The frame's position in output (display) order, when the codec adapter derives one from
+    /// the bitstream itself (H.264: POC order within each run of pictures from an IDR picture or a
+    /// memory_management_control_operation 5 to the next). `None` when it does not (AV1 takes
+    /// display order from the timeline's PTS), and left out of the serialized unit then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_order: Option<usize>,
 }
 
 // ============================================================================
@@ -404,6 +417,8 @@ impl UnitNode {
             temporal_id: None,
             ref_frames: None,
             ref_slots: None,
+            poc: None,
+            display_order: None,
         }
     }
 
@@ -448,6 +463,8 @@ impl UnitNode {
             mv_grid: analysis.mv_grid,
             ref_frames: analysis.ref_frames,
             ref_slots: analysis.ref_slots,
+            poc: None,
+            display_order: None,
             children,
         }
     }

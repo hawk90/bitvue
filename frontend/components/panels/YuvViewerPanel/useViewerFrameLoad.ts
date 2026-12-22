@@ -18,7 +18,15 @@ import type { FrameAnalysisData } from "../../../types/video";
 
 const logger = createLogger("YuvViewerPanel");
 
-export function useViewerFrameLoad(currentFrameIndex: number) {
+/**
+ * `noDecoder`: the stream's codec has no decoder in this build (the sidecar's
+ * `decode_available: false`). No picture is requested then -- the viewer shows a "no decoder"
+ * state, not an error -- and only the analysis is loaded.
+ */
+export function useViewerFrameLoad(
+  currentFrameIndex: number,
+  noDecoder = false,
+) {
   const { setFrames } = useFrameData();
 
   // Image and loading state
@@ -70,6 +78,14 @@ export function useViewerFrameLoad(currentFrameIndex: number) {
           setDecodedFrame(bridgeYuvToFrame(debugFrame));
           setFrameImage(null);
           setIsLoading(false);
+          return;
+        }
+
+        // No decoder for this codec in this build: nothing to request, and no picture is
+        // guessed or kept from another frame.
+        if (noDecoder) {
+          setDecodedFrame(null);
+          setFrameImage(null);
           return;
         }
 
@@ -158,6 +174,7 @@ export function useViewerFrameLoad(currentFrameIndex: number) {
     debugYuvLoaded,
     debugDisplayMode,
     debugAmplifyFactor,
+    noDecoder,
   ]);
 
   const retry = () => setRetryCount((c) => c + 1);

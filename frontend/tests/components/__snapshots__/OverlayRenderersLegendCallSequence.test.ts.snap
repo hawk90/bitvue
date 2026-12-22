@@ -598,7 +598,7 @@ exports[`overlay renderers: legends with data > AvcMbType: present types sorted,
 ]
 `;
 
-exports[`overlay renderers: legends with data > AvcRefIdx: intra first, refs sorted, ref beyond the palette wraps 1`] = `
+exports[`overlay renderers: legends with data > AvcRefIdx: no-L0 first, refs sorted, ref beyond the palette wraps 1`] = `
 [
   "fillStyle="rgba(255,143,  0,0.60)"",
   "fillRect(0,0,106.66666666666667,90)",
@@ -618,7 +618,7 @@ exports[`overlay renderers: legends with data > AvcRefIdx: intra first, refs sor
   "fillStyle="rgba(60,60,60,0.85)"",
   "fillRect(18,16,10,10)",
   "fillStyle="#ffffff"",
-  "fillText("INTRA",33,25)",
+  "fillText("No L0 ref",33,25)",
   "fillStyle="rgba( 52,168, 83,0.85)"",
   "fillRect(18,32,10,10)",
   "fillStyle="#ffffff"",

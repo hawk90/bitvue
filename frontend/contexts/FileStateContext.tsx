@@ -47,7 +47,7 @@ const logger = createLogger("FileStateContext");
  *  `CompareContext.tsx`'s stream-B frame loading (docs/DEVELOPMENT_PHASES.md Phase 7.5) -- same
  *  wire shape, no need for a second copy of this mapping. */
 export function unitNodeToFrameInfo(unit: BridgeUnitNode): FrameInfo {
-  return {
+  const info: FrameInfo = {
     frame_index: unit.frame_index ?? 0,
     frame_type: unit.frame_type ?? "?",
     size: unit.size,
@@ -55,10 +55,30 @@ export function unitNodeToFrameInfo(unit: BridgeUnitNode): FrameInfo {
     pts: unit.pts ?? undefined,
     temporal_id: unit.temporal_id ?? undefined,
     qp_avg: unit.qp_avg ?? undefined,
-    key_frame: unit.frame_type === "I",
+    // AV1 "I" is a key frame; H.264 marks its random access points "IDR".
+    key_frame: unit.frame_type === "I" || unit.frame_type === "IDR",
     ref_frames: unit.ref_frames ?? undefined,
     ref_slots: unit.ref_slots ?? undefined,
   };
+  // H.264: POC and display order come with the unit (the stream has no timestamps).
+  if (unit.poc !== undefined && unit.poc !== null) info.poc = unit.poc;
+  if (unit.display_order !== undefined && unit.display_order !== null) {
+    info.display_order = unit.display_order;
+    info.coding_order = info.frame_index;
+  }
+  const fields = (unit.children ?? []).filter(
+    (c) => c.unit_type === "TOP_FIELD" || c.unit_type === "BOTTOM_FIELD",
+  );
+  if (fields.length > 0) {
+    info.fields = fields.map((f) => ({
+      parity: f.unit_type === "BOTTOM_FIELD" ? "bottom" : "top",
+      frame_type: f.frame_type ?? "?",
+      ...(f.poc !== undefined && f.poc !== null ? { poc: f.poc } : {}),
+      offset: f.offset,
+      size: f.size,
+    }));
+  }
+  return info;
 }
 
 /** Merges freshly-indexed base frame metadata (`nextFrames`, from `unitNodeToFrameInfo`) over
@@ -113,6 +133,11 @@ interface DisplayOrderResult {
 async function applyDisplayOrder(
   frames: FrameInfo[],
 ): Promise<DisplayOrderResult> {
+  // H.264: every frame's display order came with its unit (from POC); there is no timeline and
+  // no PTS to judge.
+  if (frames.length > 0 && frames.every((f) => f.display_order !== undefined)) {
+    return { frames, ptsQuality: null };
+  }
   try {
     const timeline = await getTimeline("A");
     const displayIdxByPts = new Map<number, number>();
@@ -218,6 +243,9 @@ export function FileStateProvider({ children }: { children: ReactNode }) {
             // Filled in below once applyDisplayOrder's getTimeline call resolves -- a separate
             // sidecar call, not part of get_stream_info's response.
             ptsQuality: null,
+            ...(info.decode_available === false
+              ? { decodeAvailable: false }
+              : {}),
           });
         }
       } catch (streamInfoErr) {

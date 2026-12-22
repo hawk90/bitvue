@@ -8,6 +8,8 @@ license.workspace = true
 [dependencies]
 bitvue-engine = { workspace = true }
 bitvue-av1-codec = { workspace = true }
+bitvue-avc = { workspace = true }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 bitvue-test-alloc = { path = "../bitvue-test-alloc" }

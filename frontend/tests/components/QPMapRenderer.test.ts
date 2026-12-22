@@ -206,4 +206,36 @@ describe("QPMapOverlay on a 4x4-pixel grid (#1008)", () => {
     const { texts } = render(grid(new Array<number>(48 * 32).fill(9), 48, 32));
     expect(texts).toEqual(["QP: 9 - 9", "Cells: 48x32", "Cell: 4x4 px"]);
   });
+
+  // H.264 marks a cell with no QP with i16::MIN (its QP_Y can be -1, which is a real value).
+  describe("a grid with its own missing marker (H.264)", () => {
+    const MISSING = -32768;
+    const avc = (qp: number[], grid_w: number, grid_h: number) => ({
+      ...grid(qp, grid_w, grid_h, 16, [-1, 30]),
+      missing: MISSING,
+    });
+
+    it("cells with the marker are not drawn; -1 is a real QP then", () => {
+      const { cells } = render(avc([-1, MISSING, 30, MISSING], 4, 1));
+      expect(cells.map((c) => c.x)).toEqual([0, 32]);
+      expect(cells[0].fill).toBe(qpToColor(-1, -1, 30));
+    });
+
+    it("the badge counts the cells with no data", () => {
+      const { texts } = render(avc([20, 21, MISSING, MISSING, MISSING], 5, 1));
+      expect(texts).toEqual([
+        "QP: -1 - 30",
+        "Cells: 5x1",
+        "Cell: 16x16 px",
+        "No data: 3",
+      ]);
+    });
+
+    it("a grid with no QP at all says no data and draws no cell", () => {
+      const { cells, texts } = render(avc([MISSING, MISSING], 2, 1));
+      expect(cells).toEqual([]);
+      expect(texts[0]).toBe("QP: no data");
+      expect(texts).not.toContain("No data: 2");
+    });
+  });
 });

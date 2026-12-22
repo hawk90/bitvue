@@ -123,4 +123,19 @@ describe("useFilmstripState", () => {
     const requestedIndices = getThumbnails.mock.calls[0][1] as number[];
     expect(requestedIndices.length).toBe(50); // THUMBNAIL_BATCH_SIZE
   });
+
+  it("requests no thumbnail when the codec has no decoder in this build", async () => {
+    const { result } = renderHook(() =>
+      useFilmstripState({
+        frames: [frame(0), frame(1)],
+        displayView: "thumbnails",
+        thumbnailsAvailable: false,
+      }),
+    );
+    await act(async () => {
+      await result.current.loadThumbnails([0, 1]);
+    });
+    expect(getThumbnails).not.toHaveBeenCalled();
+    expect(result.current.thumbnails.size).toBe(0);
+  });
 });

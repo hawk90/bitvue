@@ -359,12 +359,31 @@ describe("StatusBar analysis notice", () => {
     expect(notice.getAttribute("title")).toMatch(/incomplete or wrong/);
     // #871: the check behind it is the spec's end-of-tile rule, not a reference decoder.
     expect(notice.getAttribute("title")).toMatch(
-      /where the AV1 spec says it must/,
+      /did not end where the spec says it must/,
     );
   });
 
   it("says there is no analysis data for a scaffold frame", () => {
     render(<StatusBar {...defaultProps} analysisProvenance="scaffold" />);
     expect(screen.getByRole("status")).toHaveTextContent("No analysis data");
+  });
+});
+
+describe("StatusBar field of an H.264 field pair", () => {
+  it("names the field the overlays show", () => {
+    render(
+      <StatusBar
+        {...defaultProps}
+        analysisField={{ index: 1, count: 2, parity: "bottom" }}
+      />,
+    );
+    expect(screen.getByText(/Field 2\/2/)).toHaveTextContent(
+      "Field 2/2 (bottom)",
+    );
+  });
+
+  it("says nothing about fields for a frame picture", () => {
+    render(<StatusBar {...defaultProps} />);
+    expect(screen.queryByText(/Field \d/)).toBeNull();
   });
 });

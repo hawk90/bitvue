@@ -125,6 +125,52 @@ pub(super) fn walk_picture(nal_units: &[NalUnit], sps: &Sps) -> Result<PictureWa
     })
 }
 
+/// What the slice-data walk read from one slice NAL unit of a picture: [`picture_slices`].
+#[derive(Debug, Clone)]
+pub struct SliceMacroblocks {
+    /// The slice header.
+    pub header: crate::slice::SliceHeader,
+    /// Bit position in the NAL unit's RBSP (`NalUnit::payload`, emulation prevention bytes
+    /// removed) where slice_data() starts: right after the slice header (after slice_id for a
+    /// slice data partition A).
+    pub data_start_bit: usize,
+    /// The macroblocks the walk read, in decoding order; a macroblock it did not reach is not
+    /// here (nothing is made up for it).
+    pub macroblocks: Vec<Macroblock>,
+    /// Every macroblock of the slice was read and its data ends at rbsp_slice_trailing_bits().
+    pub complete: bool,
+}
+
+/// The walk of every slice NAL unit of `nal_units` (one picture, as for the `extract_*_grid`
+/// functions), in order: the index of the NAL unit in `nal_units` and what the walk read, or why
+/// it read nothing (the header does not parse, a parameter set is missing, or the slice is of a
+/// kind the walk does not follow: MBAFF, slice groups, SI). The grids and [`frame_provenance`]
+/// come from the same walks; redundant slices and colour planes 1 and 2 are listed here but are
+/// not in the grids.
+pub fn picture_slices(
+    nal_units: &[NalUnit],
+    sps: &Sps,
+) -> Vec<(usize, Result<SliceMacroblocks, BitvueError>)> {
+    let (mut sps_map, pps_map) = build_parameter_maps(nal_units);
+    sps_map
+        .entry(sps.seq_parameter_set_id)
+        .or_insert_with(|| sps.clone());
+    nal_units
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.header.nal_unit_type.has_slice_header())
+        .map(|(index, nal)| {
+            let walk = parse_slice_macroblocks(nal, &sps_map, &pps_map).map(|w| SliceMacroblocks {
+                header: w.header,
+                data_start_bit: w.data_start_bit,
+                macroblocks: w.mbs,
+                complete: w.complete,
+            });
+            (index, walk)
+        })
+        .collect()
+}
+
 /// `width` x `height` macroblocks, or an error when the count overflows u32 or exceeds
 /// [`bitvue_engine::limits::MAX_GRID_BLOCKS`].
 fn grid_cells(width: u32, height: u32) -> Result<usize, BitvueError> {
