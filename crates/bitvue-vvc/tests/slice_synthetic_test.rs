@@ -1209,3 +1209,103 @@ fn picture_header_inferences_and_qp_delta_subdiv_range() {
     let e = read(max + 1).unwrap_err().to_string();
     assert!(e.contains("ph_cu_qp_delta_subdiv_intra_slice"), "{e}");
 }
+
+/// The picture header partition constraint values of group `g` (0 intra luma, 1 intra chroma,
+/// 2 inter): `log2_diff_min_qt_min_cb`, `max_mtt_hierarchy_depth`, `log2_diff_max_bt_min_qt`,
+/// `log2_diff_max_tt_min_qt`.
+fn ph_partition_group(p: &mut PhPartition, g: usize) -> [&mut u32; 4] {
+    match g {
+        0 => [
+            &mut p.log2_diff_min_qt_min_cb_intra_slice_luma,
+            &mut p.max_mtt_hierarchy_depth_intra_slice_luma,
+            &mut p.log2_diff_max_bt_min_qt_intra_slice_luma,
+            &mut p.log2_diff_max_tt_min_qt_intra_slice_luma,
+        ],
+        1 => [
+            &mut p.log2_diff_min_qt_min_cb_intra_slice_chroma,
+            &mut p.max_mtt_hierarchy_depth_intra_slice_chroma,
+            &mut p.log2_diff_max_bt_min_qt_intra_slice_chroma,
+            &mut p.log2_diff_max_tt_min_qt_intra_slice_chroma,
+        ],
+        _ => [
+            &mut p.log2_diff_min_qt_min_cb_inter_slice,
+            &mut p.max_mtt_hierarchy_depth_inter_slice,
+            &mut p.log2_diff_max_bt_min_qt_inter_slice,
+            &mut p.log2_diff_max_tt_min_qt_inter_slice,
+        ],
+    }
+}
+
+/// `ph_partition_constraints_override_flag` at CTU 128 (CtbLog2SizeY 7, MinCbLog2SizeY 2),
+/// where Min(6, CtbLog2SizeY) is not CtbLog2SizeY (7.4.3.8), for each group of a picture
+/// allowing intra and inter slices: MinQtLog2 up to 6 (qt 4), the depth up to 10, the TT size
+/// up to 6; the BT size up to 7 for inter and for luma without a dual tree, up to 6 for chroma
+/// and for luma with a dual tree.
+#[test]
+fn picture_header_partition_bounds_at_ctu_128() {
+    let pps = bitvue_vvc::Pps {
+        pps_pic_width_in_luma_samples: 128,
+        pps_pic_height_in_luma_samples: 128,
+        ..bitvue_vvc::Pps::default()
+    };
+    let check = |dual: bool, g: usize, field: usize, v: u32, ok: bool, element: &str| {
+        let mut sps = base_sps();
+        sps.sps_pic_width_max_in_luma_samples = 128;
+        sps.sps_pic_height_max_in_luma_samples = 128;
+        sps.sps_log2_ctu_size_minus5 = 2;
+        sps.sps_log2_min_luma_coding_block_size_minus2 = 0;
+        sps.partition
+            .sps_partition_constraints_override_enabled_flag = true;
+        sps.dual_tree.qtbtt_dual_tree_intra_flag = dual;
+        let mut partition = PhPartition::default();
+        let f = ph_partition_group(&mut partition, g);
+        // A depth of 1 where the BT and TT sizes are under test, 0 otherwise.
+        *f[1] = u32::from(field >= 2);
+        *ph_partition_group(&mut partition, g)[field] = v;
+        let ph = PictureHeader {
+            ph_inter_slice_allowed_flag: true,
+            ph_intra_slice_allowed_flag: true,
+            ph_pic_output_flag: true,
+            ph_partition_constraints_override_flag: true,
+            partition,
+            ..PictureHeader::default()
+        };
+        let mut ps = ParameterSets::default();
+        ps.sps.insert(0, sps.clone());
+        ps.pps.insert(0, pps.clone());
+        let mut w = W::new();
+        write_ph_nal(&mut w, &sps, &pps, &ph);
+        match parse_picture_header(&w.bytes()[2..], &ps) {
+            Ok(h) => {
+                assert!(ok, "{element} {v}: accepted");
+                let got = *ph_partition_group(&mut h.partition.clone(), g)[field];
+                assert_eq!(got, v, "{element}");
+            }
+            Err(e) => {
+                assert!(!ok, "{element} {v}: rejected: {e}");
+                assert!(e.to_string().contains(element), "{element}: {e}");
+            }
+        }
+    };
+    // (dual tree, group, kind, BT maximum)
+    let cases = [
+        (false, 0, "intra_slice_luma", 5),
+        (true, 0, "intra_slice_luma", 4),
+        (true, 1, "intra_slice_chroma", 4),
+        (false, 2, "inter_slice", 5),
+        (true, 2, "inter_slice", 5),
+    ];
+    for (dual, g, kind, bt_max) in cases {
+        let names = [
+            "log2_diff_min_qt_min_cb",
+            "max_mtt_hierarchy_depth",
+            "log2_diff_max_bt_min_qt",
+            "log2_diff_max_tt_min_qt",
+        ];
+        for (field, max) in [4, 10, bt_max, 4].into_iter().enumerate() {
+            let element = format!("ph_{}_{kind}", names[field]);
+            check(dual, g, field, max, true, &element);
+            check(dual, g, field, max + 1, false, &element);
+        }
+    }
+}
