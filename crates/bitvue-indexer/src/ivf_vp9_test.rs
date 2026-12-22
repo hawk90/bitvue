@@ -865,3 +865,70 @@ fn index_stream_and_syntax_through_core() {
         .unwrap_err()
         .contains("No unit"));
 }
+
+/// `coded_frame_spans`: the frame's own bytes for VP9 (inside the packet for a superframe's
+/// later frames), the packet after its IVF frame header for AV1, the unit for Annex B; an error
+/// for a stream that is not indexed.
+#[test]
+fn coded_frame_spans_per_adapter() {
+    use std::io::Write;
+    let open = |bytes: &[u8]| {
+        let core = bitvue_engine::Core::new();
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(bytes).unwrap();
+        core.handle_command(bitvue_engine::Command::OpenFile {
+            stream: StreamId::A,
+            path: file.path().to_path_buf(),
+        });
+        (core, file)
+    };
+    let units = |core: &bitvue_engine::Core| -> Vec<(u64, usize)> {
+        let s = core.get_stream(StreamId::A);
+        let s = s.read();
+        s.units
+            .as_ref()
+            .unwrap()
+            .units
+            .iter()
+            .map(|u| (u.offset, u.size))
+            .collect()
+    };
+
+    let (core, _f) = open(&synthetic("synth_p0_features"));
+    assert!(crate::coded_frame_spans(&core, StreamId::A).is_err());
+    crate::index_stream(&core, StreamId::A);
+    let walk = read_stream(&synthetic("synth_p0_features"), &AtomicBool::new(false))
+        .unwrap()
+        .unwrap();
+    let want: Vec<(u64, usize)> = walk
+        .frames
+        .iter()
+        .map(|f| (f.offset as u64, f.size))
+        .collect();
+    let got = crate::coded_frame_spans(&core, StreamId::A).unwrap();
+    assert_eq!(got, want);
+    let sizes: Vec<usize> = got.iter().map(|s| s.1).collect();
+    assert_eq!(sizes, [51, 23, 32, 23, 1, 18, 1, 17, 1, 1]);
+    // The 2nd frame of the 6th packet starts where the 1st ends, inside the packet.
+    assert_eq!(got[6].0, got[5].0 + 18);
+
+    for name in ["av1_test.ivf", "vp9_test.ivf"] {
+        let (core, _f) = open(&clip(name));
+        crate::index_stream(&core, StreamId::A);
+        let want: Vec<(u64, usize)> = units(&core)
+            .iter()
+            .map(|&(o, s)| (o + 12, s - 12))
+            .collect();
+        assert_eq!(
+            crate::coded_frame_spans(&core, StreamId::A).unwrap(),
+            want,
+            "{name}"
+        );
+    }
+    let (core, _f) = open(&clip("avc_jm_cabac_444_8x8_qp6_48x32.h264"));
+    crate::index_stream(&core, StreamId::A);
+    assert_eq!(
+        crate::coded_frame_spans(&core, StreamId::A).unwrap(),
+        units(&core)
+    );
+}

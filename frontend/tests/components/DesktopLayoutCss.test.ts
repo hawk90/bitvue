@@ -193,6 +193,7 @@ describe("bottom panels at the default window (#716)", () => {
     for (const [path, cls] of [
       [INFO, ".info-path"],
       [DETAILS, ".details-refs"],
+      [DETAILS, ".details-wrap"],
     ]) {
       const block = containerBlock(path);
       expect(block.maxWidth).toBeGreaterThanOrEqual(190);

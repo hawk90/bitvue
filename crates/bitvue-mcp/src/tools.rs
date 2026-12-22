@@ -7,15 +7,28 @@ use bitvue_engine::{StreamId, UnitModel, UnitNode};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
-/// A unit spans its IVF frame header plus the frame data (that is the byte range it covers in the
-/// file). Tools report the frame itself, like `bitvue decode`: the data after the 12-byte header.
-fn payload_size(unit: &UnitNode) -> usize {
-    unit.size
-        .saturating_sub(bitvue_av1_codec::ivf::IVF_FRAME_HEADER_SIZE)
-}
+/// Where each frame's coded data is in the file. A unit spans the bytes the frame list shows for
+/// it (an IVF unit starts at its packet's 12-byte frame header); tools report the frame itself,
+/// like `bitvue decode`, and only the indexer's adapter knows where that is (a VP9 superframe's
+/// 2nd and later frames start inside the packet): see `bitvue_indexer::coded_frame_spans`.
+struct Payloads(Vec<(u64, usize)>);
 
-fn payload_offset(unit: &UnitNode) -> u64 {
-    unit.offset + bitvue_av1_codec::ivf::IVF_FRAME_HEADER_SIZE as u64
+impl Payloads {
+    /// `(offset, size)` of the unit's coded data; the unit's own range for a unit that is not a
+    /// frame of the index (none is, every indexed unit has its `frame_index`).
+    fn of(&self, unit: &UnitNode) -> (u64, usize) {
+        unit.frame_index
+            .and_then(|i| self.0.get(i).copied())
+            .unwrap_or((unit.offset, unit.size))
+    }
+
+    fn size(&self, unit: &UnitNode) -> usize {
+        self.of(unit).1
+    }
+
+    fn offset(&self, unit: &UnitNode) -> u64 {
+        self.of(unit).0
+    }
 }
 
 /// Parse stream ID from string
@@ -148,6 +161,21 @@ pub(crate) fn get_stream_model(
     Ok((units.clone(), path))
 }
 
+/// [`get_stream_model`] and where each frame's coded data is.
+fn get_stream_frames(
+    state: &AppState,
+    stream_id: StreamId,
+) -> Result<(UnitModel, PathBuf, Payloads)> {
+    let (units, path) = get_stream_model(state, stream_id)?;
+    let core = state
+        .core
+        .lock()
+        .map_err(|e| anyhow::anyhow!("Lock error: {}", e))?;
+    let spans =
+        bitvue_indexer::coded_frame_spans(&core, stream_id).map_err(|e| anyhow::anyhow!("{e}"))?;
+    Ok((units, path, Payloads(spans)))
+}
+
 pub(crate) fn analyze_frame(args: Value, state: &AppState) -> Result<String> {
     let frame_index = args["frame_index"]
         .as_u64()
@@ -156,7 +184,7 @@ pub(crate) fn analyze_frame(args: Value, state: &AppState) -> Result<String> {
     let stream_str = args["stream"].as_str();
     let stream_id = parse_stream_id(stream_str);
 
-    let (units, path) = get_stream_model(state, stream_id)?;
+    let (units, path, payloads) = get_stream_frames(state, stream_id)?;
 
     // Find the frame
     let frame = units
@@ -171,8 +199,8 @@ pub(crate) fn analyze_frame(args: Value, state: &AppState) -> Result<String> {
         "file": path.to_string_lossy(),
         "unit_type": frame.unit_type.to_string(),
         "frame_type": frame.frame_type.clone().unwrap_or_else(|| std::sync::Arc::from("Unknown")).to_string(),
-        "offset": payload_offset(frame),
-        "size": payload_size(frame),
+        "offset": payloads.offset(frame),
+        "size": payloads.size(frame),
         "pts": frame.pts,
         "dts": frame.dts,
         "qp_avg": frame.qp_avg,
@@ -258,7 +286,7 @@ pub(crate) fn compare_streams(args: Value, state: &AppState) -> Result<String> {
         .ok_or_else(|| anyhow::anyhow!("Invalid frame_index"))? as usize;
 
     // Get both streams
-    let (units_a, path_a) = match get_stream_model(state, StreamId::A) {
+    let (units_a, path_a, payloads_a) = match get_stream_frames(state, StreamId::A) {
         Ok(u) => u,
         Err(e) => {
             return Ok(json!({
@@ -268,7 +296,7 @@ pub(crate) fn compare_streams(args: Value, state: &AppState) -> Result<String> {
             .to_string())
         }
     };
-    let (units_b, path_b) = match get_stream_model(state, StreamId::B) {
+    let (units_b, path_b, payloads_b) = match get_stream_frames(state, StreamId::B) {
         Ok(u) => u,
         Err(_) => {
             return Ok(json!({
@@ -295,15 +323,15 @@ pub(crate) fn compare_streams(args: Value, state: &AppState) -> Result<String> {
     match (frame_a, frame_b) {
         (Some(fa), Some(fb)) => Ok(frame_pair_comparison(
             frame_index,
-            (&path_a, fa),
-            (&path_b, fb),
+            (&path_a, fa, &payloads_a),
+            (&path_b, fb, &payloads_b),
         )
         .to_string()),
         (Some(fa), None) => Ok(json!({
             "message": format!("Frame {} exists in Stream A but not in Stream B", frame_index),
             "stream_a": {
                 "type": fa.frame_type.clone().unwrap_or_else(|| std::sync::Arc::from("Unknown")).to_string(),
-                "size": payload_size(fa)
+                "size": payloads_a.size(fa)
             }
         })
         .to_string()),
@@ -311,7 +339,7 @@ pub(crate) fn compare_streams(args: Value, state: &AppState) -> Result<String> {
             "message": format!("Frame {} exists in Stream B but not in Stream A", frame_index),
             "stream_b": {
                 "type": fb.frame_type.clone().unwrap_or_else(|| std::sync::Arc::from("Unknown")).to_string(),
-                "size": payload_size(fb)
+                "size": payloads_b.size(fb)
             }
         })
         .to_string()),
@@ -326,11 +354,12 @@ pub(crate) fn compare_streams(args: Value, state: &AppState) -> Result<String> {
 /// offset, and the size and QP differences.
 fn frame_pair_comparison(
     frame_index: usize,
-    (path_a, fa): (&PathBuf, &UnitNode),
-    (path_b, fb): (&PathBuf, &UnitNode),
+    (path_a, fa, payloads_a): (&PathBuf, &UnitNode, &Payloads),
+    (path_b, fb, payloads_b): (&PathBuf, &UnitNode, &Payloads),
 ) -> Value {
-    let size_diff = if payload_size(fa) > 0 && payload_size(fb) > 0 {
-        (payload_size(fa) as f64 - payload_size(fb) as f64) / payload_size(fb) as f64 * 100.0
+    let (size_a, size_b) = (payloads_a.size(fa), payloads_b.size(fb));
+    let size_diff = if size_a > 0 && size_b > 0 {
+        (size_a as f64 - size_b as f64) / size_b as f64 * 100.0
     } else {
         0.0
     };
@@ -343,16 +372,16 @@ fn frame_pair_comparison(
         "stream_a": {
             "file": path_a.to_string_lossy(),
             "type": fa.frame_type.clone().unwrap_or_else(|| std::sync::Arc::from("Unknown")).to_string(),
-            "size": payload_size(fa),
+            "size": size_a,
             "qp": qp_a,
-            "offset": payload_offset(fa)
+            "offset": payloads_a.offset(fa)
         },
         "stream_b": {
             "file": path_b.to_string_lossy(),
             "type": fb.frame_type.clone().unwrap_or_else(|| std::sync::Arc::from("Unknown")).to_string(),
-            "size": payload_size(fb),
+            "size": size_b,
             "qp": qp_b,
-            "offset": payload_offset(fb)
+            "offset": payloads_b.offset(fb)
         },
         "comparison": {
             "size_diff_percent": size_diff,
@@ -375,7 +404,7 @@ pub(crate) fn get_gop_structure(args: Value, state: &AppState) -> Result<String>
 
     let max_frames = args["max_frames"].as_u64().unwrap_or(100) as usize;
 
-    let (units, path) = get_stream_model(state, stream_id)?;
+    let (units, path, payloads) = get_stream_frames(state, stream_id)?;
 
     let frames: Vec<Value> = units
         .units
@@ -386,7 +415,7 @@ pub(crate) fn get_gop_structure(args: Value, state: &AppState) -> Result<String>
             json!({
                 "frame_index": u.frame_index,
                 "type": u.frame_type.clone().unwrap_or_else(|| std::sync::Arc::from("Unknown")).to_string(),
-                "size": payload_size(u),
+                "size": payloads.size(u),
                 "qp": u.qp_avg,
                 "pts": u.pts,
                 "ref_frames": u.ref_frames.clone()
@@ -417,13 +446,13 @@ pub(crate) fn find_decoding_issues(args: Value, state: &AppState) -> Result<Stri
     let stream_str = args["stream"].as_str();
     let stream_id = parse_stream_id(stream_str);
 
-    let (units, path) = get_stream_model(state, stream_id)?;
+    let (units, path, payloads) = get_stream_frames(state, stream_id)?;
 
     let mut issues = Vec::new();
     let mut warnings = Vec::new();
 
     // Check for unusually large or small frames
-    let sizes: Vec<usize> = units.units.iter().map(payload_size).collect();
+    let sizes: Vec<usize> = units.units.iter().map(|u| payloads.size(u)).collect();
     if !sizes.is_empty() {
         let avg_size = sizes.iter().copied().sum::<usize>() / sizes.len();
         let max_size = *sizes.iter().max().unwrap();
@@ -510,7 +539,7 @@ pub(crate) fn search_syntax(args: Value, state: &AppState) -> Result<String> {
     let stream_id = parse_stream_id(stream_str);
     let limit = args["limit"].as_u64().unwrap_or(50) as usize;
 
-    let (units, _path) = get_stream_model(state, stream_id)?;
+    let (units, _path, payloads) = get_stream_frames(state, stream_id)?;
 
     let mut results: Vec<Value> = Vec::new();
 
@@ -551,9 +580,9 @@ pub(crate) fn search_syntax(args: Value, state: &AppState) -> Result<String> {
         results.push(json!({
             "frame_index": frame_idx,
             "type": ftype,
-            "size": payload_size(unit),
+            "size": payloads.size(unit),
             "qp": unit.qp_avg,
-            "offset": payload_offset(unit)
+            "offset": payloads.offset(unit)
         }));
     }
 
