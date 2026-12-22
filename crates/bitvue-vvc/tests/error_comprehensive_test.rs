@@ -460,7 +460,8 @@ fn test_error_conversions_chain() {
     let vvc_err: VvcError = codec_err.into();
 
     // Should be able to convert back to a generic error
-    let _dyn_err: Box<dyn std::error::Error + Send + Sync> = vvc_err.into();
+    let dyn_err: Box<dyn std::error::Error + Send + Sync> = vvc_err.into();
+    assert!(dyn_err.to_string().contains("deep error"), "{dyn_err}");
 }
 
 #[test]

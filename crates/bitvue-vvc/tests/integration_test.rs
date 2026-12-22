@@ -101,21 +101,21 @@ fn test_vvc_parameter_sets() {
 
 #[test]
 fn test_v0_6_advanced_features_present() {
-    // Verify v0.6.x VVC advanced features are implemented
-    let data = create_minimal_vvc_stream();
-
-    if let Ok(stream) = parse_vvc(&data) {
-        // Check for SPS with advanced features
-        if let Some((_, sps)) = stream.sps_map.iter().next() {
-            // Verify advanced feature flags exist in SPS structure
-            // (The actual values depend on the bitstream, but the fields should exist)
-            let _ = sps.has_dual_tree_intra();
-            let _ = sps.alf.alf_enabled_flag;
-            let _ = sps.lmcs.lmcs_enabled_flag;
-            let _ = sps.sps_ibc_enabled_flag;
-            let _ = sps.sps_affine_enabled_flag;
-        }
-    }
+    // The minimal stream's SPS/PPS payloads (one byte each) do not parse: the NAL units are
+    // there, the maps and the tool queries are empty / false.
+    let stream = parse_vvc(&create_minimal_vvc_stream()).unwrap();
+    assert_eq!(stream.nal_units.len(), 3);
+    assert!(stream.sps_map.is_empty() && stream.pps_map.is_empty());
+    assert!(!stream.uses_dual_tree() && !stream.uses_alf() && !stream.uses_lmcs());
+    assert!(!stream.uses_gdr());
+    // A real stream with the tools vvenc enables by default.
+    let data = include_bytes!("../../../test_data/vvc_vvenc_64x64_lowdelay.266");
+    let stream = parse_vvc(data).unwrap();
+    let sps = stream.sps_map.values().next().unwrap();
+    assert_eq!(stream.uses_alf(), sps.alf.alf_enabled_flag);
+    assert_eq!(stream.uses_lmcs(), sps.lmcs.lmcs_enabled_flag);
+    assert_eq!(stream.uses_dual_tree(), sps.has_dual_tree_intra());
+    assert!(stream.uses_alf());
 }
 
 #[test]

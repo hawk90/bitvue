@@ -8,11 +8,16 @@ bitvue_test_alloc::install!();
 // slices without IBC / palette (7.4.11.5), no motion vector, no partition block outside the
 // parsed CUs.
 
-use bitvue_engine::mv_overlay::BlockMode;
+mod common;
+
+use bitvue_engine::limits::MAX_GRID_DIMENSION;
+use bitvue_engine::mv_overlay::{BlockMode, MotionVector as CoreMV};
 use bitvue_engine::qp_heatmap::QP_MISSING;
 use bitvue_vvc::overlay_extraction::picture_slices;
-use bitvue_vvc::slice::ParameterSets;
+use bitvue_vvc::slice::{ParameterSets, PictureHeader, SliceHeader};
 use bitvue_vvc::*;
+use common::hl::{write_pps, write_slice_header};
+use common::{annex_b, base_sps, write_sps, W};
 use proptest::prelude::*;
 use std::path::PathBuf;
 
@@ -335,6 +340,216 @@ fn damaged_pictures_are_not_verified_and_carry_no_filler() {
         }
     }
     assert!(verified >= 60, "{verified} Verified pictures");
+}
+
+/// [`picture_grids`] against what it is one walk of: [`decode_outcome`] /
+/// [`frame_provenance`] / [`PictureSlices::outcome`], the luma coding units of
+/// [`extract_partition_grid`] in order, the modes of [`extract_mv_grid`] (which also paints the
+/// CTUs of an I slice without IBC / palette intra where nothing was parsed), the QpY of
+/// [`extract_qp_grid`] at each CTU's first cell, the chroma tree coding units counted, and no
+/// value in a cell no coding unit was read for. `false` when the picture has no grids.
+fn check_picture_grids(pic: &[NalUnit], ps: &ParameterSets, what: &str) -> bool {
+    let Ok(g) = picture_grids(pic, ps) else {
+        assert!(decode_outcome(pic, ps).is_err(), "{what}");
+        return false;
+    };
+    let slices = picture_slices(pic, ps).unwrap();
+    let ctus: Vec<CodingTreeUnit> = slices
+        .slices
+        .iter()
+        .flat_map(|(n, sh)| slices.ctus(n, sh))
+        .collect();
+    assert_eq!(g.outcome, decode_outcome(pic, ps).unwrap(), "{what}");
+    assert_eq!(g.outcome, slices.outcome(&ctus).unwrap(), "{what}");
+    assert_eq!(g.provenance(), frame_provenance(pic, ps), "{what}");
+    assert_eq!((g.width, g.height), slices.size(), "{what}");
+    assert_eq!(g.ctu_size, slices.sps.ctu_size(), "{what}");
+    let cus: Vec<&CodingUnit> = ctus.iter().flat_map(|c| &c.coding_units).collect();
+    let chroma = cus.iter().filter(|c| c.tree_type == 2).count();
+    assert_eq!(g.chroma_tree_cus, chroma, "{what}");
+    let part = extract_partition_grid(pic, ps).unwrap();
+    let key = |b: &bitvue_engine::partition_grid::PartitionBlock| {
+        (
+            b.x,
+            b.y,
+            b.width,
+            b.height,
+            b.partition,
+            b.depth,
+            b.tree_type,
+        )
+    };
+    let luma: Vec<_> = part
+        .blocks
+        .iter()
+        .filter(|b| b.tree_type != Some(2))
+        .map(key)
+        .collect();
+    assert_eq!(part.blocks.len() - luma.len(), chroma, "{what}");
+    let got: Vec<_> = g.partition.blocks.iter().map(key).collect();
+    assert_eq!(got, luma, "{what}");
+    let mv = extract_mv_grid(pic, ps).unwrap();
+    assert_eq!((g.mv.grid_w, g.mv.grid_h), (mv.grid_w, mv.grid_h), "{what}");
+    let (a, b) = (g.mv.mode.as_ref().unwrap(), mv.mode.as_ref().unwrap());
+    for (k, (x, y)) in a.iter().zip(b).enumerate() {
+        let all_intra = *x == BlockMode::None && *y == BlockMode::Intra;
+        assert!(
+            x == y || all_intra,
+            "{what}: 16x16 block {k}: {x:?} vs {y:?}"
+        );
+    }
+    assert!(g
+        .mv
+        .mv_l0
+        .iter()
+        .chain(&g.mv.mv_l1)
+        .all(|v| *v == CoreMV::MISSING));
+    let qp = extract_qp_grid(pic, ps).unwrap();
+    assert_eq!((g.qp.grid_w, g.qp.grid_h), (g.grid_w, g.grid_h), "{what}");
+    let per_ctu = g.ctu_size / g.block;
+    for cy in 0..qp.grid_h {
+        for cx in 0..qp.grid_w {
+            let cell = g.qp.qp[(cy * per_ctu * g.grid_w + cx * per_ctu) as usize];
+            let want = qp.qp[(cy * qp.grid_w + cx) as usize];
+            if cell != QP_MISSING || slices.pps.pps_cu_qp_delta_enabled_flag {
+                assert_eq!(cell, want, "{what}: CTU ({cx}, {cy})");
+            }
+        }
+    }
+    for (k, m) in g.pred_mode.iter().enumerate() {
+        if m.is_none() {
+            assert_eq!(
+                (g.qp.qp[k], g.ref_idx_l0[k], g.ref_idx_l1[k]),
+                (QP_MISSING, None, None),
+                "{what}: cell {k}"
+            );
+        }
+    }
+    true
+}
+
+/// Every picture of every clip, and each with its slices cut to half their length: see
+/// [`check_picture_grids`].
+#[test]
+fn picture_grids_agree_with_the_separate_extractors() {
+    let ps = none();
+    let mut checked = 0;
+    for name in CLIPS {
+        for (i, pic) in pictures(name).into_iter().enumerate() {
+            let mut cut = pic.clone();
+            for s in slice_indices(&pic) {
+                let raw = &pic[s].raw_payload;
+                cut[s] = with_raw(&pic[s], raw[..raw.len() / 2].to_vec());
+            }
+            checked += usize::from(check_picture_grids(&pic, &ps, &format!("{name} #{i}")));
+            checked += usize::from(check_picture_grids(&cut, &ps, &format!("{name} #{i} cut")));
+        }
+    }
+    assert!(checked >= 200, "{checked} pictures with grids");
+}
+
+/// [`pred_mode_code`]: the numbering [`PictureGrids::pred_mode`] documents.
+#[test]
+fn pred_mode_codes() {
+    let modes = [
+        PredMode::Intra,
+        PredMode::Inter,
+        PredMode::Skip,
+        PredMode::Ibc,
+        PredMode::Palette,
+    ];
+    let codes: Vec<u8> = modes.iter().map(|m| pred_mode_code(*m)).collect();
+    assert_eq!(codes, [0, 1, 2, 3, 4]);
+}
+
+/// A single-slice IDR picture of `w`x`h` luma samples (CTU `32 << ctu_minus5`, MinCbSizeY 4,
+/// picture header in the slice header) whose slice data is one byte of garbage and the
+/// trailing bits.
+fn synthetic_picture(ctu_minus5: u8, w: u32, h: u32) -> Vec<NalUnit> {
+    let mut sps = base_sps();
+    sps.sps_log2_ctu_size_minus5 = ctu_minus5;
+    sps.sps_pic_width_max_in_luma_samples = w;
+    sps.sps_pic_height_max_in_luma_samples = h;
+    let pps = bitvue_vvc::Pps {
+        pps_pic_width_in_luma_samples: w,
+        pps_pic_height_in_luma_samples: h,
+        ..bitvue_vvc::Pps::default()
+    };
+    let sh = SliceHeader {
+        sh_picture_header_in_slice_header_flag: true,
+        picture_header: Some(PictureHeader {
+            ph_gdr_or_irap_pic_flag: true,
+            ph_intra_slice_allowed_flag: true,
+            ph_pic_output_flag: true,
+            ..PictureHeader::default()
+        }),
+        ..SliceHeader::default()
+    };
+    let mut nals = Vec::new();
+    let mut wr = W::new();
+    write_sps(&mut wr, &sps);
+    nals.push(wr.bytes());
+    let mut wr = W::new();
+    write_pps(&mut wr, &pps);
+    nals.push(wr.bytes());
+    let mut wr = W::new();
+    let idr = NalUnitType::IdrNLp as u8;
+    wr.nal_header(idr, 1);
+    write_slice_header(&mut wr, idr, &sps, &pps, None, &sh, 1, 1);
+    wr.u("slice_data", 8, 0xa5);
+    wr.u("slice_data", 8, 0x80);
+    nals.push(wr.bytes());
+    parse_nal_units(&annex_b(&nals)).unwrap()
+}
+
+/// [`picture_grids`]' cell is MinCbSizeY doubled while the grid passes the allocation limits
+/// (512 cells a row or column): 4096 / 8 and 8192 / 16 are the most. Past the limits at
+/// CtbSizeY (more than 512 CTB columns or rows) no grid is made and the picture is Scaffold.
+#[test]
+fn grid_cells_double_up_to_the_allocation_limit() {
+    let ps = none();
+    for (w, h, block, (gw, gh)) in [
+        (2048, 64, 4, (512, 16)),
+        (4096, 64, 8, (512, 8)),
+        (8192, 4352, 16, (512, 272)),
+        (64, 8192, 16, (4, 512)),
+    ] {
+        let pic = synthetic_picture(1, w, h);
+        let g = picture_grids(&pic, &ps).unwrap_or_else(|e| panic!("{w}x{h}: {e}"));
+        assert_eq!((g.block, g.grid_w, g.grid_h), (block, gw, gh), "{w}x{h}");
+        assert_eq!(g.qp.qp.len(), (gw * gh) as usize);
+        assert_eq!(g.pred_mode.len(), (gw * gh) as usize);
+        check_picture_grids(&pic, &ps, &format!("{w}x{h}"));
+    }
+    let max = 32 * MAX_GRID_DIMENSION;
+    for (w, h) in [(max, 64), (64, max), (max + 8, 64), (64, max + 8)] {
+        let pic = synthetic_picture(0, w, h);
+        let fits = w <= max && h <= max;
+        assert_eq!(decode_outcome(&pic, &ps).is_ok(), fits, "{w}x{h}");
+        assert_eq!(extract_qp_grid(&pic, &ps).is_ok(), fits, "{w}x{h}");
+        assert_eq!(extract_partition_grid(&pic, &ps).is_ok(), fits, "{w}x{h}");
+        if !fits {
+            assert_eq!(frame_provenance(&pic, &ps), Provenance::Scaffold);
+            let e = decode_outcome(&pic, &ps).unwrap_err().to_string();
+            assert!(e.contains("exceed maximum 512"), "{e}");
+        }
+    }
+}
+
+/// Wider or taller than 8192: the cells would double to 32 and fit, but the 16x16 mode grid
+/// does not (more than 512 blocks a row or column), so there are no grids and no MV grid at
+/// all, while the outcome in CTUs is there.
+#[test]
+fn no_grids_past_8192_as_read_today() {
+    let ps = none();
+    for (w, h) in [(8256, 64), (64, 8256), (16384, 64)] {
+        let pic = synthetic_picture(1, w, h);
+        assert!(decode_outcome(&pic, &ps).is_ok(), "{w}x{h}");
+        assert!(extract_qp_grid(&pic, &ps).is_ok(), "{w}x{h}");
+        let e = picture_grids(&pic, &ps).unwrap_err().to_string();
+        assert!(e.contains("exceed maximum 512"), "{w}x{h}: {e}");
+        assert!(extract_mv_grid(&pic, &ps).is_err(), "{w}x{h}");
+    }
 }
 
 /// The Verified pictures of the clips, for the property tests.

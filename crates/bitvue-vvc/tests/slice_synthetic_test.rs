@@ -15,8 +15,8 @@ mod common;
 
 use bitvue_vvc::pps::Pps;
 use bitvue_vvc::slice::{
-    AlfParams, DeblockingParams, ParameterSets, PictureHeader, PredWeightTable, RefPicLists,
-    SliceHeader, SliceType,
+    AlfParams, DeblockingParams, ParameterSets, PhPartition, PictureHeader, PredWeightTable,
+    RefPicLists, SliceHeader, SliceType,
 };
 use bitvue_vvc::sps::{RefPicListEntry, RefPicListStruct, SubpicLayout};
 use bitvue_vvc::{
@@ -1006,4 +1006,163 @@ fn bit_flips_parse_to_what_they_say() {
         "{pps_ok} {ph_ok} {sh_ok}"
     );
     assert!(pps_ok + ph_ok + sh_ok < total);
+}
+
+/// The parameter sets of a scenario (SPS and PPS 0, as parsed).
+fn scenario_params(sc: &Scenario) -> ParameterSets {
+    let mut w = W::new();
+    write_sps(&mut w, &sc.sps);
+    let sps = parse_sps(&w.bytes()[2..]).unwrap();
+    let mut w = W::new();
+    write_pps(&mut w, &sc.pps);
+    let pps = parse_pps(&w.bytes()[2..]).unwrap();
+    ParameterSets {
+        sps: [(0, sps)].into(),
+        pps: [(0, pps)].into(),
+        ..Default::default()
+    }
+}
+
+/// `s` written in the context of a scenario's parameter sets and picture header `ph`, with
+/// two slice_data() bytes, then parsed.
+fn reparse(
+    sc: &Scenario,
+    t: NalUnitType,
+    ph: &PictureHeader,
+    s: &SliceHeader,
+) -> bitvue_vvc::Result<SliceHeader> {
+    let ps = scenario_params(sc);
+    // The parsed PPS: it carries the tile layout the writer derives the slice syntax from.
+    let mut rbsp = rewrite_slice(t, &sc.sps, &ps.pps[&0], Some(ph), s);
+    rbsp.extend([0xa5, 0x80]);
+    let mut w = W::new();
+    write_ph_nal(&mut w, &sc.sps, &sc.pps, ph);
+    let ph = parse_picture_header(&w.bytes()[2..], &ps).unwrap();
+    parse_slice_header(&rbsp, t, Some(&ph), &ps)
+}
+
+/// Slice header rules no scenario reaches: a P slice in an IDR picture of a single-layer
+/// stream (7.4.8: IRAP slices are I slices), reference lists in IDR slices
+/// (`sps_idr_rpl_present_flag`), lists signalled in the slice with no list in the SPS
+/// (`sps_num_ref_pic_lists` 0), and `sh_explicit_scaling_list_used_flag` read where the
+/// picture header NAL unit enables explicit scaling lists.
+#[test]
+fn irap_slice_type_idr_lists_and_slice_scaling_list_flag() {
+    let sc = raster_slices_pb();
+    let Unit::Ph(inter_ph) = &sc.units[2] else {
+        unreachable!()
+    };
+    let Unit::Slice(_, lead) = &sc.units[1] else {
+        unreachable!()
+    };
+    let Unit::Slice(_, b) = &sc.units[3] else {
+        unreachable!()
+    };
+    let i = reparse(&sc, NalUnitType::IdrNLp, inter_ph, lead).unwrap();
+    assert_eq!(i.sh_slice_type, SliceType::I);
+    let p = SliceHeader {
+        sh_slice_type: SliceType::P,
+        pred_weight_table: Some(PredWeightTable::default()),
+        ..lead.clone()
+    };
+    let e = reparse(&sc, NalUnitType::IdrNLp, inter_ph, &p)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("sh_slice_type P in an IRAP picture"), "{e}");
+
+    // IDR slices with their own reference lists.
+    let mut idr = raster_slices_pb();
+    idr.sps.sps_idr_rpl_present_flag = true;
+    let lists = RefPicLists {
+        lists: [rpl(&[]), rpl(&[])],
+        ..RefPicLists::default()
+    };
+    let with_lists = SliceHeader {
+        ref_pic_lists: Some(lists.clone()),
+        ..lead.clone()
+    };
+    let got = reparse(&idr, NalUnitType::IdrNLp, inter_ph, &with_lists).unwrap();
+    assert_eq!(got.ref_pic_lists.map(|l| l.lists), Some(lists.lists));
+    let got = reparse(&sc, NalUnitType::IdrNLp, inter_ph, &with_lists).unwrap();
+    assert_eq!(got.ref_pic_lists, None, "not read without the SPS flag");
+
+    // No list in the SPS: rpl_sps_flag is not read and is 0; the slice's lists are read.
+    let mut none = raster_slices_pb();
+    none.sps.sps_num_ref_pic_lists = [0, 0];
+    none.sps.ref_pic_list_structs = [vec![], vec![]];
+    let got = reparse(&none, NalUnitType::TrailNut, inter_ph, b).unwrap();
+    let rl = got.ref_pic_lists.unwrap();
+    assert_eq!(rl.rpl_sps_flag, [false, false]);
+    assert_eq!(rl.lists, b.ref_pic_lists.as_ref().unwrap().lists);
+
+    // Explicit scaling lists enabled in a picture header NAL unit: the slice says whether it
+    // uses them.
+    let mut sl = raster_slices_pb();
+    sl.sps.sps_explicit_scaling_list_enabled_flag = true;
+    let ph = PictureHeader {
+        ph_explicit_scaling_list_enabled_flag: true,
+        ph_scaling_list_aps_id: 3,
+        ..inter_ph.clone()
+    };
+    for used in [false, true] {
+        let s = SliceHeader {
+            sh_explicit_scaling_list_used_flag: used,
+            ..b.clone()
+        };
+        let got = reparse(&sl, NalUnitType::TrailNut, &ph, &s).unwrap();
+        assert_eq!(got.sh_explicit_scaling_list_used_flag, used);
+    }
+}
+
+/// `ph_partition_constraints_override_flag` with a dual tree (7.4.3.8): the luma intra
+/// `ph_log2_diff_max_bt_min_qt_intra_slice_luma` is bounded by Min(6, CtbLog2SizeY) - MinQtLog2
+/// instead of CtbLog2SizeY - MinQtLog2 (CTU 128: 2 instead of 3 here), and the chroma values
+/// follow.
+#[test]
+fn picture_header_partition_override_with_a_dual_tree() {
+    let mut sps = base_sps();
+    sps.sps_log2_ctu_size_minus5 = 2;
+    sps.partition
+        .sps_partition_constraints_override_enabled_flag = true;
+    let pps = bitvue_vvc::Pps {
+        pps_pic_width_in_luma_samples: 64,
+        pps_pic_height_in_luma_samples: 64,
+        ..bitvue_vvc::Pps::default()
+    };
+    let read = |sps: &Sps, bt: u32| {
+        let ph = PictureHeader {
+            ph_partition_constraints_override_flag: true,
+            partition: PhPartition {
+                log2_diff_min_qt_min_cb_intra_slice_luma: 2,
+                max_mtt_hierarchy_depth_intra_slice_luma: 1,
+                log2_diff_max_bt_min_qt_intra_slice_luma: bt,
+                log2_diff_max_tt_min_qt_intra_slice_luma: 2,
+                log2_diff_min_qt_min_cb_intra_slice_chroma: 1,
+                max_mtt_hierarchy_depth_intra_slice_chroma: 1,
+                log2_diff_max_bt_min_qt_intra_slice_chroma: 3,
+                log2_diff_max_tt_min_qt_intra_slice_chroma: 2,
+                ..PhPartition::default()
+            },
+            ..intra_ph()
+        };
+        let mut ps = ParameterSets::default();
+        ps.sps.insert(0, sps.clone());
+        ps.pps.insert(0, pps.clone());
+        let mut w = W::new();
+        write_ph_nal(&mut w, sps, &pps, &ph);
+        parse_picture_header(&w.bytes()[2..], &ps).map(|h| (h.partition == ph.partition, h))
+    };
+    let mut dual = sps.clone();
+    dual.dual_tree.qtbtt_dual_tree_intra_flag = true;
+    dual.dual_tree.max_mtt_hierarchy_depth_intra_slice_chroma = 1;
+    assert!(read(&dual, 2).unwrap().0);
+    let e = read(&dual, 3).unwrap_err().to_string();
+    assert!(
+        e.contains("ph_log2_diff_max_bt_min_qt_intra_slice_luma"),
+        "{e}"
+    );
+    // Without the dual tree: bt up to 3, and the chroma values are not read (the SPS's).
+    let (_, h) = read(&sps, 3).unwrap();
+    assert_eq!(h.partition.log2_diff_max_bt_min_qt_intra_slice_luma, 3);
+    assert_eq!(h.partition.max_mtt_hierarchy_depth_intra_slice_chroma, 0);
 }

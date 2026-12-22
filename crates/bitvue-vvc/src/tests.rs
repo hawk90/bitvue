@@ -655,24 +655,17 @@ fn test_chroma_format_variants() {
 // Edge cases and error handling
 #[test]
 fn test_parse_vvc_with_invalid_nal() {
-    // Test parsing with corrupted NAL data
+    // A start code and one byte with forbidden_zero_bit set, then zeros (trailing_zero_8bits):
+    // shorter than the 2-byte NAL unit header, so no NAL unit at all.
     let mut data = vec![0u8; 32];
-    data[0] = 0x00;
-    data[1] = 0x00;
     data[2] = 0x01;
-    data[3] = 0x80; // forbidden_zero_bit set (invalid)
-
-    let result = parse_vvc(&data);
-    // Should either succeed with empty NALs or handle error gracefully
-    match result {
-        Ok(stream) => {
-            // Parser should skip invalid NAL (result may be empty or have partial units)
-            let _ = stream.nal_units.len(); // verify field is accessible
-        }
-        Err(_) => {
-            // Or return error
-        }
-    }
+    data[3] = 0x80;
+    assert!(parse_vvc(&data).unwrap().nal_units.is_empty());
+    // With a second header byte the header is read and rejected, and with it the whole
+    // stream (as #1109 reports for H.265).
+    data[4] = 0x79;
+    let e = parse_vvc(&data).unwrap_err().to_string();
+    assert!(e.contains("forbidden_zero_bit is not zero"), "{e}");
 }
 
 #[test]
@@ -1074,7 +1067,10 @@ fn test_parse_vvc_with_completely_invalid_data() {
     let data = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
     let result = parse_vvc(&data);
     // Should handle gracefully - either Ok with minimal info or Err
-    assert!(result.is_ok() || result.is_err());
+    assert!(
+        result.unwrap().nal_units.is_empty(),
+        "no NAL unit in the data"
+    );
 }
 
 #[test]
@@ -1083,7 +1079,10 @@ fn test_parse_vvc_with_all_zeros() {
     let data = vec![0u8; 100];
     let result = parse_vvc(&data);
     // Should handle gracefully
-    assert!(result.is_ok() || result.is_err());
+    assert!(
+        result.unwrap().nal_units.is_empty(),
+        "no NAL unit in the data"
+    );
 }
 
 #[test]
@@ -1092,7 +1091,10 @@ fn test_parse_vvc_with_truncated_nal_unit() {
     let data = [0x00, 0x00, 0x01]; // Only start code (no NAL header)
     let result = parse_vvc(&data);
     // Should handle gracefully - incomplete NAL unit
-    assert!(result.is_ok() || result.is_err());
+    assert!(
+        result.unwrap().nal_units.is_empty(),
+        "no NAL unit in the data"
+    );
 }
 
 #[test]
@@ -1102,11 +1104,16 @@ fn test_parse_vvc_with_invalid_nal_type() {
     data[0] = 0x00;
     data[1] = 0x00;
     data[2] = 0x01;
-    data[3] = 0xFF; // Invalid NAL type (reserved)
+    data[3] = 0x00;
+    data[4] = (31 << 3) | 1; // nal_unit_type 31 (unspecified), nuh_temporal_id_plus1 1
+    data[5] = 0x80;
 
     let result = parse_vvc(&data);
     // Should handle gracefully
-    assert!(result.is_ok() || result.is_err());
+    let stream = result.unwrap();
+    assert_eq!(stream.nal_units.len(), 1);
+    assert_eq!(stream.nal_units[0].nal_type(), NalUnitType::Unspec31);
+    assert!(!stream.nal_units[0].is_vcl());
 }
 
 #[test]
@@ -1115,7 +1122,10 @@ fn test_parse_vvc_with_repeated_start_codes() {
     let data = [0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x01];
     let result = parse_vvc(&data);
     // Should handle gracefully
-    assert!(result.is_ok() || result.is_err());
+    assert!(
+        result.unwrap().nal_units.is_empty(),
+        "no NAL unit in the data"
+    );
 }
 
 #[test]
@@ -1124,7 +1134,8 @@ fn test_parse_vvc_quick_with_invalid_data() {
     let data = vec![0xFFu8; 50];
     let result = parse_vvc_quick(&data);
     // Should handle gracefully
-    assert!(result.is_ok() || result.is_err());
+    let info = result.unwrap();
+    assert_eq!((info.nal_count, info.frame_count, info.width), (0, 0, None));
 }
 
 #[test]
@@ -1133,7 +1144,10 @@ fn test_parse_vvc_with_very_large_input() {
     let large_data = vec![0u8; 10_000_000]; // 10 MB
     let result = parse_vvc(&large_data);
     // Should handle without panic
-    assert!(result.is_ok() || result.is_err());
+    assert!(
+        result.unwrap().nal_units.is_empty(),
+        "no NAL unit in the data"
+    );
 }
 
 #[test]
@@ -1149,7 +1163,12 @@ fn test_parse_vvc_with_malformed_sps() {
 
     let result = parse_vvc(&data);
     // Should handle gracefully
-    assert!(result.is_ok() || result.is_err());
+    let stream = result.unwrap();
+    // The NAL unit is kept, the SPS that does not parse is left out of the map.
+    assert_eq!(stream.nal_units.len(), 1);
+    assert_eq!(stream.nal_units[0].nal_type(), NalUnitType::SpsNut);
+    assert!(stream.sps_map.is_empty());
+    assert!(crate::sps::parse_sps(&stream.nal_units[0].payload).is_err());
 }
 
 #[test]
@@ -1165,7 +1184,11 @@ fn test_parse_vvc_with_malformed_pps() {
 
     let result = parse_vvc(&data);
     // Should handle gracefully
-    assert!(result.is_ok() || result.is_err());
+    let stream = result.unwrap();
+    assert_eq!(stream.nal_units.len(), 1);
+    assert_eq!(stream.nal_units[0].nal_type(), NalUnitType::PpsNut);
+    assert!(stream.pps_map.is_empty());
+    assert!(crate::pps::parse_pps(&stream.nal_units[0].payload).is_err());
 }
 
 #[test]
@@ -1174,19 +1197,22 @@ fn test_parse_vvc_with_incomplete_start_code() {
     let data = [0x00, 0x00]; // Only 2 bytes of start code
     let result = parse_vvc(&data);
     // Should handle gracefully
-    assert!(result.is_ok() || result.is_err());
+    assert!(
+        result.unwrap().nal_units.is_empty(),
+        "no NAL unit in the data"
+    );
 }
 
 #[test]
 fn test_parse_vvc_error_messages_are_descriptive() {
-    // Test that error messages provide useful information
+    // Bytes without a start code are no error (no NAL unit); a NAL unit header that does not
+    // parse gives an error naming the field.
     let invalid_data = vec![0xFFu8; 10];
-    let result = parse_vvc(&invalid_data);
-    if let Err(e) = result {
-        // Error should have some description
-        let error_msg = format!("{}", e);
-        assert!(!error_msg.is_empty(), "Error message should not be empty");
-    }
+    assert!(parse_vvc(&invalid_data).unwrap().nal_units.is_empty());
+    let e = parse_vvc(&[0, 0, 1, 0x00, 0x78, 0x80])
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("nuh_temporal_id_plus1"), "{e}");
 }
 
 #[test]
@@ -1202,7 +1228,10 @@ fn test_parse_vvc_with_embedded_nulls() {
 
     let result = parse_vvc(&data);
     // Should handle without panic
-    assert!(result.is_ok() || result.is_err());
+    assert!(
+        result.unwrap().nal_units.is_empty(),
+        "no NAL unit in the data"
+    );
 }
 
 #[test]
@@ -1211,7 +1240,10 @@ fn test_parse_vvc_with_single_byte() {
     let data = [0x67];
     let result = parse_vvc(&data);
     // Should handle gracefully
-    assert!(result.is_ok() || result.is_err());
+    assert!(
+        result.unwrap().nal_units.is_empty(),
+        "no NAL unit in the data"
+    );
 }
 
 #[test]
@@ -1220,7 +1252,10 @@ fn test_parse_vvc_with_two_bytes() {
     let data = [0x00, 0x67];
     let result = parse_vvc(&data);
     // Should handle gracefully
-    assert!(result.is_ok() || result.is_err());
+    assert!(
+        result.unwrap().nal_units.is_empty(),
+        "no NAL unit in the data"
+    );
 }
 
 #[test]
@@ -1229,7 +1264,10 @@ fn test_parse_vvc_with_unicode_bytes() {
     let data: Vec<u8> = (0..256).map(|i| i as u8).collect();
     let result = parse_vvc(&data);
     // Should handle all byte values gracefully
-    assert!(result.is_ok() || result.is_err());
+    assert!(
+        result.unwrap().nal_units.is_empty(),
+        "no NAL unit in the data"
+    );
 }
 
 #[test]
@@ -1240,75 +1278,113 @@ fn test_parse_vvc_with_forbidden_bit_set() {
     data[1] = 0x00;
     data[2] = 0x01;
     data[3] = 0x81; // forbidden_zero_bit = 1 (invalid)
+    data[4] = 0x79; // nal_unit_type 15, nuh_temporal_id_plus1 1
 
     let result = parse_vvc(&data);
-    // Should handle gracefully
-    assert!(result.is_ok() || result.is_err());
+    // One NAL unit with forbidden_zero_bit fails the whole stream (as #1109 reports for
+    // H.265), not just that NAL unit.
+    let e = result.unwrap_err().to_string();
+    assert!(e.contains("forbidden_zero_bit is not zero"), "{e}");
 }
 
 #[test]
 fn test_parse_vvc_with_mixed_nal_types() {
-    // Test parse_vvc with mixed valid and invalid NAL types
+    // An SPS, a reserved non-VCL type (27) and a PPS, each a header and one payload byte that
+    // does not parse: all three NAL units are kept, no parameter set is.
     let mut data = vec![0u8; 64];
-    // Valid SPS
-    data.extend_from_slice(&[0x00, 0x00, 0x01, 0x42]);
-    data.extend_from_slice(&[0x00; 10]);
-    // Invalid NAL
-    data.extend_from_slice(&[0x00, 0x00, 0x01, 0xFF]);
-    data.extend_from_slice(&[0x00; 10]);
-    // Valid PPS
-    data.extend_from_slice(&[0x00, 0x00, 0x01, 0x44]);
-    data.extend_from_slice(&[0x00; 10]);
-
-    let result = parse_vvc(&data);
-    // Should handle gracefully - parse valid NALs, skip invalid
-    assert!(result.is_ok() || result.is_err());
+    for second in [(15 << 3) | 1, (27 << 3) | 1, (16 << 3) | 1] {
+        data.extend_from_slice(&[0x00, 0x00, 0x01, 0x00, second, 0x80]);
+        data.extend_from_slice(&[0x00; 10]);
+    }
+    let stream = parse_vvc(&data).unwrap();
+    let types: Vec<_> = stream.nal_units.iter().map(|n| n.nal_type()).collect();
+    assert_eq!(
+        types,
+        [
+            NalUnitType::SpsNut,
+            NalUnitType::RsvNvcl27,
+            NalUnitType::PpsNut
+        ]
+    );
+    assert!(stream.sps_map.is_empty() && stream.pps_map.is_empty());
 }
 
 // === Comprehensive Functional Tests ===
 
 #[test]
 fn test_parse_sps_profile_tier_level() {
-    // Test SPS parsing with specific profile, tier, and level
+    // profile_tier_level() of a real SPS (vvenc, Main 10, level 1 = 16), and of bytes that
+    // are no SPS: an error, not a panic.
+    let sps = clip_nal_payload("vvc_vvenc_64x64_lowdelay.266", NalUnitType::SpsNut);
+    let s = parse_sps(&sps).unwrap();
+    assert_eq!(
+        s.profile_tier_level.general_profile_idc,
+        crate::Profile::Main10
+    );
+    assert!(!s.profile_tier_level.general_tier_flag);
+    assert_eq!(s.profile_tier_level.general_level_idc, 16);
     let mut data = vec![0u8; 32];
-    data[0..4].copy_from_slice(&[0x00, 0x00, 0x01, 0x42]); // NAL header
-    data[4] = 0x01; // sps_video_parameter_set_id
-    data[5] = 0x01; // max_sub_layers_minus1
-    data[6] = 0x60; // general_profile_idc (Main 10)
-    data.extend_from_slice(&[0x00, 0x00]); // general_level_idc = 0
+    data[0..4].copy_from_slice(&[0x00, 0x00, 0x01, 0x42]);
+    data[4] = 0x01;
+    data[5] = 0x01;
+    data[6] = 0x60;
+    data.extend_from_slice(&[0x00, 0x00]);
+    let e = parse_sps(&data[4..]).unwrap_err().to_string();
+    assert!(e.contains("Exp-Golomb"), "{e}");
+}
 
-    let result = parse_sps(&data[4..]);
-    // May fail due to incomplete bitstream, but should not panic
-    assert!(result.is_ok() || result.is_err());
+/// The payload of the first NAL unit of type `t` in a clip of test_data.
+fn clip_nal_payload(name: &str, t: NalUnitType) -> Vec<u8> {
+    let path = format!("{}/../../test_data/{name}", env!("CARGO_MANIFEST_DIR"));
+    let units = parse_nal_units(&std::fs::read(path).unwrap()).unwrap();
+    units
+        .into_iter()
+        .find(|u| u.nal_type() == t)
+        .unwrap()
+        .payload
 }
 
 #[test]
 fn test_parse_sps_chroma_format() {
-    // Test SPS parsing with different chroma formats
-    for _chroma_id in &[1u8, 2, 3] {
-        // YUV420, YUV422, YUV444
-        let mut data = [0u8; 32];
-        data[0..4].copy_from_slice(&[0x00, 0x00, 0x01, 0x42]); // NAL header
-        data[4] = 0x01; // sps_video_parameter_set_id
-        data[14] = 1; // chroma_format_idc
-
-        let result = parse_sps(&data[4..]);
-        // May fail due to incomplete bitstream, but should not panic
-        assert!(result.is_ok() || result.is_err());
+    // sps_chroma_format_idc of real SPSs in each format.
+    for (clip, want) in [
+        (
+            "vvc_vvenc_64x64_mono8_ctu32_lmcs.266",
+            ChromaFormat::Monochrome,
+        ),
+        ("vvc_vvenc_64x64_lowdelay.266", ChromaFormat::Chroma420),
+        ("vvc_vtm_64x64_422_12bit_rext.266", ChromaFormat::Chroma422),
+        ("vvc_vtm_64x64_444_scc.266", ChromaFormat::Chroma444),
+    ] {
+        let s = parse_sps(&clip_nal_payload(clip, NalUnitType::SpsNut)).unwrap();
+        assert_eq!(s.sps_chroma_format_idc, want, "{clip}");
     }
+    // Zeros after sps_seq_parameter_set_id: ue(v) runs out of leading zeros.
+    let mut data = [0u8; 32];
+    data[0..4].copy_from_slice(&[0x00, 0x00, 0x01, 0x42]);
+    data[4] = 0x01;
+    data[14] = 1;
+    let e = parse_sps(&data[4..]).unwrap_err().to_string();
+    assert!(e.contains("Exp-Golomb"), "{e}");
 }
 
 #[test]
 fn test_parse_pps_pic_parameter_set_id() {
-    // Test PPS parsing extracts pic_parameter_set_id correctly
+    // pps_pic_parameter_set_id u(6) and pps_seq_parameter_set_id u(4) are the first 10 bits:
+    // 5 and 0 here; then zeros run ue(v) out of leading zeros.
     let mut data = [0u8; 16];
-    data[0..4].copy_from_slice(&[0x00, 0x00, 0x01, 0x44]); // NAL header
-    data[4] = 5; // pps_pic_parameter_set_id
-    data[5] = 0x00; // pps_seq_parameter_set_id
-
-    let result = parse_pps(&data[4..]);
-    // May fail due to incomplete bitstream, but should not panic
-    assert!(result.is_ok() || result.is_err());
+    data[0..4].copy_from_slice(&[0x00, 0x00, 0x01, 0x44]);
+    data[4] = 5 << 2;
+    let e = parse_pps(&data[4..]).unwrap_err().to_string();
+    assert!(e.contains("Exp-Golomb"), "{e}");
+    let pps = clip_nal_payload("vvc_vvenc_64x64_lowdelay.266", NalUnitType::PpsNut);
+    let mut five = pps.clone();
+    five[0] = (five[0] & 0x03) | (5 << 2);
+    assert_eq!(parse_pps(&five).unwrap().pps_pic_parameter_set_id, 5);
+    assert_eq!(
+        parse_pps(&pps).unwrap().pps_pic_parameter_set_id,
+        pps[0] >> 2
+    );
 }
 
 #[test]
@@ -1398,20 +1474,17 @@ fn test_parse_nal_header_with_zero_temporal_id() {
     data[1] = 0x00; // nuh_temporal_id_plus1=0 (invalid)
 
     let result = parse_nal_header(&data);
-    // May succeed but should handle gracefully
-    assert!(result.is_ok() || result.is_err());
+    let e = result.unwrap_err().to_string();
+    assert!(e.contains("nuh_temporal_id_plus1 is zero"), "{e}");
 }
 
 #[test]
 fn test_parse_vvc_quick_with_empty_input() {
-    // Test quick info with empty input
-    let data: &[u8] = &[];
-    let result = parse_vvc_quick(data);
-    // Should handle gracefully
-    assert!(result.is_ok() || result.is_err());
-    if let Ok(info) = result {
-        assert_eq!(info.nal_count, 0);
-    }
+    let info = parse_vvc_quick(&[]).unwrap();
+    assert_eq!(
+        (info.nal_count, info.sps_count, info.frame_count, info.width),
+        (0, 0, 0, None)
+    );
 }
 
 #[test]
@@ -1420,7 +1493,10 @@ fn test_parse_vvc_with_only_start_codes() {
     let data = [0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00];
     let result = parse_vvc(&data);
     // Should handle gracefully
-    assert!(result.is_ok() || result.is_err());
+    assert!(
+        result.unwrap().nal_units.is_empty(),
+        "no NAL unit in the data"
+    );
 }
 
 #[test]
@@ -1441,12 +1517,15 @@ fn test_find_nal_units_with_no_start_codes() {
 
 #[test]
 fn test_parse_vvc_with_invalid_nal_unit_type() {
-    // Test parse_vvc with reserved NAL unit type
+    // nal_unit_type 31 (unspecified) with nuh_temporal_id_plus1 6: kept as read.
     let mut data = vec![0u8; 16];
-    data.extend_from_slice(&[0x00, 0x00, 0x01]); // Start code
-    data.push(0xFE); // Invalid NAL unit type (reserved)
-
-    let result = parse_vvc(&data);
-    // Should handle gracefully
-    assert!(result.is_ok() || result.is_err());
+    data.extend_from_slice(&[0x00, 0x00, 0x01, 0x00, 0xFE, 0x80]);
+    let stream = parse_vvc(&data).unwrap();
+    assert_eq!(stream.nal_units.len(), 1);
+    let h = &stream.nal_units[0].header;
+    assert_eq!(
+        (h.nal_unit_type, h.nuh_temporal_id_plus1),
+        (NalUnitType::Unspec31, 6)
+    );
+    assert_eq!(stream.frame_count(), 0);
 }

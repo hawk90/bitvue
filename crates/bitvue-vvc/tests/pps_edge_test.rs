@@ -8,7 +8,7 @@ bitvue_test_alloc::install!();
 
 mod common;
 
-use bitvue_vvc::pps::{CtbRect, Pps, MAX_TILE_COLUMNS};
+use bitvue_vvc::pps::{CtbRect, Pps, RectSlice, MAX_TILE_COLUMNS};
 use bitvue_vvc::sps::SubpicLayout;
 use bitvue_vvc::{parse_pps, Sps};
 use common::hl::{tile_sizes, write_pps};
@@ -408,6 +408,235 @@ fn check_with_sps_subpic_ids() {
         &round_trip(&d).unwrap(),
         &s,
         "differs from sps_num_subpics_minus1",
+    );
+}
+
+/// The 7.4.3.5 requirements `check_with_sps_limits` leaves out: the height side of the size
+/// and window checks, subpictures with a smaller picture, wraparound in a picture too narrow
+/// for it, the PPS mapping where the SPS has none, and no partitioning with two subpictures.
+#[test]
+fn check_with_sps_remaining_requirements() {
+    let s = sps();
+    let ok = |p: &Pps, s: &Sps| p.check_with_sps(s).unwrap();
+    let bad = |p: &Pps, s: &Sps, msg: &str| {
+        let e = p.check_with_sps(s).unwrap_err().to_string();
+        assert!(e.contains(msg), "{msg}: {e}");
+    };
+    let mut rc = s.clone();
+    rc.sps_res_change_in_clvs_allowed_flag = true;
+    // Height: a multiple of 8 below the maximum is fine with resolution change, 124 is not.
+    let mut p = pps();
+    p.pps_pic_height_in_luma_samples = 120;
+    ok(&p, &rc);
+    p.pps_pic_height_in_luma_samples = 124;
+    bad(&p, &rc, "not a multiple of 8");
+    // Subpictures need the SPS maximum size even with resolution change allowed.
+    let mut sub = rc.clone();
+    sub.sps_subpic_info_present_flag = true;
+    ok(&pps(), &sub);
+    p.pps_pic_height_in_luma_samples = 120;
+    bad(&p, &sub, "below the SPS maximum with subpictures");
+    // Conformance window, vertical (4:2:0: units of 2 rows): 2 * 59 < 120, 2 * 60 is not.
+    let mut p = pps();
+    p.pps_pic_height_in_luma_samples = 120;
+    p.pps_conformance_window_flag = true;
+    p.pps_conf_win_top_offset = 59;
+    ok(&p, &rc);
+    p.pps_conf_win_bottom_offset = 1;
+    bad(&p, &rc, "leaves no picture");
+    // Scaling window, vertical: -15 * 128 < 2 * (top + bottom) < 128.
+    let mut rs = s.clone();
+    rs.sps_ref_pic_resampling_enabled_flag = true;
+    let mut p = pps();
+    p.pps_scaling_window_explicit_signalling_flag = true;
+    p.pps_scaling_win_top_offset = 63;
+    ok(&p, &rs);
+    p.pps_scaling_win_top_offset = 64;
+    bad(&p, &rs, "pps_scaling_win offsets");
+    p.pps_scaling_win_top_offset = -959;
+    ok(&p, &rs);
+    p.pps_scaling_win_bottom_offset = -1;
+    bad(&p, &rs, "pps_scaling_win offsets");
+    // Wraparound with the SPS flag: CtbSizeY / MinCbSizeY + 1 <= PicW / MinCbSizeY - 1, so
+    // 32 / 4 + 1 = 9 <= 40 / 4 - 1 (offset range 0..=0), not 32 / 4 - 1.
+    let mut wr = rc.clone();
+    wr.sps_ref_wraparound_enabled_flag = true;
+    let mut p = pps();
+    p.pps_ref_wraparound_enabled_flag = true;
+    p.pps_pic_width_in_luma_samples = 40;
+    ok(&p, &wr);
+    p.pps_pic_width_minus_wraparound_offset = 1;
+    bad(&p, &wr, "pps_pic_width_minus_wraparound_offset");
+    p.pps_pic_width_minus_wraparound_offset = 0;
+    p.pps_pic_width_in_luma_samples = 32;
+    bad(&p, &wr, "wraparound is not allowed");
+    // A PPS mapping where the SPS does not signal one explicitly.
+    let mut p = pps();
+    p.pps_subpic_id_mapping_present_flag = true;
+    bad(&p, &s, "does not leave the mapping to the PPS");
+    // No picture partitioning with two subpictures (ids 0 and 1, implicit).
+    let mut two = s.clone();
+    two.sps_subpic_info_present_flag = true;
+    two.sps_num_subpics_minus1 = 1;
+    two.subpics = halves(false);
+    bad(
+        &pps(),
+        &two,
+        "pps_no_pic_partition_flag is 1 with more than one subpicture",
+    );
+}
+
+/// Two subpictures of 8x4 CTBs: left and right halves, or (`rows`) top and bottom halves.
+fn halves(rows: bool) -> Vec<SubpicLayout> {
+    let half = |i: u32| SubpicLayout {
+        ctu_top_left_x: if rows { 0 } else { 4 * i },
+        ctu_top_left_y: if rows { 2 * i } else { 0 },
+        width_minus1: if rows { 7 } else { 3 },
+        height_minus1: if rows { 1 } else { 3 },
+        ..SubpicLayout::default()
+    };
+    vec![half(0), half(1)]
+}
+
+fn rect(x0: u32, x1: u32, y0: u32, y1: u32) -> CtbRect {
+    CtbRect { x0, x1, y0, y1 }
+}
+
+/// `Pps::slices` on rectangular slices the syntax cannot write (set directly): a slice past
+/// the picture, CTBs in no slice, a slice starting in no subpicture or leaving its
+/// subpicture to the left or above; subpictures listed right to left / bottom to top.
+#[test]
+fn slice_layout_requirements() {
+    let mut s = sps();
+    s.sps_num_subpics_minus1 = 1;
+    let with = |rects: Vec<Vec<CtbRect>>| {
+        let mut p = round_trip(&tiled(&[7], &[3])).unwrap();
+        p.pps_single_slice_per_subpic_flag = false;
+        p.rect_slices = rects
+            .into_iter()
+            .map(|r| RectSlice {
+                top_left_tile_idx: 0,
+                rects: r,
+            })
+            .collect();
+        p
+    };
+    let err = |p: &Pps, s: &Sps| p.slices(s).unwrap_err().to_string();
+    let mut one = sps();
+    one.subpics[0].width_minus1 = 7;
+    for r in [rect(0, 9, 0, 4), rect(0, 8, 0, 5)] {
+        assert!(err(&with(vec![vec![r]]), &one).contains("reaches outside the picture"));
+    }
+    assert!(err(&with(vec![vec![rect(0, 4, 0, 4)]]), &one).contains("CTB (4, 0) is in no slice"));
+    // Left/right halves listed right first: a slice at x 0 is in the second one.
+    let mut lr = s.clone();
+    lr.subpics = halves(false);
+    lr.subpics.reverse();
+    let ok = with(vec![vec![rect(0, 4, 0, 4)], vec![rect(4, 8, 0, 4)]]);
+    let l = ok.slices(&lr).unwrap();
+    assert_eq!((l[0].subpic_idx, l[1].subpic_idx), (1, 0));
+    let left = with(vec![vec![rect(4, 8, 0, 4), rect(0, 4, 0, 4)]]);
+    assert!(err(&left, &lr).contains("slice 0 is not inside subpicture 0"));
+    // Top/bottom halves listed bottom first.
+    let mut tb = s.clone();
+    tb.subpics = halves(true);
+    tb.subpics.reverse();
+    let ok = with(vec![vec![rect(0, 8, 0, 2)], vec![rect(0, 8, 2, 4)]]);
+    let l = ok.slices(&tb).unwrap();
+    assert_eq!((l[0].subpic_idx, l[1].subpic_idx), (1, 0));
+    let above = with(vec![vec![rect(0, 8, 2, 4), rect(0, 8, 0, 2)]]);
+    assert!(err(&above, &tb).contains("slice 0 is not inside subpicture 0"));
+    // Subpictures that leave the right half uncovered.
+    let mut narrow = sps();
+    narrow.subpics[0].width_minus1 = 3;
+    assert!(err(&ok_cols(), &narrow).contains("slice 1 starts in no subpicture"));
+}
+
+/// Two column slices (4 CTBs wide) of [`slice_layout_requirements`]'s 8x4 picture.
+fn ok_cols() -> Pps {
+    let mut p = round_trip(&tiled(&[7], &[3])).unwrap();
+    p.pps_single_slice_per_subpic_flag = false;
+    p.rect_slices = vec![
+        RectSlice {
+            top_left_tile_idx: 0,
+            rects: vec![rect(0, 4, 0, 4)],
+        },
+        RectSlice {
+            top_left_tile_idx: 0,
+            rects: vec![rect(4, 8, 0, 4)],
+        },
+    ];
+    p
+}
+
+/// One slice per subpicture (6.5.1): a subpicture shorter than its tile is its own CTB rows;
+/// one as tall as its tile row takes the whole tiles whose top-left CTB is in it.
+#[test]
+fn single_slice_per_subpicture_rows_and_tiles() {
+    let mut s = sps();
+    s.sps_subpic_info_present_flag = true;
+    s.sps_num_subpics_minus1 = 1;
+    s.subpics = halves(true);
+    // One tile of 4 CTB rows: each subpicture is 2 rows of it.
+    let p = round_trip(&tiled(&[7], &[3])).unwrap();
+    assert_eq!(
+        p.slices(&s)
+            .unwrap()
+            .iter()
+            .map(|l| (l.subpic_idx, l.rects.clone()))
+            .collect::<Vec<_>>(),
+        vec![(0, vec![rect(0, 8, 0, 2)]), (1, vec![rect(0, 8, 2, 4)])]
+    );
+    // Tile rows of 2 CTBs, two tile columns: each subpicture is the two tiles of its row.
+    let p = round_trip(&tiled(&[3], &[1])).unwrap();
+    assert_eq!(
+        p.slices(&s)
+            .unwrap()
+            .iter()
+            .map(|l| l.rects.clone())
+            .collect::<Vec<_>>(),
+        vec![
+            vec![rect(0, 4, 0, 2), rect(4, 8, 0, 2)],
+            vec![rect(0, 4, 2, 4), rect(4, 8, 2, 4)]
+        ]
+    );
+}
+
+/// Level limits and tile index deltas of the PPS syntax: 30 columns x 34 rows of 1-CTB tiles
+/// is more than the 990 tiles of an access unit (30 x 33 is not); a delta that lands past the
+/// last tile.
+#[test]
+fn tile_count_limit_and_delta_past_the_last_tile() {
+    let mut p = tiled(&[0], &[0]);
+    p.pps_pic_width_in_luma_samples = 32 * 30;
+    p.pps_pic_height_in_luma_samples = 32 * 33;
+    assert_eq!(
+        round_trip(&p)
+            .unwrap()
+            .tile_layout(&sps())
+            .num_tiles_in_pic(),
+        990
+    );
+    p.pps_pic_height_in_luma_samples = 32 * 34;
+    assert!(
+        err(&p).contains("NumTilesInPic 1020 exceeds 990"),
+        "{}",
+        err(&p)
+    );
+    // 2x2 tiles, slices at tiles 0 and 2, then a delta of 2 from tile 2.
+    let mut p = tiled(&[3], &[1]);
+    p.pps_single_slice_per_subpic_flag = false;
+    p.pps_num_slices_in_pic_minus1 = 3;
+    p.pps_tile_idx_delta_present_flag = true;
+    p.pps_slice_width_in_tiles_minus1 = vec![0; 4];
+    p.pps_slice_height_in_tiles_minus1 = vec![0; 4];
+    p.pps_num_exp_slices_in_tile = vec![0; 4];
+    p.pps_exp_slice_height_in_ctus_minus1 = vec![vec![]; 4];
+    p.pps_tile_idx_delta_val = vec![2, 2, 0, 0];
+    assert!(
+        err(&p).contains("pps_tile_idx_delta_val[1] 2 moves outside the 4 tiles"),
+        "{}",
+        err(&p)
     );
 }
 

@@ -336,6 +336,71 @@ fn subpicture_conformance() {
     );
 }
 
+/// The SPS requirements the tests above leave out: `dpb_max_num_reorder_pics` non-decreasing
+/// over sublayers, same-size subpictures whose height does not divide the picture, and
+/// inter-layer reference entries (`sps_video_parameter_set_id` > 0), which are neither short-
+/// nor long-term (`NumLtrpEntries` 0).
+#[test]
+fn sublayer_reorder_same_size_height_and_inter_layer_entries() {
+    let two = |s: &mut Sps, a: u8, b: u8| {
+        s.sps_max_sublayers_minus1 = 1;
+        s.profile_tier_level.ptl_sublayer_level_present_flag = vec![false];
+        s.profile_tier_level.sublayer_level_idc = vec![16, 16];
+        s.sps_sublayer_dpb_params_flag = true;
+        s.dpb_parameters = [a, b]
+            .map(|r| DpbParameters {
+                dpb_max_dec_pic_buffering_minus1: 3,
+                dpb_max_num_reorder_pics: r,
+                ..DpbParameters::default()
+            })
+            .to_vec();
+    };
+    check(|s| two(s, 1, 2), true, "");
+    check(
+        |s| two(s, 2, 1),
+        false,
+        "dpb_parameters of sublayer 1 below",
+    );
+    // 2x3 CTUs in subpictures of 1x2 CTUs: the width divides, the height does not.
+    check(
+        |s| {
+            s.sps_pic_width_max_in_luma_samples = 128;
+            s.sps_pic_height_max_in_luma_samples = 192;
+            s.sps_subpic_info_present_flag = true;
+            s.sps_num_subpics_minus1 = 1;
+            s.sps_subpic_same_size_flag = true;
+            s.subpics = (0..2)
+                .map(|x| SubpicLayout {
+                    ctu_top_left_x: x,
+                    height_minus1: 1,
+                    treated_as_pic_flag: true,
+                    ..SubpicLayout::default()
+                })
+                .collect();
+        },
+        false,
+        "sps_subpic_same_size_flag",
+    );
+    let mut s = base_sps();
+    s.sps_video_parameter_set_id = 1;
+    s.sps_inter_layer_prediction_enabled_flag = true;
+    let ilrp = RefPicListEntry {
+        inter_layer_ref_pic_flag: true,
+        st_ref_pic_flag: true,
+        ilrp_idx: Some(2),
+        ..RefPicListEntry::default()
+    };
+    let mut both = s.ref_pic_list_structs[0][0].clone();
+    both.num_ref_entries = 2;
+    both.entries.push(ilrp);
+    s.ref_pic_list_structs = [vec![both.clone()], vec![both]];
+    let p = parse(&s).unwrap();
+    let rpl = &p.ref_pic_list_structs[0][0];
+    assert_eq!(rpl.entries, s.ref_pic_list_structs[0][0].entries);
+    assert_eq!(rpl.entries[1].ilrp_idx, Some(2));
+    assert_eq!(rpl.num_ltrp_entries(), 0);
+}
+
 #[test]
 fn dpb_and_partition_ranges() {
     edge(
