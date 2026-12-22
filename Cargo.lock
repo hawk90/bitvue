@@ -468,9 +468,11 @@ name = "bitvue-indexer"
 version = "0.22.0"
 dependencies = [
  "bitvue-av1-codec",
+ "bitvue-avc",
  "bitvue-engine",
  "bitvue-test-alloc",
  "proptest",
+ "serde_json",
  "tempfile",
 ]
 
@@ -544,6 +546,7 @@ version = "0.22.0"
 dependencies = [
  "base64",
  "bitvue-av1-codec",
+ "bitvue-avc",
  "bitvue-decode",
  "bitvue-engine",
  "bitvue-indexer",

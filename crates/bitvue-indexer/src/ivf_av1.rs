@@ -33,6 +33,45 @@ pub(crate) fn find_frame_obu(chunk_data: &[u8]) -> Option<bitvue_av1_codec::obu:
     None
 }
 
+/// The IVF/AV1 adapter's indexing ([`crate::adapter::CodecAdapter::IvfAv1`]): the walk below
+/// and the container model of the IVF header.
+pub(crate) fn index(
+    data: &[u8],
+    stream: StreamId,
+    cancel_flag: &std::sync::atomic::AtomicBool,
+) -> Result<Option<crate::adapter::IndexedStream>, String> {
+    let (ivf_header, units, diagnostics) = match index_ivf_av1(data, stream, cancel_flag) {
+        Ok(Some(result)) => result,
+        Ok(None) => return Ok(None),
+        Err(e) => return Err(format!("Failed to parse IVF stream: {e}")),
+    };
+    Ok(Some(crate::adapter::IndexedStream {
+        container: container_model(&ivf_header),
+        units,
+        diagnostics,
+    }))
+}
+
+/// The container model of an IVF file.
+fn container_model(ivf_header: &bitvue_av1_codec::ivf::IvfHeader) -> bitvue_engine::ContainerModel {
+    let rate_known = ivf_header.framerate_den > 0 && ivf_header.framerate_num > 0;
+    bitvue_engine::ContainerModel {
+        format: bitvue_engine::ContainerFormat::Ivf,
+        codec: "av1".to_string(),
+        track_count: 1,
+        duration_ms: None,
+        bitrate_bps: None,
+        width: Some(ivf_header.width as u32),
+        height: Some(ivf_header.height as u32),
+        bit_depth: None,
+        // `IvfHeader`'s two fields are named after the IVF timebase (`framerate_den` = the "rate"
+        // at byte 16, `framerate_num` = the "scale" at byte 20), so fps = framerate_den /
+        // framerate_num -- same reading as `bitvue-cli`'s `info`/`bd_rate`.
+        frame_rate_num: rate_known.then_some(ivf_header.framerate_den),
+        frame_rate_den: rate_known.then_some(ivf_header.framerate_num),
+    }
+}
+
 /// Real IVF/AV1 parsing: walks IVF chunks via `bitvue_av1_codec::ivf::parse_ivf_packets`, then
 /// parses each frame's real Frame/FrameHeader OBU (found via [`find_frame_obu`], not assumed to
 /// be the first OBU in the chunk) for frame-type/QP/ref-frame metadata. Modeled on

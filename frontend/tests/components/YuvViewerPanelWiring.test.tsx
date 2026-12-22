@@ -621,3 +621,128 @@ describe("YuvViewerPanel playback (#650)", () => {
     expect(ev.defaultPrevented).toBe(true);
   });
 });
+
+// A codec this build cannot decode (H.264): no picture is requested, the overlays are drawn on
+// a blank canvas of the frame's size, and the picture area says why -- neither an error nor the
+// "no frame" placeholder.
+describe("YuvViewerPanel with no decoder for the codec", () => {
+  function noDecoder(extra: Record<string, unknown> = {}) {
+    vi.mocked(useFrameData).mockReturnValue({
+      frames,
+      setFrames,
+      streamInfo: {
+        width: 320,
+        height: 240,
+        codec: "avc",
+        bitDepth: 8,
+        frameRate: null,
+        ptsQuality: null,
+        decodeAvailable: false,
+        ...extra,
+      },
+    } as any);
+  }
+
+  it("requests no picture, loads the analysis and names the codec", async () => {
+    noDecoder();
+    const { container } = await renderPanel();
+    expect(getDecodedFrameYuvCancellable).not.toHaveBeenCalled();
+    expect(getFrameAnalysis).toHaveBeenCalledWith(1);
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("No H.264/AVC decoder in this build");
+    expect(container.querySelector(".yuv-error-overlay")).toBeNull();
+    expect(container.querySelector(".yuv-placeholder-overlay")).toBeNull();
+    expect(container.querySelector(".yuv-loading-overlay")).toBeNull();
+    expect(screen.queryByText(/Failed to load frame/)).toBeNull();
+  });
+
+  it("the canvas is the analysed frame's size, with no picture", async () => {
+    noDecoder();
+    await renderPanel();
+    const p = seen.props.VideoCanvas;
+    expect(p.yuvData).toBeUndefined();
+    expect(p.frameImage).toBeNull();
+    // the analysis of frame 1 reports 32x16
+    expect(p.blankSize).toEqual({ width: 32, height: 16 });
+  });
+
+  it("before the analysis arrives the canvas takes the stream's size", async () => {
+    noDecoder();
+    vi.mocked(getFrameAnalysis).mockImplementation(() => new Promise(() => {}));
+    await renderPanel();
+    expect(seen.props.VideoCanvas.blankSize).toEqual({
+      width: 320,
+      height: 240,
+    });
+  });
+
+  it("a decodable stream keeps decoding and shows no notice", async () => {
+    noDecoder({ decodeAvailable: undefined, codec: "av1" });
+    await renderPanel();
+    expect(getDecodedFrameYuvCancellable).toHaveBeenCalledWith("A", 1);
+    expect(seen.props.VideoCanvas.blankSize).toBeUndefined();
+    expect(screen.queryByText(/decoder in this build/)).toBeNull();
+  });
+
+  it("a loaded debug YUV still supplies the pictures", async () => {
+    noDecoder();
+    yuvDiff(true, "decoded");
+    await renderPanel();
+    expect(getDebugYuvFrame).toHaveBeenCalled();
+    expect(screen.queryByText(/decoder in this build/)).toBeNull();
+  });
+
+  it("the status bar names the field an H.264 field pair's overlays show", async () => {
+    noDecoder();
+    vi.mocked(getFrameAnalysis).mockResolvedValue({
+      frame_index: 1,
+      width: 32,
+      height: 32,
+      provenance: "verified",
+      field: 0,
+      fields: [
+        { parity: "top", provenance: "verified" },
+        { parity: "bottom", provenance: "unverified" },
+      ],
+    } as any);
+    await renderPanel();
+    expect(seen.props.StatusBar.analysisProvenance).toBe("verified");
+    expect(seen.props.StatusBar.analysisField).toEqual({
+      index: 0,
+      count: 2,
+      parity: "top",
+    });
+  });
+
+  // A frame with no analysis data (an H.264 MBAFF frame): nothing is drawn over the picture --
+  // no "not available" text inside a small frame, where it is cut off -- and a line in the
+  // viewer's flow says why, next to the no-decoder line.
+  it("a scaffold frame draws no overlay and says so in a line", async () => {
+    noDecoder();
+    vi.mocked(getFrameAnalysis).mockResolvedValue({
+      frame_index: 1,
+      width: 64,
+      height: 128,
+      provenance: "scaffold",
+    } as any);
+    const { container } = await renderPanel();
+    expect(seen.props.VideoCanvas.overlaysEnabled).toBe(false);
+    const line = container.querySelector(".yuv-no-analysis-notice");
+    expect(line).toHaveTextContent(
+      "No analysis data for frame 1 -- nothing of it was decoded, so no overlay is drawn.",
+    );
+    // both lines sit in the viewer's flow, not over the toolbar or the picture
+    expect(line!.parentElement!.className).toBe("yuv-viewer");
+    expect(
+      container.querySelector(".yuv-no-decoder-notice")!.parentElement!
+        .className,
+    ).toBe("yuv-viewer");
+  });
+
+  it("a frame with analysis data keeps its overlays and has no such line", async () => {
+    noDecoder();
+    const { container } = await renderPanel();
+    expect(seen.props.VideoCanvas.overlaysEnabled).toBe(true);
+    expect(container.querySelector(".yuv-no-analysis-notice")).toBeNull();
+  });
+});

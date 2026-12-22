@@ -170,7 +170,7 @@ describe("FrameSyntaxTab properties", () => {
     expect(screen.getAllByText(/3/).length).toBeGreaterThan(0);
   });
 
-  it("should show -1 for missing optional properties", () => {
+  it("leaves missing optional properties out instead of showing -1 or 0", () => {
     const frame = {
       frame_index: 1,
       frame_type: "P",
@@ -185,9 +185,17 @@ describe("FrameSyntaxTab properties", () => {
       />,
     );
 
-    // Missing properties should show -1
-    const minusOneValues = screen.getAllByText(/-1/);
-    expect(minusOneValues.length).toBeGreaterThan(0);
+    expect(screen.queryByText(/-1/)).toBeNull();
+    for (const name of [
+      "pts",
+      "temporal_id",
+      "display_order",
+      "coding_order",
+      "ref_frames",
+    ]) {
+      expect(screen.queryByText(name)).toBeNull();
+    }
+    expect(screen.getByText("frame_type")).toBeInTheDocument();
   });
 });
 
@@ -220,6 +228,7 @@ describe("FrameSyntaxTab reference frames", () => {
       frame_index: 0,
       frame_type: "I",
       size: 50000,
+      ref_frames: [],
     };
 
     render(

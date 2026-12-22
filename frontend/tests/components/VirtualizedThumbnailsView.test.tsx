@@ -221,4 +221,19 @@ describe("VirtualizedThumbnailsView window widening for off-window references", 
     )![0] as number[];
     expect(Math.min(...requested)).toBe(10);
   });
+
+  // The header names the temporal layer only when the stream gives one (AV1); H.264 frames
+  // have none and get no suffix -- never a guessed "A".
+  it("labels frames with their temporal layer, or with none when it is absent", () => {
+    const frames = makeFrames(2).map((f, i) =>
+      i === 1 ? { ...f, temporal_id: undefined } : f,
+    );
+    const { container } = render(
+      <VirtualizedThumbnailsView {...defaultProps} frames={frames} />,
+    );
+    const headers = Array.from(
+      container.querySelectorAll(".frame-header-inner"),
+    ).map((h) => h.textContent);
+    expect(headers).toEqual(["I-0 0", "P 1"]);
+  });
 });

@@ -139,7 +139,7 @@ fn grid_json(shape: GridShape, own: Value) -> Value {
     fields
 }
 
-fn qp_grid_to_json(g: &QPGrid) -> Value {
+pub(crate) fn qp_grid_to_json(g: &QPGrid) -> Value {
     let shape = grid_shape!(g);
     grid_json(
         shape,
@@ -164,7 +164,7 @@ fn motion_vector_to_json(mv: &MotionVector) -> Value {
     json!({ "dx_qpel": mv.dx_qpel, "dy_qpel": mv.dy_qpel })
 }
 
-fn mv_grid_to_json(g: &MVGrid) -> Value {
+pub(crate) fn mv_grid_to_json(g: &MVGrid) -> Value {
     let shape = grid_shape!(g, coded);
     grid_json(
         shape,
@@ -188,7 +188,7 @@ fn partition_block_to_json(b: &PartitionBlock) -> Value {
     })
 }
 
-fn partition_grid_to_json(g: &PartitionGrid) -> Value {
+pub(crate) fn partition_grid_to_json(g: &PartitionGrid) -> Value {
     json!({
         "coded_width": g.coded_width,
         "coded_height": g.coded_height,
@@ -261,6 +261,10 @@ fn transform_grid_to_json(g: &TransformGrid) -> Value {
 #[derive(serde::Deserialize)]
 struct GetFrameAnalysisParams {
     frame_index: usize,
+    /// Which field of a frame of two field pictures (H.264) the grids are of; 0, the first in
+    /// decoding order, when absent. Ignored for AV1.
+    #[serde(default)]
+    field: Option<usize>,
 }
 
 /// QP/MV/partition/prediction-mode/transform-size grids for one frame of stream A -- see this
@@ -299,7 +303,17 @@ pub fn get_frame_analysis_command(
 
     let data = crate::command_support::read_all(&byte_cache);
 
-    let mut value = match get_frame_analysis(data, params.frame_index) {
+    // An indexed H.264 stream: the macroblock grids of `avc_analysis`. Everything else keeps the
+    // AV1 path (which also answers for a stream not indexed yet, as before).
+    let analysis = if crate::command_support::indexed_codec(core, bitvue_engine::StreamId::A)
+        .as_deref()
+        == Some("avc")
+    {
+        crate::avc_analysis::get_avc_frame_analysis(core, params.frame_index, params.field)
+    } else {
+        get_frame_analysis(data, params.frame_index)
+    };
+    let mut value = match analysis {
         Ok(value) => value,
         Err(message) => {
             return single_control_frame(crate::command_support::wire_failure(
@@ -1284,7 +1298,7 @@ globalmotion/2/bit_grid d5915201b123675a 1265";
     }
 
     /// Each grid object has exactly the fields of the frontend interface it is decoded as, and
-    /// the top-level keys are all `FrameAnalysisData` fields (the AVC-only grids stay absent).
+    /// the top-level keys are all `FrameAnalysisData` fields (the H.264-only keys stay absent).
     #[test]
     fn every_grid_has_exactly_the_frontends_fields() {
         let result = get_frame_analysis(AV1_IVF_FIXTURE, 2).unwrap();
@@ -1297,7 +1311,11 @@ globalmotion/2/bit_grid d5915201b123675a 1265";
             ("prediction_mode_grid", "PredictionModeGrid"),
             ("transform_grid", "TransformGrid"),
         ] {
-            assert_eq!(keys(&result[key]), sorted_fields(interface), "{key}");
+            let mut expected = sorted_fields(interface);
+            // `QPGrid.missing` is sent by H.264 only (its marker is not AV1's -1); see
+            // `avc_analysis`'s tests.
+            expected.retain(|f| !(key == "qp_grid" && f == "missing"));
+            assert_eq!(keys(&result[key]), expected, "{key}");
         }
         assert_eq!(
             keys(&result["mv_grid"]["mv_l0"][0]),
@@ -1308,7 +1326,17 @@ globalmotion/2/bit_grid d5915201b123675a 1265";
             sorted_fields("PartitionBlock")
         );
         let mut top = sorted_fields("FrameAnalysisData");
-        top.retain(|f| f != "mb_type_grid" && f != "ref_idx_grid");
+        // The H.264-only keys stay absent for AV1.
+        top.retain(|f| {
+            ![
+                "mb_type_grid",
+                "ref_idx_grid",
+                "decode_outcome",
+                "fields",
+                "field",
+            ]
+            .contains(&f.as_str())
+        });
         assert_eq!(keys(&result), top);
     }
 

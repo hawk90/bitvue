@@ -24,6 +24,7 @@ import { useMode } from "../../../contexts/ModeContext";
 import { CodecBadge } from "./ModeSelector";
 import { OverlayToggleBar } from "./OverlayToggleBar";
 import { useFrameData } from "../../../contexts/FrameDataContext";
+import { useYuvDiff } from "../../../contexts/YuvDiffContext";
 import { useAv1Features } from "../../../hooks/useAv1Features";
 import { VideoCanvas } from "./VideoCanvas";
 import { FrameNavigationControls } from "./FrameNavigationControls";
@@ -62,7 +63,15 @@ export const YuvViewerPanel = memo(function YuvViewerPanel({
     activeCodec,
     handleFKey,
   } = useMode();
-  const { frames } = useFrameData();
+  const { frames, streamInfo } = useFrameData();
+  const { isLoaded: debugYuvLoaded } = useYuvDiff();
+  // No decoder for this codec in this build: no picture is requested, the overlays are drawn on
+  // an empty frame-sized canvas, and the picture area says why. A loaded debug YUV reference
+  // still supplies pictures.
+  const noDecoderCodec =
+    streamInfo?.decodeAvailable === false && !debugYuvLoaded
+      ? streamInfo.codec
+      : null;
 
   const {
     frameImage,
@@ -71,13 +80,28 @@ export const YuvViewerPanel = memo(function YuvViewerPanel({
     isLoading,
     loadError,
     retry,
-  } = useViewerFrameLoad(currentFrameIndex);
+  } = useViewerFrameLoad(currentFrameIndex, noDecoderCodec !== null);
+  // The canvas size with no picture: the analysis of the frame on screen (its grids' coded
+  // size), else the stream's size.
+  const currentAnalysis =
+    frameAnalysis?.frame_index === currentFrameIndex ? frameAnalysis : null;
+  // A frame with no analysis data (scaffold): no overlay is drawn, a line under the picture
+  // says why.
+  const noAnalysisData = currentAnalysis?.provenance === "scaffold";
+  const blankSize = noDecoderCodec
+    ? {
+        width: currentAnalysis?.width || streamInfo?.width || 0,
+        height: currentAnalysis?.height || streamInfo?.height || 0,
+      }
+    : undefined;
 
   // Same three-way fallback VideoCanvas.tsx uses internally for its own logical canvas size
   // -- this must match, or "Fit" would compute against the wrong frame dimensions.
   const zoomState = useViewerZoom({
-    frameWidth: decodedFrame?.width ?? frameImage?.width ?? 640,
-    frameHeight: decodedFrame?.height ?? frameImage?.height ?? 360,
+    frameWidth:
+      decodedFrame?.width ?? frameImage?.width ?? (blankSize?.width || 640),
+    frameHeight:
+      decodedFrame?.height ?? frameImage?.height ?? (blankSize?.height || 360),
     remountKey: currentMode,
   });
   const { zoom, canvasContainerRef } = zoomState;
@@ -211,6 +235,8 @@ export const YuvViewerPanel = memo(function YuvViewerPanel({
           containerRef={canvasContainerRef}
           isDragging={zoomState.isDragging}
           yuvData={decodedFrame ?? undefined}
+          blankSize={blankSize}
+          overlaysEnabled={!noAnalysisData}
           activeOverlays={activeOverlays}
           av1Features={av1Features ?? undefined}
           colorspace={colorspace}
@@ -235,6 +261,8 @@ export const YuvViewerPanel = memo(function YuvViewerPanel({
         loadError={loadError}
         hasFrame={Boolean(frameImage || decodedFrame)}
         onRetry={retry}
+        noDecoderCodec={noDecoderCodec}
+        noAnalysisData={noAnalysisData}
       />
 
       {/* Status Bar */}
@@ -248,9 +276,16 @@ export const YuvViewerPanel = memo(function YuvViewerPanel({
         availableModes={availableModes}
         // only the analysis of the frame on screen: the previous frame's stays in state until the
         // new one arrives
-        analysisProvenance={
-          frameAnalysis?.frame_index === currentFrameIndex
-            ? frameAnalysis.provenance
+        analysisProvenance={currentAnalysis?.provenance}
+        analysisField={
+          currentAnalysis?.fields && currentAnalysis.field !== undefined
+            ? {
+                index: currentAnalysis.field,
+                count: currentAnalysis.fields.length,
+                parity:
+                  currentAnalysis.fields[currentAnalysis.field]?.parity ??
+                  "top",
+              }
             : undefined
         }
       />

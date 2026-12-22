@@ -58,6 +58,7 @@ abseil = { path = "crates/vendor/abseil", features = ["std", "base", "log"] }
 
 # Codec parsers (direct access when needed)
 bitvue-av1-codec = { path = "crates/bitvue-av1-codec" }
+bitvue-avc = { path = "crates/bitvue-avc" }
 
 # Serialization
 serde = { version = "1.0.229", features = ["derive"] }

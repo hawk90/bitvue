@@ -622,7 +622,14 @@ fn write_frames(h: &mut Fnv, data: &[u8]) {
             for i in 0..=frames.len() {
                 write!(h, "|{:?}", extract_frame_at_index(data, i)).unwrap();
             }
-            write!(h, "|{:?}", hevc_frames_to_unit_nodes(&frames)).unwrap();
+            // `UnitNode::poc` / `display_order` came after these digests and are always None
+            // here: the text without them is the recorded one.
+            let units = hevc_frames_to_unit_nodes(&frames);
+            assert!(units
+                .iter()
+                .all(|u| u.poc.is_none() && u.display_order.is_none()));
+            let text = format!("{units:?}").replace(", poc: None, display_order: None", "");
+            write!(h, "|{text}").unwrap();
         }
         Err(e) => write!(h, "Err({e:?})").unwrap(),
     }

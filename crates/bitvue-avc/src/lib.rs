@@ -52,7 +52,7 @@ pub use nal::{
 pub use overlay_extraction::{
     decode_outcome, extract_mb_type_grid, extract_mv_grid, extract_partition_grid,
     extract_prediction_mode_grid, extract_qp_grid, extract_ref_idx_grid, frame_provenance,
-    DecodeOutcome, Macroblock, MbType, MotionVector, Provenance,
+    picture_slices, DecodeOutcome, Macroblock, MbType, MotionVector, Provenance, SliceMacroblocks,
 };
 pub use pps::{parse_pps, Pps};
 pub use sei::{parse_sei, SeiMessage, SeiPayloadType};

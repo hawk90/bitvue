@@ -119,6 +119,15 @@ export interface ReferenceSlot {
  * Frame information
  * Core data structure for a single frame in a video stream
  */
+/** One field picture of an H.264 frame (`FrameInfo.fields`). */
+export interface FieldInfo {
+  parity: "top" | "bottom";
+  frame_type: string;
+  poc?: number;
+  offset: number;
+  size: number;
+}
+
 export interface FrameInfo {
   frame_index: number; // Sequential frame index in the stream
   frame_type: string; // Frame type (I, P, B, KEY, etc.)
@@ -143,6 +152,10 @@ export interface FrameInfo {
   ref_frames?: number[]; // List of frame indices this frame references
   ref_slots?: number[]; // Reference slot indices used
   ref_slot_info?: ReferenceSlot[]; // Detailed slot information with names
+
+  /** H.264 frames coded as field pictures: each field (decoding order), from the indexer's FIELD
+   *  child units. Absent for frame pictures and other codecs. */
+  fields?: FieldInfo[];
 
   // Thumbnail
   thumbnail?: string; // Data URL or blob URL for thumbnail image
@@ -379,7 +392,10 @@ export interface QPGrid {
   grid_h: number; // Grid height (number of blocks vertically)
   block_w: number; // Block width in pixels (e.g., 8 for AV1, 16 for H.264)
   block_h: number; // Block height in pixels
-  qp: number[]; // QP values (row-major: grid_w * grid_h), -1 for missing
+  qp: number[]; // QP values (row-major: grid_w * grid_h); `missing` (default -1) marks no data
+  /** The value that marks a cell with no QP. Absent means -1 (AV1); H.264 sends i16::MIN
+   *  (-32768), because its QP_Y can be -1. */
+  missing?: number;
   qp_min: number; // Minimum QP value in the data
   qp_max: number; // Maximum QP value in the data
 }
@@ -677,11 +693,31 @@ export interface YUVFrameData {
  */
 export type AnalysisProvenance = "verified" | "unverified" | "scaffold";
 
+/** How much of a picture the analysis read (`get_frame_analysis`, H.264). */
+export interface DecodeOutcome {
+  units_total: number;
+  units_decoded: number;
+  end_conformant: boolean;
+}
+
+/** One field of an H.264 frame coded as two field pictures (`FrameAnalysisData.fields`). */
+export interface FieldAnalysis {
+  parity: "top" | "bottom";
+  provenance: AnalysisProvenance;
+  decode_outcome: DecodeOutcome;
+}
+
 export interface FrameAnalysisData {
   frame_index: number;
   width: number;
   height: number;
   provenance?: AnalysisProvenance;
+  /** H.264: macroblocks in the picture shown and how many were read. */
+  decode_outcome?: DecodeOutcome;
+  /** H.264 frame of two field pictures: both fields; the grids are of `fields[field]`, in frame
+   *  rows (a field macroblock covers 32 frame rows). */
+  fields?: FieldAnalysis[];
+  field?: number;
   qp_grid?: QPGrid;
   energy_grid?: EnergyGrid; // Real per-block residual energy for the Efficiency Map overlay
   bit_grid?: BitGrid; // Measured per-cell coded bits for the Heat Map / Efficiency Map overlays

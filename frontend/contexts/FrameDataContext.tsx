@@ -40,6 +40,9 @@ interface StreamInfo {
   /** Stream-wide PTS quality (EDGE-03) -- `null` until `applyDisplayOrder` resolves (non-fatal,
    *  same "falls back to N/A" convention as the rest of that function), not fabricated. */
   ptsQuality: "Ok" | "Warn" | "Bad" | null;
+  /** `false` when this build has no decoder for `codec` (the sidecar's `decode_available`); the
+   *  viewer then shows a "no decoder" state instead of requesting pictures. Absent: decodable. */
+  decodeAvailable?: boolean;
 }
 
 interface FrameDataContextType {

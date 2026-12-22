@@ -399,6 +399,17 @@ pub fn get_thumbnails_command(
         Err(response) => return response,
     };
 
+    // Thumbnails are decoded pictures: none for a codec this build has no decoder for.
+    if let Some(codec) = crate::command_support::indexed_codec(core, stream) {
+        if !crate::command_support::decoder_available(&codec) {
+            return crate::command_support::wire_failure(
+                request.id,
+                WireErrorCode::UnsupportedCodec,
+                format!("No decoder for {codec} in this build"),
+            );
+        }
+    }
+
     let data = crate::command_support::read_all(&byte_cache);
 
     let target_width = params.target_width.unwrap_or(DEFAULT_THUMBNAIL_WIDTH);

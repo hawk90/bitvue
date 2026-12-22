@@ -6,14 +6,15 @@
  * full range of input formats each codec can realistically appear in per the container-parsing
  * code in `crates/bitvue-formats`.
  *
- * `available` is a deliberate editorial flag, not derived from file existence: as of 2026-08-21,
- * AV1/IVF is the ONLY combination with a real end-to-end path (bitvue-indexer only indexes
- * IVF/AV1 streams -- MP4/MKV/WebM/TS demuxing exists in bitvue-formats but isn't wired into the
- * live bitvue-sidecar, and VP9/VVC have no container-extraction code there at all). Several of
- * the "unavailable" rows below DO have real sample files already sitting in `test_data/`
- * (sample_hevc.mp4, sample_h264.mp4, sample_vp9.webm, sample_vp9.mkv) -- they're still marked
- * unavailable because opening them today only produces the sidecar's honest "Indexing is only
- * implemented for IVF/AV1 streams so far" diagnostic, not real frame analysis. Flip `available`
+ * `available` is a deliberate editorial flag, not derived from file existence: AV1/IVF and raw
+ * H.264 (Annex B) are the combinations with a real end-to-end path (bitvue-indexer indexes those
+ * two; H.264 has frames, syntax and overlays but no decoded picture -- MP4/MKV/WebM/TS demuxing
+ * exists in bitvue-formats but isn't wired into the live bitvue-sidecar, and VP9/VVC have no
+ * container-extraction code there at all). Several of the "unavailable" rows below DO have real
+ * sample files already sitting in `test_data/` (sample_hevc.mp4, sample_h264.mp4,
+ * sample_vp9.webm, sample_vp9.mkv) -- they're still marked unavailable because opening them
+ * today only produces the sidecar's honest "indexing ... is not available in this build yet"
+ * diagnostic, not real frame analysis. Flip `available`
  * to `true` here once a combination's backend actually lands, no other wiring needed --
  * WelcomeContainer resolves real paths for whatever's marked available.
  *
@@ -70,7 +71,7 @@ export const WELCOME_SAMPLE_GROUPS: WelcomeSampleGroup[] = [
       {
         container: "Raw (.264)",
         filename: "sample_h264.264",
-        available: false,
+        available: true,
       },
       { container: "MP4", filename: "sample_h264.mp4", available: false },
       { container: "MKV", filename: "sample_h264.mkv", available: false },

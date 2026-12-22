@@ -30,6 +30,9 @@ import "./Filmstrip/Filmstrip.css";
 
 interface FilmstripProps {
   frames: FrameInfo[];
+  /** `false` when the stream's codec has no decoder in this build: thumbnails are not
+   *  requested (the frames show their type placeholder). */
+  thumbnailsAvailable?: boolean;
   className?: string;
   viewMode?:
     | "overview"
@@ -53,6 +56,7 @@ interface FilmstripProps {
 
 function Filmstrip({
   frames,
+  thumbnailsAvailable = true,
   className = "",
   viewMode: _viewMode = "overview",
   onViewModeChange: _onViewModeChange,
@@ -106,6 +110,7 @@ function Filmstrip({
   } = useFilmstripState({
     frames,
     displayView,
+    thumbnailsAvailable,
   });
 
   // Handle reference expansion display

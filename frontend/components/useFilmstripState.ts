@@ -16,11 +16,14 @@ const logger = createLogger("useFilmstripState");
 interface UseFilmstripStateProps {
   frames: FrameInfo[];
   displayView: string;
+  /** `false`: no decoder for the codec in this build, so no thumbnail is requested. */
+  thumbnailsAvailable?: boolean;
 }
 
 export function useFilmstripState({
   frames,
   displayView,
+  thumbnailsAvailable = true,
 }: UseFilmstripStateProps) {
   const [thumbnails, setThumbnails] = useState<Map<number, string>>(new Map());
   const [loadingThumbnails, setLoadingThumbnails] = useState<Set<number>>(
@@ -47,44 +50,47 @@ export function useFilmstripState({
     loadingThumbnailsRef.current = loadingThumbnails;
   }, [loadingThumbnails]);
 
-  const loadThumbnails = useCallback(async (indices: number[]) => {
-    if (indices.length === 0) return;
+  const loadThumbnails = useCallback(
+    async (indices: number[]) => {
+      if (indices.length === 0 || !thumbnailsAvailable) return;
 
-    const indicesToLoad = indices.filter(
-      (i) =>
-        !thumbnailsRef.current.has(i) && !loadingThumbnailsRef.current.has(i),
-    );
-    if (indicesToLoad.length === 0) return;
+      const indicesToLoad = indices.filter(
+        (i) =>
+          !thumbnailsRef.current.has(i) && !loadingThumbnailsRef.current.has(i),
+      );
+      if (indicesToLoad.length === 0) return;
 
-    setLoadingThumbnails((prev) => {
-      const newSet = new Set(prev);
-      indicesToLoad.forEach((i) => newSet.add(i));
-      return newSet;
-    });
-
-    try {
-      const results = await getThumbnails("A", indicesToLoad);
-
-      setThumbnails((prev) => {
-        const newMap = new Map(prev);
-        results.forEach((result) => {
-          if (result.success && result.thumbnail_data) {
-            // Bridge already returns data URLs (e.g., "data:image/png;base64,...")
-            newMap.set(result.frame_index, result.thumbnail_data);
-          }
-        });
-        return newMap;
-      });
-    } catch (err) {
-      logger.error("Failed to load thumbnails:", err);
-    } finally {
       setLoadingThumbnails((prev) => {
         const newSet = new Set(prev);
-        indicesToLoad.forEach((i) => newSet.delete(i));
+        indicesToLoad.forEach((i) => newSet.add(i));
         return newSet;
       });
-    }
-  }, []);
+
+      try {
+        const results = await getThumbnails("A", indicesToLoad);
+
+        setThumbnails((prev) => {
+          const newMap = new Map(prev);
+          results.forEach((result) => {
+            if (result.success && result.thumbnail_data) {
+              // Bridge already returns data URLs (e.g., "data:image/png;base64,...")
+              newMap.set(result.frame_index, result.thumbnail_data);
+            }
+          });
+          return newMap;
+        });
+      } catch (err) {
+        logger.error("Failed to load thumbnails:", err);
+      } finally {
+        setLoadingThumbnails((prev) => {
+          const newSet = new Set(prev);
+          indicesToLoad.forEach((i) => newSet.delete(i));
+          return newSet;
+        });
+      }
+    },
+    [thumbnailsAvailable],
+  );
 
   // Load initial thumbnails
   useEffect(() => {

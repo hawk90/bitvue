@@ -598,6 +598,8 @@ pub fn hevc_frame_to_unit_node(frame: &HevcFrame, _stream_id: u8) -> bitvue_engi
         temporal_id: frame.temporal_id,
         ref_frames,
         ref_slots: None,
+        poc: None,
+        display_order: None,
     }
 }
 

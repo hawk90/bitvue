@@ -192,7 +192,7 @@ describe("overlay renderers: legends with data", () => {
     expect(record((c) => AvcMbTypeOverlay(props(c, f)))).toMatchSnapshot();
   });
 
-  it("AvcRefIdx: intra first, refs sorted, ref beyond the palette wraps", () => {
+  it("AvcRefIdx: no-L0 first, refs sorted, ref beyond the palette wraps", () => {
     const f = frameWith({
       ref_idx_grid: {
         grid_w: 3,
@@ -201,6 +201,14 @@ describe("overlay renderers: legends with data", () => {
         block_h: 16,
         ref_idx_l0: [2, null, 0, 9, 2],
         ref_idx_l1: [],
+      },
+      // every macroblock was read: a null ref_idx is "no L0 index", not "no data"
+      mb_type_grid: {
+        grid_w: 3,
+        grid_h: 2,
+        block_w: 16,
+        block_h: 16,
+        mb_types: [3, 0, 3, 3, 3, 5],
       },
     });
     expect(record((c) => AvcRefIdxOverlay(props(c, f)))).toMatchSnapshot();
@@ -365,5 +373,38 @@ describe("codec renderers: legends and footers on a second canvas size", () => {
         }),
       ),
     }).toMatchSnapshot();
+  });
+});
+
+// Coding Flow names superblocks / CTUs ("0A", "1A", ...); H.264's 16-pixel macroblocks are too
+// small for a name each -- the labels overlapped each other and every overlay drawn with them.
+describe("CodingFlow unit labels", () => {
+  const grid = (unit: number) =>
+    ({
+      coded_width: unit * 2,
+      coded_height: unit,
+      sb_size: unit,
+      blocks: [0, 1].map((i) => ({
+        x: i * unit,
+        y: 0,
+        width: unit,
+        height: unit,
+        partition: 0,
+        depth: 0,
+      })),
+    }) as unknown as FrameInfo["partition_grid"];
+  const labels = (unit: number) =>
+    record((c) =>
+      CodingFlowOverlay(props(c, frameWith({ partition_grid: grid(unit) }))),
+    ).filter((l) => /^fillText\("[0-9]+[A-Z]"/.test(l));
+
+  it("64- and 32-pixel units are named", () => {
+    expect(labels(64)).toHaveLength(2);
+    expect(labels(64)[0]).toMatch(/^fillText\("0A",2,12\)/);
+    expect(labels(32)).toHaveLength(2);
+  });
+
+  it("a 16-pixel macroblock grid is not labelled", () => {
+    expect(labels(16)).toEqual([]);
   });
 });

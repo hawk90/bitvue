@@ -82,6 +82,18 @@ pub fn get_decoded_frame_yuv(
         Err(response) => return single_control_frame(response),
     };
 
+    // Only AV1 has a decoder in this build (#1150): an indexed stream of another codec gets a
+    // clear "no decoder" answer instead of its bytes being fed to the AV1 decoder.
+    if let Some(codec) = crate::command_support::indexed_codec(core, stream) {
+        if !crate::command_support::decoder_available(&codec) {
+            return single_control_frame(crate::command_support::wire_failure(
+                request.id,
+                WireErrorCode::UnsupportedCodec,
+                format!("No decoder for {codec} in this build"),
+            ));
+        }
+    }
+
     // Arc pointer identity, not StreamState::file_path -- see decode_session's module doc for
     // why (a close+reopen of the *same* path still needs to invalidate the old session).
     let byte_cache_identity = std::sync::Arc::as_ptr(&byte_cache) as usize;

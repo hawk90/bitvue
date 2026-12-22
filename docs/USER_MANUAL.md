@@ -362,6 +362,15 @@ Modes in the reference guide: Coding Flow, Predictions, Transform, Reconstructio
 | Open GOP, intra refresh | `--open-gop`, `--intra-refresh`, `--scenecut`, `--keyint` | `intra-refresh=1:keyint=6` gives a recovery point SEI (`recovery_frame_cnt=8`). The open-GOP clip was made but its header values were not read | `NAL` tab | CODEC-003 done |
 | SEI, HRD, VUI | `--nal-hrd`, `--vbv-maxrate`, `--vbv-bufsize`, `--aud`, `--pic-struct` | `nal-hrd=vbr:vbv-maxrate=500:vbv-bufsize=1000:aud=1:pic-struct=1` gives `nal_hrd_parameters_present_flag=1`, `bit_rate_value_minus1[0]=7811`, `cpb_size_value_minus1[0]=15624`, `pic_struct_present_flag=1` | `SEI` tab | SYN-003 partial, UI-008 partial |
 
+What the desktop app shows for a raw H.264 (Annex B) file, checked on `avc_test.h264` (CABAC), `avc_x264_cavlc_pb_refs3_96x64.h264`, `avc_x264_slices4_mbaff_64x128.h264` and `avc_jm_cabac_idc1_field_48x32.h264`:
+
+| Area | Shows | Not shown (why) |
+|---|---|---|
+| Frame list, filmstrip, timeline | One entry per frame in decoding order: type (`IDR`, `I`, `P`, `B`, `SP`, `SI`), POC, display order from POC, offset and size of the access unit. Two field pictures of one frame are one entry; its `TOP_FIELD` / `BOTTOM_FIELD` child units carry each field's type, POC, offset and size | Thumbnails (no decoder); temporal layer (`—`, no `-A` suffix); references of P / B frames (`not available`: reference lists are not built; I / IDR frames show `None`) |
+| Syntax detail | NAL unit headers, SPS / PPS / SEI / AUD fields, slice header, `slice_data` with every macroblock read (type, position, skip, QP_Y); `decode_provenance` per picture; a field pair has a `top_field` and a `bottom_field` subtree | Macroblocks of a picture the walk did not finish past its last read macroblock; MBAFF pictures (`slice_layer_rbsp` says not decoded) |
+| `QP`, `MB`, `RI` overlays, `F1 Coding Flow` | Per macroblock, from the bitstream walk; cells not read are drawn as no data, never a default value. Coding Flow draws the 16-pixel macroblock grid without per-block names (they only fit 32-pixel and larger units). The status bar names the provenance (unverified / no analysis data) and, for a field pair, which field the overlays show (`Field 1/2 (top)`) | MBAFF frames (no overlay is drawn; a line under the picture says `No analysis data for frame N`, the status bar `No analysis data`); motion vectors (the walk reads mvd, not the vector); prediction modes, transform sizes |
+| Decoded picture (`F6 YUV`, `F4`) | A line under the picture area: `No H.264/AVC decoder in this build`; the overlays are drawn on a black frame of the coded size | The picture (#1150) |
+
 Notes on tools shared by HEVC and AVC: the FFmpeg `hevc` and `h264` decoders decode every tool listed above and expose no per-tool
 options; motion vectors can be exported with `-flags2 +export_mvs`.
 

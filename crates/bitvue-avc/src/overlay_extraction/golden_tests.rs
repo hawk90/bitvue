@@ -36,6 +36,20 @@
 
 use super::grids::*;
 use super::slice_mbs::parse_slice_macroblocks;
+
+/// The Debug text of slice walks as the hashes were recorded: `SliceWalk::data_start_bit` came
+/// after them, so every `, data_start_bit: N` is left out.
+fn recorded(text: String) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find(", data_start_bit: ") {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 2..];
+        rest = &after[after.find(", ").unwrap_or(after.len())..];
+    }
+    out.push_str(rest);
+    out
+}
 use super::Provenance;
 use crate::nal::{NalUnit, NalUnitType};
 use crate::{parse_avc, parse_pps, parse_slice_header, parse_sps};
@@ -125,7 +139,7 @@ fn golden(data: &[u8], dump: Option<std::path::PathBuf>) -> Golden {
                         nal.header.nal_ref_idc,
                     );
                     let mbs = parse_slice_macroblocks(&cut, sps_map, pps_map);
-                    write!(h, "{header:?}{mbs:?}").unwrap();
+                    write!(h, "{header:?}{}", recorded(format!("{mbs:?}"))).unwrap();
                     h.end();
                 }
                 _ => {}
@@ -141,7 +155,7 @@ fn golden(data: &[u8], dump: Option<std::path::PathBuf>) -> Golden {
                 mbs_count.1 += mbs.iter().filter(|m| m.skip).count();
                 mbs_count.2 += mbs.iter().filter(|m| m.mvd_l0.is_some()).count();
                 mbs_count.3 += mbs.iter().filter(|m| m.ref_idx_l0.is_some()).count();
-                write!(h, "{walk:?}").unwrap();
+                write!(h, "{}", recorded(format!("{walk:?}"))).unwrap();
                 h.end();
             }
             Err(e) => {
@@ -158,14 +172,25 @@ fn golden(data: &[u8], dump: Option<std::path::PathBuf>) -> Golden {
         }
         write!(
             h,
-            "{:?}",
-            parse_slice_macroblocks(&flipped, sps_map, pps_map)
+            "{}",
+            recorded(format!(
+                "{:?}",
+                parse_slice_macroblocks(&flipped, sps_map, pps_map)
+            ))
         )
         .unwrap();
         h.end();
         // Without parameter sets: the header does not parse.
         let empty = (HashMap::new(), HashMap::new());
-        write!(h, "{:?}", parse_slice_macroblocks(nal, &empty.0, &empty.1)).unwrap();
+        write!(
+            h,
+            "{}",
+            recorded(format!(
+                "{:?}",
+                parse_slice_macroblocks(nal, &empty.0, &empty.1)
+            ))
+        )
+        .unwrap();
         h.end();
     }
 

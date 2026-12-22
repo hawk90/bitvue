@@ -29,22 +29,27 @@
 //! Modules: `ivf_av1` (the IVF/AV1 walk), `syntax` ([`get_frame_syntax`]), `timeline`
 //! ([`get_timeline`], [`build_frame_index_map`]), `diagnostics` (the events they report).
 
+mod adapter;
+mod annexb_avc;
+mod avc_syntax;
 mod diagnostics;
 mod ivf_av1;
 mod syntax;
 mod timeline;
 
+pub use annexb_avc::{avc_frame_pictures, AvcCodedPicture, AvcFrameInput};
 pub use syntax::get_frame_syntax;
 pub use timeline::{build_frame_index_map, get_timeline};
 
 use diagnostics::diagnostic_event;
 #[cfg(test)]
 use ivf_av1::frame_type_label;
+#[cfg(test)]
 use ivf_av1::index_ivf_av1;
 #[cfg(test)]
 use timeline::av1_timeline_type;
 
-use bitvue_engine::{ContainerFormat, ContainerModel, UnitModel, UnitNode};
+use bitvue_engine::UnitModel;
 use bitvue_engine::{Core, StreamId};
 
 /// The codec of the stream's indexed container; empty before [`index_stream`] has run.
@@ -113,64 +118,30 @@ pub fn index_stream_with_cancel(
         }
     };
 
-    if data.len() < 4 || &data[0..4] != b"DKIF" {
-        // Honest scope limit: MP4/MKV/TS containers and non-AV1 codecs aren't indexed yet.
-        return (
-            vec![diagnostic_event(
-                stream,
-                "Indexing is only implemented for IVF/AV1 streams so far".to_string(),
-            )],
-            false,
-        );
-    }
-
-    let (ivf_header, units, frame_diagnostics) = match index_ivf_av1(data, stream, cancel_flag) {
-        Ok(Some(result)) => result,
-        Ok(None) => return (Vec::new(), true),
-        Err(e) => {
-            return (
-                vec![diagnostic_event(
-                    stream,
-                    format!("Failed to parse IVF stream: {e}"),
-                )],
-                false,
-            )
-        }
+    let adapter = match adapter::CodecAdapter::detect(data) {
+        Ok(adapter) => adapter,
+        Err(message) => return (vec![diagnostic_event(stream, message)], false),
     };
-
-    (
-        publish(core, stream, &ivf_header, units, frame_diagnostics),
-        false,
-    )
+    match adapter.index(data, stream, cancel_flag) {
+        Ok(Some(indexed)) => (publish(core, stream, indexed), false),
+        Ok(None) => (Vec::new(), true),
+        Err(message) => (vec![diagnostic_event(stream, message)], false),
+    }
 }
 
-/// Writes the container and unit models of an indexed IVF into the stream's state; the events
-/// saying so, then the per-frame diagnostics.
+/// Writes the container and unit models an adapter produced into the stream's state; the events
+/// saying so, then the adapter's diagnostics.
 fn publish(
     core: &Core,
     stream: StreamId,
-    ivf_header: &bitvue_av1_codec::ivf::IvfHeader,
-    units: Vec<UnitNode>,
-    frame_diagnostics: Vec<bitvue_engine::Event>,
+    indexed: adapter::IndexedStream,
 ) -> Vec<bitvue_engine::Event> {
+    let adapter::IndexedStream {
+        container,
+        units,
+        diagnostics,
+    } = indexed;
     let unit_count = units.len();
-    let container = ContainerModel {
-        format: ContainerFormat::Ivf,
-        codec: "av1".to_string(),
-        track_count: 1,
-        duration_ms: None,
-        bitrate_bps: None,
-        width: Some(ivf_header.width as u32),
-        height: Some(ivf_header.height as u32),
-        bit_depth: None,
-        // `IvfHeader`'s two fields are named after the IVF timebase (`framerate_den` = the "rate"
-        // at byte 16, `framerate_num` = the "scale" at byte 20), so fps = framerate_den /
-        // framerate_num -- same reading as `bitvue-cli`'s `info`/`bd_rate`.
-        frame_rate_num: (ivf_header.framerate_den > 0 && ivf_header.framerate_num > 0)
-            .then_some(ivf_header.framerate_den),
-        frame_rate_den: (ivf_header.framerate_den > 0 && ivf_header.framerate_num > 0)
-            .then_some(ivf_header.framerate_num),
-    };
     let unit_model = UnitModel {
         units,
         unit_count,
@@ -194,10 +165,12 @@ fn publish(
             stream,
         },
     ];
-    events.extend(frame_diagnostics);
+    events.extend(diagnostics);
     events
 }
 
+#[cfg(test)]
+mod annexb_avc_test;
 #[cfg(test)]
 mod edge_test;
 #[cfg(test)]

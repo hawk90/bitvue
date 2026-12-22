@@ -42,6 +42,9 @@ use super::types::*;
 pub(super) struct SliceWalk {
     /// The slice header.
     pub(super) header: SliceHeader,
+    /// Bit position in the NAL unit's RBSP (`NalUnit::payload`) right after the slice header
+    /// (for a partition A, after slice_id): where slice_data() starts.
+    pub(super) data_start_bit: usize,
     /// PicWidthInMbs and PicSizeInMbs of the picture the slice belongs to (7-13, 7-19).
     pub(super) pic_width_in_mbs: u32,
     pub(super) pic_size_in_mbs: u32,
@@ -113,6 +116,7 @@ fn walk_slice(
         parse_slice_header_reader(&mut reader, sps_map, pps_map, nal_type, nal_ref_idc)
     }
     .map_err(|e| err(format!("slice header: {e}")))?;
+    let data_start_bit = reader.bit_position();
     let pps = pps_map
         .get(&header.pic_parameter_set_id)
         .ok_or_else(|| err(format!("no PPS {}", header.pic_parameter_set_id)))?;
@@ -139,6 +143,7 @@ fn walk_slice(
     let first_mb = header.first_mb_in_slice;
     let mut walk = SliceWalk {
         header: header.clone(),
+        data_start_bit,
         pic_width_in_mbs,
         pic_size_in_mbs,
         mbs: Vec::new(),

@@ -122,6 +122,12 @@ interface VideoCanvasProps {
   isDragging: boolean;
   /** Raw YUV data if available (overrides frameImage when present) */
   yuvData?: YUVFrame;
+  /** With no picture (no decoder for the codec in this build): the frame size to draw the
+   *  overlays at, on a black canvas. Ignored when `yuvData` or `frameImage` is present. */
+  blankSize?: { width: number; height: number };
+  /** `false` when the frame has no analysis data: nothing is drawn over the picture (the viewer
+   *  says so in a line below it). */
+  overlaysEnabled?: boolean;
   /** Active info overlays drawn on top of the main mode overlay. */
   activeOverlays?: ReadonlySet<VisualizationMode>;
   /** AV1 advanced feature data for CDEF / LR / film-grain / super-res modes. */
@@ -148,6 +154,8 @@ export const VideoCanvas = memo(function VideoCanvas({
   containerRef,
   isDragging,
   yuvData,
+  blankSize,
+  overlaysEnabled = true,
   activeOverlays,
   av1Features,
   colorspace = Colorspace.BT709,
@@ -181,8 +189,15 @@ export const VideoCanvas = memo(function VideoCanvas({
   // *pixel buffer* from (scaled by devicePixelRatio there). Pinning the element's CSS size to
   // this, separately from that larger buffer, is what keeps the on-screen size unchanged while
   // the internal resolution goes up for a sharp (non-blurry) render on high-DPI displays.
-  const logicalWidth = yuvData?.width ?? frameImage?.width ?? 640;
-  const logicalHeight = yuvData?.height ?? frameImage?.height ?? 360;
+  const hasBlank = Boolean(
+    blankSize && blankSize.width > 0 && blankSize.height > 0,
+  );
+  const blankWidth = hasBlank ? (blankSize?.width ?? 0) : 0;
+  const blankHeight = hasBlank ? (blankSize?.height ?? 0) : 0;
+  const logicalWidth =
+    yuvData?.width ?? frameImage?.width ?? (hasBlank ? blankWidth : 640);
+  const logicalHeight =
+    yuvData?.height ?? frameImage?.height ?? (hasBlank ? blankHeight : 360);
   const mainCanvasStyle = useMemo(
     () => ({
       ...canvasStyle,
@@ -381,15 +396,18 @@ export const VideoCanvas = memo(function VideoCanvas({
 
     // Determine render mode: YUV or Image
     const useYUV = yuvData && yuvData.y.length > 0;
-    const source = useYUV ? yuvData : frameImage;
+    const blank =
+      blankWidth > 0 ? { width: blankWidth, height: blankHeight } : null;
+    const source = useYUV ? yuvData : (frameImage ?? blank);
 
     if (!source) return;
 
     // Logical (frame-native) size -- what every overlay renderer's coordinate math already
     // assumes (frame.partition_grid/prediction_mode_grid/etc. blocks are in this space), and
     // what the canvas element's own CSS size stays pinned to below so it doesn't visually grow.
-    const width = useYUV ? yuvData.width : (frameImage?.width ?? 0);
-    const height = useYUV ? yuvData.height : (frameImage?.height ?? 0);
+    // With no picture at all, the blank frame size: overlays only, on black.
+    const width = useYUV ? yuvData.width : source.width;
+    const height = useYUV ? yuvData.height : source.height;
 
     // Size the canvas's actual pixel buffer for the display's real pixel density -- a plain
     // `canvas.width = width` buffer stays crisp only at 1 device pixel per buffer pixel; on a
@@ -472,10 +490,13 @@ export const VideoCanvas = memo(function VideoCanvas({
       webglCanvas: webglCanvasRef.current ?? undefined,
       dpr,
     };
-    renderModeOverlay(overlayOpts);
+    if (overlaysEnabled) renderModeOverlay(overlayOpts);
   }, [
+    overlaysEnabled,
     frameImage,
     yuvData,
+    blankWidth,
+    blankHeight,
     currentMode,
     currentFrame,
     activeOverlays,
