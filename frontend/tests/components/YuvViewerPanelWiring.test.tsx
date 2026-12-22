@@ -676,6 +676,16 @@ describe("YuvViewerPanel with no decoder for the codec", () => {
     );
   });
 
+  it("a VP9 stream: no picture requested, the notice names VP9", async () => {
+    noDecoder({ codec: "vp9" });
+    await renderPanel();
+    expect(getDecodedFrameYuvCancellable).not.toHaveBeenCalled();
+    expect(getFrameAnalysis).toHaveBeenCalledWith(1);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "No VP9 decoder in this build",
+    );
+  });
+
   it("the canvas is the analysed frame's size, with no picture", async () => {
     noDecoder();
     await renderPanel();

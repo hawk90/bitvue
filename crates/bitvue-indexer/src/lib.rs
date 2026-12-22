@@ -2,7 +2,8 @@
 //!
 //! Populates `StreamState.container`/`.units` from a real file -- no pixel decode. This is
 //! deliberately the *first* stage only (see docs/DEVELOPMENT_PHASES.md's decode-pipeline design
-//! discussion, 2026-08-08), and only IVF/AV1 is supported so far. Other formats/codecs get an
+//! discussion, 2026-08-08), and IVF (AV1, VP9) and raw Annex B (H.264, H.265, H.266) are supported so far (see `adapter`).
+//! Other formats/codecs get an
 //! honest `Event::DiagnosticAdded`, not a fabricated result.
 //!
 //! `.syntax` IS populated, but lazily: [`get_frame_syntax`] parses one unit's syntax tree on
@@ -26,7 +27,8 @@
 //! [`index_stream`] directly for its `index_stream` command -- there's no `Core::handle_command`
 //! entry point for this (`Command::RunFullAnalysis` stays unused; see the sidecar's module doc).
 //!
-//! Modules: `ivf_av1` (the IVF/AV1 walk), `syntax` ([`get_frame_syntax`]), `timeline`
+//! Modules: `ivf_av1` (the IVF/AV1 walk), `ivf_vp9` (the IVF/VP9 walk, `vp9_syntax` its tree),
+//! `annexb_avc` / `annexb_hevc` / `annexb_vvc` (the Annex B walks), `syntax` ([`get_frame_syntax`]), `timeline`
 //! ([`get_timeline`], [`build_frame_index_map`]), `diagnostics` (the events they report).
 
 mod adapter;
@@ -34,16 +36,21 @@ mod annexb_avc;
 mod annexb_hevc;
 mod annexb_vvc;
 mod avc_syntax;
+mod coded_frames;
 mod diagnostics;
 mod hevc_syntax;
 mod ivf_av1;
+mod ivf_vp9;
 mod syntax;
 mod timeline;
+mod vp9_syntax;
 mod vvc_syntax;
 
 pub use annexb_avc::{avc_frame_pictures, AvcCodedPicture, AvcFrameInput};
 pub use annexb_hevc::{hevc_frame_picture, HevcCodedPicture};
 pub use annexb_vvc::{vvc_frame_picture, VvcCodedPicture};
+pub use coded_frames::coded_frame_spans;
+pub use ivf_vp9::{vp9_stream_frame, Vp9CodedFrame, Vp9Packet, Vp9Stream};
 pub use syntax::get_frame_syntax;
 pub use timeline::{build_frame_index_map, get_timeline};
 
@@ -185,6 +192,8 @@ mod annexb_vvc_test;
 mod edge_test;
 #[cfg(test)]
 mod ivf_av1_test;
+#[cfg(test)]
+mod ivf_vp9_test;
 #[cfg(test)]
 mod tests;
 

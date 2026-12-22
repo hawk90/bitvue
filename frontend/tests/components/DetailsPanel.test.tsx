@@ -243,6 +243,20 @@ describe("DetailsPanel picture type", () => {
     expect(screen.getByText("RASL_N")).toBeInTheDocument();
   });
 
+  it("a long VP9 picture type wraps instead of being cut off, and its full text is the title", () => {
+    render(
+      <DetailsPanel
+        frame={{
+          frame_type: "P",
+          picture_type: "INTER_FRAME, hidden",
+        }}
+      />,
+    );
+    const value = screen.getByText("INTER_FRAME, hidden");
+    expect(value).toHaveClass("details-wrap");
+    expect(value).toHaveAttribute("title", "INTER_FRAME, hidden");
+  });
+
   it("has no picture type row for other codecs", () => {
     render(<DetailsPanel frame={{ frame_type: "P", display_order: 1 }} />);
     expect(screen.queryByText("Picture Type:")).toBeNull();

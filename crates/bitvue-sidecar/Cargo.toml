@@ -16,6 +16,7 @@ bitvue-indexer = { workspace = true }
 bitvue-av1-codec = { workspace = true }
 bitvue-avc = { workspace = true }
 bitvue-hevc = { workspace = true }
+bitvue-vp9 = { workspace = true }
 bitvue-vvc = { workspace = true }
 bitvue-decode = { workspace = true }
 bitvue-metrics = { workspace = true }

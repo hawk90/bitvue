@@ -142,8 +142,9 @@ export interface FrameInfo {
 
   // Frame properties
   key_frame?: boolean; // Whether this is a keyframe
-  /** H.265: the nal_unit_type name of the picture's slice segments (TRAIL_R, RASL_N, CRA_NUT,
-   *  ...), from the indexer. Absent for other codecs. */
+  /** H.265 / H.266: the nal_unit_type name of the picture's slices (TRAIL_R, RASL_N, CRA_NUT,
+   *  ...); VP9: KEY_FRAME / INTER_FRAME / INTRA_ONLY_FRAME, with ", hidden" for a frame that is
+   *  not shown, or "SHOW_EXISTING_FRAME, slot <n>". From the indexer; absent for other codecs. */
   picture_type?: string;
   temporal_id?: number; // Temporal layer ID
   /** AV1 `base_q_idx` (0-255) of the frame the unit shows, from the indexer; absent when the unit

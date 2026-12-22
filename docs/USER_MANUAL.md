@@ -411,6 +411,15 @@ Encoder: `libvpx-vp9` through `ffmpeg`. `trace_headers` shows only the uncompres
 
 Decoder note: the `vp9` decoder exports QP data (`-export_side_data venc_params`) but no motion vectors.
 
+What the desktop app shows for a VP9 IVF file (fourcc `VP90`), checked on `vp9_test.ivf` and a 2-pass libvpx-vp9 clip with alt-ref (hidden) frames in superframes. A `VP80` IVF file is refused with `VP8 in IVF ... not available in this build`:
+
+| Area | Shows | Not shown (why) |
+|---|---|---|
+| Frame list, filmstrip, timeline | One entry per coded frame in decoding order, a superframe split into its frames as FFmpeg's `vp9_superframe_split` does: type (`I` key frame, `IO` intra-only, `P` inter, `SE` show_existing_frame), offset and size. A shown frame has its display order and the IVF timestamp; a hidden frame has neither (`N/A`). Details shows `Picture Type: KEY_FRAME` / `INTER_FRAME` / `INTRA_ONLY_FRAME` with `, hidden`, or `SHOW_EXISTING_FRAME, slot N`, and `References`: the frames held in the LAST / GOLDEN / ALTREF slots (`ref_frame_idx`, after each frame's `refresh_frame_flags`), for show_existing_frame the frame shown; key and intra-only frames `None`. QP in the Bitrate panel is `base_q_idx`. A damaged superframe index, a header that does not parse and a slot never refreshed are in Diagnostics | Thumbnails (no decoder); references while a slot holds an unknown frame (after a header that does not parse, or a stream that does not start with a key frame) |
+| Syntax detail | `decode_provenance`, the IVF frame header (size, timestamp), the superframe index, every `uncompressed_header` element at its bit position (FFmpeg's names), `derived` (frame kind, slot → frame for LAST / GOLDEN / ALTREF, frame / render size, bit depth, colour), `compressed_header` size, `tile_data` (tile grid and each tile's size) | The compressed header (`not parsed`: probabilities, `tx_mode`, interpolation filter) and the tile data (`not decoded`) |
+| Overlays (`QP`, `HM`, `BT`, `EFF`, `PSNR`), modes F1 to F5 | A line `No analysis data for frame N -- nothing of it was decoded, so no overlay is drawn`; the status bar reads `No analysis data` | Any block cell: partitions, modes, motion vectors and coefficients are not read, so the provenance is `scaffold` for every frame and no grid is sent (a grid filled from the header would draw values no block was read for) |
+| Decoded picture (`F10 YUV`) | A line under the picture area: `No VP9 decoder in this build` | The picture (#1150) |
+
 ### MPEG-2 video
 
 Modes in the reference guide: Predictions, Transform, YUV, QP Map, Simple Motion (no loop-filter mode, because MPEG-2 has no loop filter). Syntax Info tabs: Pictures, Sequence, GOP, Picture, User, Stats.

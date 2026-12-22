@@ -18,7 +18,7 @@ on:
     # (docs, CI-only edits to other workflows). Tags and manual runs always build.
     paths:
       # Only the crates the sidecar binary builds (normal deps of bitvue-sidecar); codec crates the
-      # app does not link (vp9, avs3, ...) cannot change the package. Kept in step with
+      # app does not link (avs3, mpeg2, ...) cannot change the package. Kept in step with
       # the dependency graph by `scripts/ci_select.py --self-test` (Detect Changes job, #727).
       - 'crates/bitvue-avc/**'
       - 'crates/bitvue-av1-codec/**'
@@ -30,6 +30,7 @@ on:
       - 'crates/bitvue-metrics/**'
       - 'crates/bitvue-protocol/**'
       - 'crates/bitvue-sidecar/**'
+      - 'crates/bitvue-vp9/**'
       - 'crates/bitvue-vvc/**'
       - 'crates/vendor/abseil/**'
       - 'Cargo.toml'

@@ -38,10 +38,13 @@ export interface BridgeUnitNode {
   /** H.264: PicOrderCnt of the frame (of a field pair: the smaller of its fields'); absent for
    *  AV1 (the sidecar leaves the key out). */
   poc?: number;
-  /** H.264: position in output order, from POC; absent when the stream does not give it. */
+  /** H.264 / H.265 / H.266: position in output order, from POC; VP9: of a shown frame. Absent
+   *  when the stream does not give it (and for a hidden VP9 frame). */
   display_order?: number;
   /** H.265 / H.266: the nal_unit_type name of the picture's slices (`TRAIL_R`, `RASL_N`,
-   *  `CRA_NUT`, `IDR_W_RADL`, `GDR_NUT`, ...); absent for other codecs. */
+   *  `CRA_NUT`, `IDR_W_RADL`, `GDR_NUT`, ...); VP9: `KEY_FRAME` / `INTER_FRAME` /
+   *  `INTRA_ONLY_FRAME` (`, hidden` when not shown) or `SHOW_EXISTING_FRAME, slot <n>`; absent
+   *  for other codecs. */
   picture_type?: string;
 }
 

@@ -10,7 +10,8 @@ import "./DetailsPanel.css";
 
 export interface FrameDetails {
   frame_type?: string;
-  /** H.265: the picture's NAL unit type (TRAIL_R, RASL_N, CRA_NUT, ...). */
+  /** H.265 / H.266: the picture's NAL unit type (TRAIL_R, RASL_N, CRA_NUT, ...); VP9: the frame
+   *  kind, ", hidden" for a frame that is not shown, or SHOW_EXISTING_FRAME and its slot. */
   picture_type?: string;
   temporal_id?: number;
   display_order?: number;
@@ -77,7 +78,14 @@ export const DetailsPanel = memo(function DetailsPanel({
         {frame?.picture_type !== undefined && (
           <>
             <span className="details-label">Picture Type:</span>
-            <span className="details-value">{frame.picture_type}</span>
+            {/* VP9's "INTER_FRAME, hidden" / "SHOW_EXISTING_FRAME, slot 6" is longer than the
+                column: it wraps (after the comma first) instead of being cut off */}
+            <span
+              className="details-value details-wrap"
+              title={frame.picture_type}
+            >
+              {frame.picture_type}
+            </span>
           </>
         )}
         <span className="details-label">Temporal Layer:</span>

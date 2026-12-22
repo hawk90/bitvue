@@ -109,18 +109,16 @@ pub(crate) fn index_ivf_av1(
             cut.to_string(),
         ));
     }
-    // Real, previously-silent gap: the fourcc is parsed but was never checked against what this
-    // function actually parses (AV1 OBUs) -- an IVF file with any other fourcc (VP9, etc.) would
-    // silently mis-parse every frame as AV1 with no indication why. Doesn't abort (this function
-    // still attempts the parse, same as before -- adding real non-AV1 codec support here is a
-    // separate, much larger scope), just makes the resulting garbage/partial data explicable.
+    // An IVF file whose fourcc names no codec this build reads (`VP90` goes to the VP9 adapter,
+    // `VP80` is refused, see `adapter`) is still read as AV1, as before, and that is said: its
+    // frames are likely to fail to parse or come out wrong.
     if bitvue_engine::Codec::from_ivf_fourcc(&header.fourcc) != Some(bitvue_engine::Codec::Av1) {
         let fourcc_str = String::from_utf8_lossy(&header.fourcc);
         diagnostics.push(diagnostic_event(
             stream,
             format!(
-                "IVF fourcc is \"{fourcc_str}\", not \"AV01\" -- only AV1 is currently \
-                 supported, frame parsing below is likely to fail or produce incorrect results"
+                "IVF fourcc is \"{fourcc_str}\", not \"AV01\" (or \"VP90\") -- read as AV1, \
+                 frame parsing below is likely to fail or produce incorrect results"
             ),
         ));
     }

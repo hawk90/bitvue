@@ -3,7 +3,9 @@
 //!
 //! | input | detected by | adapter |
 //! |---|---|---|
-//! | IVF (`DKIF`) | the file signature | [`CodecAdapter::IvfAv1`] (any fourcc; a non-AV1 fourcc is reported, as before) |
+//! | IVF (`DKIF`), fourcc `VP90` / `VP9 ` | the file signature, then the fourcc | [`CodecAdapter::IvfVp9`] |
+//! | IVF, fourcc `VP80` | same | none: VP8 is not read, and the message says so |
+//! | IVF, any other fourcc | same | [`CodecAdapter::IvfAv1`] (a fourcc other than `AV01` is reported, as before) |
 //! | Annex B byte stream, H.264 | start codes + `bitvue_engine::annex_b::detect_codec` | [`CodecAdapter::AnnexBAvc`] |
 //! | Annex B byte stream, H.265 | same | [`CodecAdapter::AnnexBHevc`] |
 //! | Annex B byte stream, H.266 | same | [`CodecAdapter::AnnexBVvc`] |
@@ -29,6 +31,8 @@ pub(crate) struct IndexedStream {
 pub(crate) enum CodecAdapter {
     /// AV1 in IVF (`ivf_av1`).
     IvfAv1,
+    /// VP9 in IVF (`ivf_vp9`).
+    IvfVp9,
     /// H.264 in an Annex B byte stream (`annexb_avc`).
     AnnexBAvc,
     /// H.265 in an Annex B byte stream (`annexb_hevc`).
@@ -98,7 +102,21 @@ impl CodecAdapter {
     /// The adapter for a file, or the diagnostic message saying why there is none.
     pub(crate) fn detect(data: &[u8]) -> Result<Self, String> {
         match Container::detect(data) {
-            Container::Ivf => Ok(CodecAdapter::IvfAv1),
+            Container::Ivf => match data.get(8..12) {
+                Some(b"VP80") => Err(
+                    "VP8 in IVF (fourcc \"VP80\"): indexing VP8 is not available in this build \
+                     (AV1 and VP9 in IVF are)"
+                        .to_string(),
+                ),
+                Some(fourcc)
+                    if bitvue_engine::Codec::from_ivf_fourcc(&[
+                        fourcc[0], fourcc[1], fourcc[2], fourcc[3],
+                    ]) == Some(Codec::Vp9) =>
+                {
+                    Ok(CodecAdapter::IvfVp9)
+                }
+                _ => Ok(CodecAdapter::IvfAv1),
+            },
             Container::AnnexB => match bitvue_engine::annex_b::detect_codec(data) {
                 Some(Codec::Avc) => Ok(CodecAdapter::AnnexBAvc),
                 Some(Codec::Hevc) => Ok(CodecAdapter::AnnexBHevc),
@@ -132,6 +150,7 @@ impl CodecAdapter {
     pub(crate) fn of_indexed(container: &ContainerModel) -> Option<Self> {
         match (container.format, container.codec.as_str()) {
             (ContainerFormat::Ivf, "av1") => Some(CodecAdapter::IvfAv1),
+            (ContainerFormat::Ivf, "vp9") => Some(CodecAdapter::IvfVp9),
             (ContainerFormat::Raw, "avc") => Some(CodecAdapter::AnnexBAvc),
             (ContainerFormat::Raw, "hevc") => Some(CodecAdapter::AnnexBHevc),
             (ContainerFormat::Raw, "vvc") => Some(CodecAdapter::AnnexBVvc),
@@ -149,6 +168,7 @@ impl CodecAdapter {
     ) -> Result<Option<IndexedStream>, String> {
         match self {
             CodecAdapter::IvfAv1 => crate::ivf_av1::index(data, stream, cancel_flag),
+            CodecAdapter::IvfVp9 => crate::ivf_vp9::index(data, stream, cancel_flag),
             CodecAdapter::AnnexBAvc => crate::annexb_avc::index(data, stream, cancel_flag),
             CodecAdapter::AnnexBHevc => crate::annexb_hevc::index(data, stream, cancel_flag),
             CodecAdapter::AnnexBVvc => crate::annexb_vvc::index(data, stream, cancel_flag),

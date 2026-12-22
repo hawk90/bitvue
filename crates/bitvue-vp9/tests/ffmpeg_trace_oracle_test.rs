@@ -15,13 +15,22 @@ bitvue_test_alloc::install!();
 mod common;
 
 use bitvue_vp9::{
-    extract_frames, has_superframe_index, parse_vp9_with_state, ColorSpace, FrameHeader, FrameType,
+    extract_frames, has_superframe_index, parse_vp9_with_state, superframe_index_elements,
+    uncompressed_header_elements, ColorSpace, FrameHeader, FrameType, HeaderElement,
     InterpolationFilter, Vp9HeaderState,
 };
 use common::{
     first_trace_difference, ivf, ivf_packets, read_trace_fixture, tile_cols_bounds, write_frame,
-    write_superframe_index, RefSlots, TraceBlock, W,
+    write_superframe_index, RefSlots, TraceBlock, TraceLine, W,
 };
+
+/// `bitvue_vp9::header_trace` elements as trace lines.
+fn lines(elements: &[HeaderElement]) -> Vec<TraceLine> {
+    elements
+        .iter()
+        .map(|e| (e.bit, e.name.clone(), e.value))
+        .collect()
+}
 
 struct Clip {
     name: &'static str,
@@ -79,6 +88,12 @@ fn check_stream(name: &str, data: &[u8], blocks: &[&TraceBlock]) -> (usize, usiz
                 packet[packet.len() - bytes.len()..],
                 "{ctx}: index bytes"
             );
+            // The library's element positions (the syntax tree's) are FFmpeg's too.
+            let (start, elements) = superframe_index_elements(packet).unwrap();
+            assert_eq!(start, packet.len() - bytes.len(), "{ctx}: index start");
+            if let Some(d) = first_trace_difference(&lines(&elements), &block.lines) {
+                panic!("{ctx} superframe index, header_trace: {d}");
+            }
             counts.1 += 1;
         } else {
             assert!(index.is_none(), "{ctx}: FFmpeg traced a superframe index");
@@ -103,6 +118,14 @@ fn check_stream(name: &str, data: &[u8], blocks: &[&TraceBlock]) -> (usize, usiz
                 bytes.len(),
                 "{ctx}: parser's uncompressed header end"
             );
+            // The library's element positions (the syntax tree's) are FFmpeg's too, and end
+            // where the header does.
+            let elements = uncompressed_header_elements(h);
+            if let Some(d) = first_trace_difference(&lines(&elements), &block.lines) {
+                panic!("{ctx}: header_trace: {d}");
+            }
+            let end = elements.last().map_or(0, |e| e.bit + u64::from(e.bits));
+            assert_eq!(end, 8 * bytes.len() as u64, "{ctx}: header_trace end");
             counts.0 += 1;
         }
     }
@@ -417,6 +440,18 @@ fn dump() {
     let dir = std::env::var("VP9_SYNTH_DIR").expect("VP9_SYNTH_DIR");
     for (name, packets) in synthetic() {
         std::fs::write(format!("{dir}/{name}.ivf"), synthetic_stream(&packets)).unwrap();
+    }
+}
+
+/// The synthetic streams are committed as `tests/fixtures/<name>.ivf` (the streams FFmpeg traced
+/// for `synthetic.trace`, read by other crates' tests: `bitvue-indexer`'s VP9 adapter): they are
+/// what `synthetic()` writes, byte for byte.
+#[test]
+fn committed_synthetic_streams_are_the_generated_ones() {
+    for (name, packets) in synthetic() {
+        let path = format!("{}/tests/fixtures/{name}.ivf", env!("CARGO_MANIFEST_DIR"));
+        let committed = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        assert!(committed == synthetic_stream(&packets), "{name}");
     }
 }
 

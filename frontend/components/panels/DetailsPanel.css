@@ -29,13 +29,18 @@
   white-space: nowrap;
 }
 
-/* A long list may still wrap, between numbers. */
-.details-panel .details-refs {
+/* A long list may still wrap, between numbers; a long picture type (VP9 "INTER_FRAME, hidden")
+   after its comma, or inside a word when one word is wider than the column. */
+.details-panel .details-refs,
+.details-panel .details-wrap {
   white-space: normal;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 @container (max-width: 300px) {
-  .details-panel .details-refs {
+  .details-panel .details-refs,
+  .details-panel .details-wrap {
     grid-column: 1 / -1;
   }
 }
