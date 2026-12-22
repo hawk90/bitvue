@@ -49,15 +49,18 @@ describe("DetailsPanel", () => {
     expect(screen.getByText("0, 1")).toBeInTheDocument();
   });
 
-  it('should display "A" for missing temporal_id', () => {
+  // No guessed layer: a frame without a temporal_id (H.264) shows "—", not "A".
+  it('should display "—" for missing temporal_id, never a guessed layer', () => {
     const frameWithoutTemporalId: FrameDetails = {
       display_order: 1,
       coding_order: 0,
+      ref_frames: [0],
     };
 
     render(<DetailsPanel frame={frameWithoutTemporalId} />);
 
-    expect(screen.getByText("A")).toBeInTheDocument();
+    expect(screen.getByText("—")).toBeInTheDocument();
+    expect(screen.queryByText("A")).toBeNull();
   });
 
   it('should display "N/A" for missing display_order', () => {
@@ -95,20 +98,23 @@ describe("DetailsPanel", () => {
     expect(screen.getByText("None")).toBeInTheDocument();
   });
 
-  it('should display "None" for undefined ref_frames', () => {
+  // Unknown references (H.264 inter frames: reference lists are not built) are not "None".
+  it('should display "not available" for undefined ref_frames, not "None"', () => {
     const frameWithoutRefs: FrameDetails = {
       temporal_id: 0,
     };
 
     render(<DetailsPanel frame={frameWithoutRefs} />);
 
-    expect(screen.getByText("None")).toBeInTheDocument();
+    expect(screen.getByText("not available")).toBeInTheDocument();
+    expect(screen.queryByText("None")).toBeNull();
   });
 
   it("should handle null frame", () => {
     render(<DetailsPanel frame={null} />);
 
-    expect(screen.getByText("A")).toBeInTheDocument(); // temporal_id defaults to 'A'
+    expect(screen.getAllByText("—")).toHaveLength(2); // temporal layer, references
+    expect(screen.queryByText("A")).toBeNull();
     const naValues = screen.queryAllByText("N/A");
     expect(naValues.length).toBeGreaterThan(0);
   });
@@ -156,7 +162,7 @@ describe("DetailsPanel edge cases", () => {
     const values = screen.getAllByText("2");
     expect(values).toContainEqual(expect.any(HTMLElement));
     expect(screen.getAllByText("N/A").length).toBeGreaterThan(0);
-    expect(screen.getByText("None")).toBeInTheDocument();
+    expect(screen.getByText("not available")).toBeInTheDocument();
   });
 
   it("should handle high temporal_id values", () => {
@@ -200,5 +206,27 @@ describe("DetailsPanel references (#716)", () => {
     expect(refs).toHaveLength(1);
     expect(refs[0].textContent).toBe("1, 1, 0, 0, 1, 0, 1");
     expect(container.firstElementChild).toHaveClass("details-panel");
+  });
+});
+
+// "None" only when a frame is known to reference nothing: an empty list, or an intra-coded
+// frame type; an inter frame whose references are unknown (H.264) is "not available".
+describe("DetailsPanel references", () => {
+  it.each([
+    ["IDR", undefined, "None"],
+    ["I", undefined, "None"],
+    ["KEY", undefined, "None"],
+    ["P", undefined, "not available"],
+    ["B", undefined, "not available"],
+    [undefined, undefined, "not available"],
+    ["P", [], "None"],
+    ["B", [3, 7], "3, 7"],
+  ])("%s with ref_frames %j shows %s", (frame_type, ref_frames, text) => {
+    render(
+      <DetailsPanel
+        frame={{ frame_type, ref_frames, display_order: 0, coding_order: 0 }}
+      />,
+    );
+    expect(screen.getByText(text)).toBeInTheDocument();
   });
 });

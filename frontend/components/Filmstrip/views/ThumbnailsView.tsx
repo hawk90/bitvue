@@ -200,7 +200,9 @@ function ThumbnailsView({
           </svg>
         )}
         {frames.map((frame) => {
-          const layer = frame.temporal_id?.toString() ?? "A";
+          // The temporal layer when the stream gives one (AV1), else no suffix -- never a guess.
+          const layer =
+            frame.temporal_id !== undefined ? `-${frame.temporal_id}` : "";
           const isSelected = frame.frame_index === currentFrameIndex;
           const isReferenced = referencedFrameIndices.has(frame.frame_index);
 
@@ -225,7 +227,7 @@ function ThumbnailsView({
                   className="frame-header-inner"
                   style={{ color: getFrameTypeColor(frame.frame_type) }}
                 >
-                  {frame.frame_type}-{layer} {frame.frame_index}
+                  {`${frame.frame_type}${layer} ${frame.frame_index}`}
                 </div>
 
                 <div className="frame-thumbnail">

@@ -125,6 +125,9 @@ interface VideoCanvasProps {
   /** With no picture (no decoder for the codec in this build): the frame size to draw the
    *  overlays at, on a black canvas. Ignored when `yuvData` or `frameImage` is present. */
   blankSize?: { width: number; height: number };
+  /** `false` when the frame has no analysis data: nothing is drawn over the picture (the viewer
+   *  says so in a line below it). */
+  overlaysEnabled?: boolean;
   /** Active info overlays drawn on top of the main mode overlay. */
   activeOverlays?: ReadonlySet<VisualizationMode>;
   /** AV1 advanced feature data for CDEF / LR / film-grain / super-res modes. */
@@ -152,6 +155,7 @@ export const VideoCanvas = memo(function VideoCanvas({
   isDragging,
   yuvData,
   blankSize,
+  overlaysEnabled = true,
   activeOverlays,
   av1Features,
   colorspace = Colorspace.BT709,
@@ -486,8 +490,9 @@ export const VideoCanvas = memo(function VideoCanvas({
       webglCanvas: webglCanvasRef.current ?? undefined,
       dpr,
     };
-    renderModeOverlay(overlayOpts);
+    if (overlaysEnabled) renderModeOverlay(overlayOpts);
   }, [
+    overlaysEnabled,
     frameImage,
     yuvData,
     blankWidth,

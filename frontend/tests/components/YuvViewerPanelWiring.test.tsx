@@ -713,4 +713,36 @@ describe("YuvViewerPanel with no decoder for the codec", () => {
       parity: "top",
     });
   });
+
+  // A frame with no analysis data (an H.264 MBAFF frame): nothing is drawn over the picture --
+  // no "not available" text inside a small frame, where it is cut off -- and a line in the
+  // viewer's flow says why, next to the no-decoder line.
+  it("a scaffold frame draws no overlay and says so in a line", async () => {
+    noDecoder();
+    vi.mocked(getFrameAnalysis).mockResolvedValue({
+      frame_index: 1,
+      width: 64,
+      height: 128,
+      provenance: "scaffold",
+    } as any);
+    const { container } = await renderPanel();
+    expect(seen.props.VideoCanvas.overlaysEnabled).toBe(false);
+    const line = container.querySelector(".yuv-no-analysis-notice");
+    expect(line).toHaveTextContent(
+      "No analysis data for frame 1 -- nothing of it was decoded, so no overlay is drawn.",
+    );
+    // both lines sit in the viewer's flow, not over the toolbar or the picture
+    expect(line!.parentElement!.className).toBe("yuv-viewer");
+    expect(
+      container.querySelector(".yuv-no-decoder-notice")!.parentElement!
+        .className,
+    ).toBe("yuv-viewer");
+  });
+
+  it("a frame with analysis data keeps its overlays and has no such line", async () => {
+    noDecoder();
+    const { container } = await renderPanel();
+    expect(seen.props.VideoCanvas.overlaysEnabled).toBe(true);
+    expect(container.querySelector(".yuv-no-analysis-notice")).toBeNull();
+  });
 });

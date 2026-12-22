@@ -210,38 +210,49 @@ export const FrameSyntaxTab = memo(function FrameSyntaxTab({
     );
   }
 
-  // Use fetched syntax tree or fall back to basic frame info
+  // Use fetched syntax tree or fall back to basic frame info: only the fields the frame has
+  // (an absent one is left out, never shown as 0 / -1 / an empty list).
+  const known = (
+    name: string,
+    value: number | undefined,
+    description?: string,
+  ) =>
+    value === undefined
+      ? []
+      : [
+          {
+            name,
+            value: { Number: value },
+            ...(description ? { description } : {}),
+          },
+        ];
   const frameSyntax = syntaxTree || {
     name: `Frame ${frame.frame_index}`,
     children: [
       { name: "frame_type", value: { String: frame.frame_type } },
       { name: "frame_index", value: { Number: frame.frame_index } },
-      { name: "pts", value: { Number: frame.pts ?? 0 } },
+      ...known("pts", frame.pts),
       { name: "size", value: { String: `${frame.size} bytes` } },
-      {
-        name: "temporal_id",
-        value: { Number: frame.temporal_id ?? -1 },
-        description: "Temporal layer identifier",
-      },
-      {
-        name: "display_order",
-        value: { Number: frame.display_order ?? -1 },
-        description: "Display order in sequence",
-      },
-      {
-        name: "coding_order",
-        value: { Number: frame.coding_order ?? -1 },
-        description: "Coding order in sequence",
-      },
-      {
-        name: "ref_frames",
-        value: { Array: (frame.ref_frames ?? []).map(String) },
-        description: "Reference frame indices",
-        children: (frame.ref_frames ?? []).map((ref, idx) => ({
-          name: `ref[${idx}]`,
-          value: { Number: ref },
-        })),
-      },
+      ...known("temporal_id", frame.temporal_id, "Temporal layer identifier"),
+      ...known(
+        "display_order",
+        frame.display_order,
+        "Display order in sequence",
+      ),
+      ...known("coding_order", frame.coding_order, "Coding order in sequence"),
+      ...(frame.ref_frames === undefined
+        ? []
+        : [
+            {
+              name: "ref_frames",
+              value: { Array: frame.ref_frames.map(String) },
+              description: "Reference frame indices",
+              children: frame.ref_frames.map((ref, idx) => ({
+                name: `ref[${idx}]`,
+                value: { Number: ref },
+              })),
+            },
+          ]),
     ],
   };
 

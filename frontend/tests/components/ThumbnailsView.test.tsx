@@ -431,8 +431,9 @@ describe("ThumbnailsView", () => {
 
       render(<ThumbnailsView {...props} />);
 
-      // Should show 'A' as default layer
-      expect(screen.getByText("I-A 0")).toBeInTheDocument();
+      // No layer suffix when the stream gives none -- never a guessed "A"
+      expect(screen.getByText("I 0")).toBeInTheDocument();
+      expect(screen.queryByText(/-A /)).toBeNull();
     });
 
     it("should handle frames with only display_order", () => {

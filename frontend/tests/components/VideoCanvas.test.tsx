@@ -484,3 +484,63 @@ describe("VideoCanvas WebGPU layering", () => {
     expect(canvas.className).not.toContain("yuv-canvas--over-gpu");
   });
 });
+
+// No picture (no decoder for the codec): the overlays are drawn on a black canvas of the
+// frame's size; a frame with no analysis data draws none. jsdom has no 2D context, so a stub
+// that accepts every call stands in for one.
+describe("VideoCanvas without a picture", () => {
+  const props = {
+    frameImage: null,
+    currentFrameIndex: 0,
+    currentFrame: null,
+    currentMode: "overview" as const,
+    zoom: 1,
+    pan: { x: 0, y: 0 },
+    onWheel: vi.fn(),
+    onMouseDown: vi.fn(),
+    onMouseMove: vi.fn(),
+    onMouseUp: vi.fn(),
+    isDragging: false,
+    blankSize: { width: 48, height: 32 },
+  };
+
+  async function renderWith(extra: Record<string, unknown> = {}) {
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get: (target, prop: string) => (prop in target ? target[prop] : () => {}),
+      set: (target, prop: string, value) => {
+        target[prop] = value;
+        return true;
+      },
+    });
+    const spy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(ctx as never);
+    const { renderModeOverlay } =
+      await import("@/components/panels/OverlayRenderer");
+    vi.mocked(renderModeOverlay).mockClear();
+    const r = render(<VideoCanvas {...props} {...extra} />);
+    spy.mockRestore();
+    return { ...r, renderModeOverlay };
+  }
+
+  it("draws the overlays on a canvas of the blank size", async () => {
+    const { container, renderModeOverlay } = await renderWith();
+    const canvas = container.querySelector(
+      "canvas.yuv-canvas",
+    ) as HTMLCanvasElement;
+    expect(canvas.width).toBe(48);
+    expect(canvas.height).toBe(32);
+    expect(renderModeOverlay).toHaveBeenCalled();
+  });
+
+  it("draws no overlay when the frame has no analysis data", async () => {
+    const { container, renderModeOverlay } = await renderWith({
+      overlaysEnabled: false,
+    });
+    const canvas = container.querySelector(
+      "canvas.yuv-canvas",
+    ) as HTMLCanvasElement;
+    expect(canvas.width).toBe(48);
+    expect(renderModeOverlay).not.toHaveBeenCalled();
+  });
+});

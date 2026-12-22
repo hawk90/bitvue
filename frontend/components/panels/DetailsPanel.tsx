@@ -5,9 +5,11 @@
  */
 
 import { memo } from "react";
+import { frameKind } from "../../utils/frameType";
 import "./DetailsPanel.css";
 
 export interface FrameDetails {
+  frame_type?: string;
   temporal_id?: number;
   display_order?: number;
   coding_order?: number;
@@ -33,6 +35,7 @@ function arePropsEqual(
 
   // Compare individual properties
   return (
+    prevProps.frame.frame_type === nextProps.frame.frame_type &&
     prevProps.frame.temporal_id === nextProps.frame.temporal_id &&
     prevProps.frame.display_order === nextProps.frame.display_order &&
     prevProps.frame.coding_order === nextProps.frame.coding_order &&
@@ -44,6 +47,24 @@ function arePropsEqual(
   );
 }
 
+/** Shown for a value the stream's analysis does not provide (never a guessed value). */
+export const NOT_AVAILABLE = "—";
+
+/** A frame's references: the list when the analysis gives one; "None" when it gives an empty
+ *  list or the frame is intra coded (I / IDR / KEY / intra-only frames reference nothing);
+ *  "not available" when an inter frame's references are unknown (H.264: reference lists are not
+ *  built) -- never "None" for those. */
+export function referencesText(
+  refFrames: number[] | undefined,
+  frameType?: string,
+): string {
+  if (refFrames !== undefined && refFrames.length > 0) {
+    return refFrames.join(", ");
+  }
+  if (refFrames !== undefined || frameKind(frameType) === "i") return "None";
+  return "not available";
+}
+
 export const DetailsPanel = memo(function DetailsPanel({
   frame,
 }: DetailsPanelProps) {
@@ -51,7 +72,9 @@ export const DetailsPanel = memo(function DetailsPanel({
     <div className="bottom-panel-content details-panel">
       <div className="details-grid">
         <span className="details-label">Temporal Layer:</span>
-        <span className="details-value">{frame?.temporal_id ?? "A"}</span>
+        <span className="details-value">
+          {frame?.temporal_id ?? NOT_AVAILABLE}
+        </span>
 
         <span className="details-label">Display Order:</span>
         <span className="details-value">{frame?.display_order ?? "N/A"}</span>
@@ -62,7 +85,9 @@ export const DetailsPanel = memo(function DetailsPanel({
         <span className="details-label">References:</span>
         {/* A list of up to 7 numbers: below its label when the panel is narrow (#716) */}
         <span className="details-value details-refs">
-          {frame?.ref_frames?.length ? frame.ref_frames.join(", ") : "None"}
+          {frame
+            ? referencesText(frame.ref_frames, frame.frame_type)
+            : NOT_AVAILABLE}
         </span>
       </div>
     </div>

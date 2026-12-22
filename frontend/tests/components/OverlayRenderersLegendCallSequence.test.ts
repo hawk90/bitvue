@@ -375,3 +375,36 @@ describe("codec renderers: legends and footers on a second canvas size", () => {
     }).toMatchSnapshot();
   });
 });
+
+// Coding Flow names superblocks / CTUs ("0A", "1A", ...); H.264's 16-pixel macroblocks are too
+// small for a name each -- the labels overlapped each other and every overlay drawn with them.
+describe("CodingFlow unit labels", () => {
+  const grid = (unit: number) =>
+    ({
+      coded_width: unit * 2,
+      coded_height: unit,
+      sb_size: unit,
+      blocks: [0, 1].map((i) => ({
+        x: i * unit,
+        y: 0,
+        width: unit,
+        height: unit,
+        partition: 0,
+        depth: 0,
+      })),
+    }) as unknown as FrameInfo["partition_grid"];
+  const labels = (unit: number) =>
+    record((c) =>
+      CodingFlowOverlay(props(c, frameWith({ partition_grid: grid(unit) }))),
+    ).filter((l) => /^fillText\("[0-9]+[A-Z]"/.test(l));
+
+  it("64- and 32-pixel units are named", () => {
+    expect(labels(64)).toHaveLength(2);
+    expect(labels(64)[0]).toMatch(/^fillText\("0A",2,12\)/);
+    expect(labels(32)).toHaveLength(2);
+  });
+
+  it("a 16-pixel macroblock grid is not labelled", () => {
+    expect(labels(16)).toEqual([]);
+  });
+});

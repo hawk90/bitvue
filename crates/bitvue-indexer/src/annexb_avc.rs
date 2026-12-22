@@ -6,6 +6,7 @@
 //! | primary coded pictures | `bitvue_avc::pictures` (7.4.1.2.4 first-slice detection, arbitrary slice order, redundant slices, partitions; the crate's one picture rule) |
 //! | access unit bytes | 7.4.1.2.3: an access unit starts at the first access unit delimiter, SPS, PPS, SEI or NAL unit type 14..=18 after the last VCL NAL unit of the picture before, else at its first VCL NAL unit; it ends where the next starts, so the units cover the stream from the first NAL unit on |
 //! | frames | a frame picture is a frame; two field pictures in consecutive access units of opposite parity with the same frame_num, the second not IDR and without memory_management_control_operation 5 (3.29, 3.30), are one frame with both fields as child units (`TOP_FIELD` / `BOTTOM_FIELD`); any other field is a frame of one field |
+//! | references | `ref_frames` is empty for a frame whose pictures are all I / IDR / SI; for any other frame it is unknown (`None`): reference lists are not built |
 //! | frame type | of the first picture (field); a picture is `B` when any of its slices is a B slice, else `P` / `SP` when any is P / SP, else `I` / `SI`, `IDR` for an IDR picture; `?` when no slice header of it parsed |
 //! | POC | 8.2.1 per picture (`ParsedSlice::poc`), the smaller of the two fields for a field pair |
 //! | display order | POC order within each run from an IDR picture or memory_management_control_operation 5 to the next (C.4.5: those output every earlier picture first); left out for every frame when one frame has no POC |
@@ -251,6 +252,14 @@ fn frame_unit(
     unit.frame_type = Some(Arc::from(first.label));
     unit.poc = frame_poc(pictures, members);
     unit.display_order = display_order;
+    // A frame of intra pictures only references nothing; which pictures an inter frame
+    // references is not worked out (reference list construction), so it stays unknown.
+    if members
+        .iter()
+        .all(|&k| matches!(pictures[k].label, "I" | "IDR" | "SI"))
+    {
+        unit.ref_frames = Some(Vec::new());
+    }
     let structure = match members {
         [_, _] => ", field pair",
         [k] if pictures[*k].field.is_some() => ", single field",

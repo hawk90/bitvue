@@ -8,6 +8,9 @@ import type { OverlayRendererProps } from "../types";
 import { getCssVar } from "../../../../utils/css";
 import { drawCornerNotice, drawFrameTypeIndicator } from "../utils/drawing";
 
+/** The smallest coding unit (in frame pixels) whose blocks get a name label. */
+export const MIN_LABELLED_UNIT = 32;
+
 export function CodingFlowOverlay({
   ctx,
   width,
@@ -24,6 +27,10 @@ export function CodingFlowOverlay({
   }
 
   const { blocks, sb_size } = frame.partition_grid;
+  // Superblock / CTU names ("0A", "1A", ...) fit in a 64- or 128-pixel unit; on H.264's
+  // 16-pixel macroblock grid every label would overlap its neighbours and the overlays drawn
+  // with it, so a grid that fine is not labelled.
+  const labelUnits = sb_size >= MIN_LABELLED_UNIT;
 
   // Draw partition blocks
   ctx.lineWidth = 1;
@@ -61,7 +68,7 @@ export function CodingFlowOverlay({
     ctx.strokeRect(block.x, block.y, block.width, block.height);
 
     // Draw block label for CTU-level blocks
-    if (block.width >= sb_size && block.height >= sb_size) {
+    if (labelUnits && block.width >= sb_size && block.height >= sb_size) {
       ctx.fillStyle = "rgba(255, 255, 255, 0.7)";
       ctx.font = "10px monospace";
       const label = `${Math.round(block.x / sb_size)}${String.fromCharCode(65 + block.y / sb_size)}`;

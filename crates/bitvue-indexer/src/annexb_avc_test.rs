@@ -245,6 +245,9 @@ fn frame_types_and_pocs_come_from_the_slice_headers() {
     );
     let pocs: Vec<i32> = stream.units.iter().map(|u| u.poc.unwrap()).collect();
     assert_eq!(pocs, [0, 6, 2, 4, 12, 8, 10, 18, 14, 16, 22, 20]);
+    // An intra frame references nothing; an inter frame's references are not worked out.
+    assert_eq!(stream.units[0].ref_frames, Some(Vec::new()));
+    assert!(stream.units[1..].iter().all(|u| u.ref_frames.is_none()));
     assert_eq!(stream.container.width, Some(96));
     assert_eq!(stream.container.height, Some(64));
     assert_eq!(stream.container.bit_depth, Some(8));

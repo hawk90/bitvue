@@ -85,6 +85,9 @@ export const YuvViewerPanel = memo(function YuvViewerPanel({
   // size), else the stream's size.
   const currentAnalysis =
     frameAnalysis?.frame_index === currentFrameIndex ? frameAnalysis : null;
+  // A frame with no analysis data (scaffold): no overlay is drawn, a line under the picture
+  // says why.
+  const noAnalysisData = currentAnalysis?.provenance === "scaffold";
   const blankSize = noDecoderCodec
     ? {
         width: currentAnalysis?.width || streamInfo?.width || 0,
@@ -233,6 +236,7 @@ export const YuvViewerPanel = memo(function YuvViewerPanel({
           isDragging={zoomState.isDragging}
           yuvData={decodedFrame ?? undefined}
           blankSize={blankSize}
+          overlaysEnabled={!noAnalysisData}
           activeOverlays={activeOverlays}
           av1Features={av1Features ?? undefined}
           colorspace={colorspace}
@@ -258,6 +262,7 @@ export const YuvViewerPanel = memo(function YuvViewerPanel({
         hasFrame={Boolean(frameImage || decodedFrame)}
         onRetry={retry}
         noDecoderCodec={noDecoderCodec}
+        noAnalysisData={noAnalysisData}
       />
 
       {/* Status Bar */}
