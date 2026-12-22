@@ -388,6 +388,36 @@ describe("FileStateContext", () => {
     expect(frameNoPts.coding_order).toBeUndefined();
   });
 
+  it("keeps the display order the units carry when some frames have none (VP9 hidden frames): no timeline call", async () => {
+    getFramesChunk.mockResolvedValueOnce(
+      chunk(
+        [
+          unit({ frame_index: 0, frame_type: "I", pts: 0, display_order: 0 }),
+          unit({ frame_index: 1, frame_type: "P", pts: null }),
+          unit({ frame_index: 2, frame_type: "P", pts: 1, display_order: 1 }),
+        ],
+        3,
+      ),
+    );
+
+    const { result } = renderHook(
+      () => ({ file: useFileState(), data: useFrameData() }),
+      { wrapper },
+    );
+    await act(async () => {
+      await result.current.file.refreshFrames();
+    });
+
+    await waitFor(() => expect(result.current.data.frames).toHaveLength(3));
+    expect(getTimeline).not.toHaveBeenCalled();
+    const [key, hidden, shown] = result.current.data.frames;
+    expect(key.display_order).toBe(0);
+    expect(hidden.display_order).toBeUndefined();
+    expect(hidden.coding_order).toBeUndefined();
+    expect(shown.display_order).toBe(1);
+    expect(shown.coding_order).toBe(2);
+  });
+
   it("does not fail refreshFrames when get_timeline rejects (e.g. non-AV1 codec) -- display_order stays undefined, decode-order frame data is unaffected", async () => {
     getFramesChunk.mockResolvedValueOnce(
       chunk([unit({ frame_index: 0, frame_type: "I", pts: 0 })], 1),

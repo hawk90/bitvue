@@ -1086,3 +1086,123 @@ fn a_vvc_clip_is_indexed_and_analysed_but_not_decoded() {
     let status = child.wait().expect("sidecar process failed to exit");
     assert!(status.success(), "sidecar exited with {status:?}");
 }
+
+/// A VP9 IVF clip through the real process: indexed as VP9 (not AV1) into FFmpeg's 30 frames
+/// with their types, references and timestamps, a syntax tree with the uncompressed header and
+/// a scaffold provenance, a scaffold analysis with no grid, and a clear "no decoder" answer for
+/// the decoded picture (#576, #643).
+#[test]
+fn a_vp9_clip_is_indexed_and_analysed_but_not_decoded() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../test_data/vp9_test.ivf");
+    let mut child = spawn_sidecar(&[]);
+    let mut stdin = child.stdin.take().unwrap();
+    let rx = reply_channel(child.stdout.take().unwrap());
+    let mut id = 0;
+    let mut call = |method: &str, params: serde_json::Value| {
+        id += 1;
+        write_request(&mut stdin, id, method, params);
+        next_response(&rx, method)
+    };
+
+    assert!(
+        call(
+            "hello",
+            serde_json::json!({"client_version": "0.1.0-smoke"})
+        )
+        .ok
+    );
+    assert!(
+        call(
+            "open_stream",
+            serde_json::json!({"stream": "A", "path": path})
+        )
+        .ok
+    );
+    let index = call("index_stream", serde_json::json!({"stream": "A"}));
+    assert!(index.ok, "{index:?}");
+
+    let info = call("get_stream_info", serde_json::json!({"stream": "A"}))
+        .result
+        .unwrap();
+    assert_eq!(info["container"]["codec"], "vp9");
+    assert_eq!(info["container"]["width"], 320);
+    assert_eq!(info["decode_available"], false);
+
+    let chunk = call(
+        "get_frames_chunk",
+        serde_json::json!({"stream": "A", "offset": 0, "limit": 100}),
+    )
+    .result
+    .unwrap();
+    assert_eq!(chunk["total_count"], 30);
+    let units = chunk["units"].as_array().unwrap();
+    // #576: the key frame is a key frame, the others are typed (never "?").
+    assert_eq!(units[0]["frame_type"], "I");
+    assert_eq!(units[0]["picture_type"], "KEY_FRAME");
+    assert!(units[1..].iter().all(|u| u["frame_type"] == "P"));
+    assert_eq!(units[2]["ref_slots"], serde_json::json!([0, 1, 2]));
+    assert!(units[2]["ref_frames"]
+        .as_array()
+        .is_some_and(|r| !r.is_empty()));
+    for (i, u) in units.iter().enumerate() {
+        assert_eq!(u["display_order"], i);
+        assert_eq!(u["pts"], i);
+    }
+
+    let syntax = call(
+        "get_frame_syntax",
+        serde_json::json!({"stream": "A", "frame_index": 0}),
+    );
+    assert!(syntax.ok, "{syntax:?}");
+    let tree = syntax.result.unwrap();
+    assert_eq!(tree["name"], "Frame 0");
+    let child_named = |name: &str| {
+        tree["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("no {name}"))
+    };
+    assert_eq!(child_named("decode_provenance")["value"], "scaffold");
+    let header = child_named("uncompressed_header");
+    assert!(header["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["name"] == "base_q_idx"));
+
+    id += 1;
+    write_request(
+        &mut stdin,
+        id,
+        "get_frame_analysis",
+        serde_json::json!({"frame_index": 3}),
+    );
+    let analysis = next_response(&rx, "get_frame_analysis");
+    assert!(analysis.ok, "{analysis:?}");
+    let result = analysis.result.unwrap();
+    assert_eq!(result["provenance"], "scaffold");
+    assert_eq!(result["width"], 320);
+    assert!(result.get("qp_grid").is_none() && result.get("mv_grid").is_none());
+    let (header, qp_bytes) = rx
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the (empty) QP data frame");
+    assert_eq!(header.kind, FrameKind::Data);
+    assert!(qp_bytes.is_empty());
+
+    id += 1;
+    write_request(
+        &mut stdin,
+        id,
+        "get_decoded_frame_yuv",
+        serde_json::json!({"stream": "A", "frame_index": 0}),
+    );
+    let decoded = next_response(&rx, "get_decoded_frame_yuv");
+    assert_eq!(decoded.error.unwrap().code, WireErrorCode::UnsupportedCodec);
+
+    drop(stdin);
+    let status = child.wait().expect("sidecar process failed to exit");
+    assert!(status.success(), "sidecar exited with {status:?}");
+}

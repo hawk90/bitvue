@@ -400,14 +400,14 @@ fn frame_zero_chunk_starts_with_a_temporal_delimiter_not_a_frame_obu() {
 /// an IVF file with any non-AV01 fourcc silently mis-parsed every frame as AV1 with no
 /// indication why. Builds a real, byte-accurate 32-byte IVF header (no frame data needed --
 /// `parse_ivf_frames` returns an empty frame list once it runs out of chunks, which is enough to
-/// reach the fourcc check) with fourcc "VP90" and asserts a real `DiagnosticAdded` event
+/// reach the fourcc check) with fourcc "XVID" (VP90 has its own adapter now) and asserts a real `DiagnosticAdded` event
 /// surfaces, distinct from the pre-existing "not DKIF at all" and "no file open" diagnostics.
 #[test]
 fn index_stream_reports_a_diagnostic_for_a_non_av01_fourcc_in_an_ivf_container() {
     let mut header = vec![0u8; 32];
     header[0..4].copy_from_slice(b"DKIF"); // signature
     header[6..8].copy_from_slice(&32u16.to_le_bytes()); // header_size
-    header[8..12].copy_from_slice(b"VP90"); // fourcc -- the actual codec under test
+    header[8..12].copy_from_slice(b"XVID"); // fourcc of no codec this build reads
     header[12..14].copy_from_slice(&320u16.to_le_bytes()); // width
     header[14..16].copy_from_slice(&240u16.to_le_bytes()); // height
     header[16..20].copy_from_slice(&1u32.to_le_bytes()); // framerate_den
@@ -437,7 +437,7 @@ fn index_stream_reports_a_diagnostic_for_a_non_av01_fourcc_in_an_ivf_container()
     assert!(
         diagnostic_messages
             .iter()
-            .any(|m| m.contains("VP90") && m.contains("AV01")),
+            .any(|m| m.contains("XVID") && m.contains("AV01")),
         "expected a diagnostic naming the mismatched fourcc, got: {diagnostic_messages:?}"
     );
 }

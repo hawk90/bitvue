@@ -10,7 +10,8 @@ import "./DetailsPanel.css";
 
 export interface FrameDetails {
   frame_type?: string;
-  /** H.265: the picture's NAL unit type (TRAIL_R, RASL_N, CRA_NUT, ...). */
+  /** H.265 / H.266: the picture's NAL unit type (TRAIL_R, RASL_N, CRA_NUT, ...); VP9: the frame
+   *  kind, ", hidden" for a frame that is not shown, or SHOW_EXISTING_FRAME and its slot. */
   picture_type?: string;
   temporal_id?: number;
   display_order?: number;

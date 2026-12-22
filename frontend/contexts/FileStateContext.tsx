@@ -55,19 +55,24 @@ export function unitNodeToFrameInfo(unit: BridgeUnitNode): FrameInfo {
     pts: unit.pts ?? undefined,
     temporal_id: unit.temporal_id ?? undefined,
     qp_avg: unit.qp_avg ?? undefined,
-    // AV1 "I" is a key frame; H.264 marks its random access points "IDR", H.265 its IRAP
+    // AV1 and VP9 "I" is a key frame; H.264 marks its random access points "IDR", H.265 its IRAP
     // pictures "IDR" / "CRA" / "BLA", H.266 its IRAP pictures "IDR" / "CRA" and a GDR picture
     // that is its own recovery point "GDR" (a GDR picture with a later recovery point is typed
-    // by its slices, its picture_type GDR_NUT: not a key frame).
+    // by its slices, its picture_type GDR_NUT: not a key frame). A VP9 intra-only frame ("IO")
+    // and a VP9 show_existing_frame frame ("SE": it codes nothing, it shows a frame decoded
+    // earlier) are not.
     key_frame: ["I", "IDR", "CRA", "BLA", "GDR"].includes(
       unit.frame_type ?? "",
     ),
     ref_frames: unit.ref_frames ?? undefined,
     ref_slots: unit.ref_slots ?? undefined,
   };
-  // H.264: POC and display order come with the unit (the stream has no timestamps).
+  // H.264: POC and display order come with the unit (the stream has no timestamps). VP9: the
+  // display order of a shown frame; a hidden frame has none (and no timestamp).
   if (unit.poc !== undefined && unit.poc !== null) info.poc = unit.poc;
-  // H.265 / H.266: the picture's NAL unit type (TRAIL_R, RASL_N, CRA_NUT, GDR_NUT, ...).
+  // H.265 / H.266: the picture's NAL unit type (TRAIL_R, RASL_N, CRA_NUT, GDR_NUT, ...). VP9:
+  // KEY_FRAME / INTER_FRAME / INTRA_ONLY_FRAME (", hidden" for a frame that is not shown) or
+  // "SHOW_EXISTING_FRAME, slot <n>".
   if (unit.picture_type) info.picture_type = unit.picture_type;
   if (unit.display_order !== undefined && unit.display_order !== null) {
     info.display_order = unit.display_order;
@@ -140,9 +145,10 @@ interface DisplayOrderResult {
 async function applyDisplayOrder(
   frames: FrameInfo[],
 ): Promise<DisplayOrderResult> {
-  // H.264: every frame's display order came with its unit (from POC); there is no timeline and
-  // no PTS to judge.
-  if (frames.length > 0 && frames.every((f) => f.display_order !== undefined)) {
+  // H.264 / H.265 / H.266: every frame's display order came with its unit (from POC); there is
+  // no timeline and no PTS to judge. VP9: the shown frames' came with their units, and a hidden
+  // frame has none (it is never output) -- the timeline would not add one.
+  if (frames.some((f) => f.display_order !== undefined)) {
     return { frames, ptsQuality: null };
   }
   try {

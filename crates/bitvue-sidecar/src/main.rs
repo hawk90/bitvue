@@ -94,6 +94,7 @@ mod request_dispatch;
 mod residual_analysis;
 #[cfg(test)]
 mod test_support;
+mod vp9_analysis;
 mod vvc_analysis;
 #[cfg(test)]
 mod wire_characterization;

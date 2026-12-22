@@ -27,6 +27,7 @@ pub mod bool_decoder;
 pub mod error;
 pub mod frame_header;
 pub mod frames;
+pub mod header_trace;
 pub mod overlay_extraction;
 pub mod superframe;
 pub mod syntax;
@@ -42,6 +43,9 @@ pub use frame_header::{
 pub use frames::{
     extract_frame_at_index, extract_vp9_frames, vp9_frame_to_unit_node, vp9_frames_to_unit_nodes,
     Vp9Frame, Vp9FrameType,
+};
+pub use header_trace::{
+    superframe_index_elements, tile_spans, uncompressed_header_elements, HeaderElement, TileSpan,
 };
 pub use overlay_extraction::{
     decode_outcome, extract_mv_grid, extract_partition_grid, extract_qp_grid, frame_provenance,

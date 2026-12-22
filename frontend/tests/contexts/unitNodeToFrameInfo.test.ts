@@ -133,3 +133,58 @@ describe("unitNodeToFrameInfo for H.266 units", () => {
     expect(f.picture_type).toBe(picture_type);
   });
 });
+
+// VP9 units: "I" is a key frame; an intra-only frame ("IO") and a show_existing_frame frame
+// ("SE", nothing coded) are not. A hidden frame has no display order and no timestamp; a shown
+// frame carries both, and a show_existing_frame frame names the frame it shows as its reference.
+describe("unitNodeToFrameInfo for VP9 units", () => {
+  it.each([
+    ["I", "KEY_FRAME", true],
+    ["I", "KEY_FRAME, hidden", true],
+    ["P", "INTER_FRAME", false],
+    ["P", "INTER_FRAME, hidden", false],
+    ["IO", "INTRA_ONLY_FRAME, hidden", false],
+    ["SE", "SHOW_EXISTING_FRAME, slot 6", false],
+    ["?", undefined, false],
+  ])("%s (%s): key frame %s", (frame_type, picture_type, key) => {
+    const f = unitNodeToFrameInfo({
+      ...unit({ frame_type }),
+      ...(picture_type ? { picture_type } : {}),
+    } as BridgeUnitNode);
+    expect(f.key_frame).toBe(key);
+    expect(f.picture_type).toBe(picture_type);
+  });
+
+  it("a hidden frame has no display order or timestamp; a show_existing_frame frame names what it shows", () => {
+    const hidden = unitNodeToFrameInfo(
+      unit({
+        frame_index: 1,
+        frame_type: "P",
+        pts: null,
+        picture_type: "INTER_FRAME, hidden",
+        ref_frames: [0],
+        ref_slots: [0, 1, 2],
+      } as Partial<BridgeUnitNode>),
+    );
+    expect(hidden.display_order).toBeUndefined();
+    expect(hidden.coding_order).toBeUndefined();
+    expect(hidden.pts).toBeUndefined();
+    expect(hidden.ref_frames).toEqual([0]);
+    expect(hidden.ref_slots).toEqual([0, 1, 2]);
+    const shown = unitNodeToFrameInfo(
+      unit({
+        frame_index: 2,
+        frame_type: "SE",
+        pts: 1,
+        display_order: 1,
+        picture_type: "SHOW_EXISTING_FRAME, slot 6",
+        ref_frames: [1],
+        ref_slots: [6],
+      } as Partial<BridgeUnitNode>),
+    );
+    expect(shown.display_order).toBe(1);
+    expect(shown.coding_order).toBe(2);
+    expect(shown.pts).toBe(1);
+    expect(shown.ref_frames).toEqual([1]);
+  });
+});

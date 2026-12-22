@@ -37,6 +37,8 @@ describe("frameKind", () => {
     ["SW", "switch"],
     ["IO", "i"],
     ["INTRA_ONLY", "i"],
+    // VP9 show_existing_frame: codes nothing, no frame type of its own
+    ["SE", "unknown"],
     ["UNKNOWN", "unknown"],
     ["", "unknown"],
     ["Bogus", "unknown"],

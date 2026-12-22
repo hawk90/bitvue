@@ -991,13 +991,13 @@ const MAX_TILE_WIDTH_B64: u32 = 64;
 
 /// Sb64Cols (spec 7.2 compute_image_size): `MiCols = (FrameWidth + 7) >> 3`,
 /// `Sb64Cols = (MiCols + 7) >> 3`.
-fn sb64_cols(frame_width: u32) -> u32 {
+pub(crate) fn sb64_cols(frame_width: u32) -> u32 {
     (frame_width.div_ceil(8) + 7) >> 3
 }
 
 /// calc_min_log2_tile_cols (spec 9.3): smallest log2 tile count whose columns are at most
 /// MAX_TILE_WIDTH_B64 wide.
-fn calc_min_log2_tile_cols(sb64_cols: u32) -> u8 {
+pub(crate) fn calc_min_log2_tile_cols(sb64_cols: u32) -> u8 {
     let mut min_log2 = 0u8;
     // sb64_cols <= 2^29 for a u32 width, so the shift stays below 2^35 in u64.
     while (u64::from(MAX_TILE_WIDTH_B64) << min_log2) < u64::from(sb64_cols) {
@@ -1008,7 +1008,7 @@ fn calc_min_log2_tile_cols(sb64_cols: u32) -> u8 {
 
 /// calc_max_log2_tile_cols (spec 9.3): largest log2 tile count whose columns are at least
 /// MIN_TILE_WIDTH_B64 wide.
-fn calc_max_log2_tile_cols(sb64_cols: u32) -> u8 {
+pub(crate) fn calc_max_log2_tile_cols(sb64_cols: u32) -> u8 {
     let mut max_log2 = 1u8;
     while max_log2 < 32 && (sb64_cols >> max_log2) >= MIN_TILE_WIDTH_B64 {
         max_log2 += 1;

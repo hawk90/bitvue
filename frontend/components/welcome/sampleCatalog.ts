@@ -6,12 +6,12 @@
  * full range of input formats each codec can realistically appear in per the container-parsing
  * code in `crates/bitvue-formats`.
  *
- * `available` is a deliberate editorial flag, not derived from file existence: AV1/IVF and raw
- * H.264 / H.265 / H.266 (Annex B) are the combinations with a real end-to-end path (bitvue-indexer
- * indexes those four; H.264, H.265 and H.266 have frames, syntax and overlays but no decoded
- * picture -- MP4/MKV/WebM/TS demuxing exists in bitvue-formats but isn't wired into the live
- * bitvue-sidecar, and VP9 has no container-extraction code there at all). The raw H.266 row
- * stays unavailable only because `sample_vvc.vvc` is not in `test_data/`. Several of the "unavailable" rows below DO have real
+ * `available` is a deliberate editorial flag, not derived from file existence: AV1/IVF, VP9/IVF
+ * and raw H.264 / H.265 / H.266 (Annex B) are the combinations with a real end-to-end path
+ * (bitvue-indexer indexes those five; H.264, H.265, H.266 and VP9 have frames and syntax but no
+ * decoded picture, and VP9 no block overlay either -- MP4/MKV/WebM/TS demuxing exists in
+ * bitvue-formats but isn't wired into the live bitvue-sidecar). The raw H.266 row stays
+ * unavailable only because `sample_vvc.vvc` is not in `test_data/`. Several of the "unavailable" rows below DO have real
  * sample files already sitting in `test_data/` (sample_hevc.mp4, sample_h264.mp4,
  * sample_vp9.webm, sample_vp9.mkv) -- they're still marked unavailable because opening them
  * today only produces the sidecar's honest "indexing ... is not available in this build yet"
@@ -83,7 +83,7 @@ export const WELCOME_SAMPLE_GROUPS: WelcomeSampleGroup[] = [
     codec: "VP9",
     defaultExpanded: false,
     entries: [
-      { container: "IVF", filename: "sample_vp9.ivf", available: false },
+      { container: "IVF", filename: "sample_vp9.ivf", available: true },
       { container: "WebM", filename: "sample_vp9.webm", available: false },
       { container: "MKV", filename: "sample_vp9.mkv", available: false },
     ],
