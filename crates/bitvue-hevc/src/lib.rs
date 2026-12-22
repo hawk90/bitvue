@@ -53,8 +53,9 @@ pub use nal::{
 };
 pub use overlay_extraction::{
     decode_outcome, extract_mv_grid, extract_partition_grid, extract_prediction_mode_grid,
-    extract_qp_grid, frame_provenance, CodingTreeUnit, CodingUnit, DecodeOutcome, IntraMode,
-    MotionVector, PartMode, PredMode, Provenance,
+    extract_qp_grid, frame_provenance, picture_grids, walk_vcl_units, CodingTreeUnit, CodingUnit,
+    DecodeOutcome, IntraMode, MotionVector, PartMode, PictureGrids, PredMode, Provenance,
+    VclUnitWalk, VclWalk,
 };
 pub use pps::{
     parse_pps, ColourMappingResidual, ColourMappingTable, DeltaDlt, DepthLookupTable, Pps,
@@ -225,8 +226,13 @@ impl HevcStream {
 
 /// Parse HEVC bitstream from Annex B byte stream.
 pub fn parse_hevc(data: &[u8]) -> Result<HevcStream> {
-    let nal_units = parse_nal_units(data)?;
+    Ok(parse_hevc_nal_units(parse_nal_units(data)?))
+}
 
+/// [`parse_hevc`] over NAL units already split off the byte stream (by a caller that reads the
+/// NAL unit headers itself, e.g. to set aside damaged units or units of layers above 0): the
+/// parameter sets, slice segment headers and POCs of `nal_units`, in their order.
+pub fn parse_hevc_nal_units(nal_units: Vec<NalUnit>) -> HevcStream {
     let mut vps_map = HashMap::new();
     let mut sps_map = HashMap::new();
     let mut pps_map = HashMap::new();
@@ -302,13 +308,13 @@ pub fn parse_hevc(data: &[u8]) -> Result<HevcStream> {
         }
     }
 
-    Ok(HevcStream {
+    HevcStream {
         nal_units,
         vps_map,
         sps_map,
         pps_map,
         slices,
-    })
+    }
 }
 
 /// Quick parse to extract basic stream info without full parsing.

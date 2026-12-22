@@ -262,7 +262,7 @@ fn transform_grid_to_json(g: &TransformGrid) -> Value {
 struct GetFrameAnalysisParams {
     frame_index: usize,
     /// Which field of a frame of two field pictures (H.264) the grids are of; 0, the first in
-    /// decoding order, when absent. Ignored for AV1.
+    /// decoding order, when absent. Ignored for AV1 and H.265.
     #[serde(default)]
     field: Option<usize>,
 }
@@ -303,16 +303,17 @@ pub fn get_frame_analysis_command(
 
     let data = crate::command_support::read_all(&byte_cache);
 
-    // An indexed H.264 stream: the macroblock grids of `avc_analysis`. Everything else keeps the
-    // AV1 path (which also answers for a stream not indexed yet, as before).
-    let analysis = if crate::command_support::indexed_codec(core, bitvue_engine::StreamId::A)
-        .as_deref()
-        == Some("avc")
-    {
-        crate::avc_analysis::get_avc_frame_analysis(core, params.frame_index, params.field)
-    } else {
-        get_frame_analysis(data, params.frame_index)
-    };
+    // An indexed H.264 / H.265 stream: the macroblock grids of `avc_analysis`, the coding unit
+    // grids of `hevc_analysis`. Everything else keeps the AV1 path (which also answers for a
+    // stream not indexed yet, as before).
+    let analysis =
+        match crate::command_support::indexed_codec(core, bitvue_engine::StreamId::A).as_deref() {
+            Some("avc") => {
+                crate::avc_analysis::get_avc_frame_analysis(core, params.frame_index, params.field)
+            }
+            Some("hevc") => crate::hevc_analysis::get_hevc_frame_analysis(core, params.frame_index),
+            _ => get_frame_analysis(data, params.frame_index),
+        };
     let mut value = match analysis {
         Ok(value) => value,
         Err(message) => {
@@ -357,7 +358,7 @@ pub fn get_frame_analysis_command(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::test_support::open_real_fixture;
     use bitvue_engine::Core;
@@ -1282,13 +1283,13 @@ globalmotion/2/bit_grid d5915201b123675a 1265";
         assert_eq!(ts_enum(VIDEO_TS, "BlockMode"), rust_modes);
     }
 
-    fn keys(v: &Value) -> Vec<String> {
+    pub(crate) fn keys(v: &Value) -> Vec<String> {
         let mut keys: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
         keys.sort();
         keys
     }
 
-    fn sorted_fields(name: &str) -> Vec<String> {
+    pub(crate) fn sorted_fields(name: &str) -> Vec<String> {
         let mut fields: Vec<String> = ts_fields(VIDEO_TS, name)
             .into_iter()
             .map(|f| f.trim_end_matches('?').to_string())

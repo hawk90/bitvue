@@ -88,6 +88,7 @@ mod decode_feed;
 mod decode_session;
 mod evidence_export;
 mod frame_analysis;
+mod hevc_analysis;
 mod hrd_info;
 mod request_dispatch;
 mod residual_analysis;

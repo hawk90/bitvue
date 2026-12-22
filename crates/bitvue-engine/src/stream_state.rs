@@ -279,6 +279,18 @@ pub struct UnitNode {
     /// display order from the timeline's PTS), and left out of the serialized unit then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_order: Option<usize>,
+
+    /// The kind of picture its NAL unit type says it is, for codecs where that is not the frame
+    /// type (H.265: the nal_unit_type name of the picture's slice segments, `IDR_W_RADL`,
+    /// `CRA_NUT`, `RASL_N`, `TRAIL_R`, ...). `None` for other codecs, and left out of the
+    /// serialized unit then.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "serialize_option_arc_str",
+        deserialize_with = "deserialize_option_arc_str"
+    )]
+    pub picture_type: Option<Arc<str>>,
 }
 
 // ============================================================================
@@ -419,6 +431,7 @@ impl UnitNode {
             ref_slots: None,
             poc: None,
             display_order: None,
+            picture_type: None,
         }
     }
 
@@ -465,6 +478,7 @@ impl UnitNode {
             ref_slots: analysis.ref_slots,
             poc: None,
             display_order: None,
+            picture_type: None,
             children,
         }
     }

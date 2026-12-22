@@ -335,6 +335,15 @@ The guide describes HEVC per mode, not per coding tool, so "Not covered" is comm
 | HRD, VUI, buffer | `--hrd`, `--vbv-maxrate`, `--vbv-bufsize`, `--vui-hrd-info`, `--vui-timing-info` | `hrd=1:vbv-maxrate=500:vbv-bufsize=1000` gives `nal_hrd_parameters_present_flag=1`, `bit_rate_value_minus1[0]=7811`, `cpb_size_value_minus1[0]=15624` | Buffer view `HRD` sub-mode (mentioned only) | UI-008 partial |
 | SCC, SHVC, MCTS | No option in `x265` | Not testable here | Not covered | CODEC-018 partial |
 
+What the desktop app shows for a raw H.265 (Annex B) file, checked on `hevc_test.hevc`, `hevc_hm_tiles_pcm_512x128.hevc`, `hevc_hm_dep_slices_wpp_128x64.hevc`, `hevc_hm_444_rext_64x64.hevc` and `hevc_x265_slices_64x64.hevc`:
+
+| Area | Shows | Not shown (why) |
+|---|---|---|
+| Frame list, filmstrip, timeline | One entry per layer-0 access unit in decoding order: type (`IDR`, `CRA`, `BLA` for an IRAP picture of I slices, else `I`, `P`, `B` from its slices), POC, display order from POC (restarting at each IRAP picture with NoRaslOutputFlag), temporal layer, offset and size. Details shows the NAL unit type (`Picture Type: IDR_N_LP`, `TRAIL_N`, ...). Units of layers above 0, reserved NAL unit types and the RASL pictures of a starting CRA are listed in Diagnostics | Thumbnails (no decoder); references of P / B pictures (`not available`: reference picture sets are not applied; IRAP pictures show `None`) |
+| Syntax detail | NAL unit headers, VPS / SPS / PPS / AUD fields, SEI messages (type and size), slice segment header, `slice_segment_data` with every CTU read (coding units with mode, size, partition, QP_Y; prediction units with merge_idx, ref_idx, mvd); `decode_provenance` per picture (`scaffold` when its parameter sets are missing) | SEI payloads; CTUs past the point a walk stopped; units of layers above 0 (`not decoded`) |
+| `QP`, `PU`, `RI` overlays, `F1 Coding Flow` | Per minimum coding block, from the CTU walk; cells not read are drawn as no data, never a default value. `PU` colours each cell intra / inter / skip. The status bar names the provenance (`Analysis unverified` for a picture the walk did not verify) | Motion vectors (`MV`: no vectors are derived, #1146); prediction modes beyond intra / inter / skip, transform sizes; pictures without parameter sets (no overlay) |
+| Decoded picture (`F6 YUV`, `F4`) | A line under the picture area: `No H.265/HEVC decoder in this build`; the overlays are drawn on a black frame of the coded size | The picture (#1150) |
+
 ### AVC (H.264)
 
 Modes in the reference guide: Coding Flow, Predictions, Transform, Reconstruction, Loop Filter, YUV, Info Overlays (Heat Map, QP Map, MB Type, MB Reference Indices, PSNR), Simple Motion. Encoder: `x264` (invoked through `ffmpeg -x264-params ...`).

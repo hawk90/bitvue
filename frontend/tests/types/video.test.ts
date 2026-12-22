@@ -194,7 +194,8 @@ describe("getFrameTypeColor", () => {
   });
 
   it("should return CSS variable for B frame spellings, not for BLA", () => {
-    expect(getFrameTypeColor("BLA")).toBe("var(--frame-unknown)");
+    // HEVC BLA is an intra random-access picture: intra, not B
+    expect(getFrameTypeColor("BLA")).toBe("var(--frame-i)");
     expect(getFrameTypeColor("bframe")).toBe("var(--frame-b)");
   });
 
@@ -507,7 +508,7 @@ describe("video type edge cases", () => {
     expect(getFrameTypeColor("b")).toBe("var(--frame-b)");
     expect(getFrameTypeColor("B_FRAME")).toBe("var(--frame-b)");
     // only real B types are B: HEVC BLA is intra random access, "BLUE" is nothing
-    expect(getFrameTypeColor("Bla")).toBe("var(--frame-unknown)");
+    expect(getFrameTypeColor("Bla")).toBe("var(--frame-i)");
     expect(getFrameTypeColor("BLUE")).toBe("var(--frame-unknown)");
   });
 

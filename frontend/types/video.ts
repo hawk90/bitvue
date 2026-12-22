@@ -142,6 +142,9 @@ export interface FrameInfo {
 
   // Frame properties
   key_frame?: boolean; // Whether this is a keyframe
+  /** H.265: the nal_unit_type name of the picture's slice segments (TRAIL_R, RASL_N, CRA_NUT,
+   *  ...), from the indexer. Absent for other codecs. */
+  picture_type?: string;
   temporal_id?: number; // Temporal layer ID
   /** AV1 `base_q_idx` (0-255) of the frame the unit shows, from the indexer; absent when the unit
    *  shows an earlier frame again (`show_existing_frame`) or its header could not be read. */
@@ -570,6 +573,9 @@ export interface RefIdxGrid {
   grid_h: number;
   ref_idx_l0: (number | null)[]; // L0 reference index per macroblock
   ref_idx_l1: (number | null)[]; // L1 reference index per macroblock
+  /** H.265: CuPredMode per cell (0 MODE_INTRA, 1 MODE_INTER, 2 MODE_SKIP), null where no coding
+   *  unit was read -- tells "no L0 index" from "not read" as `mb_type_grid` does for H.264. */
+  pred_mode?: (number | null)[];
 }
 
 /** AVS3 ESAO map (`bitvue_avs3::overlay_extraction::EsaoMap`). */

@@ -85,6 +85,7 @@ impl VideoFrame {
             ref_slots: None,
             poc: None,
             display_order: None,
+            picture_type: None,
         }
     }
 }

@@ -10,6 +10,8 @@ import "./DetailsPanel.css";
 
 export interface FrameDetails {
   frame_type?: string;
+  /** H.265: the picture's NAL unit type (TRAIL_R, RASL_N, CRA_NUT, ...). */
+  picture_type?: string;
   temporal_id?: number;
   display_order?: number;
   coding_order?: number;
@@ -36,6 +38,7 @@ function arePropsEqual(
   // Compare individual properties
   return (
     prevProps.frame.frame_type === nextProps.frame.frame_type &&
+    prevProps.frame.picture_type === nextProps.frame.picture_type &&
     prevProps.frame.temporal_id === nextProps.frame.temporal_id &&
     prevProps.frame.display_order === nextProps.frame.display_order &&
     prevProps.frame.coding_order === nextProps.frame.coding_order &&
@@ -71,6 +74,12 @@ export const DetailsPanel = memo(function DetailsPanel({
   return (
     <div className="bottom-panel-content details-panel">
       <div className="details-grid">
+        {frame?.picture_type !== undefined && (
+          <>
+            <span className="details-label">Picture Type:</span>
+            <span className="details-value">{frame.picture_type}</span>
+          </>
+        )}
         <span className="details-label">Temporal Layer:</span>
         <span className="details-value">
           {frame?.temporal_id ?? NOT_AVAILABLE}

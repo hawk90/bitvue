@@ -87,3 +87,26 @@ describe("unitNodeToFrameInfo for H.264 units", () => {
     ]);
   });
 });
+
+// H.265 units: an IRAP picture labelled IDR / CRA / BLA is a key frame, and the picture's NAL unit
+// type comes with the unit.
+describe("unitNodeToFrameInfo for H.265 units", () => {
+  it.each([
+    ["CRA", "CRA_NUT", true],
+    ["BLA", "BLA_W_RADL", true],
+    ["IDR", "IDR_N_LP", true],
+    ["B", "RASL_N", false],
+    ["P", "TRAIL_R", false],
+  ])("%s (%s): key frame %s", (frame_type, picture_type, key) => {
+    const f = unitNodeToFrameInfo({
+      ...unit({ frame_type, poc: 4, display_order: 2 }),
+      picture_type,
+    } as BridgeUnitNode);
+    expect(f.key_frame).toBe(key);
+    expect(f.picture_type).toBe(picture_type);
+  });
+
+  it("leaves the picture type absent for other codecs", () => {
+    expect(unitNodeToFrameInfo(unit()).picture_type).toBeUndefined();
+  });
+});

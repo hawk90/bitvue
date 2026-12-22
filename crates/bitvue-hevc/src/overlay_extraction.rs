@@ -172,58 +172,149 @@ struct PictureScan {
     width: u32,
     height: u32,
     ctus: Vec<CtuInfo>,
+    /// The coding units the walk read, as parsed (prediction units included).
+    walked: Vec<WalkedCu>,
     outcome: DecodeOutcome,
 }
 
-/// The walk of the slice segments of `nal_units` (one picture) with the PPSs among them and
-/// `sps`, and whether every VCL NAL unit's slice segment header parsed (with its PPS present).
-pub(crate) fn walk_nal_units(nal_units: &[NalUnit], sps: &Sps, trace: bool) -> (PictureWalk, bool) {
+/// What became of one VCL NAL unit of a picture in [`walk_vcl_units`].
+#[derive(Debug, Clone)]
+pub enum VclUnitWalk {
+    /// nuh_layer_id above 0: only the base layer is walked.
+    LayerAboveZero,
+    /// A reserved VCL NAL unit type (RSV_VCL_N10..RSV_VCL31): a decoder ignores it.
+    Reserved,
+    /// The slice segment header did not parse (with the SPS given and the PPSs of the
+    /// picture's units); the error.
+    HeaderError(String),
+    /// The header parsed and the segment was handed to the CABAC walk.
+    Walked {
+        /// The slice segment header (a dependent segment with the fields of the independent one
+        /// before it, 7.4.7.1).
+        header: Box<SliceHeader>,
+        /// The byte of the RBSP (after the NAL unit header) where slice_segment_data() starts.
+        data_offset: usize,
+        /// Index of the segment in [`PictureWalk::segments`] (and [`WalkedCu::segment`]).
+        segment: usize,
+    },
+}
+
+/// The CABAC walk of one picture, per VCL NAL unit.
+#[derive(Debug, Clone, Default)]
+pub struct VclWalk {
+    /// The walk ([`crate::ctu_scan::walk_picture`]) of the segments that were handed to it.
+    pub walk: PictureWalk,
+    /// Every VCL NAL unit of the input: its index in the input and what became of it.
+    pub units: Vec<(usize, VclUnitWalk)>,
+}
+
+impl VclWalk {
+    /// Every VCL NAL unit of layer 0 has a header that parsed, and there is at least one.
+    pub fn headers_ok(&self) -> bool {
+        !self.units.is_empty()
+            && self
+                .units
+                .iter()
+                .all(|(_, u)| matches!(u, VclUnitWalk::Walked { .. }))
+    }
+}
+
+/// Walk the slice segments of `nal_units` (one picture: its parameter sets, then its access
+/// unit) with the PPSs of layer 0 among them and `sps`.
+pub fn walk_vcl_units(nal_units: &[NalUnit], sps: &Sps, trace: bool) -> VclWalk {
     let ppss = pps_map(nal_units);
     // Slice segment headers in decoding order; a dependent segment takes the fields it does not
     // code from the preceding independent one (7.4.7.1).
     let sps_map = HashMap::from([(sps.sps_seq_parameter_set_id, sps.clone())]);
-    let mut parsed: Vec<(&NalUnit, SliceHeader, usize)> = Vec::new();
-    let mut headers_ok = true;
+    let mut units: Vec<(usize, VclUnitWalk)> = Vec::new();
+    let mut parsed: Vec<(usize, SliceHeader, usize)> = Vec::new();
     let mut independent: Option<SliceHeader> = None;
-    for nal in nal_units.iter().filter(|n| n.header.nal_unit_type.is_vcl()) {
+    for (index, nal) in nal_units.iter().enumerate() {
+        let nal_type = nal.header.nal_unit_type;
+        if !nal_type.is_vcl() {
+            continue;
+        }
         if nal.header.nuh_layer_id != 0 {
-            headers_ok = false; // layers above 0 are not walked
+            units.push((index, VclUnitWalk::LayerAboveZero));
+            continue;
+        }
+        if is_reserved_vcl(nal_type) {
+            units.push((index, VclUnitWalk::Reserved));
             continue;
         }
         match crate::slice::parse_slice_segment_header_with_data_offset(
             &nal.payload,
             &sps_map,
             &ppss,
-            nal.header.nal_unit_type,
+            nal_type,
             independent.as_ref(),
         ) {
             Ok((header, offset)) => {
                 if !header.dependent_slice_segment_flag {
                     independent = Some(header.clone());
                 }
-                parsed.push((nal, header, offset));
+                parsed.push((index, header, offset));
+                // filled in below
+                units.push((index, VclUnitWalk::HeaderError(String::new())));
             }
             Err(e) => {
                 abseil::vlog!(1, "slice segment header: {}", e);
-                headers_ok = false;
+                units.push((index, VclUnitWalk::HeaderError(e.to_string())));
             }
         }
     }
-    let segments: Vec<Segment<'_>> = parsed
-        .iter()
-        .filter_map(|(nal, header, offset)| {
-            let pps = ppss.get(&header.slice_pic_parameter_set_id);
-            Some(Segment {
-                header,
-                pps: pps?,
-                data: &nal.payload,
-                raw: Some(&nal.raw_payload),
-                data_offset: *offset,
-            })
-        })
-        .collect();
-    headers_ok &= segments.len() == parsed.len() && !segments.is_empty();
-    (walk_picture(sps, &segments, trace), headers_ok)
+    let mut segments: Vec<Segment<'_>> = Vec::new();
+    let mut walked: Vec<(usize, usize)> = Vec::new();
+    for (index, header, offset) in &parsed {
+        match ppss.get(&header.slice_pic_parameter_set_id) {
+            Some(pps) => {
+                walked.push((*index, segments.len()));
+                segments.push(Segment {
+                    header,
+                    pps,
+                    data: &nal_units[*index].payload,
+                    raw: Some(&nal_units[*index].raw_payload),
+                    data_offset: *offset,
+                });
+            }
+            None => {
+                let missing = format!(
+                    "no PPS with pps_pic_parameter_set_id {}",
+                    header.slice_pic_parameter_set_id
+                );
+                if let Some(unit) = units.iter_mut().find(|(i, _)| i == index) {
+                    unit.1 = VclUnitWalk::HeaderError(missing);
+                }
+            }
+        }
+    }
+    let walk = walk_picture(sps, &segments, trace);
+    for (index, header, offset) in parsed {
+        if let Some(&(_, segment)) = walked.iter().find(|(i, _)| *i == index) {
+            if let Some(unit) = units.iter_mut().find(|(i, _)| *i == index) {
+                unit.1 = VclUnitWalk::Walked {
+                    header: Box::new(header),
+                    data_offset: offset,
+                    segment,
+                };
+            }
+        }
+    }
+    VclWalk { walk, units }
+}
+
+/// RSV_VCL_N10..RSV_VCL_R15, RSV_IRAP_VCL22..23, RSV_VCL24..31 (Table 7-1).
+fn is_reserved_vcl(nal_type: crate::nal::NalUnitType) -> bool {
+    matches!(nal_type as u8, 10..=15 | 22..=31)
+}
+
+/// The walk of the slice segments of `nal_units` (one picture) with the PPSs among them and
+/// `sps`, and whether every VCL NAL unit's slice segment header parsed (with its PPS present):
+/// a unit of a layer above 0 or of a reserved type counts as not parsed.
+pub(crate) fn walk_nal_units(nal_units: &[NalUnit], sps: &Sps, trace: bool) -> (PictureWalk, bool) {
+    let vcl = walk_vcl_units(nal_units, sps, trace);
+    let ok = vcl.headers_ok();
+    (vcl.walk, ok)
 }
 
 /// Walk every slice segment of `nal_units` (one picture) with the PPSs among them and `sps`.
@@ -259,7 +350,111 @@ fn scan_picture(nal_units: &[NalUnit], sps: &Sps) -> Result<PictureScan, BitvueE
         width,
         height,
         ctus,
+        walked: walk.cus,
         outcome,
+    })
+}
+
+/// The block grids of one picture from one walk (each `extract_*_grid` walks the picture on its
+/// own), at the smallest coding block size: every cell is the value of the coding unit (or, for
+/// reference indices, the prediction unit) holding the cell's top-left sample, `None` /
+/// [`QP_MISSING`] where the walk did not read one.
+#[derive(Debug, Clone)]
+pub struct PictureGrids {
+    /// What the walk got through ([`decode_outcome`]).
+    pub outcome: DecodeOutcome,
+    /// CtbSizeY.
+    pub ctu_size: u32,
+    /// pic_width / pic_height_in_luma_samples.
+    pub width: u32,
+    pub height: u32,
+    /// Cell size: MinCbSizeY, doubled while the grid would have more than [`MAX_GRID_BLOCKS`]
+    /// cells.
+    pub block: u32,
+    pub grid_w: u32,
+    pub grid_h: u32,
+    /// QpY (8.6.1) per cell, [`QP_MISSING`] where no coding unit was read.
+    pub qp: QPGrid,
+    /// CuPredMode per cell: 0 MODE_INTRA, 1 MODE_INTER, 2 MODE_SKIP.
+    pub pred_mode: Vec<Option<u8>>,
+    /// ref_idx_l0 / ref_idx_l1 of the prediction unit per cell, where it was coded (or inferred
+    /// 0 with one active reference, 7.4.9.6) for a prediction unit that is not merged. `None`
+    /// also for intra, skipped and merged prediction units (merge candidates are not derived)
+    /// and lists the unit does not use; `pred_mode` tells read cells from unread ones.
+    pub ref_idx_l0: Vec<Option<u8>>,
+    pub ref_idx_l1: Vec<Option<u8>>,
+    /// One block per coding unit read ([`extract_partition_grid`]).
+    pub partition: PartitionGrid,
+    /// Modes per 16x16 block, every vector missing ([`extract_mv_grid`]).
+    pub mv: MVGrid,
+}
+
+impl PictureGrids {
+    pub fn provenance(&self) -> Provenance {
+        self.outcome.provenance()
+    }
+}
+
+/// [`PictureGrids`] of the picture of `nal_units`.
+pub fn picture_grids(nal_units: &[NalUnit], sps: &Sps) -> Result<PictureGrids, BitvueError> {
+    let pic = scan_picture(nal_units, sps)?;
+    let min_cb = 1u32
+        << (u32::from(sps.log2_min_luma_coding_block_size_minus3) + 3)
+            .clamp(3, pic.ctu_size.ilog2());
+    let mut block = min_cb;
+    let (grid_w, grid_h, total) = loop {
+        match grid_size(pic.width, pic.height, block) {
+            Ok(size) => break size,
+            Err(e) if block >= pic.ctu_size => return Err(e),
+            Err(_) => block *= 2,
+        }
+    };
+    // The cells whose top-left sample is inside the rectangle.
+    let cells = |x: u32, y: u32, w: u32, h: u32| {
+        let (bx0, by0) = (x.div_ceil(block), y.div_ceil(block));
+        let bx1 = x.saturating_add(w).div_ceil(block).min(grid_w);
+        let by1 = y.saturating_add(h).div_ceil(block).min(grid_h);
+        (by0..by1).flat_map(move |by| (bx0..bx1).map(move |bx| (by * grid_w + bx) as usize))
+    };
+    let mut qp = vec![QP_MISSING; total];
+    let mut pred_mode = vec![None; total];
+    let mut ref_idx_l0 = vec![None; total];
+    let mut ref_idx_l1 = vec![None; total];
+    for cu in &pic.walked {
+        let size = 1u32 << cu.log2_size.min(6);
+        let mode = match cu.pred {
+            CuPred::Intra => 0,
+            CuPred::Inter => 1,
+            CuPred::Skip => 2,
+        };
+        for cell in cells(cu.x, cu.y, size, size) {
+            qp[cell] = cu.qp_y.clamp(i32::from(i16::MIN) + 1, i32::from(i16::MAX)) as i16;
+            pred_mode[cell] = Some(mode);
+        }
+        for pu in &cu.pus {
+            for cell in cells(pu.x, pu.y, pu.w, pu.h) {
+                ref_idx_l0[cell] = pu.ref_idx[0];
+                ref_idx_l1[cell] = pu.ref_idx[1];
+            }
+        }
+    }
+    let qp = QPGrid::new(grid_w, grid_h, block, block, qp, QP_MISSING);
+    let partition = partition_grid_of(&pic);
+    let mv = mv_grid_of(&pic)?;
+    Ok(PictureGrids {
+        outcome: pic.outcome,
+        ctu_size: pic.ctu_size,
+        width: pic.width,
+        height: pic.height,
+        block,
+        grid_w,
+        grid_h,
+        qp,
+        pred_mode,
+        ref_idx_l0,
+        ref_idx_l1,
+        partition,
+        mv,
     })
 }
 
@@ -351,8 +546,11 @@ pub fn extract_qp_grid(nal_units: &[NalUnit], sps: &Sps) -> Result<QPGrid, Bitvu
 /// motion vector is [`CoreMV::MISSING`]: merge candidates (8.5.3.2.2) and motion vector
 /// predictors (8.5.3.2.6) need the motion of other pictures and are not derived.
 pub fn extract_mv_grid(nal_units: &[NalUnit], sps: &Sps) -> Result<MVGrid, BitvueError> {
+    mv_grid_of(&scan_picture(nal_units, sps)?)
+}
+
+fn mv_grid_of(pic: &PictureScan) -> Result<MVGrid, BitvueError> {
     const BLOCK: u32 = 16;
-    let pic = scan_picture(nal_units, sps)?;
     let (cols, _, total) = grid_size(pic.width, pic.height, BLOCK)?;
     let mut modes = vec![BlockMode::None; total];
     let mut paint = |x: u32, y: u32, size: u32, mode: BlockMode| {
@@ -422,7 +620,10 @@ pub fn extract_partition_grid(
     nal_units: &[NalUnit],
     sps: &Sps,
 ) -> Result<PartitionGrid, BitvueError> {
-    let pic = scan_picture(nal_units, sps)?;
+    Ok(partition_grid_of(&scan_picture(nal_units, sps)?))
+}
+
+fn partition_grid_of(pic: &PictureScan) -> PartitionGrid {
     let mut grid = PartitionGrid::new(pic.width, pic.height, pic.ctu_size);
     for cu in pic.ctus.iter().flat_map(|ctu| &ctu.cus) {
         let Some(part_mode) = cu.part_mode else {
@@ -444,7 +645,7 @@ pub fn extract_partition_grid(
             cu.depth,
         ));
     }
-    Ok(grid)
+    grid
 }
 
 /// CtbSizeY of the SPS, kept to 16..=64 (CtbLog2SizeY 4..=6, 7.4.3.2.1) so a hand-built SPS
@@ -456,12 +657,15 @@ fn ctb_size(sps: &Sps) -> u32 {
     1 << log2.clamp(4, 6)
 }
 
-/// Every PPS among `nal_units` that parses, by pps_pic_parameter_set_id (a later one replaces an
+/// Every PPS of layer 0 among `nal_units` that parses, by pps_pic_parameter_set_id (a later one replaces an
 /// earlier one with the same id).
 fn pps_map(nal_units: &[NalUnit]) -> HashMap<u8, Pps> {
     nal_units
         .iter()
-        .filter(|nal| nal.header.nal_unit_type == crate::nal::NalUnitType::PpsNut)
+        .filter(|nal| {
+            nal.header.nal_unit_type == crate::nal::NalUnitType::PpsNut
+                && nal.header.nuh_layer_id == 0
+        })
         .filter_map(|nal| crate::pps::parse_pps(&nal.payload).ok())
         .map(|pps| (pps.pps_pic_parameter_set_id, pps))
         .collect()

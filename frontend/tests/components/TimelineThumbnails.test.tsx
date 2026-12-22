@@ -362,8 +362,9 @@ describe("TimelineThumbnails edge cases", () => {
       { frame_index: 0, frame_type: "B", size: 20000, poc: 0 },
       { frame_index: 1, frame_type: "b", size: 20000, poc: 1 },
       { frame_index: 2, frame_type: "B_FRAME", size: 20000, poc: 2 },
-      // HEVC BLA is an intra random-access picture, not a B frame.
+      // HEVC BLA is an intra random-access picture, not a B frame; "BLUE" is nothing.
       { frame_index: 3, frame_type: "BLA", size: 20000, poc: 3 },
+      { frame_index: 4, frame_type: "BLUE", size: 20000, poc: 4 },
     ];
     const props = { ...defaultProps, frames: framesWithBTypes };
 
@@ -379,6 +380,9 @@ describe("TimelineThumbnails edge cases", () => {
       "timeline-bar-b",
     );
     expect(document.querySelector('[data-frame-index="3"]')).toHaveClass(
+      "timeline-bar-i",
+    );
+    expect(document.querySelector('[data-frame-index="4"]')).toHaveClass(
       "timeline-bar-unknown",
     );
   });

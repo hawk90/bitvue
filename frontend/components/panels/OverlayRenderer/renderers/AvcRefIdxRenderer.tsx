@@ -1,9 +1,10 @@
 /**
- * AVC Reference Frame Index Overlay Renderer
+ * Reference Frame Index Overlay Renderer (H.264 / H.265)
  *
- * Info overlay: colors each 16×16 macroblock by its L0 reference frame index.
- * Macroblocks without an L0 index (intra, direct, L1 only) are shown as dark gray; a macroblock
- * that was not read (no entry in the frame's MB type grid) is not drawn -- no data.
+ * Info overlay: colors each cell (an H.264 16×16 macroblock, an H.265 minimum coding block) by
+ * its L0 reference frame index. Cells without an L0 index (intra, direct / merged / skipped,
+ * L1 only) are shown as dark gray; a cell that was not read (no entry in the frame's MB type
+ * grid, or the grid's own `pred_mode` for H.265) is not drawn -- no data.
  *
  * Color scheme uses a hue-based palette for up to 8 reference frames:
  *   ref 0 → green   (most common reference, previous frame)
@@ -50,16 +51,17 @@ export function AvcRefIdxOverlay({
   const bw = block_w * scaleX;
   const bh = block_h * scaleY;
 
-  // `null` means both "no L0 index" and "not read"; the MB type grid tells them apart (a
-  // macroblock that was not read has no type). Without that grid nothing is assumed read.
-  const mbTypes = frame.mb_type_grid?.mb_types;
+  // `null` means both "no L0 index" and "not read"; the H.265 grid's `pred_mode` or the H.264
+  // MB type grid tells them apart (a cell that was not read has no mode / type). Without either
+  // nothing is assumed read.
+  const readMask = grid.pred_mode ?? frame.mb_type_grid?.mb_types;
   const presentRefs = new Set<number | null>();
 
   for (let row = 0; row < grid_h; row++) {
     for (let col = 0; col < grid_w; col++) {
       const idx = row * grid_w + col;
       const refIdx = ref_idx_l0[idx] ?? null;
-      if (refIdx == null && (mbTypes?.[idx] ?? null) == null) continue;
+      if (refIdx == null && (readMask?.[idx] ?? null) == null) continue;
       presentRefs.add(refIdx);
 
       const color =

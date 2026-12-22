@@ -5,7 +5,8 @@
 //! |---|---|---|
 //! | IVF (`DKIF`) | the file signature | [`CodecAdapter::IvfAv1`] (any fourcc; a non-AV1 fourcc is reported, as before) |
 //! | Annex B byte stream, H.264 | start codes + `bitvue_engine::annex_b::detect_codec` | [`CodecAdapter::AnnexBAvc`] |
-//! | Annex B byte stream, H.265 / H.266 | same | none yet: a diagnostic names the codec |
+//! | Annex B byte stream, H.265 | same | [`CodecAdapter::AnnexBHevc`] |
+//! | Annex B byte stream, H.266 | same | none yet: a diagnostic names the codec |
 //! | MP4 / Matroska / MPEG-TS | the file signature | none yet: `bitvue-formats` returns samples without file offsets, which the unit list and hex view need |
 //!
 //! Every step after indexing (syntax tree, timeline) goes through [`CodecAdapter::of_indexed`],
@@ -30,6 +31,8 @@ pub(crate) enum CodecAdapter {
     IvfAv1,
     /// H.264 in an Annex B byte stream (`annexb_avc`).
     AnnexBAvc,
+    /// H.265 in an Annex B byte stream (`annexb_hevc`).
+    AnnexBHevc,
 }
 
 /// The container a file's first bytes say it is.
@@ -96,9 +99,10 @@ impl CodecAdapter {
             Container::Ivf => Ok(CodecAdapter::IvfAv1),
             Container::AnnexB => match bitvue_engine::annex_b::detect_codec(data) {
                 Some(Codec::Avc) => Ok(CodecAdapter::AnnexBAvc),
+                Some(Codec::Hevc) => Ok(CodecAdapter::AnnexBHevc),
                 Some(codec) => Err(format!(
                     "{codec} Annex B byte stream: indexing {codec} is not available in this \
-                     build yet (H.264 and AV1 are)"
+                     build yet (H.264, H.265 and AV1 are)"
                 )),
                 None => Err(
                     "Annex B byte stream whose NAL unit headers fit no codec this build reads \
@@ -126,6 +130,7 @@ impl CodecAdapter {
         match (container.format, container.codec.as_str()) {
             (ContainerFormat::Ivf, "av1") => Some(CodecAdapter::IvfAv1),
             (ContainerFormat::Raw, "avc") => Some(CodecAdapter::AnnexBAvc),
+            (ContainerFormat::Raw, "hevc") => Some(CodecAdapter::AnnexBHevc),
             _ => None,
         }
     }
@@ -141,6 +146,7 @@ impl CodecAdapter {
         match self {
             CodecAdapter::IvfAv1 => crate::ivf_av1::index(data, stream, cancel_flag),
             CodecAdapter::AnnexBAvc => crate::annexb_avc::index(data, stream, cancel_flag),
+            CodecAdapter::AnnexBHevc => crate::annexb_hevc::index(data, stream, cancel_flag),
         }
     }
 }
@@ -170,29 +176,93 @@ mod tests {
         assert_eq!(Container::detect(b""), Container::Unknown);
     }
 
+    fn test_clip(name: &str) -> Vec<u8> {
+        std::fs::read(format!(
+            "{}/../../test_data/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+    }
+
     #[test]
-    fn only_ivf_and_h264_annex_b_have_an_adapter() {
+    fn ivf_and_h264_h265_annex_b_have_an_adapter() {
         assert_eq!(CodecAdapter::detect(b"DKIF"), Ok(CodecAdapter::IvfAv1));
-        let avc = std::fs::read(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../test_data/avc_test.h264"
-        ))
-        .unwrap();
-        assert_eq!(CodecAdapter::detect(&avc), Ok(CodecAdapter::AnnexBAvc));
-        let hevc = std::fs::read(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../test_data/hevc_test.hevc"
-        ))
-        .unwrap();
-        let message = CodecAdapter::detect(&hevc).unwrap_err();
-        assert!(
-            message.starts_with("H.265/HEVC Annex B byte stream"),
-            "{message}"
+        assert_eq!(
+            CodecAdapter::detect(&test_clip("avc_test.h264")),
+            Ok(CodecAdapter::AnnexBAvc)
         );
+        assert_eq!(
+            CodecAdapter::detect(&test_clip("hevc_test.hevc")),
+            Ok(CodecAdapter::AnnexBHevc)
+        );
+        // H.266: a hand-made stream of a VPS-less SPS / PPS / IDR (the VVC header layout).
+        let vvc: Vec<u8> = [
+            &[0u8, 0, 1, 0x00, 0x79, 0x00, 0x8D][..], // SPS (type 15)
+            &[0, 0, 1, 0x00, 0x81, 0x00, 0x00],       // PPS (type 16)
+            &[0, 0, 1, 0x00, 0x41, 0x80, 0x00],       // IDR_N_LP (type 8)
+            &[0, 0, 1, 0x00, 0x41, 0x80, 0x00],
+            &[0, 0, 1, 0x00, 0x41, 0x80, 0x00],
+        ]
+        .concat();
+        if let Err(message) = CodecAdapter::detect(&vvc) {
+            assert!(!message.starts_with("H.265"), "{message}");
+        }
         let message = CodecAdapter::detect(b"\0\0\0\x18ftypisom").unwrap_err();
         assert!(message.starts_with("MP4 file"), "{message}");
         assert!(CodecAdapter::detect(b"plain text")
             .unwrap_err()
             .starts_with("Unrecognised input"));
+    }
+
+    /// Every Annex B clip of test_data gets the adapter of its codec (named by its extension):
+    /// an H.265 clip is never indexed as H.264 or the other way round, also without its
+    /// parameter sets or cut short.
+    #[test]
+    fn annex_b_clips_are_never_given_the_other_codecs_adapter() {
+        let dir = format!("{}/../../test_data", env!("CARGO_MANIFEST_DIR"));
+        let (mut avc, mut hevc) = (0, 0);
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let want = match path.extension().and_then(|e| e.to_str()) {
+                Some("h264" | "264") => CodecAdapter::AnnexBAvc,
+                Some("hevc" | "265") => CodecAdapter::AnnexBHevc,
+                _ => continue,
+            };
+            let data = std::fs::read(&path).unwrap();
+            let name = path.display();
+            assert_eq!(CodecAdapter::detect(&data), Ok(want), "{name}");
+            if want == CodecAdapter::AnnexBAvc {
+                avc += 1;
+            } else {
+                hevc += 1;
+            }
+            // Without parameter sets (the units after the first VCL NAL unit), and cut to its
+            // first kilobyte: its own adapter or none, never the other codec's.
+            let ranges = bitvue_engine::annex_b::find_nal_ranges(&data);
+            let is_vcl = |r: &bitvue_engine::annex_b::NalRange| match want {
+                CodecAdapter::AnnexBAvc => matches!(data[r.start] & 0x1F, 1 | 5),
+                _ => (data[r.start] >> 1) & 0x3F < 32,
+            };
+            let cut_points = [
+                ranges
+                    .iter()
+                    .find(|r| is_vcl(r))
+                    .map_or(0, |r| r.start_code),
+                0,
+            ];
+            for (from, to) in [
+                (cut_points[0], data.len()),
+                (cut_points[1], data.len().min(1024)),
+            ] {
+                match CodecAdapter::detect(&data[from..to]) {
+                    Ok(got) => assert_eq!(got, want, "{name} [{from}..{to}]"),
+                    Err(message) => assert!(
+                        !message.starts_with("H.264") && !message.starts_with("H.265"),
+                        "{name} [{from}..{to}]: {message}"
+                    ),
+                }
+            }
+        }
+        assert!(avc >= 40 && hevc >= 30, "{avc} H.264, {hevc} H.265 clips");
     }
 }

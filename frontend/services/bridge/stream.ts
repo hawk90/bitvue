@@ -40,6 +40,9 @@ export interface BridgeUnitNode {
   poc?: number;
   /** H.264: position in output order, from POC; absent when the stream does not give it. */
   display_order?: number;
+  /** H.265: the nal_unit_type name of the picture's slice segments (`TRAIL_R`, `RASL_N`,
+   *  `CRA_NUT`, ...); absent for other codecs. */
+  picture_type?: string;
 }
 
 /** Mirrors `get_stream_info`'s hand-mapped JSON (`bitvue-sidecar::container_model_to_json`). */

@@ -44,6 +44,7 @@ import { JpegXsNltRenderer } from "./renderers/JpegXsNltRenderer";
 import { Vc3SegmentRenderer } from "./renderers/Vc3SegmentRenderer";
 import { AvcMbTypeOverlay } from "./renderers/AvcMbTypeRenderer";
 import { AvcRefIdxOverlay } from "./renderers/AvcRefIdxRenderer";
+import { HevcPuTypeOverlay } from "./renderers/HevcPuTypeRenderer";
 
 /** Inputs some renderers need beyond `{ ctx, width, height, frame }`. */
 export interface OverlayRenderExtras {
@@ -178,6 +179,8 @@ export const INFO_OVERLAY_RENDERERS: Partial<
   "efficiency-map": bare((p) => Av1EfficiencyMapOverlay(p)),
   "mb-type": bare((p) => AvcMbTypeOverlay(p)),
   "reference-indices": bare((p) => AvcRefIdxOverlay(p)),
+  // H.265: CuPredMode per minimum coding block (the reference index grid's `pred_mode`).
+  "pu-type": bare((p) => HevcPuTypeOverlay(p)),
 };
 
 /** Main modes whose renderer needs AV1 feature data, in registry order. */

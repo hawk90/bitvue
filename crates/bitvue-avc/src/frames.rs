@@ -512,6 +512,7 @@ pub fn avc_frame_to_unit_node(frame: &AvcFrame, _stream_id: u8) -> bitvue_engine
         ref_slots: None,
         poc: None,
         display_order: None,
+        picture_type: None,
     }
 }
 
