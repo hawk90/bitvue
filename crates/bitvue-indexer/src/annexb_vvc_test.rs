@@ -662,6 +662,47 @@ fn picture_order_count_follows_8_3_1() {
     assert_eq!(picture_order_count(&ph(14, 0), 16, false, Some(-1)), -2);
 }
 
+/// The two wrap conditions of 8.3.1 at their boundaries (MaxPicOrderCntLsb 16, half 8):
+/// MSB + Max when `prevPicOrderCntLsb - lsb >= Max / 2`, MSB - Max when
+/// `lsb - prevPicOrderCntLsb > Max / 2` -- a difference of exactly Max / 2 wraps forward but
+/// not backward. A CLVSS picture and ph_poc_msb_cycle_val ignore prevTid0Pic at any difference.
+#[test]
+fn picture_order_count_wraps_at_exactly_half_forward_and_past_half_backward() {
+    let poc = |lsb, prev| picture_order_count(&ph(lsb, 0), 16, false, Some(prev));
+    // forward (lsb below prev LSB): 7 no wrap, 8 and 9 wrap
+    assert_eq!(poc(2, 9), 2);
+    assert_eq!(poc(2, 10), 18);
+    assert_eq!(poc(2, 11), 18);
+    assert_eq!(poc(2, 32 + 10), 32 + 18);
+    // backward (lsb above prev LSB): 7 and 8 no wrap, 9 wraps
+    assert_eq!(poc(9, 2), 9);
+    assert_eq!(poc(10, 2), 10);
+    assert_eq!(poc(11, 2), -5);
+    assert_eq!(poc(10, 32 + 2), 32 + 10);
+    assert_eq!(poc(11, 32 + 2), 16 + 11);
+    // equal LSBs: same MSB
+    assert_eq!(poc(2, 32 + 2), 32 + 2);
+    // a CLVSS picture: MSB 0 whatever prevTid0Pic is
+    for prev in [2, 10, 11, 32 + 2] {
+        assert_eq!(picture_order_count(&ph(11, 0), 16, true, Some(prev)), 11);
+        assert_eq!(picture_order_count(&ph(2, 0), 16, true, Some(prev)), 2);
+    }
+    // ph_poc_msb_cycle_val: MSB = cycle * Max whatever prevTid0Pic and CLVSS are
+    for cycle in [0u32, 2] {
+        let h = PictureHeader {
+            ph_poc_msb_cycle_present_flag: true,
+            ph_poc_msb_cycle_val: cycle,
+            ..ph(11, 0)
+        };
+        for (clvss, prev) in [(false, Some(2)), (false, Some(32 + 10)), (true, None)] {
+            assert_eq!(
+                picture_order_count(&h, 16, clvss, prev),
+                cycle as i32 * 16 + 11
+            );
+        }
+    }
+}
+
 // ── Through `Core`: the per-frame input and the syntax tree ─────────────────────────────────
 
 fn open_bytes(data: &[u8]) -> (bitvue_engine::Core, tempfile::NamedTempFile) {
