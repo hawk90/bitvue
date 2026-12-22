@@ -46,10 +46,13 @@ fn fold(hash: &mut u64, data: &[u8], cancel: &AtomicBool) -> Option<(usize, usiz
                 format!("{}x{}", header.width, header.height).as_bytes(),
             );
             for unit in &units {
-                // `poc` / `display_order` came after these hashes were recorded; AV1 units never
-                // set them, so the folded text is the one the hashes were recorded from.
+                // `poc` / `display_order` / `picture_type` came after these hashes were recorded;
+                // AV1 units never set them, so the folded text is the one the hashes were
+                // recorded from.
                 assert_eq!((unit.poc, unit.display_order), (None, None));
-                let text = format!("{unit:?}").replace(", poc: None, display_order: None", "");
+                assert!(unit.picture_type.is_none());
+                let text = format!("{unit:?}")
+                    .replace(", poc: None, display_order: None, picture_type: None", "");
                 fnv(hash, text.as_bytes());
             }
             for event in &diagnostics {

@@ -18,6 +18,8 @@ export function frameKind(frameType: string | null | undefined): FrameKind {
     type === "IO" ||
     type === "INTRA_ONLY" ||
     type === "IDR" ||
+    type === "CRA" ||
+    type === "BLA" ||
     type === "IRAP" ||
     type === "KEY" ||
     type === "INTRA" ||

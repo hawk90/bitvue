@@ -269,6 +269,7 @@ pub fn vp9_frame_to_unit_node(frame: &Vp9Frame) -> bitvue_engine::UnitNode {
         ref_slots: None,
         poc: None,
         display_order: None,
+        picture_type: None,
     }
 }
 

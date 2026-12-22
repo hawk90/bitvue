@@ -22,13 +22,13 @@ use bitvue_engine::{BitRange, Core, StreamId, SyntaxModel, SyntaxNode};
 use serde_json::Value;
 
 /// Builds the model, assigning node ids in order.
-struct Builder {
-    model: SyntaxModel,
-    next: usize,
+pub(crate) struct Builder {
+    pub(crate) model: SyntaxModel,
+    pub(crate) next: usize,
 }
 
 impl Builder {
-    fn add(
+    pub(crate) fn add(
         &mut self,
         parent: Option<&str>,
         depth: usize,
@@ -51,7 +51,7 @@ impl Builder {
 }
 
 /// An empty range at `bit`: a node whose own position is not recorded.
-fn at(bit: u64) -> BitRange {
+pub(crate) fn at(bit: u64) -> BitRange {
     BitRange::new(bit, bit)
 }
 
@@ -135,8 +135,14 @@ fn add_picture(b: &mut Builder, parent: &str, depth: usize, picture: &AvcCodedPi
 /// `00 00 03`, removed from the RBSP exactly as `remove_emulation_prevention_bytes` does) are
 /// counted back in.
 fn file_bit(nal: &NalUnit, rbsp_bit: usize) -> u64 {
-    let raw = &nal.raw_payload;
-    let target = rbsp_bit / 8;
+    (payload_start(nal) + raw_byte(&nal.raw_payload, rbsp_bit / 8) as u64) * 8
+        + (rbsp_bit % 8) as u64
+}
+
+/// The byte of `raw` (a NAL unit payload with its emulation prevention bytes) that RBSP byte
+/// `rbsp_byte` comes from; `raw.len()` past the end.
+pub(crate) fn raw_byte(raw: &[u8], rbsp_byte: usize) -> usize {
+    let target = rbsp_byte;
     let (mut i, mut out) = (0usize, 0usize);
     while i < raw.len() && out < target {
         let epb = i + 2 < raw.len() && raw[i] == 0 && raw[i + 1] == 0 && raw[i + 2] == 3;
@@ -153,7 +159,7 @@ fn file_bit(nal: &NalUnit, rbsp_bit: usize) -> u64 {
             out += 1;
         }
     }
-    (payload_start(nal) + i as u64) * 8 + (rbsp_bit % 8) as u64
+    i
 }
 
 /// File offset of the NAL unit header byte.
@@ -273,7 +279,7 @@ fn add_nal(
 }
 
 /// An RBSP node with the fields of what its parser returned, or why it did not parse.
-fn add_parsed<E: std::fmt::Display>(
+pub(crate) fn add_parsed<E: std::fmt::Display>(
     b: &mut Builder,
     parent: &str,
     depth: usize,
@@ -303,7 +309,13 @@ fn add_parsed<E: std::fmt::Display>(
 
 /// The fields of a parsed structure (its serde form) as children at `bit` with no range of
 /// their own; nested structures and lists become subtrees.
-fn add_value_children(b: &mut Builder, parent: &str, depth: usize, value: &Value, bit: u64) {
+pub(crate) fn add_value_children(
+    b: &mut Builder,
+    parent: &str,
+    depth: usize,
+    value: &Value,
+    bit: u64,
+) {
     let children: Vec<(String, &Value)> = match value {
         Value::Object(map) => map.iter().map(|(k, v)| (k.clone(), v)).collect(),
         Value::Array(items) => items

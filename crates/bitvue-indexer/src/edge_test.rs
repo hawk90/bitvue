@@ -393,7 +393,7 @@ fn get_frame_syntax_refuses_units_it_cannot_read() {
     assert_eq!(
         get_timeline(&core, StreamId::A).unwrap_err(),
         "Timeline building is not available for this stream's codec (\"vp9\"); an H.264 \
-         stream's frames carry their display order in the frame list"
+         / H.265 stream's frames carry their display order in the frame list"
     );
     // No container at all reads as codec ""
     set(&|state| state.container = None);

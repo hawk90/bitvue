@@ -53,6 +53,7 @@ describe("overlay registry", () => {
       "efficiency-map",
       "mb-type",
       "reference-indices",
+      "pu-type",
     ]);
     for (const spec of Object.values(INFO_OVERLAY_RENDERERS)) {
       expect(spec.saveRestore).toBe(false);

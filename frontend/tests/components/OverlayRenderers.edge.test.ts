@@ -9,6 +9,7 @@ import type { FrameInfo } from "@/types/video";
 import { Av1BlockTypeOverlay } from "@/components/panels/OverlayRenderer/renderers/Av1BlockTypeRenderer";
 import { AvcMbTypeOverlay } from "@/components/panels/OverlayRenderer/renderers/AvcMbTypeRenderer";
 import { AvcRefIdxOverlay } from "@/components/panels/OverlayRenderer/renderers/AvcRefIdxRenderer";
+import { HevcPuTypeOverlay } from "@/components/panels/OverlayRenderer/renderers/HevcPuTypeRenderer";
 import { VvcAdaptiveFilterRenderer } from "@/components/panels/OverlayRenderer/renderers/VvcAdaptiveFilterRenderer";
 import { VvcDualTreeRenderer } from "@/components/panels/OverlayRenderer/renderers/VvcDualTreeRenderer";
 import { VvcInverseMapRenderer } from "@/components/panels/OverlayRenderer/renderers/VvcInverseMapRenderer";
@@ -315,6 +316,87 @@ describe("AvcRefIdxOverlay", () => {
         ref_idx_grid: refGrid([null, null], 2, 1),
         mb_type_grid: mbGrid([null, null], 2, 1),
       }),
+    );
+    expect(f.calls()).toBe(0);
+  });
+});
+
+/** An H.265 reference index grid: 8x8 cells with the walk's CuPredMode per cell. */
+function hevcRefGrid(
+  ref_idx_l0: (number | null)[],
+  pred_mode: (number | null)[],
+  grid_w: number,
+  grid_h: number,
+) {
+  return {
+    ...refGrid(ref_idx_l0, grid_w, grid_h),
+    coded_width: grid_w * 8,
+    coded_height: grid_h * 8,
+    block_w: 8,
+    block_h: 8,
+    pred_mode,
+  };
+}
+
+// H.265: the grid's own pred_mode says which cells were read. An intra / skipped / merged cell
+// (null index, a mode) is "No L0 ref"; an unread cell (null mode) is not drawn.
+describe("AvcRefIdxOverlay with an H.265 grid", () => {
+  it("draws read cells only, by the grid's pred_mode", () => {
+    const f = run(
+      AvcRefIdxOverlay,
+      frameWith({
+        ref_idx_grid: hevcRefGrid([0, null, null, 1], [1, 0, null, 1], 4, 1),
+      }),
+      32,
+      8,
+    );
+    const cells = f.rects.filter((r) => r.w === 8 && r.h === 8);
+    expect(cells.map((r) => r.x)).toEqual([0, 8, 24]);
+    expect(cells[1].fill).toBe("rgba(60,60,60,0.50)");
+    expect(f.texts).toEqual(["No L0 ref", "Ref L0[0]", "Ref L0[1]"]);
+  });
+
+  it("a picture with no coding unit read draws nothing", () => {
+    const f = run(
+      AvcRefIdxOverlay,
+      frameWith({
+        ref_idx_grid: hevcRefGrid([null, null], [null, null], 2, 1),
+      }),
+    );
+    expect(f.calls()).toBe(0);
+  });
+});
+
+describe("HevcPuTypeOverlay", () => {
+  it("draws nothing without a grid or without prediction modes (H.264)", () => {
+    expect(run(HevcPuTypeOverlay, frameWith({})).calls()).toBe(0);
+    expect(
+      run(
+        HevcPuTypeOverlay,
+        frameWith({ ref_idx_grid: refGrid([0, 1], 2, 1) }),
+      ).calls(),
+    ).toBe(0);
+  });
+
+  it("colours intra / inter / skip cells, leaves unread cells out, legend in mode order", () => {
+    const f = run(
+      HevcPuTypeOverlay,
+      frameWith({
+        ref_idx_grid: hevcRefGrid([null, 0, null, null], [2, 1, null, 0], 4, 1),
+      }),
+      32,
+      8,
+    );
+    const cells = f.rects.filter((r) => r.w === 8 && r.h === 8);
+    expect(cells.map((r) => r.x)).toEqual([0, 8, 24]);
+    expect(new Set(cells.map((r) => r.fill)).size).toBe(3);
+    expect(f.texts).toEqual(["Intra", "Inter", "Skip"]);
+  });
+
+  it("a picture with no coding unit read draws nothing", () => {
+    const f = run(
+      HevcPuTypeOverlay,
+      frameWith({ ref_idx_grid: hevcRefGrid([null], [null], 1, 1) }),
     );
     expect(f.calls()).toBe(0);
   });

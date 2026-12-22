@@ -656,6 +656,16 @@ describe("YuvViewerPanel with no decoder for the codec", () => {
     expect(screen.queryByText(/Failed to load frame/)).toBeNull();
   });
 
+  it("an H.265 stream: no picture requested, the notice names H.265/HEVC", async () => {
+    noDecoder({ codec: "hevc" });
+    await renderPanel();
+    expect(getDecodedFrameYuvCancellable).not.toHaveBeenCalled();
+    expect(getFrameAnalysis).toHaveBeenCalledWith(1);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "No H.265/HEVC decoder in this build",
+    );
+  });
+
   it("the canvas is the analysed frame's size, with no picture", async () => {
     noDecoder();
     await renderPanel();

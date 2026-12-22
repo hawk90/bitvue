@@ -31,13 +31,16 @@
 
 mod adapter;
 mod annexb_avc;
+mod annexb_hevc;
 mod avc_syntax;
 mod diagnostics;
+mod hevc_syntax;
 mod ivf_av1;
 mod syntax;
 mod timeline;
 
 pub use annexb_avc::{avc_frame_pictures, AvcCodedPicture, AvcFrameInput};
+pub use annexb_hevc::{hevc_frame_picture, HevcCodedPicture};
 pub use syntax::get_frame_syntax;
 pub use timeline::{build_frame_index_map, get_timeline};
 
@@ -171,6 +174,8 @@ fn publish(
 
 #[cfg(test)]
 mod annexb_avc_test;
+#[cfg(test)]
+mod annexb_hevc_test;
 #[cfg(test)]
 mod edge_test;
 #[cfg(test)]

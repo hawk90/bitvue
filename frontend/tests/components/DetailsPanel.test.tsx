@@ -230,3 +230,21 @@ describe("DetailsPanel references", () => {
     expect(screen.getByText(text)).toBeInTheDocument();
   });
 });
+
+// H.265: the picture's NAL unit type is shown when the indexer gives one, never made up.
+describe("DetailsPanel picture type", () => {
+  it("shows the NAL unit type of an H.265 picture", () => {
+    render(
+      <DetailsPanel
+        frame={{ frame_type: "B", picture_type: "RASL_N", display_order: 1 }}
+      />,
+    );
+    expect(screen.getByText("Picture Type:")).toBeInTheDocument();
+    expect(screen.getByText("RASL_N")).toBeInTheDocument();
+  });
+
+  it("has no picture type row for other codecs", () => {
+    render(<DetailsPanel frame={{ frame_type: "P", display_order: 1 }} />);
+    expect(screen.queryByText("Picture Type:")).toBeNull();
+  });
+});
