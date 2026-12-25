@@ -129,6 +129,45 @@ Target coverage:
 - UI code: **>80%**
 - Overall: **>85%**
 
+## Issue Management
+
+Every open issue has exactly one type label, at least one area label, and one milestone.
+
+| What | Where it is recorded | Rule |
+|---|---|---|
+| Kind of work | Type label | Exactly one: `bug` `enhancement` `documentation` `test` `chore` `tracking` `question` |
+| Where the fix lands | `area:*` label | One, or two when the change crosses a boundary. Repo-wide work is `area:infra`. `tracking` issues may omit it |
+| When it is done | Milestone | One. Order comes from the version number, so there are no priority labels |
+| Feature status | `docs/specs/features.yaml` | Never tracked with labels or in issue text |
+
+**Choosing a type**
+
+| Situation | Type |
+|---|---|
+| Wrong behaviour or a wrong value, even when the fix needs a redesign | `bug` |
+| New capability, or a design or contract change | `enhancement` |
+| Only tests, oracles, clips or coverage change | `test` |
+| Only docs or comments change | `documentation` |
+| Refactor, cleanup or tooling with no change in product behaviour | `chore` |
+| Umbrella over several issues | `tracking` |
+
+**Milestones**
+
+| Version | Contents |
+|---|---|
+| `0.x.0` | Structure, contracts, features, design decisions, and the main work of that theme |
+| `0.x.1`, `0.x.2` | Follow-up fixes, tests and comments that change no contract |
+| Patch of a released version | Urgent fixes only, no features |
+
+- A new issue goes to the milestone whose theme matches it, not automatically to the current one.
+- When a milestone closes, unfinished issues move to a later milestone or are closed with a reason.
+
+**Labels**
+
+- Add a label only if someone will filter by it and no type, area or milestone already says the same thing.
+- Remove a label that no issue uses. `dependencies` belongs to Renovate and `audit` marks the units of #774.
+- Do not open a public issue for an unfixed vulnerability; send the fix instead.
+
 ## Pull Request Guidelines
 
 ### Before Submitting
