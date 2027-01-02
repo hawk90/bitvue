@@ -12,10 +12,10 @@ path = "src/main.rs"
 bitvue-engine = { path = "../bitvue-engine" }
 bitvue-av1-codec = { path = "../bitvue-av1-codec" }
 bitvue-indexer = { path = "../bitvue-indexer" }
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 anyhow = "1.0.105"
 
 [dev-dependencies]
